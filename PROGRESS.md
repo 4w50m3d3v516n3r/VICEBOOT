@@ -82,7 +82,7 @@ Not tested yet / caveats:
 | vbox | boot-efi-iso | PASS | 8.4 s, pattern ok at 97 points, 1024x768 |
 
 Not tested / open:
-- **Real hardware: not tried.** The image should show the pattern on a real PC (`docs/usb-stick.md`), but nobody has looked yet.
+- [x] **Real hardware (2026-11-30):** owner booted the Phase 1 image from USB on DESKTOP-ORION (B760M / i5-13400F / RTX 3060). The test pattern shows. Firmware mode (UEFI/CSM) was not recorded. See `docs/hardware-compat.md`.
 - Only 32 bpp was exercised (QEMU and VirtualBox both give 32 bpp). The 16/24 bpp paths are untested.
 - `xtask usb-image /dev/sdX` (SPEC §4, Linux) not implemented: it can't be tested from WSL2. The Windows procedure is documented instead.
 - The selftest module is on the production image too. It gets replaced by real modules (ROMs, VICE data) in Phase 4a.
