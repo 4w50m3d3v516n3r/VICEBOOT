@@ -132,7 +132,7 @@ New tests: `smp` (6), `reclaim` (2), `panic_on_ap`, `panic_limine_after_reclaim`
 Open / known:
 - **VirtualBox UEFI firmware sometimes hangs** in its own `CpuMpPei.efi` (multi-processor init) before Limine runs: 2 of ~40 multi-vCPU boots, empty serial log, VBox.log stops there. Not our code. The harness retries such a case once (only if there was no output at all) and lists it as `RETRIED` in the report, with the first attempt's logs kept.
 - On VirtualBox every clock read is a PM-timer port read (VM exit). Revisit for VICE frame pacing if it shows up.
-- Real hardware: SMP, reclaim and the TSC verdict are untested on the owner's PC. A `cmdline: debug` boot shows `smp:`, `mem.reclaimed:` and `time.tsc_verdict:`.
+- [x] **Real hardware (2026-11-30, LAPTOP-VEGA, owner photo of `viceboot-debug.img`):** 28/28 CPUs online, TSC trusted via CPUID 0x15 (2304 MHz), 171 MiB reclaimed, 21 PCI functions, no panic. Machine model still to be recorded; it is not DESKTOP-ORION (see `docs/hardware-compat.md`). Audio controller there reports PCI class 04.01 (DSP mode): risk for Phase 6.
 
 Phases 3–12: not started.
 
