@@ -1,0 +1,94 @@
+//! Bootable images (Phase 0/1):
+//! - raw GPT disk image: one FAT32 partition (type EF00 = ESP, name VICEBOOT),
+//!   Limine BIOS stage installed into the GPT gap (`limine bios-install` without a
+//!   partition number, as in the Limine template), so BIOS and UEFI both boot it.
+//! - hybrid ISO (El Torito BIOS + UEFI), the xorriso call from Limine's USAGE.md.
+
+use std::path::Path;
+use std::process::Command;
+
+use crate::util::{R, cache, copy, mkdirs, root, run};
+
+const IMG_MIB: u64 = 128;
+const SECTOR: u64 = 512;
+const PART_START: u64 = 2048; // 1 MiB
+
+/// Everything that goes into the boot filesystem.
+pub struct Payload<'a> {
+    pub kernel: &'a Path,
+    pub limine: &'a Path,
+}
+
+pub fn build_img(p: &Payload, out: &Path) -> R<()> {
+    if let Some(d) = out.parent() {
+        mkdirs(d)?;
+    }
+    let _ = std::fs::remove_file(out);
+    let total = IMG_MIB * 1024 * 1024 / SECTOR;
+    let last_usable = total - 34; // 33 sectors backup GPT + 1 header
+    let part_sectors = last_usable - PART_START + 1;
+    {
+        let f = std::fs::File::create(out).map_err(|e| format!("create {}: {e}", out.display()))?;
+        f.set_len(total * SECTOR).map_err(|e| e.to_string())?;
+    }
+    // Partition 1: the FAT32 filesystem (ESP type, name VICEBOOT).
+    // Partition 2: Limine's BIOS stage 2 (type EF02, no filesystem), in the gap
+    // between the GPT entries (LBA 2..33) and partition 1. Limine v12 refuses a
+    // BIOS install on GPT without one (ADR 0001).
+    run(Command::new("sgdisk")
+        .arg(out)
+        .arg("-a=1")
+        .arg(format!("-n=1:{PART_START}:{last_usable}"))
+        .arg("-t=1:ef00")
+        .arg("-c=1:VICEBOOT")
+        .arg(format!("-n=2:34:{}", PART_START - 1))
+        .arg("-t=2:ef02")
+        .arg("-c=2:LIMINE-BIOS"))?;
+    run(Command::new(p.limine.join("limine")).arg("bios-install").arg(out).arg("2"))?;
+
+    let fs = format!("{}@@{}", out.display(), PART_START * SECTOR);
+    let mt = |c: &str| {
+        let mut cmd = Command::new(c);
+        cmd.env("MTOOLS_SKIP_CHECK", "1");
+        cmd
+    };
+    run(mt("mformat").args(["-i", &fs, "-F", "-v", "VICEBOOT", "-T", &part_sectors.to_string(), "::"]))?;
+    run(mt("mmd").args(["-i", &fs, "::/EFI", "::/EFI/BOOT", "::/boot", "::/boot/limine"]))?;
+    let put = |src: &Path, dst: &str| run(mt("mcopy").args(["-i", &fs]).arg(src).arg(dst));
+    put(p.kernel, "::/boot/kernel")?;
+    put(&root().join("boot/limine.conf"), "::/boot/limine/limine.conf")?;
+    put(&p.limine.join("limine-bios.sys"), "::/boot/limine/limine-bios.sys")?;
+    put(&p.limine.join("BOOTX64.EFI"), "::/EFI/BOOT/BOOTX64.EFI")?;
+    put(&p.limine.join("BOOTIA32.EFI"), "::/EFI/BOOT/BOOTIA32.EFI")?;
+    Ok(())
+}
+
+pub fn build_iso(p: &Payload, out: &Path) -> R<()> {
+    let stage = cache().join("iso_root");
+    let _ = std::fs::remove_dir_all(&stage);
+    mkdirs(&stage.join("boot/limine"))?;
+    mkdirs(&stage.join("EFI/BOOT"))?;
+    copy(p.kernel, &stage.join("boot/kernel"))?;
+    copy(&root().join("boot/limine.conf"), &stage.join("boot/limine/limine.conf"))?;
+    for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin"] {
+        copy(&p.limine.join(f), &stage.join("boot/limine").join(f))?;
+    }
+    for f in ["BOOTX64.EFI", "BOOTIA32.EFI"] {
+        copy(&p.limine.join(f), &stage.join("EFI/BOOT").join(f))?;
+    }
+    if let Some(d) = out.parent() {
+        mkdirs(d)?;
+    }
+    let _ = std::fs::remove_file(out);
+    run(Command::new("xorriso")
+        .args(["-as", "mkisofs", "-R", "-r", "-J"])
+        .args(["-b", "boot/limine/limine-bios-cd.bin", "-no-emul-boot", "-boot-load-size", "4", "-boot-info-table"])
+        .args(["-hfsplus", "-apm-block-size", "2048"])
+        .args(["--efi-boot", "boot/limine/limine-uefi-cd.bin", "-efi-boot-part", "--efi-boot-image"])
+        .arg("--protective-msdos-label")
+        .arg(&stage)
+        .arg("-o")
+        .arg(out))?;
+    run(Command::new(p.limine.join("limine")).arg("bios-install").arg(out))?;
+    Ok(())
+}

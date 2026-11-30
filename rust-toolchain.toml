@@ -1,0 +1,6 @@
+[toolchain]
+# Pinned nightly (ADR 0005). Bump deliberately, never implicitly.
+channel = "nightly-2026-11-29"
+components = ["rust-src", "llvm-tools", "rustfmt", "clippy"]
+targets = ["x86_64-unknown-none", "x86_64-unknown-uefi"]
+profile = "minimal"

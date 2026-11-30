@@ -1,0 +1,10 @@
+# Host-side workspace (build/test tooling). The kernel is a separate workspace in
+# kernel/ because it builds for x86_64-unknown-none with its own profile and linker
+# script; xtask drives it.
+[workspace]
+resolver = "3"
+members = ["xtask"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-2.0-or-later"

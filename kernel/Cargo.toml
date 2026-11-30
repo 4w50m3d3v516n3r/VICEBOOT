@@ -1,0 +1,29 @@
+[package]
+name = "kernel"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+
+[[bin]]
+name = "kernel"
+test = true
+bench = false
+
+[dependencies]
+limine = "=0.6.5"
+
+[features]
+# Only for the harness self-check: the kernel fails on purpose, so
+# `xtask test qemu` can prove that a failure really turns the test red.
+selftest-fail = []
+
+[profile.dev]
+panic = "abort"
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+debug = true
+
+[workspace]
