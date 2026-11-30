@@ -73,6 +73,8 @@ pub struct AcpiInfo {
     /// (I/O port, counter bits) of the ACPI PM timer.
     pub pm_timer: Option<(u16, u32)>,
     pub sci_irq: u16,
+    /// FADT IAPC_BOOT_ARCH "8042" flag (None for ACPI 1.0 FADTs without the field).
+    pub has_8042: Option<bool>,
 }
 
 static INFO: Once<AcpiInfo> = Once::new();
@@ -313,6 +315,8 @@ pub fn init() -> Result<(), &'static str> {
 
     let fadt = tables.find_table::<Fadt>().ok_or("no FADT")?;
     let sci_irq = { fadt.sci_interrupt };
+    let boot_arch = { fadt.iapc_boot_arch };
+    let has_8042 = (fadt.header.revision >= 2).then(|| boot_arch.motherboard_implements_8042());
     let pm_timer = match PmTimer::new(&fadt) {
         Ok(Some(t)) if matches!(t.base.address_space, AddressSpace::SystemIo) => {
             Some((t.base.address as u16, if t.supports_32bit { 32 } else { 24 }))
@@ -336,6 +340,7 @@ pub fn init() -> Result<(), &'static str> {
         ecam,
         pm_timer,
         sci_irq,
+        has_8042,
     });
     Ok(())
 }

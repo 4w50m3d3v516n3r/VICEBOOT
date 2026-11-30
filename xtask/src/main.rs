@@ -214,6 +214,21 @@ fn run_qemu_case_with(
     extra: &[&str],
     must_contain: &[&str],
 ) -> R<CaseResult> {
+    run_qemu_case_full(name, fw, media, image, expect, extra, must_contain, &[])
+}
+
+/// Like `run_qemu_case_with`, plus input injection at kernel-announced moments.
+#[allow(clippy::too_many_arguments)]
+fn run_qemu_case_full(
+    name: String,
+    fw: Fw,
+    media: Media,
+    image: &Path,
+    expect: Expect,
+    extra: &[&str],
+    must_contain: &[&str],
+    interactions: &[qemu::Interaction],
+) -> R<CaseResult> {
     if !selected(&name) {
         return Ok(skipped(name));
     }
@@ -226,7 +241,7 @@ fn run_qemu_case_with(
     // leave through isa-debug-exit before that.
     let want_shot = matches!(expect, Expect::Boot | Expect::DebugConsole);
     let take_shot = matches!(expect, Expect::Boot | Expect::UnitTests | Expect::DebugConsole);
-    let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name, take_shot.then_some(png.as_path()), extra)?;
+    let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name, take_shot.then_some(png.as_path()), extra, interactions)?;
     // Held runs are stopped by QMP `quit` (exit 0); others leave through isa-debug-exit.
     let want_code = match expect {
         Expect::Boot | Expect::DebugConsole => 0,
@@ -242,6 +257,11 @@ fn run_qemu_case_with(
     }
     if let Err(e) = check_log(&o.log, fw, expect) {
         problems.push(e);
+    }
+    if let Some(e) = &o.interaction_error {
+        problems.push(format!("input injection failed {e}"));
+    } else if o.interactions_done < interactions.len() {
+        problems.push(format!("only {} of {} input injections happened (marker not printed?)", o.interactions_done, interactions.len()));
     }
     for want in must_contain {
         if !o.log.contains(want) {
@@ -302,6 +322,57 @@ fn screenshot_checker_rejects_wrong_image(good_png: &Path, log: &str) -> CaseRes
     }
 }
 
+/// Extra QEMU devices a test binary needs (Phase 3).
+fn qemu_devices_for(test: &str) -> Vec<&'static str> {
+    match test {
+        // xHCI with keyboard, mouse, tablet on root ports and a hub with a keyboard behind it.
+        "usb" => vec![
+            "-device", "qemu-xhci,id=xhci",
+            "-device", "usb-kbd,bus=xhci.0,port=1",
+            "-device", "usb-mouse,bus=xhci.0,port=2",
+            "-device", "usb-tablet,bus=xhci.0,port=3",
+            "-device", "usb-hub,bus=xhci.0,port=4",
+            "-device", "usb-kbd,bus=xhci.0,port=4.1",
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// QMP input injection for test binaries that wait for it (Phase 3).
+fn interactions_for(test: &str) -> Vec<qemu::Interaction> {
+    use serde_json::json;
+    let key = |k: &[&str]| ("send-key", json!({ "keys": k.iter().map(|q| json!({"type": "qcode", "data": q})).collect::<Vec<_>>() }));
+    let ev = |e: serde_json::Value| ("input-send-event", json!({ "events": [e] }));
+    match test {
+        "ps2" => vec![
+            qemu::Interaction {
+                when: "VICEBOOT-INPUT-READY: keys",
+                commands: vec![
+                    key(&["a"]),
+                    key(&["shift", "1"]),
+                    key(&["up"]),
+                    key(&["f1"]),
+                    key(&["ctrl_r"]),
+                    key(&["kp_enter"]),
+                    key(&["less"]),
+                ],
+            },
+            qemu::Interaction {
+                when: "VICEBOOT-INPUT-READY: mouse",
+                commands: vec![
+                    ev(json!({"type": "rel", "data": {"axis": "x", "value": 20}})),
+                    ev(json!({"type": "rel", "data": {"axis": "y", "value": 10}})),
+                    ev(json!({"type": "btn", "data": {"down": true, "button": "left"}})),
+                    ev(json!({"type": "btn", "data": {"down": false, "button": "left"}})),
+                    ev(json!({"type": "btn", "data": {"down": true, "button": "wheel-up"}})),
+                    ev(json!({"type": "btn", "data": {"down": false, "button": "wheel-up"}})),
+                ],
+            },
+        ],
+        _ => Vec::new(),
+    }
+}
+
 fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     eprintln!("xtask: QEMU suite (accel: {})", if qemu::kvm_available() { "kvm" } else { "tcg" });
     let dir = out().join("test");
@@ -333,7 +404,9 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         let t = make_images(&exe, &dir, &format!("ktest-{test}"))?;
         for fw in [Fw::Bios, Fw::Uefi] {
             let name = format!("ktest-{test}-{}", fw_tag(fw));
-            results.push(run_qemu_case(name, fw, Media::Img, &t.img, Expect::UnitTests)?);
+            let inter = interactions_for(&test);
+            let devs = qemu_devices_for(&test);
+            results.push(run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &devs, &[], &inter)?);
         }
         if test == "apic" {
             // Both local APIC access modes (Phase 2d). Without x2APIC in CPUID: MMIO xAPIC.
@@ -435,6 +508,33 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     Ok(())
 }
 
+/// Keyboard injection for VirtualBox runs: the same keys as the QEMU QMP sequence
+/// (raw set-1 scancodes). For the mouse step VirtualBox can't inject anything, so
+/// it sends Escape: the test treats that as "no mouse injection on this host".
+fn vbox_keys_for(case: &str) -> Vec<vbox::KeyInjection> {
+    if !case.starts_with("ktest-ps2") {
+        return Vec::new();
+    }
+    vec![
+        vbox::KeyInjection {
+            when: "VICEBOOT-INPUT-READY: keys",
+            scancodes: vec![
+                "1e", "9e", // a
+                "2a", "02", "82", "aa", // shift + 1
+                "e0", "48", "e0", "c8", // up
+                "3b", "bb", // f1
+                "e0", "1d", "e0", "9d", // right ctrl
+                "e0", "1c", "e0", "9c", // keypad enter
+                "56", "d6", // ISO <>
+            ],
+        },
+        vbox::KeyInjection { when: "VICEBOOT-INPUT-READY: mouse", scancodes: vec!["01", "81"] },
+    ]
+}
+
+/// Cases deliberately not run on a platform, listed in the report (not counted as passed).
+static SKIPPED: std::sync::Mutex<Vec<(String, &'static str)>> = std::sync::Mutex::new(Vec::new());
+
 /// VirtualBox cases that hung before Limine ran (no serial output at all) and were retried once.
 static VBOX_RETRIES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
@@ -443,7 +543,8 @@ static VBOX_RETRIES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::
 /// vCPUs, 2 of ~40 boots), keep that attempt's logs in out/test/failed/ and retry
 /// once. Any case that printed something is never retried.
 fn run_vbox_case(name: &str, fw: Fw, media: Media, image: &Path) -> R<vbox::Outcome> {
-    let o = vbox::run_case(name, fw, media, image, Duration::from_secs(90))?;
+    let keys = vbox_keys_for(name);
+    let o = vbox::run_case_with(name, fw, media, image, Duration::from_secs(90), &keys)?;
     if o.got_result || !o.log.trim().is_empty() {
         return Ok(o);
     }
@@ -456,7 +557,7 @@ fn run_vbox_case(name: &str, fw: Fw, media: Media, image: &Path) -> R<vbox::Outc
     }
     eprintln!("xtask: vbox {name}: no output at all (VM firmware hang?), retrying once");
     VBOX_RETRIES.lock().unwrap().push(name.to_string());
-    vbox::run_case(name, fw, media, image, Duration::from_secs(90))
+    vbox::run_case_with(name, fw, media, image, Duration::from_secs(90), &keys)
 }
 
 fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
@@ -510,6 +611,11 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
         let t = make_images(&exe, &dir, &format!("ktest-{test}"))?;
         let name = format!("ktest-{test}-efi");
         if !selected(&name) {
+            continue;
+        }
+        if !qemu_devices_for(&test).is_empty() {
+            // Needs QEMU's specific device set (e.g. qemu-xhci + usb-kbd/mouse/tablet/hub).
+            SKIPPED.lock().unwrap().push((name, "needs QEMU's device set; not run on VirtualBox"));
             continue;
         }
         eprintln!("xtask: vbox {name} ...");
@@ -574,6 +680,9 @@ fn cmd_test(do_qemu: bool, do_vbox: bool) -> R<()> {
     }
     for e in &errors {
         report.push_str(&format!("| - | - | ERROR | {e} |\n"));
+    }
+    for (name, why) in SKIPPED.lock().unwrap().iter() {
+        report.push_str(&format!("| vbox | {name} | SKIP | {why} |\n"));
     }
     for name in VBOX_RETRIES.lock().unwrap().iter() {
         report.push_str(&format!("| vbox | {name} | RETRIED | first attempt: no output at all (firmware hang); logs in out/test/failed/ |\n"));

@@ -14,9 +14,11 @@ pub mod apic;
 pub mod boot;
 pub mod console;
 pub mod cpu;
+pub mod dma;
 pub mod exit;
 pub mod fb;
 pub mod gdt;
+pub mod input;
 pub mod interrupts;
 pub mod klog;
 pub mod memory;
@@ -24,12 +26,14 @@ pub mod panic_screen;
 pub mod percpu;
 pub mod pci;
 pub mod port;
+pub mod ps2;
 pub mod rsdp;
 pub mod rtc;
 pub mod serial;
 pub mod smp;
 pub mod testing;
 pub mod time;
+pub mod usb;
 
 use core::fmt::Write;
 use core::panic::PanicInfo;
@@ -73,6 +77,8 @@ pub fn init() {
     }
     smp::start_timers();
     pci::init();
+    ps2::init();
+    usb::init();
 }
 
 /// Second boot stage, on a guarded kernel stack (after `run_on_new_stack`):

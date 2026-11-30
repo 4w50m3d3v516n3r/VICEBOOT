@@ -253,8 +253,12 @@ fn timer_tick(_v: u8) {
     if let Some(p) = crate::percpu::try_current() {
         let t = p.ticks.fetch_add(1, Ordering::Relaxed);
         // Boot CPU, once per second: keep narrow clock counters extended (time::tick).
-        if p.index == 0 && t % TIMER_HZ == 0 {
-            time::tick();
+        if p.index == 0 {
+            if t % TIMER_HZ == 0 {
+                time::tick();
+            }
+            // USB events (HID reports etc.): 1 ms latency is plenty for input.
+            crate::usb::poll();
         }
     }
 }

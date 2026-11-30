@@ -76,6 +76,17 @@ pub struct Outcome {
     pub elapsed: Duration,
     /// Result of the screenshot step, if one was requested.
     pub screenshot: Option<R<PathBuf>>,
+    /// Interactions performed, and the first QMP error (if any).
+    pub interactions_done: usize,
+    pub interaction_error: Option<String>,
+}
+
+/// When `when` appears in the serial log, send `commands` (QMP command, arguments)
+/// to QEMU, in order. Used to inject keyboard/mouse input at the moment the
+/// kernel is ready for it (it prints a marker such as `VICEBOOT-INPUT-READY: keys`).
+pub struct Interaction {
+    pub when: &'static str,
+    pub commands: Vec<(&'static str, serde_json::Value)>,
 }
 
 fn result_line(log: &str) -> Option<&str> {
@@ -96,6 +107,7 @@ pub fn run_headless(
     tag: &str,
     screenshot: Option<&Path>,
     extra: &[&str],
+    interactions: &[Interaction],
 ) -> R<Outcome> {
     if let Some(d) = serial_log.parent() {
         mkdirs(d)?;
@@ -118,6 +130,10 @@ pub fn run_headless(
     let mut child = c.spawn().map_err(|e| format!("cannot start qemu: {e}"))?;
     let mut shot: Option<R<PathBuf>> = None;
     let mut quit_sent: Option<Instant> = None;
+    // One QMP connection for interactions and the screenshot (QEMU serves one client at a time).
+    let mut qmp: Option<Qmp> = None;
+    let mut next_interaction = 0;
+    let mut interaction_error: Option<String> = None;
     let (exit_code, timed_out) = loop {
         if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
             break (st.code(), false);
@@ -133,13 +149,37 @@ pub fn run_headless(
             let _ = child.wait();
             break (None, true);
         }
+        if next_interaction < interactions.len() && interaction_error.is_none() {
+            let log = std::fs::read_to_string(serial_log).unwrap_or_default();
+            let i = &interactions[next_interaction];
+            if log.contains(i.when) {
+                let r = (|| -> R<()> {
+                    if qmp.is_none() {
+                        qmp = Some(Qmp::connect(&sock, Duration::from_secs(5))?);
+                    }
+                    let q = qmp.as_mut().unwrap();
+                    for (cmd, args) in &i.commands {
+                        q.execute(cmd, args.clone())?;
+                    }
+                    Ok(())
+                })();
+                match r {
+                    Ok(()) => next_interaction += 1,
+                    Err(e) => interaction_error = Some(format!("after `{}`: {e}", i.when)),
+                }
+            }
+        }
         if let Some(path) = screenshot {
             if shot.is_none() {
                 let log = std::fs::read_to_string(serial_log).unwrap_or_default();
                 // Only kernels that announce VICEBOOT-HOLD stay up; others are about to exit.
                 let holding = log.lines().any(|l| l.trim_end() == "VICEBOOT-HOLD");
                 if result_line(&log) == Some("VICEBOOT-RESULT: PASS") && holding {
-                    let r = Qmp::connect(&sock, Duration::from_secs(5)).and_then(|mut q| {
+                    let r = match qmp.take() {
+                        Some(q) => Ok(q),
+                        None => Qmp::connect(&sock, Duration::from_secs(5)),
+                    }
+                    .and_then(|mut q| {
                         let r = q.screendump_png(path).map(|_| path.to_path_buf());
                         q.quit().and(r)
                     });
@@ -156,7 +196,7 @@ pub fn run_headless(
     let elapsed = start.elapsed();
     let _ = std::fs::remove_file(&sock);
     let log = std::fs::read_to_string(serial_log).unwrap_or_default();
-    Ok(Outcome { exit_code, timed_out, log, elapsed, screenshot: shot })
+    Ok(Outcome { exit_code, timed_out, log, elapsed, screenshot: shot, interactions_done: next_interaction, interaction_error })
 }
 
 /// Interactive run (window via WSLg, serial on the terminal).

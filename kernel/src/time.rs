@@ -9,7 +9,7 @@
 use core::arch::x86_64::{__cpuid, _rdtsc};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use spin::{Mutex, Once};
+use spin::Once;
 
 use crate::memory::paging::map_mmio;
 use crate::port::inl;
@@ -27,7 +27,8 @@ enum Ref {
 static REF: Once<Ref> = Once::new();
 /// Extension state for narrow counters (24/32-bit PM timer, 32-bit HPET):
 /// (last raw value, accumulated 64-bit count).
-static EXT: Mutex<(u64, u64)> = Mutex::new((0, 0));
+/// Extended 64-bit count; its low `bits` bits equal the last hardware value used.
+static EXT: AtomicU64 = AtomicU64::new(0);
 static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 static TSC_INVARIANT: AtomicBool = AtomicBool::new(false);
 /// The TSC passed every check in `trust_tsc` and drives `now_ns`.
@@ -64,13 +65,18 @@ fn mask(bits: u32) -> u64 {
     if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 }
 }
 
-/// Raw reference counter, extended to 64 bits.
+/// Raw reference counter, extended to 64 bits. Lock-free, interrupts stay on.
 ///
-/// For narrow counters the hardware read happens *inside* the lock: reading
-/// first and locking second let two CPUs apply their deltas out of order, which
-/// wrapped the delta into a 20-minute forward jump (found on 4-vCPU VirtualBox).
-/// The extension needs a read at least once per wrap period (4.7 s for a 24-bit
-/// PM timer); `tick` takes care of that.
+/// Narrow counters (24/32-bit PM timer, 32-bit HPET) are extended with a CAS on
+/// one atomic. A reading whose delta to the stored value exceeds half the counter
+/// range is *older* than what another CPU already stored (CPUs can read the
+/// hardware in one order and update in another): it is discarded instead of being
+/// taken as a wrap. History: first version applied out-of-order deltas (20-minute
+/// jumps on 4-vCPU VirtualBox); the second used a lock with interrupts disabled
+/// around a slow port read (timer interrupts lost when 4 CPUs read the clock).
+///
+/// Needs a read at least every half wrap period (2.35 s for a 24-bit PM timer):
+/// `tick` reads once per second.
 pub fn ref_ticks() -> u64 {
     let r = REF.get().expect("time::init not called");
     let bits = match r {
@@ -79,14 +85,19 @@ pub fn ref_ticks() -> u64 {
     if bits >= 64 {
         return raw_counter(r);
     }
-    crate::memory::critical(|| {
-        let mut g = EXT.lock();
+    let m = mask(bits);
+    loop {
+        let prev = EXT.load(Ordering::Acquire);
         let raw = raw_counter(r);
-        let delta = raw.wrapping_sub(g.0) & mask(bits);
-        g.0 = raw;
-        g.1 += delta;
-        g.1
-    })
+        let delta = raw.wrapping_sub(prev & m) & m;
+        if delta > m / 2 {
+            return prev; // stale reading: someone stored a newer value meanwhile
+        }
+        let new = prev + delta;
+        if EXT.compare_exchange(prev, new, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            return new;
+        }
+    }
 }
 
 /// Called once per second from the boot CPU's timer interrupt: keeps the
@@ -235,7 +246,7 @@ pub fn init() -> Result<(), &'static str> {
     };
     REF.call_once(|| r);
     let raw = raw_counter(REF.get().unwrap());
-    crate::memory::critical(|| *EXT.lock() = (raw, 0));
+    EXT.store(raw, Ordering::Release);
 
     // (`__cpuid` is safe on x86-64: CPUID always exists.)
     let max_ext = __cpuid(0x8000_0000).eax;

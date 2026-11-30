@@ -30,7 +30,33 @@ extern "C" fn kmain() -> ! {
         panic!("selftest-fail: deliberate failure to check the harness");
     }
 
+    if kernel::console::enabled() {
+        exit::announce_pass_hold();
+        input_echo()
+    }
     exit::pass_and_hold()
+}
+
+/// Debug mode on real hardware: show every input event, so keyboard, mouse and
+/// touchpad can be checked without a serial port.
+fn input_echo() -> ! {
+    use kernel::input::{self, Event};
+    kprintln!("input echo: press keys, move the mouse / touchpad (power off to end)");
+    loop {
+        while let Some(e) = input::pop() {
+            match e {
+                Event::Key { usage, down, source } => {
+                    kprintln!("key {:<12} {} ({:?}, usage {:#04x})", input::usage_name(usage), if down { "down" } else { "up" }, source, usage)
+                }
+                Event::MouseMove { dx, dy, source } => kprintln!("mouse move {dx:+} {dy:+} ({source:?})"),
+                Event::MouseButton { button, down, source } => {
+                    kprintln!("mouse button {button} {} ({source:?})", if down { "down" } else { "up" })
+                }
+                Event::MouseWheel { delta, source } => kprintln!("mouse wheel {delta:+} ({source:?})"),
+            }
+        }
+        kernel::cpu::idle();
+    }
 }
 
 fn draw_test_pattern_on_all_framebuffers() {

@@ -57,7 +57,15 @@ pub struct Outcome {
     pub screenshot: Option<PathBuf>,
 }
 
-pub fn run_case(case: &str, fw: Fw, media: Media, image: &Path, timeout: Duration) -> R<Outcome> {
+/// When `when` appears in the serial log, send these raw PS/2 set-1 scancodes
+/// (hex bytes) with `VBoxManage controlvm … keyboardputscancode`. VirtualBox has
+/// no command-line way to inject mouse events.
+pub struct KeyInjection {
+    pub when: &'static str,
+    pub scancodes: Vec<&'static str>,
+}
+
+pub fn run_case_with(case: &str, fw: Fw, media: Media, image: &Path, timeout: Duration, keys: &[KeyInjection]) -> R<Outcome> {
     let vm = format!("viceboot-test-{case}");
     let base = out().join("vbox");
     let results = out().join("test");
@@ -113,8 +121,14 @@ pub fn run_case(case: &str, fw: Fw, media: Media, image: &Path, timeout: Duratio
     }
     let mut text = String::new();
     let mut got_result = false;
+    let mut next_key = 0;
     while start.elapsed() < timeout {
         text = std::fs::read_to_string(&log).unwrap_or_default();
+        if next_key < keys.len() && text.contains(keys[next_key].when) {
+            let k = &keys[next_key];
+            let _ = vbm().args(["controlvm", &vm, "keyboardputscancode"]).args(&k.scancodes).output();
+            next_key += 1;
+        }
         if text.lines().any(|l| l.trim_end().starts_with("VICEBOOT-RESULT:")) {
             got_result = true;
             break;

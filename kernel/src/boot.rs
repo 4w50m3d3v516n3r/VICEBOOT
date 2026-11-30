@@ -399,6 +399,8 @@ pub fn report() -> Result<(), &'static str> {
     crate::acpi::report();
     crate::apic::report();
     crate::pci::report();
+    crate::ps2::report();
+    crate::usb::report();
     kprintln!(
         "time: ref={} ({} Hz), tsc={} kHz, invariant={}, clock={}, now={} us",
         crate::time::ref_name(),

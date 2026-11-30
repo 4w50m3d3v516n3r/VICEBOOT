@@ -25,10 +25,15 @@ fn qemu_exit(code: u32) {
 
 /// Report PASS and keep the machine (and the screen) as it is.
 pub fn pass_and_hold() -> ! {
+    announce_pass_hold();
+    halt_forever()
+}
+
+/// Print the PASS + HOLD lines but keep running (debug mode: input echo).
+pub fn announce_pass_hold() {
     kprintln!("VICEBOOT-RESULT: PASS");
     // Tells the harness the picture is final and the VM stays up for a screenshot.
     kprintln!("VICEBOOT-HOLD");
-    halt_forever()
 }
 
 /// Report PASS and leave QEMU (test binaries).

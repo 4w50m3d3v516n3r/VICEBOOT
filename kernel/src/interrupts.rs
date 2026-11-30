@@ -23,6 +23,9 @@ pub mod vectors {
     pub const PIC_BASE: u8 = 0x20;
     /// First vector for device interrupts (I/O APIC routes).
     pub const DEVICE_BASE: u8 = 0x30;
+    /// PS/2 keyboard (ISA IRQ 1) and mouse (ISA IRQ 12).
+    pub const PS2_KBD: u8 = 0x31;
+    pub const PS2_AUX: u8 = 0x32;
     /// Wakes an idle CPU to check its mailbox (smp::run_on).
     pub const SMP_WAKE: u8 = 0xED;
     /// Reserved for tests (self-IPI).
