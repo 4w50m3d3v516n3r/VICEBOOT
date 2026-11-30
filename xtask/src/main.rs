@@ -117,6 +117,9 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
             for (prefix, what) in [
                 ("boot.memmap: ", "memory map"),
                 ("boot.rsdp: ok", "valid RSDP"),
+                ("acpi.cpus: ", "ACPI MADT (CPU list)"),
+                ("acpi.ioapic: ", "I/O APIC from the MADT"),
+                ("time: ref=", "calibrated clock"),
                 ("boot.selftest_module: ok", "intact selftest module"),
                 ("boot.fb0.pattern: drawn, 0 readback mismatches", "test pattern drawn and read back"),
             ] {
@@ -165,6 +168,20 @@ fn media_tag(m: Media) -> &'static str {
 }
 
 fn run_qemu_case(name: String, fw: Fw, media: Media, image: &Path, expect: Expect) -> R<CaseResult> {
+    run_qemu_case_with(name, fw, media, image, expect, &[], &[])
+}
+
+/// Like `run_qemu_case`, with extra QEMU arguments and serial lines that must appear
+/// (proves the machine variation took the intended code path).
+fn run_qemu_case_with(
+    name: String,
+    fw: Fw,
+    media: Media,
+    image: &Path,
+    expect: Expect,
+    extra: &[&str],
+    must_contain: &[&str],
+) -> R<CaseResult> {
     let log_path = qemu::log_path(&name);
     let png = qemu::png_path(&name);
     let _ = std::fs::remove_file(&png);
@@ -174,7 +191,7 @@ fn run_qemu_case(name: String, fw: Fw, media: Media, image: &Path, expect: Expec
     // leave through isa-debug-exit before that.
     let want_shot = matches!(expect, Expect::Boot | Expect::DebugConsole);
     let take_shot = matches!(expect, Expect::Boot | Expect::UnitTests | Expect::DebugConsole);
-    let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name, take_shot.then_some(png.as_path()))?;
+    let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name, take_shot.then_some(png.as_path()), extra)?;
     // Held runs are stopped by QMP `quit` (exit 0); others leave through isa-debug-exit.
     let want_code = match expect {
         Expect::Boot | Expect::DebugConsole => 0,
@@ -190,6 +207,11 @@ fn run_qemu_case(name: String, fw: Fw, media: Media, image: &Path, expect: Expec
     }
     if let Err(e) = check_log(&o.log, fw, expect) {
         problems.push(e);
+    }
+    for want in must_contain {
+        if !o.log.contains(want) {
+            problems.push(format!("expected `{want}` in the log"));
+        }
     }
     let mut shot_note = String::new();
     if !want_shot {
@@ -277,6 +299,37 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         for fw in [Fw::Bios, Fw::Uefi] {
             let name = format!("ktest-{test}-{}", fw_tag(fw));
             results.push(run_qemu_case(name, fw, Media::Img, &t.img, Expect::UnitTests)?);
+        }
+        if test == "time" {
+            // The other two clock paths (Phase 2c): no HPET -> ACPI PM timer as reference.
+            results.push(run_qemu_case_with(
+                "ktest-time-pmtimer-uefi".into(),
+                Fw::Uefi,
+                Media::Img,
+                &t.img,
+                Expect::UnitTests,
+                &["-machine", "hpet=off"],
+                &["time: ref=acpi-pm-timer"],
+            )?);
+            // Invariant TSC drives the clock (what real PCs have). Needs KVM's `-cpu host`.
+            if qemu::kvm_available() {
+                results.push(run_qemu_case_with(
+                    "ktest-time-invtsc-uefi".into(),
+                    Fw::Uefi,
+                    Media::Img,
+                    &t.img,
+                    Expect::UnitTests,
+                    &["-cpu", "host,+invtsc"],
+                    &["invariant=true"],
+                )?);
+            } else {
+                results.push(CaseResult {
+                    suite: "qemu",
+                    name: "ktest-time-invtsc-uefi".into(),
+                    ok: false,
+                    detail: "not run: needs KVM (-cpu host,+invtsc); see SETUP.md KVM section".into(),
+                });
+            }
         }
     }
 

@@ -8,7 +8,7 @@ use limine::firmware::{FIRMWARE_TYPE_EFI32, FIRMWARE_TYPE_EFI64, FIRMWARE_TYPE_X
 use limine::memmap::*;
 use limine::request::{
     BootloaderInfoRequest, ExecutableAddressRequest, ExecutableCmdlineRequest, ExecutableFileRequest, FirmwareTypeRequest, FramebufferRequest, HhdmRequest, MemmapRequest,
-    ModulesRequest, RsdpRequest,
+    ModulesRequest, RsdpRequest, TscFrequencyRequest,
 };
 use limine::{BaseRevision, RequestsEndMarker, RequestsStartMarker};
 
@@ -61,6 +61,11 @@ pub static EXEC_ADDR: ExecutableAddressRequest = ExecutableAddressRequest::new()
 #[used]
 #[unsafe(link_section = ".requests")]
 pub static EXEC_FILE: ExecutableFileRequest = ExecutableFileRequest::new();
+
+/// Limine's own TSC frequency measurement (cross-check for time.rs).
+#[used]
+#[unsafe(link_section = ".requests")]
+pub static TSC_FREQ: TscFrequencyRequest = TscFrequencyRequest::new();
 
 #[used]
 #[unsafe(link_section = ".requests_end")]
@@ -197,6 +202,16 @@ pub fn report() -> Result<(), &'static str> {
     let (heap_size, heap_used) = crate::memory::heap::stats();
     kprintln!("mem.heap: {} KiB mapped, {} KiB used", heap_size / 1024, heap_used / 1024);
     kprintln!("mem.pml4: {:#x}", crate::memory::paging::pml4_phys());
+
+    crate::acpi::report();
+    kprintln!(
+        "time: ref={} ({} Hz), tsc={} kHz, invariant={}, now={} us",
+        crate::time::ref_name(),
+        crate::time::ref_hz(),
+        crate::time::tsc_hz() / 1000,
+        crate::time::tsc_invariant(),
+        crate::time::now_ns() / 1000
+    );
 
     if let Some(m) = selftest_module() {
         match selftest_module_mismatches(m) {

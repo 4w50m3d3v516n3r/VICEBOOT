@@ -9,18 +9,23 @@
 
 extern crate alloc;
 
+pub mod acpi;
 pub mod boot;
 pub mod console;
 pub mod exit;
 pub mod fb;
 pub mod gdt;
 pub mod interrupts;
+pub mod klog;
 pub mod memory;
 pub mod panic_screen;
+pub mod pci;
 pub mod port;
 pub mod rsdp;
+pub mod rtc;
 pub mod serial;
 pub mod testing;
+pub mod time;
 
 use core::fmt::Write;
 use core::panic::PanicInfo;
@@ -41,6 +46,15 @@ pub fn init() {
     let have_fb = fb::init();
     if have_fb && boot::cmdline_has("debug") {
         console::enable();
+    }
+    klog::init();
+    // ACPI needs the heap; the clock needs ACPI (HPET / PM timer).
+    if let Err(e) = acpi::init() {
+        kprintln!("acpi: init failed: {e}");
+    }
+    if let Err(e) = time::init() {
+        // No clock means no emulation timing; nothing sensible can run.
+        panic!("no usable clock: {e}");
     }
 }
 

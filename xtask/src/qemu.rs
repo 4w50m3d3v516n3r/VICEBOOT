@@ -91,6 +91,7 @@ pub fn run_headless(
     timeout: Duration,
     tag: &str,
     screenshot: Option<&Path>,
+    extra: &[&str],
 ) -> R<Outcome> {
     if let Some(d) = serial_log.parent() {
         mkdirs(d)?;
@@ -101,6 +102,8 @@ pub fn run_headless(
     let _ = std::fs::remove_file(&sock);
     let mut c = Command::new("qemu-system-x86_64");
     base_args(&mut c, fw, media, image, tag)?;
+    // Per-case machine variations (e.g. no HPET, invariant TSC); later options win.
+    c.args(extra);
     c.args(["-display", "none", "-monitor", "none"]);
     c.arg("-serial").arg(format!("file:{}", serial_log.display()));
     c.arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display()));

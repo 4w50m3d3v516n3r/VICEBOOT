@@ -18,6 +18,12 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | VICE C64 palette | `vice/data/C64/colodore.vpl` (VICE 3.10) | GPL-2.0-or-later (VICE data) | The 16 RGB values of the test pattern (`shared/testpattern`) |
 | Rufus | https://rufus.ie | GPL-3.0 (tool, not shipped) | USB stick procedure, `docs/usb-stick.md` |
 | balenaEtcher | https://etcher.balena.io | Apache-2.0 (tool, not shipped) | USB stick procedure, `docs/usb-stick.md` |
+| `x86_64` crate 0.15.5 | https://github.com/rust-osdev/x86_64 | MIT OR Apache-2.0 | GDT/TSS/IDT structures, page-table mapper, control registers (Phase 2) |
+| `spin` 0.12.3 | https://codeberg.org/zesterer/spin (moved from GitHub) | MIT | Spin locks, `Once` (Phase 2) |
+| `font8x8` 0.3.1 | https://gitlab.com/saibatizoku/font8x8-rs | MIT (glyphs from the public-domain font8x8 by Daniel Hepper) | Panic screen + debug console text. **Not** the C64 charset (that is a copyrighted ROM) |
+| `linked_list_allocator` 0.10.6 | https://github.com/phil-opp/linked-list-allocator | MIT OR Apache-2.0 | Kernel heap (Phase 2b) |
+| `acpi` crate 6.1.1 | https://github.com/rust-osdev/acpi | MIT OR Apache-2.0 | ACPI tables: MADT, HPET, MCFG, FADT/PM timer (Phase 2c). **Bug:** features `alloc` without `aml` don't compile (`AcpiError::Aml` references the `aml` module), so `aml` is enabled (ADR 0008) |
+| `log` 0.4 | https://github.com/rust-lang/log | MIT OR Apache-2.0 | Logging facade used by `acpi`; kernel backend in `klog.rs` |
 | `serde_json` | https://crates.io/crates/serde_json | MIT OR Apache-2.0 | xtask: parse `cargo --message-format=json` |
 | VICE 3.10 | https://vice-emu.sourceforge.io/ (local copy: release tarball in `vice/`) | GPL-2.0-or-later (`vice/COPYING`); bundled ROMs are not ours to redistribute | Emulator (Phase 9) |
 | mist64/c64rom | https://github.com/mist64/c64rom @5af165d (submodule) | **no license file**; Commodore-copyrighted | Reference only (ADR 0004) |

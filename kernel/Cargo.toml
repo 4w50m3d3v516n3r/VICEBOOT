@@ -22,6 +22,9 @@ limine = { version = "=0.6.5" }
 testpattern = { path = "../shared/testpattern" }
 x86_64 = { version = "=0.15.5", default-features = false, features = ["instructions", "abi_x86_interrupt"] }
 spin = "=0.12.3"
+acpi = { version = "=6.1.1", default-features = false, features = ["alloc", "aml"] }
+# Backend for the `log` facade (the acpi crate logs warnings through it).
+log = "0.4"
 font8x8 = { version = "=0.3.1", default-features = false }
 # Kernel heap; we wrap it in our own lock and grow it on demand (memory/heap.rs).
 linked_list_allocator = { version = "=0.10.6", default-features = false }
