@@ -213,6 +213,10 @@ pub fn map_new(virt: u64, pages: u64, flags: F) {
 /// Map a device's registers [phys, phys+len) uncached into the MMIO window.
 /// Returns the virtual address corresponding to `phys`.
 pub fn map_mmio(phys: u64, len: u64) -> u64 {
+    // Physical address width (CPUID 0x80000008 EAX[7:0]); bits above it are
+    // reserved in page-table entries and would make the CPU fault with "malformed table".
+    let maxphy = core::arch::x86_64::__cpuid(0x8000_0008).eax & 0xFF;
+    assert!(len > 0 && (phys + len - 1) >> maxphy == 0, "map_mmio: {phys:#x}+{len:#x} exceeds the {maxphy}-bit physical address space");
     let base = phys & !(PAGE - 1);
     let pages = (phys + len - base).div_ceil(PAGE);
     let virt = MMIO_NEXT.fetch_add(pages * PAGE, Ordering::SeqCst);

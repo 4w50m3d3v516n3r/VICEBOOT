@@ -30,3 +30,15 @@ licensing ADR (GPL-2.0 combined work) and how strict we have to be with ROMs and
 For now these are git-ignored and exist only on your disk: the C64 schematics, *IEC Disected*,
 the 1351 manual and `ui-inspiration/`. None of them has a clear redistribution license. If the repo
 stays private you can tell me to commit them.
+
+## Q5 (not blocking): VirtualBox timing under Hyper-V
+
+With the hypervisor on (needed for WSL2, Q1), VirtualBox's emulated timers sometimes stall for up to
+125 ms and then catch up (ADR 0008 addendum; QEMU: ≤ 2 ms). Long-term timing is correct. For the
+later VICE/audio acceptance tests in VirtualBox this can show up as stutter that real hardware won't
+have. Options when we get there (Phase 6/9):
+- accept it and judge smoothness on real hardware / QEMU,
+- run the VirtualBox acceptance tests with the hypervisor off (`bcdedit /set hypervisorlaunchtype off`
+  + reboot; WSL2 is unavailable meanwhile, so those runs would have to be started from Windows),
+- or try VirtualBox's own settings for NEM (to be researched).
+No decision needed now.

@@ -93,5 +93,10 @@ fn pm_timer_counts() {
     // 1 ms at 3.579545 MHz is ~3580 ticks.
     let mask = if bits == 32 { u32::MAX } else { 0xFF_FFFF };
     let d = b.wrapping_sub(a) & mask;
+    if kernel::cpu::timers_are_coarse() {
+        // Rate is asserted over 3 RTC seconds in tests/time.rs; 1 ms windows are meaningless there.
+        kernel::kprintln!("REPORT-ONLY on {}: PM timer advanced {d} ticks in 1 ms", kernel::cpu::hypervisor_name());
+        return;
+    }
     assert!((3000..20_000).contains(&d), "PM timer advanced {d} ticks in 1 ms");
 }

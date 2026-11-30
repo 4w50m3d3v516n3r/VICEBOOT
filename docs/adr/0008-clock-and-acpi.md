@@ -45,3 +45,23 @@ runs the PM timer + invariant TSC combination: no HPET by default, 32-bit PM tim
   fallback for machines with neither HPET nor PM timer, which none of the targets are. If one
   shows up, the kernel currently panics with a clear message ("no usable clock").
 - Trusting a hypervisor-reported TSC frequency (CPUID 0x40000010): only in VMs, so not on the real target.
+
+## Addendum (Phase 2e): VirtualBox timer behaviour
+
+Running the kernel test binaries on VirtualBox 7.2.22 (on Hyper-V/NEM, ADR 0003) showed:
+
+- **Long term, all clocks agree** with the RTC (3 RTC s = 2985–2999 ms by TSC, PM timer and APIC timer).
+- **Short term, the emulated timers are bursty:** the PM timer and the APIC timer can stand still for
+  up to 125 ms while the guest busy-waits, then catch up (measured by `ktest-time` /
+  `timer_smoothness`; QEMU/KVM: ≤ 2 ms). Seen in 2 of 4 runs, so it is sporadic.
+- VirtualBox on Hyper-V does **not** set the CPUID hypervisor bit; it is detected by ACPI OEM ID "VBOX".
+- TSC calibration against the bursty PM timer ends up ~0.5 % off there (2985 ms per 3 RTC s).
+
+Decision: the 3-RTC-second agreement stays strict on every platform. Short-window precision checks
+(1 ms PM timer, 10 ms wait, 200 ms APIC timer, 100 ms PIT, smoothness) are strict on QEMU and real
+hardware, and **report-only on VirtualBox**, with an explicit `REPORT-ONLY on virtualbox:` line in the
+log. The kernel itself paces from the TSC (smooth everywhere).
+
+Consequences to watch: VICE frame pacing and HDA audio in VirtualBox may stutter if they depend on
+the APIC timer or emulated device timing; TSC calibration should use a longer window or the RTC.
+Both are tracked in PROGRESS.md.

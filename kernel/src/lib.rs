@@ -13,6 +13,7 @@ pub mod acpi;
 pub mod apic;
 pub mod boot;
 pub mod console;
+pub mod cpu;
 pub mod exit;
 pub mod fb;
 pub mod gdt;
@@ -57,10 +58,11 @@ pub fn init() {
         // No clock means no emulation timing; nothing sensible can run.
         panic!("no usable clock: {e}");
     }
-    // Last: enables interrupts.
+    // Enables interrupts.
     if let Err(e) = apic::init() {
         panic!("interrupt controller setup failed: {e}");
     }
+    pci::init();
 }
 
 /// Defines `_start` for a test binary: init, run the tests, report.

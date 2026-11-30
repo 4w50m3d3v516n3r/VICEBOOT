@@ -203,8 +203,10 @@ pub fn report() -> Result<(), &'static str> {
     kprintln!("mem.heap: {} KiB mapped, {} KiB used", heap_size / 1024, heap_used / 1024);
     kprintln!("mem.pml4: {:#x}", crate::memory::paging::pml4_phys());
 
+    kprintln!("cpu: hypervisor={}", crate::cpu::hypervisor_name());
     crate::acpi::report();
     crate::apic::report();
+    crate::pci::report();
     kprintln!(
         "time: ref={} ({} Hz), tsc={} kHz, invariant={}, now={} us",
         crate::time::ref_name(),

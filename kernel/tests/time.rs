@@ -7,7 +7,7 @@
 #![test_runner(kernel::testing::run_tests)]
 #![reexport_test_harness_main = "test_main"]
 
-use kernel::{boot, kprintln, rtc, time};
+use kernel::{boot, cpu, kprintln, rtc, time};
 
 kernel::test_entry!(test_main);
 
@@ -34,21 +34,90 @@ fn tsc_frequency_is_plausible_and_matches_limine() {
 }
 
 #[test_case]
-fn busy_wait_matches_reference_counter() {
+fn wait_10ms_matches_reference_counter() {
     let r0 = time::ref_ticks();
     time::busy_wait_us(10_000);
     let ms = (time::ref_ticks() - r0) * 1000 / time::ref_hz();
+    if cpu::timers_are_coarse() {
+        kprintln!("REPORT-ONLY on {}: 10 ms wait = {ms} ms by the reference counter", cpu::hypervisor_name());
+        return;
+    }
     assert!((10..=15).contains(&ms), "10 ms wait took {ms} ms by the reference counter");
 }
 
+/// How smoothly do the emulated timers advance? Over 2 s (by TSC), record the longest
+/// stretch in which the reference counter didn't move and in which no APIC tick arrived.
 #[test_case]
-fn three_rtc_seconds_are_three_seconds_on_our_clock() {
+fn timer_smoothness() {
+    let hz = time::tsc_hz();
+    let end = time::rdtsc() + 2 * hz;
+    let (mut last_ref, mut last_tick) = (time::ref_ticks(), kernel::apic::timer_ticks());
+    let (mut ref_since, mut tick_since) = (time::rdtsc(), time::rdtsc());
+    let (mut ref_stall, mut tick_stall) = (0u64, 0u64);
+    while time::rdtsc() < end {
+        let now = time::rdtsc();
+        let (r, a) = (time::ref_ticks(), kernel::apic::timer_ticks());
+        if r != last_ref {
+            ref_stall = ref_stall.max(now - ref_since);
+            (last_ref, ref_since) = (r, now);
+        }
+        if a != last_tick {
+            tick_stall = tick_stall.max(now - tick_since);
+            (last_tick, tick_since) = (a, now);
+        }
+    }
+    let (ref_ms, tick_ms) = (ref_stall * 1000 / hz, tick_stall * 1000 / hz);
+
+    // Same for APIC ticks while the CPU idles in HLT between interrupts (how the
+    // emulator will wait for its next frame).
+    let end = time::rdtsc() + 2 * hz;
+    let mut last = kernel::apic::timer_ticks();
+    let mut since = time::rdtsc();
+    let mut idle_stall = 0u64;
+    while time::rdtsc() < end {
+        cpu::idle();
+        let a = kernel::apic::timer_ticks();
+        if a != last {
+            let now = time::rdtsc();
+            idle_stall = idle_stall.max(now - since);
+            (last, since) = (a, now);
+        }
+    }
+    let idle_ms = idle_stall * 1000 / hz;
+    kprintln!(
+        "smoothness ({}): busy-wait: longest {} stall {ref_ms} ms, longest APIC tick gap {tick_ms} ms; idle (hlt): longest APIC tick gap {idle_ms} ms",
+        cpu::hypervisor_name(),
+        time::ref_name()
+    );
+    if cpu::timers_are_coarse() {
+        kprintln!("REPORT-ONLY on {}: timer smoothness", cpu::hypervisor_name());
+        return;
+    }
+    for (what, ms) in [("reference counter (busy)", ref_ms), ("APIC tick gap (busy)", tick_ms), ("APIC tick gap (idle)", idle_ms)] {
+        assert!(ms <= 5, "{what}: {ms} ms without progress");
+    }
+}
+
+/// The RTC is the arbiter: over 3 RTC seconds, measure every time source we have
+/// and print them all before asserting, so a disagreement shows which one is off.
+#[test_case]
+fn clocks_agree_with_rtc_over_3_seconds() {
     rtc::wait_for_tick();
-    let t0 = time::now_ns();
+    let (n0, t0, r0, a0) = (time::now_ns(), time::rdtsc(), time::ref_ticks(), kernel::apic::timer_ticks());
     for _ in 0..3 {
         rtc::wait_for_tick();
     }
-    let elapsed_ms = (time::now_ns() - t0) / 1_000_000;
-    kprintln!("rtc: 3 RTC seconds = {elapsed_ms} ms on our clock ({})", time::ref_name());
-    assert!((2950..=3050).contains(&elapsed_ms), "3 RTC seconds took {elapsed_ms} ms");
+    let (n1, t1, r1, a1) = (time::now_ns(), time::rdtsc(), time::ref_ticks(), kernel::apic::timer_ticks());
+    let now_ms = (n1 - n0) / 1_000_000;
+    let tsc_ms = (t1 - t0) * 1000 / time::tsc_hz();
+    let ref_ms = (r1 - r0) * 1000 / time::ref_hz();
+    let apic_ms = (a1 - a0) * 1000 / kernel::apic::TIMER_HZ;
+    kprintln!(
+        "rtc: 3 RTC seconds = now_ns {now_ms} ms, tsc {tsc_ms} ms, {} {ref_ms} ms, apic timer {apic_ms} ms (now_ns from {})",
+        time::ref_name(),
+        if time::tsc_invariant() { "tsc" } else { "reference" }
+    );
+    for (what, ms) in [("now_ns", now_ms), (time::ref_name(), ref_ms), ("apic timer", apic_ms)] {
+        assert!((2950..=3050).contains(&ms), "3 RTC seconds took {ms} ms by {what}");
+    }
 }

@@ -120,6 +120,7 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                 ("acpi.cpus: ", "ACPI MADT (CPU list)"),
                 ("acpi.ioapic: ", "I/O APIC from the MADT"),
                 ("time: ref=", "calibrated clock"),
+                ("pci.dev: 00:00.0 ", "PCI host bridge at 00:00.0"),
                 ("boot.selftest_module: ok", "intact selftest module"),
                 ("boot.fb0.pattern: drawn, 0 readback mismatches", "test pattern drawn and read back"),
             ] {
@@ -323,6 +324,18 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 )?);
             }
         }
+        if test == "pci" {
+            // Legacy-only config access (Phase 2e): i440FX has no MCFG/ECAM.
+            results.push(run_qemu_case_with(
+                "ktest-pci-i440fx-uefi".into(),
+                Fw::Uefi,
+                Media::Img,
+                &t.img,
+                Expect::UnitTests,
+                &["-machine", "pc"],
+                &["pci: config access legacy"],
+            )?);
+        }
         if test == "time" {
             // The other two clock paths (Phase 2c): no HPET -> ACPI PM timer as reference.
             results.push(run_qemu_case_with(
@@ -402,6 +415,33 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
             };
             results.push(r);
         }
+    }
+
+    // Kernel test binaries on VirtualBox's platform too (PIIX3, no HPET, xAPIC,
+    // different timer behaviour under Hyper-V), EFI only to keep the suite short.
+    let dir = out().join("test");
+    for (test, exe) in kernel::build_tests()? {
+        let t = make_images(&exe, &dir, &format!("ktest-{test}"))?;
+        let name = format!("ktest-{test}-efi");
+        eprintln!("xtask: vbox {name} ...");
+        let r = match vbox::run_case(&name, Fw::Uefi, Media::Img, &t.img, Duration::from_secs(90)) {
+            Ok(o) => {
+                let mut problems = Vec::new();
+                if !o.got_result {
+                    problems.push("no VICEBOOT-RESULT line within 90 s".to_string());
+                }
+                if let Err(e) = check_log(&o.log, Fw::Uefi, Expect::UnitTests) {
+                    problems.push(e);
+                }
+                if problems.is_empty() {
+                    CaseResult { suite: "vbox", name, ok: true, detail: format!("{:.1} s", o.elapsed.as_secs_f64()) }
+                } else {
+                    CaseResult { suite: "vbox", name, ok: false, detail: format!("{} (log: out/test/vbox-{test}…)", problems.join("; ")) }
+                }
+            }
+            Err(e) => CaseResult { suite: "vbox", name, ok: false, detail: e },
+        };
+        results.push(r);
     }
     Ok(())
 }

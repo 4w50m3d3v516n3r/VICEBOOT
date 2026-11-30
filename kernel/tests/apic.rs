@@ -11,7 +11,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use kernel::interrupts::{self, vectors};
 use kernel::port::outb;
-use kernel::{apic, kprintln, time};
+use kernel::{apic, cpu, kprintln, time};
 
 kernel::test_entry!(test_main);
 
@@ -33,6 +33,12 @@ fn apic_timer_ticks_at_1khz() {
     time::busy_wait_us(200_000);
     let n = apic::timer_ticks() - t0;
     kprintln!("apic timer: {n} ticks in 200 ms");
+    if cpu::timers_are_coarse() {
+        // Long-term rate is asserted in tests/time.rs (3 RTC seconds); here only progress.
+        kprintln!("REPORT-ONLY on {}: APIC timer 200 ms window", cpu::hypervisor_name());
+        assert!(n > 0, "APIC timer never fired in 200 ms");
+        return;
+    }
     assert!((180..=220).contains(&n), "{n} ticks in 200 ms, want ~200");
 }
 
@@ -76,6 +82,11 @@ fn pit_irq0_arrives_through_the_ioapic() {
     apic::mask_gsi(gsi);
     interrupts::unregister(VEC);
     kprintln!("pit: ISA IRQ0 -> GSI {gsi}, {n} interrupts in 100 ms");
+    if cpu::timers_are_coarse() {
+        kprintln!("REPORT-ONLY on {}: PIT 100 ms window", cpu::hypervisor_name());
+        assert!(n > 0, "no PIT interrupt arrived through the I/O APIC in 100 ms");
+        return;
+    }
     assert!((85..=115).contains(&n), "{n} PIT interrupts in 100 ms, want ~100");
 }
 

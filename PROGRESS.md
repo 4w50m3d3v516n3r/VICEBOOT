@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 1 complete (2026-11-30): `cargo xtask test all` = 12 passed, 0 failed. Next: Phase 2 (kernel core: GDT/TSS, IDT + panic screen, frame allocator, paging, heap, ACPI, APIC, timers, PCI).**
+**Phase 2 complete (2026-11-30): `cargo xtask test all` = 53 passed, 0 failed (QEMU 37, VirtualBox 16). Next: Phase 3 (input: PS/2, xHCI, USB HID incl. gamepads, C64 keymap).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -88,7 +88,35 @@ Not tested / open:
 - The selftest module is on the production image too. It gets replaced by real modules (ROMs, VICE data) in Phase 4a.
 - On-screen log / log file for real hardware (SPEC §4): Phase 2 (panic screen needs a text renderer) and Phase 4 (FAT32 write).
 
-Phases 2–12: not started.
+## Phase 2: Kernel core
+
+Built in five steps (2a–2e), each with its own tests and commit. Kernel = library + one test binary per subsystem (ADR 0007).
+
+- [x] **2a** GDT (kernel+user segments in SYSRET order) + TSS with IST stacks for #DF/NMI/#MC; IDT with handlers for every CPU exception; readable panic screen (font8x8, C64 colours; drawn lock-free) + serial; expected-panic test mechanism that also verifies the panic screen on the framebuffer; `cmdline: debug` shows the kernel log on screen (real PCs have no serial port; `docs/usb-stick.md`)
+- [x] **2b** Physical frame allocator (bitmap; contiguous DMA allocations with alignment + address limit; double-free detection); own 4-level page tables (HHDM at Limine's offset, 2 MiB pages only inside regions, framebuffer write-combining via PAT5, kernel image mapped from its ELF segments with their permissions, uncached MMIO window); kernel heap (grows on demand up to 1 GiB); kernel stacks with guard pages
+- [x] **2c** ACPI tables via the `acpi` crate (complete `Handler`, no stubs; crate feature bug worked around, ADR 0008); clock: HPET or ACPI PM timer as reference, TSC calibrated, invariant TSC drives `now_ns`; RTC as independent reference
+- [x] **2d** Local APIC (x2APIC or xAPIC), 8259 PICs remapped + masked, I/O APIC routing incl. MADT overrides, runtime IRQ handler table, APIC timer at 1 kHz (median calibration)
+- [x] **2e** PCI/PCIe: ECAM via MCFG (mapped per bus on demand) with legacy fallback, recursive bus scan, BAR decode/sizing (decode off while sizing), capability lists
+- [x] VirtualBox suite now also runs every kernel test binary (EFI)
+
+Tests per component (QEMU BIOS+UEFI each, plus VirtualBox EFI): `boot` (10), `cpu` (6), `memory` (9), `acpi` (6), `time` (6), `apic` (6), `pci` (6), and expected-fault binaries `panic_page_fault`, `panic_invalid_opcode`, `panic_write_protect`, `panic_nx`, `panic_stack_overflow` (guard page → #DF on IST). Machine variants: `time` with HPET / PM timer (`hpet=off`) / invariant TSC (`-cpu host,+invtsc`); `apic` in xAPIC (`-x2apic`) and x2APIC (`-cpu host`); `pci` on i440FX (no MCFG → legacy config access).
+
+Key measurements:
+- 3 RTC seconds = 2999–3000 ms on our clock in all QEMU variants; TSC calibration within 0.1 % of Limine's.
+- APIC timer 200 ticks / 200 ms; PIT IRQ0 → GSI 2 via the I/O APIC 100 / 100 ms (QEMU).
+- Stack overflow double-faults with RSP inside the guard page (verified).
+
+Bugs found and fixed along the way (all caught by tests): orphan `.got` section outside the kernel mapping (→ map from ELF segments); `x86_64` crate rejects the PAT bit in `map_to` (→ set via `update_flags`); `base + x << 20` precedence bug in ECAM addressing (→ `map_mmio` now rejects addresses above MAXPHYADDR); ACPI HPET comparator count is "last index" (off by one); 10 ms APIC calibration 20 % off once in VirtualBox (→ median of 3 × 20 ms); test-harness race between "PASS" and QEMU exit (→ `VICEBOOT-HOLD` marker).
+
+Open / known limitations:
+- **VirtualBox timers are bursty** (up to 125 ms stalls, sporadic; long-term correct). Short-window checks are report-only there (ADR 0008 addendum, QUESTIONS.md Q5). TSC calibration in VirtualBox ~0.5 % off. Revisit before Phase 6 (audio) / Phase 9 (frame pacing): calibrate against the RTC or over a longer window.
+- Bootloader-reclaimable memory (≈ Limine responses + boot stack) is not reclaimed yet.
+- No ACPI AML use yet (needed for PCI IRQ routing `_PRT` and power-off `_S5`); AML mutexes are single-thread depth counters (owner tracking with threads, Phase 8).
+- SMP: only the boot CPU is used (SPEC allows single-core start).
+- PCI segments > 0 (multiple MCFG segments) are not enumerated.
+- MSI/MSI-X not set up yet (capabilities are parsed; drivers will use them).
+
+Phases 3–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
 
