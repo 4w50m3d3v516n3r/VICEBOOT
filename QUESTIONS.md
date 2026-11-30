@@ -9,7 +9,7 @@ SPEC §4 says to build in WSL2.
 - **B:** keep the hypervisor off and build natively on Windows with MSYS2 (clang, autotools, QEMU for Windows, which has no KVM, only the slower WHPX/TCG). VirtualBox keeps full speed, but the VICE/picolibc cross build under MSYS2 is fragile and much less tested. I advise against it.
 - **C:** use a separate Linux machine (or dual boot) for building, and run VirtualBox tests on Windows over the network. Most complex to automate.
 
-## Q2: May I rename the input folders to the layout in CLAUDE.md?
+## Q2 (ANSWERED 2026-11-30: yes, rename + submodules; done): May I rename the input folders to the layout in CLAUDE.md?
 
 `vice-3.10/` → `vice/`, `c64rom/` → `c64-rom-src/`, `dos1541/` → `1541-rom-src/`, and move
 `docs/Commodore 64 Schematic {1,2}.jpg` → `schematics/`. Then the paths in SPEC and CLAUDE.md are correct.
@@ -27,3 +27,6 @@ Your NIC is an RTL8125 (`10ec:8125`), not one of the RTL8139/8169/8111 the spec 
 
 Should the repo stay local, or will it go to a (private/public) remote? This affects the
 licensing ADR (GPL-2.0 combined work) and how strict we have to be with ROMs and the mist64 sources.
+For now these are git-ignored and exist only on your disk: the C64 schematics, *IEC Disected*,
+the 1351 manual and `ui-inspiration/`. None of them has a clear redistribution license. If the repo
+stays private you can tell me to commit them.

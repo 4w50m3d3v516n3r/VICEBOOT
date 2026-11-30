@@ -1,0 +1,6 @@
+[submodule "c64-rom-src"]
+	path = c64-rom-src
+	url = https://github.com/mist64/c64rom.git
+[submodule "1541-rom-src"]
+	path = 1541-rom-src
+	url = https://github.com/mist64/dos1541

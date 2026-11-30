@@ -13,9 +13,10 @@ Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]`
 - [x] `tools/check-setup.sh` toolchain checker. Run in WSL on 2026-11-30: `RESULT: all required tools present`. Bug fixed: a tool was reported OK if it printed anything, even with a non-zero exit (cargo with no toolchain showed as OK); now the exit status decides.
 - [x] WSL2 works (owner chose Q1 option A: hypervisor on). It needed a second, clean restart so that VirtualMachinePlatform actually got installed.
 - [x] Owner confirmed toolchain. Versions: Ubuntu 24.04.5, WSL kernel 6.18.58.1, rustup 1.29.3, clang/lld 18.1.3, meson 1.3.2, xa 2.4.0, cc65 2.19, nasm 2.16.01, xorriso 1.5.6, mtools 4.0.43, sgdisk 1.0.10, QEMU 8.2.2, OVMF 4M, gdb 15.1, Python 3.12.3, Pillow 10.2.0, VBoxManage 7.2.22r175245 (stale 7.0.10 extpack removed), KVM inside WSL working (nested, Hyper-V enlightened VMCS)
-- [ ] `/mnt/f` mounted without `metadata` (wsl.conf is correct; WSL needs `wsl --shutdown` once)
-- [ ] Rename input folders to the layout in CLAUDE.md (QUESTIONS.md Q2)
-- [ ] `git init`, `.gitignore` (roms/, out/, VICE ROM binaries), `.gitattributes`, first commit
+- [x] `/mnt/f` mounted with `metadata` (after `wsl --shutdown`, 2026-11-30)
+- [x] Input folders renamed to the CLAUDE.md layout (Q2): `vice/`, `c64-rom-src/`, `1541-rom-src/`, `schematics/`; created `roms/`
+- [x] `git init` (branch `main`), `.gitignore`, `.gitattributes`. Commits: project docs → VICE 3.10 pristine (3693 files, 0 `.bin`, verified) → mist64 repos as submodules (c64rom @5af165d, dos1541 @d7622f3). Repo readable by both Windows git and WSL git.
+- Not committed (git-ignored until Q4 is settled): `schematics/`, `docs/commodore-iec-disected.pdf`, `docs/1351_manual.txt`, `ui-inspiration/` (unclear license); all ROM `.bin` files
 - [ ] ADRs: 0001 Limine, 0002 clang as cross compiler, 0003 build in WSL2 (+ hypervisor trade-off), 0004 licensing (GPL-2.0 combined work)
 - [ ] `docs/resources.md`: verify and record every URL from SPEC
 - [ ] Cargo workspace + `rust-toolchain.toml` (pinned nightly) + `xtask`
