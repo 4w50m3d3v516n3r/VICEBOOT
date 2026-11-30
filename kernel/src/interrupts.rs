@@ -7,7 +7,7 @@
 //! check run on their own IST stacks, so they work even when the kernel stack is
 //! broken.
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use spin::Once;
 use x86_64::registers::control::Cr2;
@@ -16,6 +16,56 @@ use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, Pag
 use crate::gdt;
 
 static IDT: Once<InterruptDescriptorTable> = Once::new();
+
+/// Interrupt vector map.
+pub mod vectors {
+    /// 0x20-0x2F: the masked 8259 PICs (only spurious IRQ7/IRQ15 can arrive here).
+    pub const PIC_BASE: u8 = 0x20;
+    /// First vector for device interrupts (I/O APIC routes).
+    pub const DEVICE_BASE: u8 = 0x30;
+    /// Reserved for tests (self-IPI).
+    pub const TEST: u8 = 0xEE;
+    pub const APIC_TIMER: u8 = 0xEF;
+    pub const APIC_ERROR: u8 = 0xFE;
+    pub const SPURIOUS: u8 = 0xFF;
+}
+
+/// Handler for a device/APIC vector; gets the vector number. Runs with interrupts off.
+pub type IrqHandler = fn(u8);
+
+static HANDLERS: [AtomicUsize; 256] = [const { AtomicUsize::new(0) }; 256];
+/// Interrupts on vectors without a registered handler.
+pub static UNHANDLED: AtomicU64 = AtomicU64::new(0);
+/// Spurious interrupts (APIC spurious vector + masked-PIC IRQ7/15).
+pub static SPURIOUS_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Install `h` for `vector` (32..=254). Replaces any previous handler.
+pub fn register(vector: u8, h: IrqHandler) {
+    assert!(vector >= 32 && vector != vectors::SPURIOUS, "vector {vector:#x} is not a device vector");
+    HANDLERS[vector as usize].store(h as usize, Ordering::SeqCst);
+}
+
+pub fn unregister(vector: u8) {
+    HANDLERS[vector as usize].store(0, Ordering::SeqCst);
+}
+
+/// Every vector 32-255 lands here.
+fn general_handler(_frame: InterruptStackFrame, vector: u8, _error: Option<u64>) {
+    if vector == vectors::SPURIOUS || (vectors::PIC_BASE..vectors::PIC_BASE + 16).contains(&vector) {
+        // No EOI for spurious interrupts (APIC spec; masked PIC never latched them).
+        SPURIOUS_COUNT.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    let h = HANDLERS[vector as usize].load(Ordering::SeqCst);
+    if h == 0 {
+        UNHANDLED.fetch_add(1, Ordering::Relaxed);
+    } else {
+        // SAFETY: only `register` stores into HANDLERS, always a valid IrqHandler.
+        let f: IrqHandler = unsafe { core::mem::transmute::<usize, IrqHandler>(h) };
+        f(vector);
+    }
+    crate::apic::eoi();
+}
 
 /// Number of `#BP` exceptions handled (tests use it).
 pub static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
@@ -43,6 +93,7 @@ pub fn init() {
         idt.hv_injection_exception.set_handler_fn(hv_injection);
         idt.vmm_communication_exception.set_handler_fn(vmm_communication);
         idt.security_exception.set_handler_fn(security);
+        x86_64::set_general_handler!(&mut idt, general_handler, 32..=255);
         // SAFETY: the IST indices refer to stacks set up in gdt::init.
         unsafe {
             idt.double_fault.set_handler_fn(double_fault).set_stack_index(gdt::IST_DOUBLE_FAULT);

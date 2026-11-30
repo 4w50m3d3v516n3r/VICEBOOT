@@ -204,6 +204,7 @@ pub fn report() -> Result<(), &'static str> {
     kprintln!("mem.pml4: {:#x}", crate::memory::paging::pml4_phys());
 
     crate::acpi::report();
+    crate::apic::report();
     kprintln!(
         "time: ref={} ({} Hz), tsc={} kHz, invariant={}, now={} us",
         crate::time::ref_name(),

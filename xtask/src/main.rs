@@ -300,6 +300,29 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             let name = format!("ktest-{test}-{}", fw_tag(fw));
             results.push(run_qemu_case(name, fw, Media::Img, &t.img, Expect::UnitTests)?);
         }
+        if test == "apic" {
+            // Both local APIC access modes (Phase 2d). Without x2APIC in CPUID: MMIO xAPIC.
+            results.push(run_qemu_case_with(
+                "ktest-apic-xapic-uefi".into(),
+                Fw::Uefi,
+                Media::Img,
+                &t.img,
+                Expect::UnitTests,
+                &["-cpu", "qemu64,-x2apic"],
+                &["apic: mode=xapic"],
+            )?);
+            if qemu::kvm_available() {
+                results.push(run_qemu_case_with(
+                    "ktest-apic-x2apic-uefi".into(),
+                    Fw::Uefi,
+                    Media::Img,
+                    &t.img,
+                    Expect::UnitTests,
+                    &["-cpu", "host"],
+                    &["apic: mode=x2apic"],
+                )?);
+            }
+        }
         if test == "time" {
             // The other two clock paths (Phase 2c): no HPET -> ACPI PM timer as reference.
             results.push(run_qemu_case_with(

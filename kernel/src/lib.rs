@@ -10,6 +10,7 @@
 extern crate alloc;
 
 pub mod acpi;
+pub mod apic;
 pub mod boot;
 pub mod console;
 pub mod exit;
@@ -55,6 +56,10 @@ pub fn init() {
     if let Err(e) = time::init() {
         // No clock means no emulation timing; nothing sensible can run.
         panic!("no usable clock: {e}");
+    }
+    // Last: enables interrupts.
+    if let Err(e) = apic::init() {
+        panic!("interrupt controller setup failed: {e}");
     }
 }
 
