@@ -358,6 +358,19 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 )?);
             }
         }
+        if matches!(test.as_str(), "boot" | "smp" | "time" | "apic") {
+            // AMD CPU (ADR 0010): no CPUID 0x15, different topology. TCG: an AMD model can't
+            // run under KVM on an Intel host. Must report the AMD vendor to count.
+            results.push(run_qemu_case_with(
+                format!("ktest-{test}-amd-uefi"),
+                Fw::Uefi,
+                Media::Img,
+                &t.img,
+                Expect::UnitTests,
+                &["-accel", "tcg", "-cpu", "EPYC-v4"],
+                &["cpu: vendor=AuthenticAMD"],
+            )?);
+        }
         if test == "smp" {
             // Concurrent clock reads on the narrow-counter path (QEMU's 24-bit PM timer).
             results.push(run_qemu_case_with(

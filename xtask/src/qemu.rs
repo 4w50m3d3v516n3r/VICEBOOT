@@ -41,11 +41,14 @@ pub fn kvm_available() -> bool {
     OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok()
 }
 
-fn base_args(c: &mut Command, fw: Fw, media: Media, image: &Path, tag: &str) -> R<()> {
+/// `own_accel`: the case chooses its accelerator itself (e.g. TCG for an AMD CPU
+/// model on an Intel host); then don't add one here.
+fn base_args(c: &mut Command, fw: Fw, media: Media, image: &Path, tag: &str, own_accel: bool) -> R<()> {
     // 4 CPUs: every run exercises SMP bring-up (ADR 0009).
     c.args(["-machine", "q35", "-m", "256M", "-smp", "4", "-no-reboot"]);
     c.args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]);
-    if kvm_available() {
+    if own_accel {
+    } else if kvm_available() {
         c.args(["-accel", "kvm"]);
     } else {
         c.args(["-accel", "tcg"]);
@@ -102,7 +105,7 @@ pub fn run_headless(
     let sock = cache().join(format!("qmp-{tag}.sock"));
     let _ = std::fs::remove_file(&sock);
     let mut c = Command::new("qemu-system-x86_64");
-    base_args(&mut c, fw, media, image, tag)?;
+    base_args(&mut c, fw, media, image, tag, extra.contains(&"-accel"))?;
     // Per-case machine variations (e.g. no HPET, invariant TSC); later options win.
     c.args(extra);
     c.args(["-display", "none", "-monitor", "none"]);
@@ -159,7 +162,7 @@ pub fn run_headless(
 /// Interactive run (window via WSLg, serial on the terminal).
 pub fn run_interactive(fw: Fw, media: Media, image: &Path) -> R<()> {
     let mut c = Command::new("qemu-system-x86_64");
-    base_args(&mut c, fw, media, image, "interactive")?;
+    base_args(&mut c, fw, media, image, "interactive", false)?;
     c.args(["-serial", "stdio"]);
     let st = c.status().map_err(|e| format!("cannot start qemu: {e}"))?;
     // A passing normal boot holds until the window is closed; only FAIL (35) is an error.

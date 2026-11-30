@@ -118,9 +118,13 @@ fn timer_smoothness() {
     }
     // Idle gaps can't be separated from a late host wake-up; under a hypervisor allow more.
     let idle_limit = if cpu::hypervisor().is_some() { 20 } else { 5 };
+    // Pure software emulation (QEMU TCG, e.g. the AMD CPU model on an Intel host)
+    // delivers interrupts only between translated blocks: 8 ms late was observed.
+    // Not a real-time platform; the 3-RTC-second test still checks its accuracy.
+    let busy_limit = if cpu::hypervisor_name() == "qemu-tcg" { 20 } else { 5 };
     for (what, ms, limit) in [
-        ("reference counter (busy)", ref_ms, 5),
-        ("APIC tick gap (busy)", tick_ms, 5),
+        ("reference counter (busy)", ref_ms, busy_limit),
+        ("APIC tick gap (busy)", tick_ms, busy_limit),
         ("APIC tick gap (idle)", idle_ms, idle_limit),
     ] {
         assert!(ms <= limit, "{what}: {ms} ms without progress (limit {limit} ms)");

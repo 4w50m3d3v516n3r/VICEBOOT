@@ -17,7 +17,7 @@ For the two nested git clones (mist64, **no license file**, Commodore-copyrighte
 **git submodules** that point to their upstream URLs. That way the repo contains links, not copies.
 Also: VICE's 104 ROM `.bin` files in `vice/data/` get git-ignored, and the copies we need go to `roms/` (git-ignored as well).
 
-## Q3: Realtek RTL8125 (2.5GbE) on your test PC
+## Q3 (ANSWERED 2026-11-30: yes, RTL8125/8126 are Step 1 drivers, ADR 0010): Realtek RTL8125 (2.5GbE) on your test PC
 
 Your NIC is an RTL8125 (`10ec:8125`), not one of the RTL8139/8169/8111 the spec names. The
 8125 is close to the 8169 family but needs its own init path. Should it go into the Phase 7 scope

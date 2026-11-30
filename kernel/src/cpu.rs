@@ -2,6 +2,21 @@
 
 use core::arch::x86_64::__cpuid;
 
+/// CPU vendor string (CPUID 0): "GenuineIntel", "AuthenticAMD", ...
+pub fn vendor() -> &'static str {
+    let r = __cpuid(0);
+    let mut v = [0u8; 12];
+    v[0..4].copy_from_slice(&r.ebx.to_le_bytes());
+    v[4..8].copy_from_slice(&r.edx.to_le_bytes());
+    v[8..12].copy_from_slice(&r.ecx.to_le_bytes());
+    match &v {
+        b"GenuineIntel" => "GenuineIntel",
+        b"AuthenticAMD" => "AuthenticAMD",
+        b"HygonGenuine" => "HygonGenuine",
+        _ => "other",
+    }
+}
+
 /// Hypervisor vendor signature (CPUID 0x4000_0000), if running under one.
 /// E.g. "KVMKVMKVM\0\0\0", "VBoxVBoxVBox", "Microsoft Hv", "TCGTCGTCGTCG".
 pub fn hypervisor() -> Option<[u8; 12]> {

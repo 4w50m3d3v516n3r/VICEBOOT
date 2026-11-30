@@ -134,6 +134,17 @@ Open / known:
 - On VirtualBox every clock read is a PM-timer port read (VM exit). Revisit for VICE frame pacing if it shows up.
 - [x] **Real hardware (2026-11-30, LAPTOP-VEGA = Lenovo laptop, i7-14700HX, `docs/hardware/laptop-vega.md`):** 28/28 CPUs online, TSC trusted via CPUID 0x15 (2304 MHz), 171 MiB reclaimed, 21 PCI functions, no panic. The Phase 1 real-hardware test was on this laptop too; DESKTOP-ORION has not booted VICEBOOT yet. Laptop audio goes through the Intel DSP (no HDA codec): see Phase 6 risk.
 
+## Hardware support strategy (2026-11-30, owner decisions, ADR 0010)
+
+Goal: run on every Intel/AMD PC. Graphics stays firmware-framebuffer only (no native GPU drivers).
+Ethernet in Step 1: virtio, Intel e1000/e1000e/igb/igc, Realtek RTL8139/8111-8169/8125/8126, plus USB
+Ethernet (CDC-ECM/NCM, RTL8152/8153, AX88179) as the universal fallback. USB Audio Class moves into
+Step 1 (only sound path on DSP laptops like LAPTOP-VEGA). Wi-Fi and laptop audio DSPs: after Step 1.
+
+- [x] AMD CPU model in QEMU (`-cpu EPYC-v4`, TCG): `boot`, `smp`, `apic`, `time` pass (vendor
+  AuthenticAMD, 4 CPUs, clocks agree with the RTC). Under TCG the busy-wait smoothness limit is 20 ms
+  (software emulation delivers interrupts late; 8 ms observed). Real AMD hardware: not tested yet.
+
 Phases 3–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
