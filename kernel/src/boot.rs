@@ -418,6 +418,23 @@ pub fn report() -> Result<(), &'static str> {
         }
     }
 
+    // Short summary last: on a real PC the on-screen log wraps (no scrollback), so
+    // the key facts must be on the final screen.
+    kprintln!("---- summary ----");
+    kprintln!("firmware {}, Limine {}", i.firmware, i.loader.as_ref().map_or("?", |l| l.1.as_str()));
+    kprintln!("cpus: {} online of {}, hypervisor: {}", crate::percpu::online_count(), i.cpus.len().max(1), crate::cpu::hypervisor_name());
+    kprintln!("memory: {} MiB usable, {} MiB reclaimed from the bootloader", usable_bytes() >> 20, crate::memory::phys::reclaimed_frames() / 256);
+    kprintln!(
+        "clock: {} (tsc {} MHz: {})",
+        if crate::time::tsc_trusted() { "tsc" } else { crate::time::ref_name() },
+        crate::time::tsc_hz() / 1_000_000,
+        crate::time::tsc_verdict()
+    );
+    if let Some(f) = i.framebuffers.first() {
+        kprintln!("screen: {}x{} {} bpp", f.width, f.height, f.bpp);
+    }
+    kprintln!("pci: {} functions", crate::pci::devices().len());
+
     if !i.base_revision_supported {
         return Err("Limine does not support base revision 6");
     }

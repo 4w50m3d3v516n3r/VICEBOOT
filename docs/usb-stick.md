@@ -51,21 +51,22 @@ just stops (that's expected); power it off.
 
 ## Debug mode: kernel log on screen
 
-Real PCs have no serial port. To see the kernel log on screen, open the stick on Windows
-(it's a normal FAT32 drive named VICEBOOT), edit `boot\limine\limine.conf`, and add a
-`cmdline:` line directly below the `path:` line:
+Real PCs have no serial port. To see the kernel log on screen, write
+**`out/viceboot-debug.img`** instead of `viceboot.img` (same kernel; its `limine.conf` adds
+`cmdline: debug`). `cargo xtask build` always produces both.
 
-```
-/VICEBOOT
-protocol: limine
-path: boot():/boot/kernel
-cmdline: debug
-```
+Instead of the test pattern you then get the kernel log in light grey on black. It scrolls, and
+it ends with a `---- summary ----` block: firmware, number of CPUs, reclaimed memory, clock source and
+the TSC verdict, screen mode, PCI device count. A phone photo of that last screen is the most
+useful bug report. A kernel panic always shows a blue panic screen with a red title bar, debug mode or
+not. (Tested automatically in QEMU: `debug-console-*` cases.)
 
-The kernel then prints its boot report (firmware type, memory map, framebuffer, ACPI, ...)
-in light grey on black instead of drawing the test pattern. A photo of that screen is the most
-useful bug report. A kernel panic always shows a blue panic screen with a red title bar, debug
-mode or not. (This is tested automatically in QEMU: `debug-console-*` cases.)
+Editing `limine.conf` on an already-written stick is possible but awkward: the stick's FAT32
+partition is an EFI system partition, and **Windows assigns no drive letter to it**, so it doesn't
+show up in Explorer. In an Administrator prompt, `mountvol X: /s` mounts the *running PC's* ESP, not
+the stick. For the stick, use `diskpart` → `list disk` → `select disk N` (the stick!) → `list partition`
+→ `select partition 1` → `assign letter=X`, then edit `X:\boot\limine\limine.conf` (add `cmdline: debug`
+below `path:`), and `remove letter=X` afterwards. Writing the debug image is simpler.
 
 Skewed checkerboard squares, wrong colours or a partial picture mean a framebuffer-format
 problem. Please take a phone photo. Real PCs have no serial port, so on-screen logging and a

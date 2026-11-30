@@ -30,6 +30,11 @@ pub struct TextWriter<'a> {
     pub top: u32,
     /// Column that a new line starts at.
     pub margin: u32,
+    /// Scroll up when the text area is full (needs a RAM buffer: `Fb::scroll_up`
+    /// reads it). Without it, the text wraps to the top (panic screen: never full).
+    pub scroll: bool,
+    /// Pixel rows changed since the last `take_dirty`.
+    dirty: Option<(u32, u32)>,
 }
 
 /// Empty pixel rows between text lines (before scaling); the 8x8 font has no spacing.
@@ -37,7 +42,17 @@ pub const LINE_GAP: u32 = 2;
 
 impl<'a> TextWriter<'a> {
     pub fn new(fb: &'a Fb, fg: Rgb, bg: Rgb, top: u32) -> Self {
-        TextWriter { fb, scale: scale_for(fb), col: 0, row: 0, fg, bg, top, margin: 0 }
+        TextWriter { fb, scale: scale_for(fb), col: 0, row: 0, fg, bg, top, margin: 0, scroll: false, dirty: None }
+    }
+    fn mark(&mut self, y0: u32, y1: u32) {
+        self.dirty = Some(match self.dirty {
+            Some((a, b)) => (a.min(y0), b.max(y1)),
+            None => (y0, y1),
+        });
+    }
+    /// Pixel rows changed since the last call.
+    pub fn take_dirty(&mut self) -> Option<(u32, u32)> {
+        self.dirty.take()
     }
     fn cell_w(&self) -> u32 {
         GLYPH * self.scale
@@ -55,9 +70,14 @@ impl<'a> TextWriter<'a> {
         self.col = self.margin;
         self.row += 1;
         if self.row >= self.rows() {
-            // No scrollback: wrap to the top and clear (cheap, and the full log is on serial / in the log file).
-            self.row = 0;
-            self.fb.fill_rect(0, self.top, self.fb.width, self.fb.height - self.top, self.bg);
+            if self.scroll {
+                self.row = self.rows() - 1;
+                self.fb.scroll_up(self.top, self.cell_h(), self.bg);
+            } else {
+                self.row = 0;
+                self.fb.fill_rect(0, self.top, self.fb.width, self.fb.height - self.top, self.bg);
+            }
+            self.mark(self.top, self.fb.height);
         }
     }
     pub fn put_char(&mut self, ch: char) {
@@ -72,6 +92,7 @@ impl<'a> TextWriter<'a> {
                 self.fb.draw_char(x, y, ch, self.fg, self.bg, self.scale);
                 // The gap rows below the glyph belong to the cell too.
                 self.fb.fill_rect(x, y + GLYPH * self.scale, self.cell_w(), LINE_GAP * self.scale, self.bg);
+                self.mark(y, y + self.cell_h());
                 self.col += 1;
             }
         }
@@ -90,11 +111,20 @@ impl fmt::Write for TextWriter<'_> {
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static CONSOLE: Mutex<Option<TextWriter<'static>>> = Mutex::new(None);
 
-/// Start mirroring the kernel log to the screen (clears it).
+/// Start mirroring the kernel log to the screen (clears it). The text is drawn
+/// into a RAM shadow of the screen and scrolls there; only changed rows are
+/// copied to video memory (reading video memory to scroll it would be very slow).
+/// Needs the heap.
 pub fn enable() -> bool {
     let Some(fb) = FB.get() else { return false };
-    fb.fill(BG);
-    *CONSOLE.lock() = Some(TextWriter::new(fb, FG, BG, 0));
+    let shadow_mem: &'static mut [u8] = alloc::vec![0u8; fb.byte_len()].leak();
+    // SAFETY: the leaked buffer has exactly byte_len() bytes and lives forever.
+    let shadow: &'static Fb = alloc::boxed::Box::leak(alloc::boxed::Box::new(unsafe { fb.with_base(shadow_mem.as_mut_ptr()) }));
+    shadow.fill(BG);
+    fb.copy_rows_from(shadow, 0, fb.height);
+    let mut w = TextWriter::new(shadow, FG, BG, 0);
+    w.scroll = true;
+    *CONSOLE.lock() = Some(w);
     ENABLED.store(true, Ordering::SeqCst);
     true
 }
@@ -111,6 +141,9 @@ pub fn write_fmt(args: fmt::Arguments) {
     if let Some(mut g) = CONSOLE.try_lock() {
         if let Some(w) = g.as_mut() {
             let _ = fmt::Write::write_fmt(w, args);
+            if let (Some((y0, y1)), Some(fb)) = (w.take_dirty(), FB.get()) {
+                fb.copy_rows_from(w.fb, y0, y1);
+            }
         }
     }
 }

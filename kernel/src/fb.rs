@@ -97,6 +97,44 @@ impl Fb {
         self.r.encode(c.0) | self.g.encode(c.1) | self.b.encode(c.2)
     }
 
+    /// Same geometry and pixel format, drawing into `base` instead (e.g. a RAM
+    /// shadow buffer for the console).
+    ///
+    /// # Safety
+    /// `base` must point to `byte_len()` writable bytes that outlive the returned Fb.
+    pub unsafe fn with_base(&self, base: *mut u8) -> Fb {
+        Fb { base, ..*self }
+    }
+
+    /// Bytes covered by the framebuffer (pitch × height).
+    pub fn byte_len(&self) -> usize {
+        self.pitch * self.height as usize
+    }
+
+    /// Move pixel rows [top+dy, height) up by `dy` and fill the freed bottom rows with `bg`.
+    /// Reads the buffer: only use on RAM (a shadow buffer), never on video memory.
+    pub fn scroll_up(&self, top: u32, dy: u32, bg: Rgb) {
+        if dy == 0 || top + dy >= self.height {
+            return;
+        }
+        let (src, dst) = ((top + dy) as usize * self.pitch, top as usize * self.pitch);
+        let len = (self.height - top - dy) as usize * self.pitch;
+        // SAFETY: both ranges lie within the buffer; ptr::copy handles the overlap.
+        unsafe { core::ptr::copy(self.base.add(src), self.base.add(dst), len) };
+        self.fill_rect(0, self.height - dy, self.width, dy, bg);
+    }
+
+    /// Copy pixel rows [y0, y1) from `src` (same geometry, e.g. a shadow buffer) into this buffer.
+    pub fn copy_rows_from(&self, src: &Fb, y0: u32, y1: u32) {
+        let y1 = y1.min(self.height);
+        if y0 >= y1 {
+            return;
+        }
+        let (off, len) = (y0 as usize * self.pitch, (y1 - y0) as usize * self.pitch);
+        // SAFETY: same geometry; the ranges are inside both buffers and don't overlap.
+        unsafe { core::ptr::copy_nonoverlapping(src.base.add(off), self.base.add(off), len) };
+    }
+
     fn offset(&self, x: u32, y: u32) -> usize {
         y as usize * self.pitch + x as usize * (self.bpp as usize / 8)
     }

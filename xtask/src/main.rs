@@ -98,6 +98,11 @@ fn cmd_build(release: bool) -> R<Images> {
     let k = kernel::build(release, &[])?;
     let imgs = make_images(&k, &out(), "viceboot")?;
     eprintln!("xtask: built {} and {}", imgs.img.display(), imgs.iso.display());
+    // Same kernel with `cmdline: debug` (kernel log on screen) for real PCs: Windows
+    // gives the stick's EFI system partition no drive letter, so limine.conf can't
+    // simply be edited there.
+    let dbg = make_images_with(&k, &out(), "viceboot-debug", Some("debug"))?;
+    eprintln!("xtask: built {} and {} (debug: kernel log on screen)", dbg.img.display(), dbg.iso.display());
     Ok(imgs)
 }
 
