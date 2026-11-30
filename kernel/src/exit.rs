@@ -6,27 +6,40 @@
 //!    The QEMU and VirtualBox harnesses both parse it.
 //! 2. QEMU's `isa-debug-exit` (iobase 0xF4): writing `v` makes QEMU exit with status
 //!    `(v << 1) | 1`, so PASS = 0x10 → 33, FAIL = 0x11 → 35. On other machines port
-//!    0xF4 is unused, so the write does nothing and the CPU halts.
+//!    0xF4 is unused, so the write does nothing.
+//!
+//! A normal boot that passes *holds* (the picture stays up, the harness takes a
+//! screenshot and then stops the VM). Test binaries and failures exit right away.
 
 use crate::kprintln;
 use crate::port::outl;
 
 const ISA_DEBUG_EXIT: u16 = 0xF4;
+const QEMU_PASS: u32 = 0x10;
+const QEMU_FAIL: u32 = 0x11;
 
-#[derive(Clone, Copy)]
-#[repr(u32)]
-pub enum Outcome {
-    Pass = 0x10,
-    Fail = 0x11,
+fn qemu_exit(code: u32) {
+    // SAFETY: port 0xF4 is QEMU's debug-exit device when configured, otherwise unused.
+    unsafe { outl(ISA_DEBUG_EXIT, code) };
 }
 
-pub fn finish(outcome: Outcome, why: core::fmt::Arguments) -> ! {
-    match outcome {
-        Outcome::Pass => kprintln!("VICEBOOT-RESULT: PASS"),
-        Outcome::Fail => kprintln!("VICEBOOT-RESULT: FAIL {}", why),
-    }
-    // SAFETY: port 0xF4 is QEMU's debug-exit device when configured, otherwise unused.
-    unsafe { outl(ISA_DEBUG_EXIT, outcome as u32) };
+/// Report PASS and keep the machine (and the screen) as it is.
+pub fn pass_and_hold() -> ! {
+    kprintln!("VICEBOOT-RESULT: PASS");
+    halt_forever()
+}
+
+/// Report PASS and leave QEMU (test binaries).
+#[allow(dead_code)] // only used by test binaries
+pub fn pass_and_exit() -> ! {
+    kprintln!("VICEBOOT-RESULT: PASS");
+    qemu_exit(QEMU_PASS);
+    halt_forever()
+}
+
+pub fn fail(why: core::fmt::Arguments) -> ! {
+    kprintln!("VICEBOOT-RESULT: FAIL {}", why);
+    qemu_exit(QEMU_FAIL);
     halt_forever()
 }
 

@@ -5,6 +5,8 @@ mod image;
 mod kernel;
 mod limine;
 mod qemu;
+mod qmp;
+mod screenshot;
 mod util;
 mod vbox;
 
@@ -53,7 +55,9 @@ struct Images {
 fn make_images(kernel: &Path, dir: &Path, stem: &str) -> R<Images> {
     util::require_linux()?;
     let limine = limine::ensure()?;
-    let p = image::Payload { kernel, limine: &limine };
+    let selftest = util::cache().join("selftest.bin");
+    image::write_selftest_module(&selftest)?;
+    let p = image::Payload { kernel, limine: &limine, selftest: &selftest };
     let img = dir.join(format!("{stem}.img"));
     let iso = dir.join(format!("{stem}.iso"));
     image::build_img(&p, &img)?;
@@ -91,6 +95,7 @@ enum Expect {
 
 fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
     let has = |s: &str| log.lines().any(|l| l.trim_end() == s);
+    let starts = |p: &str| log.lines().any(|l| l.starts_with(p));
     let want_loader = format!("boot.loader: Limine {}", limine::VERSION);
     if !has(&want_loader) {
         return Err(format!("missing `{want_loader}`"));
@@ -101,12 +106,23 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
     }
     match expect {
         Expect::Boot => {
+            // Phase 1: what Limine hands over must be there and valid.
+            for (prefix, what) in [
+                ("boot.memmap: ", "memory map"),
+                ("boot.rsdp: ok", "valid RSDP"),
+                ("boot.selftest_module: ok", "intact selftest module"),
+                ("boot.fb0.pattern: drawn, 0 readback mismatches", "test pattern drawn and read back"),
+            ] {
+                if !starts(prefix) {
+                    return Err(format!("no {what} (`{prefix}...`)"));
+                }
+            }
             if !has("VICEBOOT-RESULT: PASS") {
                 return Err("no `VICEBOOT-RESULT: PASS`".into());
             }
         }
         Expect::UnitTests => {
-            if !log.lines().any(|l| l.starts_with("test result: ok.")) || !has("VICEBOOT-RESULT: PASS") {
+            if !starts("test result: ok.") || !has("VICEBOOT-RESULT: PASS") {
                 return Err("kernel tests did not all pass".into());
             }
         }
@@ -135,8 +151,17 @@ fn media_tag(m: Media) -> &'static str {
 
 fn run_qemu_case(name: String, fw: Fw, media: Media, image: &Path, expect: Expect) -> R<CaseResult> {
     let log_path = qemu::log_path(&name);
-    let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name)?;
-    let want_code = if matches!(expect, Expect::MustFail) { qemu::EXIT_FAIL } else { qemu::EXIT_PASS };
+    let png = qemu::png_path(&name);
+    let _ = std::fs::remove_file(&png);
+    let want_shot = matches!(expect, Expect::Boot);
+    let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name, want_shot.then_some(png.as_path()))?;
+    // A normal boot holds and is stopped by QMP `quit` (exit 0); test binaries and
+    // failures leave through isa-debug-exit.
+    let want_code = match expect {
+        Expect::Boot => 0,
+        Expect::UnitTests => qemu::EXIT_PASS,
+        Expect::MustFail => qemu::EXIT_FAIL,
+    };
     let mut problems = Vec::new();
     if o.timed_out {
         problems.push("timed out after 60 s".to_string());
@@ -146,13 +171,48 @@ fn run_qemu_case(name: String, fw: Fw, media: Media, image: &Path, expect: Expec
     if let Err(e) = check_log(&o.log, fw, expect) {
         problems.push(e);
     }
+    let mut shot_note = String::new();
+    if want_shot {
+        match o.screenshot {
+            None => problems.push("no screenshot taken (no PASS line?)".into()),
+            Some(Err(e)) => problems.push(format!("screenshot failed: {e}")),
+            Some(Ok(p)) => match screenshot::check_test_pattern(&p, &o.log) {
+                Ok(s) => shot_note = format!(", {s}"),
+                Err(e) => problems.push(format!("{e} ({})", p.display())),
+            },
+        }
+    }
     let ok = problems.is_empty();
     let detail = if ok {
-        format!("{:.1} s", o.elapsed.as_secs_f64())
+        format!("{:.1} s{shot_note}", o.elapsed.as_secs_f64())
     } else {
         format!("{} (log: {})", problems.join("; "), log_path.display())
     };
     Ok(CaseResult { suite: "qemu", name, ok, detail })
+}
+
+/// Harness self-check: the screenshot comparison must reject a wrong picture.
+fn screenshot_checker_rejects_wrong_image(good_png: &Path, log: &str) -> CaseResult {
+    let name = "harness-rejects-wrong-screenshot".to_string();
+    let result = (|| -> R<()> {
+        let img = screenshot::Image::load_png(good_png)?;
+        let bad = out().join("test/harness-black.png");
+        let f = std::fs::File::create(&bad).map_err(|e| e.to_string())?;
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.width, img.height);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(&vec![0u8; (img.width * img.height * 3) as usize]).map_err(|e| e.to_string())?;
+        drop(w);
+        match screenshot::check_test_pattern(&bad, log) {
+            Ok(_) => Err("an all-black screenshot was accepted".into()),
+            Err(_) => Ok(()),
+        }
+    })();
+    match result {
+        Ok(()) => CaseResult { suite: "qemu", name, ok: true, detail: "all-black screenshot rejected".into() },
+        Err(e) => CaseResult { suite: "qemu", name, ok: false, detail: e },
+    }
 }
 
 fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
@@ -166,6 +226,11 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             let name = format!("boot-{}-{}", fw_tag(fw), media_tag(media));
             results.push(run_qemu_case(name, fw, media, image, Expect::Boot)?);
         }
+    }
+    let ref_png = qemu::png_path("boot-uefi-img");
+    let ref_log = std::fs::read_to_string(qemu::log_path("boot-uefi-img")).unwrap_or_default();
+    if ref_png.exists() {
+        results.push(screenshot_checker_rejects_wrong_image(&ref_png, &ref_log));
     }
 
     // 2. In-kernel test binaries (custom_test_frameworks), BIOS + UEFI.
@@ -200,7 +265,19 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
                     if let Err(e) = check_log(&o.log, fw, Expect::Boot) {
                         problems.push(e);
                     }
-                    let shot = o.screenshot.map(|p| p.display().to_string()).unwrap_or_else(|| "no screenshot".into());
+                    let shot = match &o.screenshot {
+                        None => {
+                            problems.push("no screenshot".into());
+                            String::new()
+                        }
+                        Some(p) => match screenshot::check_test_pattern(p, &o.log) {
+                            Ok(s) => s,
+                            Err(e) => {
+                                problems.push(e);
+                                p.display().to_string()
+                            }
+                        },
+                    };
                     if problems.is_empty() {
                         CaseResult { suite: "vbox", name, ok: true, detail: format!("{:.1} s, {shot}", o.elapsed.as_secs_f64()) }
                     } else {

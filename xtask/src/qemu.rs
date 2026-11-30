@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::qmp::Qmp;
 use crate::util::{R, cache, copy, mkdirs};
 
 const OVMF_CODE: &str = "/usr/share/OVMF/OVMF_CODE_4M.fd";
@@ -69,23 +70,55 @@ pub struct Outcome {
     pub timed_out: bool,
     pub log: String,
     pub elapsed: Duration,
+    /// Result of the screenshot step, if one was requested.
+    pub screenshot: Option<R<PathBuf>>,
+}
+
+fn result_line(log: &str) -> Option<&str> {
+    log.lines().map(str::trim_end).find(|l| l.starts_with("VICEBOOT-RESULT:"))
 }
 
 /// Headless run with serial captured to `serial_log`; killed after `timeout`.
-pub fn run_headless(fw: Fw, media: Media, image: &Path, serial_log: &Path, timeout: Duration, tag: &str) -> R<Outcome> {
+///
+/// Kernels that exit by themselves (test binaries, failures) just run to the end.
+/// A normal boot holds after `VICEBOOT-RESULT: PASS`. Then, if `screenshot` is set,
+/// the screen is saved via QMP and QEMU is told to quit.
+pub fn run_headless(
+    fw: Fw,
+    media: Media,
+    image: &Path,
+    serial_log: &Path,
+    timeout: Duration,
+    tag: &str,
+    screenshot: Option<&Path>,
+) -> R<Outcome> {
     if let Some(d) = serial_log.parent() {
         mkdirs(d)?;
     }
     let _ = std::fs::remove_file(serial_log);
+    // Unix sockets don't work on /mnt/f (9P), so the QMP socket lives in the cache.
+    let sock = cache().join(format!("qmp-{tag}.sock"));
+    let _ = std::fs::remove_file(&sock);
     let mut c = Command::new("qemu-system-x86_64");
     base_args(&mut c, fw, media, image, tag)?;
     c.args(["-display", "none", "-monitor", "none"]);
     c.arg("-serial").arg(format!("file:{}", serial_log.display()));
-    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    c.arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display()));
+    // stderr to a file: an unread pipe would block QEMU once its buffer fills.
+    let stderr = std::fs::File::create(serial_log.with_extension("stderr")).map_err(|e| e.to_string())?;
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
     let start = Instant::now();
     let mut child = c.spawn().map_err(|e| format!("cannot start qemu: {e}"))?;
+    let mut shot: Option<R<PathBuf>> = None;
+    let mut quit_sent: Option<Instant> = None;
     let (exit_code, timed_out) = loop {
         if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
+            break (st.code(), false);
+        }
+        // QEMU acknowledged `quit` but is still there after 5 s: don't wait for the timeout.
+        if quit_sent.is_some_and(|t| t.elapsed() > Duration::from_secs(5)) {
+            let _ = child.kill();
+            let st = child.wait().map_err(|e| e.to_string())?;
             break (st.code(), false);
         }
         if start.elapsed() > timeout {
@@ -93,11 +126,28 @@ pub fn run_headless(fw: Fw, media: Media, image: &Path, serial_log: &Path, timeo
             let _ = child.wait();
             break (None, true);
         }
+        if let Some(path) = screenshot {
+            if shot.is_none() {
+                let log = std::fs::read_to_string(serial_log).unwrap_or_default();
+                if result_line(&log) == Some("VICEBOOT-RESULT: PASS") {
+                    let r = Qmp::connect(&sock, Duration::from_secs(5)).and_then(|mut q| {
+                        let r = q.screendump_png(path).map(|_| path.to_path_buf());
+                        q.quit().and(r)
+                    });
+                    if r.is_err() {
+                        let _ = child.kill();
+                    }
+                    quit_sent = Some(Instant::now());
+                    shot = Some(r);
+                }
+            }
+        }
         std::thread::sleep(Duration::from_millis(50));
     };
     let elapsed = start.elapsed();
+    let _ = std::fs::remove_file(&sock);
     let log = std::fs::read_to_string(serial_log).unwrap_or_default();
-    Ok(Outcome { exit_code, timed_out, log, elapsed })
+    Ok(Outcome { exit_code, timed_out, log, elapsed, screenshot: shot })
 }
 
 /// Interactive run (window via WSLg, serial on the terminal).
@@ -106,12 +156,17 @@ pub fn run_interactive(fw: Fw, media: Media, image: &Path) -> R<()> {
     base_args(&mut c, fw, media, image, "interactive")?;
     c.args(["-serial", "stdio"]);
     let st = c.status().map_err(|e| format!("cannot start qemu: {e}"))?;
+    // A passing normal boot holds until the window is closed; only FAIL (35) is an error.
     match st.code() {
-        Some(EXIT_PASS) | Some(0) => Ok(()),
-        other => Err(format!("qemu exited with {other:?}")),
+        Some(EXIT_FAIL) => Err("kernel reported FAIL (see serial output)".into()),
+        _ => Ok(()),
     }
 }
 
 pub fn log_path(name: &str) -> PathBuf {
     crate::util::out().join("test").join(format!("qemu-{name}.log"))
+}
+
+pub fn png_path(name: &str) -> PathBuf {
+    crate::util::out().join("test").join(format!("qemu-{name}.png"))
 }

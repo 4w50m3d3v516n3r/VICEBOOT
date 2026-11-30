@@ -3,7 +3,7 @@
 # script; xtask drives it.
 [workspace]
 resolver = "3"
-members = ["xtask"]
+members = ["xtask", "shared/testpattern"]
 
 [workspace.package]
 edition = "2024"

@@ -1,0 +1,9 @@
+[package]
+name = "testpattern"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "Phase 1 framebuffer test pattern + selftest module: one definition shared by the kernel (draws/checks) and xtask (checks screenshots)."
+
+[dependencies]

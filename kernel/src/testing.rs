@@ -1,10 +1,10 @@
 //! In-kernel test framework (`#![custom_test_frameworks]`).
 //!
 //! `cargo test` builds a kernel image whose entry point runs every `#[test_case]`
-//! and then reports through `exit::finish`. A panicking test fails the whole run:
+//! and then reports through `exit::pass_and_exit`. A panicking test fails the whole run:
 //! the panic handler prints `VICEBOOT-RESULT: FAIL` and exits with code 35.
 
-use crate::exit::{Outcome, finish};
+use crate::exit::pass_and_exit;
 use crate::{kprint, kprintln};
 
 pub trait Testable {
@@ -25,5 +25,5 @@ pub fn run_tests(tests: &[&dyn Testable]) {
         t.run();
     }
     kprintln!("test result: ok. {} passed", tests.len());
-    finish(Outcome::Pass, format_args!(""));
+    pass_and_exit();
 }

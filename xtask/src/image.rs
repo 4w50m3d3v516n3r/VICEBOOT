@@ -17,6 +17,14 @@ const PART_START: u64 = 2048; // 1 MiB
 pub struct Payload<'a> {
     pub kernel: &'a Path,
     pub limine: &'a Path,
+    /// Phase 1 selftest module (`/boot/selftest.bin`, see shared/testpattern).
+    pub selftest: &'a Path,
+}
+
+/// Write the selftest module file (content from `testpattern::selftest_byte`).
+pub fn write_selftest_module(path: &Path) -> R<()> {
+    let data: Vec<u8> = (0..testpattern::SELFTEST_MODULE_LEN).map(testpattern::selftest_byte).collect();
+    std::fs::write(path, data).map_err(|e| format!("write {}: {e}", path.display()))
 }
 
 pub fn build_img(p: &Payload, out: &Path) -> R<()> {
@@ -56,6 +64,7 @@ pub fn build_img(p: &Payload, out: &Path) -> R<()> {
     run(mt("mmd").args(["-i", &fs, "::/EFI", "::/EFI/BOOT", "::/boot", "::/boot/limine"]))?;
     let put = |src: &Path, dst: &str| run(mt("mcopy").args(["-i", &fs]).arg(src).arg(dst));
     put(p.kernel, "::/boot/kernel")?;
+    put(p.selftest, "::/boot/selftest.bin")?;
     put(&root().join("boot/limine.conf"), "::/boot/limine/limine.conf")?;
     put(&p.limine.join("limine-bios.sys"), "::/boot/limine/limine-bios.sys")?;
     put(&p.limine.join("BOOTX64.EFI"), "::/EFI/BOOT/BOOTX64.EFI")?;
@@ -72,6 +81,7 @@ pub fn build_iso(p: &Payload, out: &Path) -> R<()> {
     mkdirs(&stage.join("boot/limine"))?;
     mkdirs(&stage.join("EFI/BOOT"))?;
     copy(p.kernel, &stage.join("boot/kernel"))?;
+    copy(p.selftest, &stage.join("boot/selftest.bin"))?;
     copy(&root().join("boot/limine.conf"), &stage.join("boot/limine/limine.conf"))?;
     for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin", "LICENSE", "3RDPARTY.md"] {
         copy(&p.limine.join(f), &stage.join("boot/limine").join(f))?;

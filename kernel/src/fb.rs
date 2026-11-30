@@ -1,0 +1,128 @@
+//! Linear framebuffer (UEFI GOP / VBE via Limine). Phase 1: pixel access + test pattern.
+//! Double buffering, scaling and frame pacing come in Phase 5.
+
+use limine::framebuffer::Framebuffer;
+use testpattern::Rgb;
+
+#[derive(Clone, Copy)]
+struct Channel {
+    size: u8,
+    shift: u8,
+}
+
+impl Channel {
+    fn encode(self, v: u8) -> u32 {
+        if self.size == 0 {
+            return 0;
+        }
+        let max = (1u32 << self.size) - 1;
+        ((v as u32 * max + 127) / 255) << self.shift
+    }
+    fn decode(self, px: u32) -> u8 {
+        if self.size == 0 {
+            return 0;
+        }
+        let max = (1u32 << self.size) - 1;
+        let v = (px >> self.shift) & max;
+        ((v * 255 + max / 2) / max) as u8
+    }
+}
+
+pub struct Fb {
+    base: *mut u8,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: usize,
+    pub bpp: u16,
+    r: Channel,
+    g: Channel,
+    b: Channel,
+}
+
+const LIMINE_FRAMEBUFFER_RGB: u8 = 1;
+
+impl Fb {
+    pub fn new(f: &Framebuffer) -> Result<Fb, &'static str> {
+        if f.memory_model != LIMINE_FRAMEBUFFER_RGB {
+            return Err("framebuffer memory model is not RGB");
+        }
+        if !matches!(f.bpp, 16 | 24 | 32) {
+            return Err("unsupported framebuffer depth (need 16/24/32 bpp)");
+        }
+        if f.width == 0 || f.height == 0 || f.pitch < f.width * (f.bpp as u64 / 8) {
+            return Err("inconsistent framebuffer geometry");
+        }
+        for (size, shift) in [(f.red_mask_size, f.red_mask_shift), (f.green_mask_size, f.green_mask_shift), (f.blue_mask_size, f.blue_mask_shift)] {
+            if size == 0 || size > 16 || size as u16 + shift as u16 > f.bpp {
+                return Err("invalid colour mask");
+            }
+        }
+        Ok(Fb {
+            base: f.address() as *mut u8,
+            width: f.width as u32,
+            height: f.height as u32,
+            pitch: f.pitch as usize,
+            bpp: f.bpp,
+            r: Channel { size: f.red_mask_size, shift: f.red_mask_shift },
+            g: Channel { size: f.green_mask_size, shift: f.green_mask_shift },
+            b: Channel { size: f.blue_mask_size, shift: f.blue_mask_shift },
+        })
+    }
+
+    fn encode(&self, c: Rgb) -> u32 {
+        self.r.encode(c.0) | self.g.encode(c.1) | self.b.encode(c.2)
+    }
+
+    fn offset(&self, x: u32, y: u32) -> usize {
+        y as usize * self.pitch + x as usize * (self.bpp as usize / 8)
+    }
+
+    pub fn put(&self, x: u32, y: u32, c: Rgb) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let px = self.encode(c);
+        // SAFETY: (x, y) is inside the framebuffer that Limine mapped for us; volatile
+        // because this is device memory (write-combining).
+        unsafe {
+            let p = self.base.add(self.offset(x, y));
+            match self.bpp {
+                32 => (p as *mut u32).write_volatile(px),
+                24 => {
+                    p.write_volatile(px as u8);
+                    p.add(1).write_volatile((px >> 8) as u8);
+                    p.add(2).write_volatile((px >> 16) as u8);
+                }
+                _ => (p as *mut u16).write_volatile(px as u16),
+            }
+        }
+    }
+
+    pub fn get(&self, x: u32, y: u32) -> Rgb {
+        // SAFETY: see `put`.
+        let px = unsafe {
+            let p = self.base.add(self.offset(x, y));
+            match self.bpp {
+                32 => (p as *const u32).read_volatile(),
+                24 => p.read_volatile() as u32 | (p.add(1).read_volatile() as u32) << 8 | (p.add(2).read_volatile() as u32) << 16,
+                _ => (p as *const u16).read_volatile() as u32,
+            }
+        };
+        Rgb(self.r.decode(px), self.g.decode(px), self.b.decode(px))
+    }
+
+    pub fn draw_test_pattern(&self) {
+        for y in 0..self.height {
+            for x in 0..self.width {
+                self.put(x, y, testpattern::color_at(x, y, self.width, self.height));
+            }
+        }
+    }
+
+    /// Read back the probe points of the test pattern. Returns the number of mismatches.
+    pub fn verify_test_pattern(&self) -> usize {
+        let mut pts = [(0, 0, testpattern::BLACK); 512];
+        let n = testpattern::sample_points(self.width, self.height, &mut pts);
+        pts[..n].iter().filter(|&&(x, y, want)| !testpattern::close(self.get(x, y), want)).count()
+    }
+}

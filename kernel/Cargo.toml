@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 limine = "=0.6.5"
+testpattern = { path = "../shared/testpattern" }
 
 [features]
 # Only for the harness self-check: the kernel fails on purpose, so
