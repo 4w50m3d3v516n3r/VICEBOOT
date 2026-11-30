@@ -13,6 +13,11 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | `limine` crate 0.6.5 | https://crates.io/crates/limine, repo https://github.com/robotman2412/limine-boot-rust | MIT OR Apache-2.0 | Boot protocol requests |
 | limine-boot-demo | https://github.com/robotman2412/limine-boot-demo | MIT (per file SPDX) | Reference for the 0.6 API and the linker-script layout (reimplemented, not copied) |
 | Limine Rust template (SPEC's `limine-rust-barebones`) | **moved:** https://github.com/limine-bootloader/limine-rust-barebones → https://github.com/jasondyoungberg/limine-rust-template | 0BSD | Reference for the GPT/mtools image recipe |
+| Limine boot protocol spec | https://github.com/limine-bootloader/limine-protocol (`PROTOCOL.md`; moved out of the main Limine repo) | 0BSD | Base revision 3–6 rules: HHDM coverage, RSDP virtual in rev ≥4, memmap guarantees, module/framebuffer structs (Phase 1) |
+| `png` crate 0.18 | https://github.com/image-rs/image-png | MIT OR Apache-2.0 | xtask: decode/encode screenshots (Phase 1) |
+| VICE C64 palette | `vice/data/C64/colodore.vpl` (VICE 3.10) | GPL-2.0-or-later (VICE data) | The 16 RGB values of the test pattern (`shared/testpattern`) |
+| Rufus | https://rufus.ie | GPL-3.0 (tool, not shipped) | USB stick procedure, `docs/usb-stick.md` |
+| balenaEtcher | https://etcher.balena.io | Apache-2.0 (tool, not shipped) | USB stick procedure, `docs/usb-stick.md` |
 | `serde_json` | https://crates.io/crates/serde_json | MIT OR Apache-2.0 | xtask: parse `cargo --message-format=json` |
 | VICE 3.10 | https://vice-emu.sourceforge.io/ (local copy: release tarball in `vice/`) | GPL-2.0-or-later (`vice/COPYING`); bundled ROMs are not ours to redistribute | Emulator (Phase 9) |
 | mist64/c64rom | https://github.com/mist64/c64rom @5af165d (submodule) | **no license file**; Commodore-copyrighted | Reference only (ADR 0004) |

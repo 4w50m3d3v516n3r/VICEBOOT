@@ -1,0 +1,54 @@
+# Booting VICEBOOT on a real PC from a USB stick
+
+**Status:** procedure written in Phase 1 and **not yet tried on real hardware**. The first
+real-hardware result goes into `docs/hardware-compat.md`.
+
+## What to write
+
+Use `out/viceboot.img` (raw GPT disk image, boots BIOS and UEFI). `out/viceboot.iso` also works
+when written raw (it's a hybrid ISO), but the `.img` is the one we test as a disk.
+
+Writing the image **erases the whole stick**.
+
+## Windows: Rufus
+
+1. Download Rufus from https://rufus.ie (portable version is fine).
+2. Device: select the USB stick. Double-check the drive letter and size.
+3. Boot selection: **SELECT** → `F:\src\c64power\out\viceboot.img`.
+   Rufus recognises a raw disk image and greys out the partition/file system options.
+   If it asks, choose **"Write in DD Image mode"**.
+4. START, and confirm the warning.
+
+## Windows: balenaEtcher
+
+1. Download from https://etcher.balena.io.
+2. "Flash from file" → `viceboot.img`, "Select target" → the stick, "Flash!".
+
+## Linux
+
+```bash
+lsblk                       # find the stick, e.g. /dev/sdX. NOT a partition (/dev/sdX1)
+sudo dd if=out/viceboot.img of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+(`cargo xtask usb-image /dev/sdX` from SPEC §4 is not implemented yet. It can't be tested from
+WSL2, which has no direct access to USB drives.)
+
+## Firmware settings on the PC
+
+- **Secure Boot: off** (VICEBOOT is unsigned, SPEC §2.1).
+- UEFI boot: pick the stick's "UEFI: ..." entry in the boot menu (F12 / F8 / F11 / Esc, depending on the board).
+- Legacy BIOS boot: enable **CSM** and pick the stick's non-UEFI entry.
+- Gigabyte B760M (your PC, `docs/hardware/desktop-orion.md`): F12 = boot menu; Secure Boot and CSM are under *Boot*.
+  With CSM on, the RTX 3060 needs a legacy-capable VBIOS for a picture. If the screen stays black with CSM, that is the likely cause.
+
+## What you should see (Phase 1)
+
+A full-screen test pattern: a white frame, 16 vertical bars in the C64 palette (black, white,
+red, cyan, purple, green, blue, yellow, orange, brown, light red, dark grey, grey, light green,
+light blue, light grey) and a black-and-white checkerboard in the lower quarter. The machine then
+just stops (that's expected); power it off.
+
+Skewed checkerboard squares, wrong colours or a partial picture mean a framebuffer-format
+problem. Please take a phone photo. Real PCs have no serial port, so on-screen logging and a
+log file on the stick come in later phases (SPEC §4).

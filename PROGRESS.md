@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 0 complete (2026-11-30): `cargo xtask test all` = 11 passed, 0 failed. Next: Phase 1 (Boot: memory map, framebuffer, RSDP, modules, test-pattern screenshot tests).**
+**Phase 1 complete (2026-11-30): `cargo xtask test all` = 12 passed, 0 failed. Next: Phase 2 (kernel core: GDT/TSS, IDT + panic screen, frame allocator, paging, heap, ACPI, APIC, timers, PCI).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -46,14 +46,49 @@ Not tested yet / caveats:
 - VirtualBox screenshots are black: correct for Phase 0, since the kernel draws nothing and Limine is quiet. Screenshot comparison starts in Phase 1 (test pattern).
 - VirtualBox times include VirtualBox firmware and run on Hyper-V (ADR 0003). They are not boot-time measurements.
 - xHCI: the test VMs run with `--usb-xhci on` and start fine, **with** Extension Pack 7.2.22 installed. Whether xHCI works without the Extension Pack was not tested (that would mean uninstalling it).
-- Real hardware: not tested yet (no framebuffer/log output on screen yet; Phase 1).
+- Real hardware: not tested yet (see Phase 1).
 
 ### Link problems found (details in docs/resources.md)
 - `limine-rust-barebones` moved to `jasondyoungberg/limine-rust-template`.
 - `codebase64.org` redirects to an unrelated domain and looks hijacked. Don't use it; find the community mirror before Step 2.
 - cc1541 (Bitbucket) and `cadaver.github.io/rants/` return 404. Find the new locations before Step 2.
 
-Phases 1–12: not started.
+## Phase 1: Boot
+
+- [x] Limine on GPT disk + ISO, BIOS + UEFI (from Phase 0), now with a boot module (`/boot/selftest.bin` via `module_path`/`module_string`)
+- [x] Kernel receives and reports: HHDM offset, memory map (all entries + usable total), framebuffer(s) incl. pixel masks, RSDP (signature + both checksums validated; HHDM-mapped per base revision ≥4), modules
+- [x] Framebuffer driver (`kernel/src/fb.rs`): any RGB mask layout, 16/24/32 bpp, volatile access; draws the test pattern and reads it back
+- [x] Test pattern + selftest module defined once in `shared/testpattern` (host unit tests: probe points away from colour edges at 7 resolutions up to 4K)
+- [x] In-kernel tests 3 → 9: memmap sorted / aligned / disjoint, usable RAM ≥ 64 MiB, HHDM in higher half, RSDP valid, selftest module byte-exact (65 537 bytes), framebuffer read-back
+- [x] Screenshot tests (ADR 0006): QEMU via QMP `screendump`, VirtualBox via `screenshotpng`; checked against the pattern at the kernel-reported size. Harness self-check: an all-black screenshot must be rejected.
+- [x] `docs/usb-stick.md`: Rufus / balenaEtcher / dd procedure + firmware settings (URLs verified)
+- Fixed along the way: the crate names the protocol's RESERVED_MAPPED type `MEMMAP_MAPPED_RESERVED`. My misspelling compiled as a catch-all binding; `unreachable_patterns` is now a hard error in the kernel. QMP `quit` must wait for its reply, or QEMU drops it (boot cases had timed out).
+
+### Phase 1 test report (2026-11-30, `cargo xtask test all`, QEMU with KVM)
+
+| suite | case | result | detail |
+|---|---|---|---|
+| qemu | boot-bios-img | PASS | 3.4 s, pattern ok at 112 points, 1280x800 |
+| qemu | boot-bios-iso | PASS | 1.0 s, pattern ok at 112 points, 1280x800 |
+| qemu | boot-uefi-img | PASS | 2.8 s, pattern ok at 112 points, 1280x800 |
+| qemu | boot-uefi-iso | PASS | 2.8 s, pattern ok at 112 points, 1280x800 |
+| qemu | harness-rejects-wrong-screenshot | PASS | all-black screenshot rejected |
+| qemu | kernel-tests-0-bios (9 tests) | PASS | 1.0 s |
+| qemu | kernel-tests-0-uefi (9 tests) | PASS | 2.6 s |
+| qemu | harness-detects-failure | PASS | 2.6 s |
+| vbox | boot-bios-img | PASS | 9.4 s, pattern ok at 97 points, 1024x768 |
+| vbox | boot-bios-iso | PASS | 9.5 s, pattern ok at 97 points, 1024x768 |
+| vbox | boot-efi-img | PASS | 8.2 s, pattern ok at 97 points, 1024x768 |
+| vbox | boot-efi-iso | PASS | 8.4 s, pattern ok at 97 points, 1024x768 |
+
+Not tested / open:
+- **Real hardware: not tried.** The image should show the pattern on a real PC (`docs/usb-stick.md`), but nobody has looked yet.
+- Only 32 bpp was exercised (QEMU and VirtualBox both give 32 bpp). The 16/24 bpp paths are untested.
+- `xtask usb-image /dev/sdX` (SPEC §4, Linux) not implemented: it can't be tested from WSL2. The Windows procedure is documented instead.
+- The selftest module is on the production image too. It gets replaced by real modules (ROMs, VICE data) in Phase 4a.
+- On-screen log / log file for real hardware (SPEC §4): Phase 2 (panic screen needs a text renderer) and Phase 4 (FAT32 write).
+
+Phases 2–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
 
