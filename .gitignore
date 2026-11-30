@@ -1,0 +1,33 @@
+# --- Build outputs ---
+/out/
+/target/
+**/target/
+*.img
+*.iso
+*.vdi
+
+# --- ROM binaries: copyrighted (Commodore / Cloanto). NEVER commit. ---
+/roms/*
+!/roms/README.md
+# VICE's release tarball ships ROM images in data/ (C64, DRIVES, PET, PRINTER, ...)
+/vice/data/**/*.bin
+
+# --- Reference material with unclear redistribution license (SPEC §1 / CLAUDE.md rule 4) ---
+# Kept locally as read-only inputs; not committed until the license is clear (QUESTIONS.md Q4).
+/schematics/
+/docs/commodore-iec-disected.pdf
+/docs/1351_manual.txt
+/ui-inspiration/
+
+# --- Editor / OS noise ---
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# --- Local tool state ---
+.claude/settings.local.json
+__pycache__/
+*.pyc

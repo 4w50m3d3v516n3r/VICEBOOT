@@ -1,0 +1,45 @@
+# VICEBOOT: bare-metal Rust OS that boots straight into VICE (x64sc), plus a Rust SDK for the C64
+
+The full specification is in `docs/SPEC.md`. It is NOT auto-loaded (too long).
+**At the start of every phase, read the matching section of `docs/SPEC.md` before writing code.**
+- Step 1 (OS + VICE + bridges): SPEC §2–§5
+- Step 2 (C64 Rust SDK): SPEC §6
+- Toolchain: SPEC §3 · Test pipeline: SPEC §4 · Deliverables: SPEC §7
+
+## Where we are
+- Current phase: see `PROGRESS.md` (always read it at session start and keep it updated)
+- Open questions for the owner: `QUESTIONS.md`
+- Decisions: `docs/adr/`
+
+## Non-negotiable rules
+1. Never fake progress. No stubs reported as done, no tests that test nothing, no "should work" without running it. Failures stay visible in `PROGRESS.md`.
+2. A phase is finished only when its automated test passes in the pipeline (`cargo xtask test qemu`, and `cargo xtask test vbox` where the spec requires it).
+3. One ADR in `docs/adr/NNNN-title.md` per significant decision (what, alternatives, why).
+4. Small commits after every working sub-step. Never commit ROM binaries or code with unclear licenses.
+5. Verify every external URL before relying on it; record source + license in `docs/resources.md`.
+6. If a requirement is impossible or a bad idea, say so in an ADR, implement the closest workable alternative, and never pretend the original works.
+7. Blocked on a decision only the owner can make (hardware, legal, money)? Write it to `QUESTIONS.md` and continue with unblocked work.
+8. Stop for owner review at the end of Step 1 and at the end of Step 2.
+
+## Hard constraints (details in SPEC §2)
+- Target: x86-64, UEFI + legacy BIOS via Limine, Secure Boot off.
+- Graphics: GOP/VBE framebuffer only, no native GPU drivers.
+- Drivers cover a defined support matrix; unsupported hardware degrades gracefully, the machine still boots to the C64.
+- Sound (Intel HDA) and USB gamepads are mandatory.
+- VICE runs as one ring-3 process on picolibc/newlib; VICE is GPL-2.0.
+- USB bridges are never cycle-exact: IEC = xum1541-compatible, KERNAL level; cartridges = dump & emulate (default) + experimental live mode.
+- C64 side: rust-mos/llvm-mos; timing-critical code is hand-written 6502 assembly with cycle counts.
+
+## Layout
+- `vice/`: VICE source (ported, keep patches minimal and upstreamable)
+- `c64-rom-src/`, `1541-rom-src/`, `schematics/`, `docs/` (incl. IEC Disected): reference inputs, read-only
+- `roms/`: ROM binaries, git-ignored
+- `kernel/`, `xtask/`, `userland/`: the OS
+- `c64-rs/`: Step 2 SDK workspace
+
+## Commands
+- `cargo xtask build`: build bootable image → `out/viceboot.img` / `.iso`
+- `cargo xtask test qemu`: fast headless test suite (run before every commit)
+- `cargo xtask test vbox`: VirtualBox acceptance tests (BIOS + EFI)
+- `cargo xtask test all`: everything that runs without real hardware
+(Update this list as `xtask` grows.)

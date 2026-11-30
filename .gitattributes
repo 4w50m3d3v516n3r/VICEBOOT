@@ -1,0 +1,18 @@
+# Our own files: LF in the repo and in the working tree (WSL builds read them).
+* text=auto eol=lf
+
+# Windows-only scripts may stay CRLF.
+*.ps1 text eol=crlf
+
+# VICE is vendored byte-for-byte from the 3.10 release tarball, so our patches
+# stay clean diffs against upstream. No normalization in there.
+/vice/** -text
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.pdf binary
+*.bin binary
+*.prg binary
+*.d64 binary
+*.crt binary
