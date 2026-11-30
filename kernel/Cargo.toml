@@ -20,6 +20,7 @@ bench = false
 [dependencies]
 limine = { version = "=0.6.5" }
 testpattern = { path = "../shared/testpattern" }
+ustar = { path = "../shared/ustar" }
 c64keymap = { path = "../shared/c64keymap" }
 x86_64 = { version = "=0.15.5", default-features = false, features = ["instructions", "abi_x86_interrupt"] }
 spin = "=0.12.3"

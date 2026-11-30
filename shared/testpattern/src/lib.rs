@@ -130,6 +130,28 @@ pub fn selftest_byte(i: usize) -> u8 {
     x as u8
 }
 
+// ---------------------------------------------------------------- ramdisk fixture
+
+/// Files xtask puts under `/selftest/` in every ramdisk (Phase 4a), and the kernel
+/// test reads back: edge cases of the archive format (empty, exactly one block,
+/// odd size, multi-page, a path longer than ustar's 100-byte name field).
+pub const RAMDISK_FIXTURE: &[(&str, usize)] = &[
+    ("selftest/empty", 0),
+    ("selftest/one-block", 512),
+    ("selftest/odd", 1234),
+    ("selftest/big.bin", 300_001),
+    ("selftest/sub/dir/deep.txt", 77),
+    (
+        "selftest/a-directory-name-that-is-quite-long-on-purpose/another-long-directory-name-for-the-prefix-field/file-with-a-long-name.bin",
+        4096,
+    ),
+];
+
+/// Byte `i` of fixture file number `file` (index into `RAMDISK_FIXTURE`).
+pub fn ramdisk_fixture_byte(file: usize, i: usize) -> u8 {
+    selftest_byte(i.wrapping_add(file.wrapping_mul(0x1_0001)))
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;

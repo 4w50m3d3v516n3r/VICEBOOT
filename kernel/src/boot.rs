@@ -401,6 +401,7 @@ pub fn report() -> Result<(), &'static str> {
     crate::pci::report();
     crate::ps2::report();
     crate::usb::report();
+    crate::fs::report();
     kprintln!(
         "time: ref={} ({} Hz), tsc={} kHz, invariant={}, clock={}, now={} us",
         crate::time::ref_name(),
@@ -436,6 +437,11 @@ pub fn report() -> Result<(), &'static str> {
         kprintln!("screen: {}x{} {} bpp", f.width, f.height, f.bpp);
     }
     kprintln!("pci: {} functions", crate::pci::devices().len());
+    let rd = crate::fs::ramdisk_info();
+    match rd.problem {
+        None => kprintln!("ramdisk: {} files, {} KiB", rd.files, rd.bytes / 1024),
+        Some(p) => kprintln!("ramdisk: none ({p})"),
+    }
 
     if !i.base_revision_supported {
         return Err("Limine does not support base revision 6");

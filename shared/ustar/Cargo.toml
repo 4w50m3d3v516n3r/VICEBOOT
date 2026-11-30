@@ -1,0 +1,9 @@
+[package]
+name = "ustar"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "Minimal POSIX ustar archive writer (xtask) and zero-copy reader (kernel ramdisk, Phase 4a)."
+
+[dependencies]

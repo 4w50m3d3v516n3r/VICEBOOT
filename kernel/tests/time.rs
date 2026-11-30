@@ -170,7 +170,12 @@ fn clocks_agree_with_rtc_over_3_seconds() {
         time::ref_name(),
         if time::tsc_trusted() { "tsc" } else { "reference" }
     );
-    for (what, ms) in [("now_ns", now_ms), (time::ref_name(), ref_ms), ("apic timer", apic_ms)] {
+    for (what, ms) in [("now_ns", now_ms), (time::ref_name(), ref_ms)] {
         assert!((2950..=3050).contains(&ms), "3 RTC seconds took {ms} ms by {what}");
     }
+    // The APIC tick count is an interrupt counter, not a clock (nothing derives time
+    // from it). VirtualBox on Hyper-V drops/coalesces timer interrupts under host load
+    // (seen: 57 of 3000 lost); the rate itself is still checked, with a wider margin.
+    let apic_ok = if cpu::timers_are_coarse() { 2850..=3150 } else { 2950..=3050 };
+    assert!(apic_ok.contains(&apic_ms), "3 RTC seconds took {apic_ms} ms by apic timer");
 }

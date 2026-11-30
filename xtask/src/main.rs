@@ -6,6 +6,7 @@ mod kernel;
 mod limine;
 mod qemu;
 mod qmp;
+mod roms;
 mod screenshot;
 mod util;
 mod vbox;
@@ -84,8 +85,18 @@ fn make_images_with(kernel: &Path, dir: &Path, stem: &str, cmdline: Option<&str>
     let limine = limine::ensure()?;
     let selftest = util::cache().join("selftest.bin");
     image::write_selftest_module(&selftest)?;
+    let ramdisk = util::cache().join("ramdisk.tar");
+    let roms = image::write_ramdisk(&ramdisk)?;
+    static NOTED: std::sync::Once = std::sync::Once::new();
+    NOTED.call_once(|| {
+        if roms.is_empty() {
+            eprintln!("xtask: note: roms/ is empty, the ramdisk has no ROMs (see roms/README.md)");
+        } else {
+            eprintln!("xtask: ramdisk ROMs: {}", roms.join(" "));
+        }
+    });
     let conf = image::limine_conf(cmdline)?;
-    let p = image::Payload { kernel, limine: &limine, selftest: &selftest, conf: &conf };
+    let p = image::Payload { kernel, limine: &limine, selftest: &selftest, ramdisk: &ramdisk, conf: &conf };
     let img = dir.join(format!("{stem}.img"));
     let iso = dir.join(format!("{stem}.iso"));
     image::build_img(&p, &img)?;
@@ -153,6 +164,7 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                 // Test VMs have 4 CPUs (QEMU -smp 4, VirtualBox --cpus 4); all must come up.
                 ("smp: 4 CPUs online of 4", "all 4 CPUs online"),
                 ("boot.selftest_module: ok", "intact selftest module"),
+                ("fs.mount: / ramfs", "ramdisk mounted at / (Phase 4a)"),
                 ("boot.fb0.pattern: drawn, 0 readback mismatches", "test pattern drawn and read back"),
             ] {
                 if !starts(prefix) {
@@ -736,7 +748,7 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Vec<CaseResult>) {
-    for krate in ["testpattern", "c64keymap"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "xtask"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;

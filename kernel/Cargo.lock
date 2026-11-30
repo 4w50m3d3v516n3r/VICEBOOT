@@ -62,6 +62,7 @@ dependencies = [
  "log",
  "spin",
  "testpattern",
+ "ustar",
  "x86_64",
 ]
 
@@ -134,6 +135,10 @@ dependencies = [
 
 [[package]]
 name = "testpattern"
+version = "0.1.0"
+
+[[package]]
+name = "ustar"
 version = "0.1.0"
 
 [[package]]

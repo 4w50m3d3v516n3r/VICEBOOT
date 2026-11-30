@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 3 complete (2026-11-30): input (PS/2, xHCI, USB HID, C64 keymaps). Next: Phase 4 (storage: ramdisk from Limine modules, then AHCI/NVMe/USB mass storage + FAT32).**
+**Phase 4 in progress (2026-11-30): 4a ramdisk + VFS done. Next: 4b (AHCI, NVMe, USB mass storage, GPT, FAT32).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -161,7 +161,13 @@ Open / not yet verified:
 - Real hardware: internal keyboard (PS/2), USB keyboard, mouse and gamepad **work on LAPTOP-VEGA**. **Touchpad does not work** (likely I2C-HID: needs Intel Serial IO I2C + ACPI device discovery; candidate for after Step 1, a USB mouse is the workaround). DESKTOP-ORION not tried.
 - **Intermittent:** `ktest-smp-pmtimer-uefi` (4 CPUs reading QEMU's PM timer concurrently) failed twice in full-suite runs, with different symptoms (84 ticks / 100 ms, later 198 ticks / 100 ms). 10/10 isolated runs and the following full run passed. The test now measures each window with three clocks (APIC ticks, now_ns, raw TSC), so the next occurrence shows which one is off. Suspected: host load on the nested KVM (QEMU serialises PM-timer reads in userspace), not yet proven.
 
-Phases 4–12: not started.
+## Phase 4: Storage (ADR 0012)
+
+- [x] **4a** Ramdisk: one ustar archive (`/boot/ramdisk.tar`, Limine module) mounted read-only at `/` through a new VFS (mount table, longest prefix, path normalization, File/FileSystem traits). `shared/ustar` reader/writer (host tests incl. GNU tar cross-check and corrupt-archive rejection; found and fixed: a cut-off header was taken as the archive end). ROMs from `roms/` verified at build time (size + SHA-1 of the original revisions; wrong ROM = build error). Test: `tests/fs.rs` reads every fixture byte back, listings, errors, nested mounts (QEMU BIOS+UEFI); every boot test requires the mount. With the 5 VICE ROMs in `roms/`: all 5 visible under `/roms` in the kernel.
+- Also: `vbox ktest-time-efi` failed once in the 4a full run: the APIC timer delivered 2943 of 3000 interrupts in 3 RTC seconds (VirtualBox on Hyper-V drops timer interrupts under load); `now_ns` and the PM timer were exact (2999 ms). The tick count isn't used as a clock, so on VirtualBox it now gets ±5 % instead of ±1.7 %; QEMU and real hardware stay strict.
+- [ ] **4b** Block devices (AHCI, NVMe, USB mass storage), GPT, FAT32 read/write, persistent `/config` with safe writes.
+
+Phases 5–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
 

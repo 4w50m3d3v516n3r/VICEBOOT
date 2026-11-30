@@ -19,6 +19,8 @@ pub struct Payload<'a> {
     pub limine: &'a Path,
     /// Phase 1 selftest module (`/boot/selftest.bin`, see shared/testpattern).
     pub selftest: &'a Path,
+    /// Phase 4a ramdisk (`/boot/ramdisk.tar`, see `write_ramdisk`).
+    pub ramdisk: &'a Path,
     /// The limine.conf to put on the image (normally boot/limine.conf, see `limine_conf`).
     pub conf: &'a Path,
 }
@@ -50,6 +52,39 @@ pub fn limine_conf(cmdline: Option<&str>) -> R<std::path::PathBuf> {
 pub fn write_selftest_module(path: &Path) -> R<()> {
     let data: Vec<u8> = (0..testpattern::SELFTEST_MODULE_LEN).map(testpattern::selftest_byte).collect();
     std::fs::write(path, data).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+/// The ramdisk archive (ADR 0012): the `/selftest` fixture (always) and the ROM
+/// images from `roms/` (git-ignored; whatever the owner put there). Returns the
+/// list of ROM files included.
+pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
+    let mut w = ustar::Writer::new();
+    let wr = |e: ustar::WriteError| format!("ramdisk: {e:?}");
+    w.dir("selftest").map_err(wr)?;
+    for (n, &(name, len)) in testpattern::RAMDISK_FIXTURE.iter().enumerate() {
+        let data: Vec<u8> = (0..len).map(|i| testpattern::ramdisk_fixture_byte(n, i)).collect();
+        w.file(name, &data).map_err(wr)?;
+    }
+    let mut roms = Vec::new();
+    let dir = root().join("roms");
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        let mut files: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+        files.sort();
+        for f in files {
+            let name = f.file_name().unwrap().to_string_lossy().into_owned();
+            if name == "README.md" {
+                continue;
+            }
+            if !crate::roms::verify(&f)? {
+                eprintln!("xtask: note: roms/{name} is not a known ROM revision; included unchecked");
+            }
+            let data = std::fs::read(&f).map_err(|e| format!("read {}: {e}", f.display()))?;
+            w.file(&format!("roms/{name}"), &data).map_err(wr)?;
+            roms.push(name);
+        }
+    }
+    std::fs::write(path, w.finish()).map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(roms)
 }
 
 pub fn build_img(p: &Payload, out: &Path) -> R<()> {
@@ -90,6 +125,7 @@ pub fn build_img(p: &Payload, out: &Path) -> R<()> {
     let put = |src: &Path, dst: &str| run(mt("mcopy").args(["-i", &fs]).arg(src).arg(dst));
     put(p.kernel, "::/boot/kernel")?;
     put(p.selftest, "::/boot/selftest.bin")?;
+    put(p.ramdisk, "::/boot/ramdisk.tar")?;
     put(p.conf, "::/boot/limine/limine.conf")?;
     put(&p.limine.join("limine-bios.sys"), "::/boot/limine/limine-bios.sys")?;
     put(&p.limine.join("BOOTX64.EFI"), "::/EFI/BOOT/BOOTX64.EFI")?;
@@ -107,6 +143,7 @@ pub fn build_iso(p: &Payload, out: &Path) -> R<()> {
     mkdirs(&stage.join("EFI/BOOT"))?;
     copy(p.kernel, &stage.join("boot/kernel"))?;
     copy(p.selftest, &stage.join("boot/selftest.bin"))?;
+    copy(p.ramdisk, &stage.join("boot/ramdisk.tar"))?;
     copy(p.conf, &stage.join("boot/limine/limine.conf"))?;
     for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin", "LICENSE", "3RDPARTY.md"] {
         copy(&p.limine.join(f), &stage.join("boot/limine").join(f))?;

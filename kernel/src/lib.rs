@@ -17,6 +17,7 @@ pub mod cpu;
 pub mod dma;
 pub mod exit;
 pub mod fb;
+pub mod fs;
 pub mod gdt;
 pub mod input;
 pub mod interrupts;
@@ -77,6 +78,8 @@ pub fn init() {
     }
     smp::start_timers();
     pci::init();
+    // Ramdisk (Phase 4a): ROMs, config defaults, VICE data.
+    fs::init();
     ps2::init();
     usb::init();
 }
