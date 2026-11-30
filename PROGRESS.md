@@ -154,11 +154,11 @@ Step 1 (only sound path on DSP laptops like LAPTOP-VEGA). Wi-Fi and laptop audio
 - Also: clock extension made lock-free (CAS): the lock with interrupts off lost timer ticks with 4 CPUs on the PM timer.
 
 Open / not yet verified:
-- Real gamepad: **verified on LAPTOP-VEGA** (one USB pad: buttons, D-pad, full stick range; docs/hardware/laptop-vega.md). Other pad types (generic HID vs. XInput, Xbox One) still need hardware.
+- Real gamepad: **Logitech F310 (XInput mode) verified on LAPTOP-VEGA** (buttons, D-pad, full stick range; docs/hardware/laptop-vega.md). Generic HID pads (e.g. F310 in D mode) and Xbox One/Series still need hardware.
 - Xbox One/Series pads (GIP protocol) unsupported; USB 3 hubs not configured as hubs (their USB 2 half works); xHCI uses polling, no MSI-X yet.
 - High-speed hub + low/full-speed device (TT path) not testable in QEMU (only full-speed hub) → real hardware.
 - Gamepad → C64 joystick port assignment and configuration: Phase 10 menu (default pad 0 → port 2).
-- Real hardware: USB keyboard, mouse and gamepad **work on LAPTOP-VEGA**. Laptop internal keyboard and touchpad not yet confirmed (touchpad is likely I2C-HID: unsupported). DESKTOP-ORION not tried.
+- Real hardware: internal keyboard (PS/2), USB keyboard, mouse and gamepad **work on LAPTOP-VEGA**. **Touchpad does not work** (likely I2C-HID: needs Intel Serial IO I2C + ACPI device discovery; candidate for after Step 1, a USB mouse is the workaround). DESKTOP-ORION not tried.
 - **Intermittent:** `ktest-smp-pmtimer-uefi` (4 CPUs reading QEMU's PM timer concurrently) failed twice in full-suite runs, with different symptoms (84 ticks / 100 ms, later 198 ticks / 100 ms). 10/10 isolated runs and the following full run passed. The test now measures each window with three clocks (APIC ticks, now_ns, raw TSC), so the next occurrence shows which one is off. Suspected: host load on the nested KVM (QEMU serialises PM-timer reads in userspace), not yet proven.
 
 Phases 4–12: not started.

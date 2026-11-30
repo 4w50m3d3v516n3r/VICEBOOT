@@ -52,6 +52,6 @@ Boot summary unchanged: UEFI, 28/28 CPUs, TSC trusted, 172 MiB reclaimed, 32302 
 |---|---|
 | USB keyboard (slot 4) | **works**: `T` down/up, positional map → C64 `T` |
 | USB mouse (slot 1) | **works**: left button, relative motion |
-| USB gamepad (slot 2, model not recorded) | **works**: buttons (bits 2, 3), D-pad as hat (0 = up, 4 = down, 8 = centred), left stick Y full sweep −128 → −32767 → back, smooth. Rest values: sticks ±128 (0.4 % offset, inside any dead zone), triggers −32768 (released). Axis layout `[LX, LY, LT, RX, RY, RT]` = XInput order. |
-| Internal keyboard (PS/2 or other) | not shown in the photo: to check |
-| Touchpad | not shown; Windows lists a "HID-compliant touch pad", most likely I2C-HID (not supported by VICEBOOT) |
+| USB gamepad: Logitech F310 (slot 2) | **works**: buttons (bits 2, 3), D-pad as hat (0 = up, 4 = down, 8 = centred), left stick Y full sweep −128 → −32767 → back, smooth. Rest values: sticks ±128 (0.4 % offset, inside any dead zone), triggers −32768 (released). Axis layout `[LX, LY, LT, RX, RY, RT]` = XInput order: the F310 in its default "X" mode uses the Xbox 360 decoder. Its "D" (DirectInput) mode would use the generic HID path: not tested. |
+| Internal keyboard | **works** (owner confirmed; PS/2 via i8042) |
+| Touchpad | **does not work** (owner confirmed). Windows lists a "HID-compliant touch pad": most likely I2C-HID behind Intel Serial IO, which VICEBOOT doesn't support. A USB mouse works. |
