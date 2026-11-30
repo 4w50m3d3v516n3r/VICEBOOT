@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Current phase: Phase 0 (repo, toolchain, pipeline skeleton). Toolchain confirmed 2026-11-30. Next: git init + workspace + empty kernel.**
+**Phase 0 complete (2026-11-30): `cargo xtask test all` = 11 passed, 0 failed. Next: Phase 1 (Boot: memory map, framebuffer, RSDP, modules, test-pattern screenshot tests).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -17,13 +17,41 @@ Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]`
 - [x] Input folders renamed to the CLAUDE.md layout (Q2): `vice/`, `c64-rom-src/`, `1541-rom-src/`, `schematics/`; created `roms/`
 - [x] `git init` (branch `main`), `.gitignore`, `.gitattributes`. Commits: project docs → VICE 3.10 pristine (3693 files, 0 `.bin`, verified) → mist64 repos as submodules (c64rom @5af165d, dos1541 @d7622f3). Repo readable by both Windows git and WSL git.
 - Not committed (git-ignored until Q4 is settled): `schematics/`, `docs/commodore-iec-disected.pdf`, `docs/1351_manual.txt`, `ui-inspiration/` (unclear license); all ROM `.bin` files
-- [ ] ADRs: 0001 Limine, 0002 clang as cross compiler, 0003 build in WSL2 (+ hypervisor trade-off), 0004 licensing (GPL-2.0 combined work)
-- [ ] `docs/resources.md`: verify and record every URL from SPEC
-- [ ] Cargo workspace + `rust-toolchain.toml` (pinned nightly) + `xtask`
-- [ ] Empty kernel: prints to serial, exits via `isa-debug-exit`
-- [ ] `xtask build` → `out/viceboot.img` + `.iso`
-- [ ] `xtask test qemu`: green in QEMU BIOS + UEFI
-- [ ] `xtask test vbox`: green in VirtualBox BIOS + EFI (incl. checking that xHCI works without the Extension Pack)
+- [x] ADRs 0001 Limine + disk layout, 0002 clang cross toolchain, 0003 WSL2 build host, 0004 licensing, 0005 toolchain pin + test protocol
+- [x] `docs/resources.md`: every SPEC URL checked (see "Link problems" below)
+- [x] Cargo workspace (`xtask`) + separate kernel workspace, `rust-toolchain.toml` = nightly-2026-11-29
+- [x] Kernel: Limine 12.11.3 / base revision 6, COM1 log (with "no UART" detection for real PCs), boot report, `isa-debug-exit`, `custom_test_frameworks`
+- [x] `xtask build` → `out/viceboot.img` (128 MiB GPT: FAT32 ESP `VICEBOOT` + 1 MiB BIOS-boot partition, see ADR 0001 for why it isn't a single partition) + `out/viceboot.iso` (hybrid). Limine fetched, SHA-256-pinned, GPG-verified once.
+- [x] `xtask test qemu`: 7/7 green: boot BIOS/UEFI × img/ISO, kernel tests BIOS/UEFI, harness self-check (failing kernel must show FAIL)
+- [x] `xtask test vbox`: 4/4 green: BIOS/EFI × img/ISO on VirtualBox 7.2.22 (throw-away VMs, serial log + screenshot in `out/test/`, cleaned up afterwards)
+- [ ] KVM in WSL: `kvm_intel` isn't loaded at WSL start (no systemd). The fix is in SETUP.md §3 and needs the owner (the change to `/etc/wsl.conf` was outside what I'm allowed to do). Until then QEMU runs in TCG; all tests pass anyway.
+
+### Phase 0 test report (2026-11-30, `cargo xtask test all`)
+
+| suite | case | result | time |
+|---|---|---|---|
+| qemu (tcg) | boot-bios-img | PASS | 6.0 s |
+| qemu | boot-bios-iso | PASS | 0.4 s |
+| qemu | boot-uefi-img | PASS | 2.9 s |
+| qemu | boot-uefi-iso | PASS | 3.1 s |
+| qemu | kernel-tests-0-bios (3 tests) | PASS | 0.4 s |
+| qemu | kernel-tests-0-uefi (3 tests) | PASS | 2.7 s |
+| qemu | harness-detects-failure | PASS | 2.7 s |
+| vbox | boot-bios-img | PASS | 8.9 s |
+| vbox | boot-bios-iso | PASS | 8.9 s |
+| vbox | boot-efi-img | PASS | 7.6 s |
+| vbox | boot-efi-iso | PASS | 8.7 s |
+
+Not tested yet / caveats:
+- VirtualBox screenshots are black: correct for Phase 0, since the kernel draws nothing and Limine is quiet. Screenshot comparison starts in Phase 1 (test pattern).
+- VirtualBox times include VirtualBox firmware and run on Hyper-V (ADR 0003). They are not boot-time measurements.
+- xHCI: the test VMs run with `--usb-xhci on` and start fine, **with** Extension Pack 7.2.22 installed. Whether xHCI works without the Extension Pack was not tested (that would mean uninstalling it).
+- Real hardware: not tested yet (no framebuffer/log output on screen yet; Phase 1).
+
+### Link problems found (details in docs/resources.md)
+- `limine-rust-barebones` moved to `jasondyoungberg/limine-rust-template`.
+- `codebase64.org` redirects to an unrelated domain and looks hijacked. Don't use it; find the community mirror before Step 2.
+- cc1541 (Bitbucket) and `cadaver.github.io/rants/` return 404. Find the new locations before Step 2.
 
 Phases 1–12: not started.
 

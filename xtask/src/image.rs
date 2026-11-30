@@ -60,6 +60,9 @@ pub fn build_img(p: &Payload, out: &Path) -> R<()> {
     put(&p.limine.join("limine-bios.sys"), "::/boot/limine/limine-bios.sys")?;
     put(&p.limine.join("BOOTX64.EFI"), "::/EFI/BOOT/BOOTX64.EFI")?;
     put(&p.limine.join("BOOTIA32.EFI"), "::/EFI/BOOT/BOOTIA32.EFI")?;
+    // Limine's license and third-party notices must accompany its binaries.
+    put(&p.limine.join("LICENSE"), "::/boot/limine/LICENSE")?;
+    put(&p.limine.join("3RDPARTY.md"), "::/boot/limine/3RDPARTY.md")?;
     Ok(())
 }
 
@@ -70,7 +73,7 @@ pub fn build_iso(p: &Payload, out: &Path) -> R<()> {
     mkdirs(&stage.join("EFI/BOOT"))?;
     copy(p.kernel, &stage.join("boot/kernel"))?;
     copy(&root().join("boot/limine.conf"), &stage.join("boot/limine/limine.conf"))?;
-    for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin"] {
+    for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin", "LICENSE", "3RDPARTY.md"] {
         copy(&p.limine.join(f), &stage.join("boot/limine").join(f))?;
     }
     for f in ["BOOTX64.EFI", "BOOTIA32.EFI"] {

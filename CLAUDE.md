@@ -38,8 +38,13 @@ The full specification is in `docs/SPEC.md`. It is NOT auto-loaded (too long).
 - `c64-rs/`: Step 2 SDK workspace
 
 ## Commands
-- `cargo xtask build`: build bootable image → `out/viceboot.img` / `.iso`
+All `xtask` commands run inside WSL2 (Ubuntu-24.04). From Windows tools, use
+`wsl.exe -d Ubuntu-24.04 -e bash -lc 'cd /mnt/f/src/c64power && cargo xtask ...'`
+(`-e` avoids a second shell expanding `$vars`; from Git Bash also set `MSYS_NO_PATHCONV=1`).
+- `cargo xtask build [--release]`: build bootable image → `out/viceboot.img` / `.iso`
+- `cargo xtask qemu [--bios|--uefi] [--iso]`: interactive QEMU run
 - `cargo xtask test qemu`: fast headless test suite (run before every commit)
-- `cargo xtask test vbox`: VirtualBox acceptance tests (BIOS + EFI)
-- `cargo xtask test all`: everything that runs without real hardware
+- `cargo xtask test vbox`: VirtualBox acceptance tests (BIOS + EFI, img + ISO; throw-away VMs `viceboot-test-*`)
+- `cargo xtask test all`: everything that runs without real hardware; report in `out/test/report.md`
+- `tools/check-setup.sh` (WSL): toolchain check · `tools/hwprobe.ps1` (Windows): hardware report
 (Update this list as `xtask` grows.)

@@ -1,0 +1,47 @@
+# External resources
+
+Every external resource, with where it lives, its license and what we use from it.
+"Checked" = HTTP check with curl on 2026-11-30 (status after redirects). A 403 from SourceForge
+means bot blocking, not "gone". Those pages get checked by hand when they're needed.
+
+## In use (Phase 0)
+
+| Resource | URL (verified) | License | Used for |
+|---|---|---|---|
+| Limine 12.11.3 binary release | https://github.com/Limine-Bootloader/Limine/releases/tag/v12.11.3 (`limine-binary.tar.xz`, SHA-256 `db529e27919dfac716e59992fedc7930271debc86eb584461ebea59c6ad07b7b`, GPG-verified, key `05D29860D0A0668AAEFB9D691F3C021BECA23821`) | BSD-2-Clause (+ notices in `3RDPARTY.md`, shipped on the image) | Bootloader (ADR 0001) |
+| Limine docs `CONFIG.md`, `USAGE.md` at v12.11.3 | https://github.com/limine-bootloader/limine/blob/v12.11.3/CONFIG.md | BSD-2-Clause | `limine.conf` syntax, `bios-install`, xorriso command |
+| `limine` crate 0.6.5 | https://crates.io/crates/limine, repo https://github.com/robotman2412/limine-boot-rust | MIT OR Apache-2.0 | Boot protocol requests |
+| limine-boot-demo | https://github.com/robotman2412/limine-boot-demo | MIT (per file SPDX) | Reference for the 0.6 API and the linker-script layout (reimplemented, not copied) |
+| Limine Rust template (SPEC's `limine-rust-barebones`) | **moved:** https://github.com/limine-bootloader/limine-rust-barebones → https://github.com/jasondyoungberg/limine-rust-template | 0BSD | Reference for the GPT/mtools image recipe |
+| `serde_json` | https://crates.io/crates/serde_json | MIT OR Apache-2.0 | xtask: parse `cargo --message-format=json` |
+| VICE 3.10 | https://vice-emu.sourceforge.io/ (local copy: release tarball in `vice/`) | GPL-2.0-or-later (`vice/COPYING`); bundled ROMs are not ours to redistribute | Emulator (Phase 9) |
+| mist64/c64rom | https://github.com/mist64/c64rom @5af165d (submodule) | **no license file**; Commodore-copyrighted | Reference only (ADR 0004) |
+| mist64/dos1541 | https://github.com/mist64/dos1541 @d7622f3 (submodule) | **no license file**; Commodore-copyrighted | Reference only (ADR 0004) |
+| rustup | https://sh.rustup.rs | MIT OR Apache-2.0 | SETUP.md |
+| OVMF / SeaBIOS / QEMU | Ubuntu 24.04 packages `ovmf` (2024.02), `seabios`, `qemu-system-x86` 8.2.2 | BSD-2-Clause-Patent / LGPL-3.0 / GPL-2.0 | Test pipeline (not shipped) |
+
+## Listed in SPEC, checked, not used yet
+
+| Resource | Status 2026-11-30 | Note |
+|---|---|---|
+| https://github.com/rust-osdev/bootloader | 200 | Alternative, rejected (ADR 0001) |
+| https://github.com/mrk-its/rust-mos | 200 | Step 2 |
+| https://github.com/llvm-mos/llvm-mos-sdk | 200 | Step 2 |
+| https://github.com/kassane/rust-mos-examples | 200 | Step 2 |
+| https://bitbucket.org/ptv_claus/cc1541 | **404** | Moved or removed. Find current location before Step 2 |
+| https://github.com/smoltcp-rs/smoltcp | 200 | Phase 7; license to record then |
+| https://vice-emu.sourceforge.io/vice_13.html | 403 (bot block) | Binary monitor docs, Phase 9; also in `vice/doc/` locally |
+| https://github.com/KimJorgensen/KungFuFlash | 200 | Phase 10/11; license to record then |
+| https://sourceforge.net/p/opencbm/ | 403 (bot block) | Mirror https://github.com/zeldin/OpenCBM is 200 |
+| https://docs.rs/crate/xum1541 | 200 (→ /latest) | Phase 11 |
+| https://github.com/mlund/mos-hardware | 200 | Step 2 |
+| https://github.com/mist64/c64ref | 200 | Step 2 |
+| https://c64lib.github.io/ and c64lib/{common,chipset,text,copper64} | 200 | Step 2 |
+| https://cadaver.github.io/rants/ | **404** | Moved. Find current location before Step 2 |
+| https://codebase64.org | **redirects to an unrelated domain (`xoilaczdz.cc`)** | **Domain looks hijacked. Do not use.** Find the community's current mirror before Step 2 |
+| https://bitbucket.org/magli143/exomizer | 200 | Step 2 |
+| https://github.com/tonysavon/TSCrunch | 200 | Step 2 |
+| https://github.com/einar-saukas/ZX0 | 200 | Step 2 |
+| https://github.com/bboxy/bitfire | 200 | Step 2 |
+| https://linusakesson.net/software/spindle/ | 200 (→ v3.php) | Step 2 |
+| https://csdb.dk | 200 | Step 2 |

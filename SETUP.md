@@ -127,6 +127,20 @@ appendWindowsPath = true
 EOF
 ```
 
+### Load KVM at every WSL start
+
+WSL here runs without systemd, so the `kvm_intel` module isn't loaded automatically and
+`/dev/kvm` doesn't exist. Without it, QEMU still works but falls back to slow software
+emulation (TCG). Add a boot command (inside WSL):
+
+```bash
+sudo tee -a /etc/wsl.conf >/dev/null <<'EOF'
+
+[boot]
+command = "modprobe kvm_intel; chgrp kvm /dev/kvm; chmod 660 /dev/kvm"
+EOF
+```
+
 Then in PowerShell run `wsl --shutdown` and reopen WSL. Note: build outputs (Cargo
 `target/`, the VICE/picolibc build trees) go to the WSL-native filesystem
 (`~/.cache/viceboot/`), because building on `/mnt/f` is several times slower. `cargo xtask`
@@ -196,6 +210,26 @@ It must end with `RESULT: all required tools present`. `WARN` lines are fine, bu
 the gate for continuing Phase 0.
 
 ---
+
+## 6a. Daily use
+
+Inside WSL:
+
+```bash
+cd /mnt/f/src/c64power
+cargo xtask build        # out/viceboot.img + out/viceboot.iso
+cargo xtask test all     # QEMU + VirtualBox suites, report in out/test/report.md
+cargo xtask qemu --bios  # interactive (window via WSLg)
+```
+
+From Windows PowerShell:
+
+```powershell
+wsl -d Ubuntu-24.04 --cd /mnt/f/src/c64power -- cargo xtask test all
+```
+
+The first `cargo` call installs the pinned nightly from `rust-toolchain.toml`. The first build
+downloads Limine and checks it against the pinned SHA-256.
 
 ## 7. Later (Step 2, nothing to install now)
 
