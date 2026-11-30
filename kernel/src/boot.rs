@@ -7,7 +7,7 @@
 use limine::firmware::{FIRMWARE_TYPE_EFI32, FIRMWARE_TYPE_EFI64, FIRMWARE_TYPE_X86BIOS};
 use limine::memmap::*;
 use limine::request::{
-    BootloaderInfoRequest, ExecutableCmdlineRequest, FirmwareTypeRequest, FramebufferRequest, HhdmRequest, MemmapRequest,
+    BootloaderInfoRequest, ExecutableAddressRequest, ExecutableCmdlineRequest, ExecutableFileRequest, FirmwareTypeRequest, FramebufferRequest, HhdmRequest, MemmapRequest,
     ModulesRequest, RsdpRequest,
 };
 use limine::{BaseRevision, RequestsEndMarker, RequestsStartMarker};
@@ -53,6 +53,14 @@ pub static RSDP: RsdpRequest = RsdpRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
 pub static MODULES: ModulesRequest = ModulesRequest::new();
+
+#[used]
+#[unsafe(link_section = ".requests")]
+pub static EXEC_ADDR: ExecutableAddressRequest = ExecutableAddressRequest::new();
+
+#[used]
+#[unsafe(link_section = ".requests")]
+pub static EXEC_FILE: ExecutableFileRequest = ExecutableFileRequest::new();
 
 #[used]
 #[unsafe(link_section = ".requests_end")]
@@ -184,6 +192,12 @@ pub fn report() -> Result<(), &'static str> {
         }
         None => kprintln!("boot.module: none"),
     }
+    let (total, free) = crate::memory::phys::stats();
+    kprintln!("mem.frames: {} KiB managed, {} KiB free", total * 4, free * 4);
+    let (heap_size, heap_used) = crate::memory::heap::stats();
+    kprintln!("mem.heap: {} KiB mapped, {} KiB used", heap_size / 1024, heap_used / 1024);
+    kprintln!("mem.pml4: {:#x}", crate::memory::paging::pml4_phys());
+
     if let Some(m) = selftest_module() {
         match selftest_module_mismatches(m) {
             Some(0) => kprintln!("boot.selftest_module: ok"),

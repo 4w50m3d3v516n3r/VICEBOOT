@@ -7,12 +7,15 @@
 // that a hard error (it happened once with MEMMAP_MAPPED_RESERVED).
 #![deny(unreachable_patterns, non_snake_case)]
 
+extern crate alloc;
+
 pub mod boot;
 pub mod console;
 pub mod exit;
 pub mod fb;
 pub mod gdt;
 pub mod interrupts;
+pub mod memory;
 pub mod panic_screen;
 pub mod port;
 pub mod rsdp;
@@ -24,11 +27,17 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Bring up the CPU basics. Order matters: serial first (so everything after it
-/// can log), then GDT/TSS before the IDT (the IDT references the IST stacks).
+/// can log), GDT/TSS before the IDT (the IDT references the IST stacks), the IDT
+/// before paging (a mistake in the new page tables then ends on the panic screen
+/// instead of a triple fault), framebuffer last (its mapping comes from paging).
+///
+/// Still runs on Limine's boot stack; callers switch to a guarded kernel stack
+/// afterwards with `memory::stack::run_on_new_stack`.
 pub fn init() {
     serial::init();
     gdt::init();
     interrupts::init();
+    memory::init();
     let have_fb = fb::init();
     if have_fb && boot::cmdline_has("debug") {
         console::enable();
@@ -42,6 +51,10 @@ macro_rules! test_entry {
         #[unsafe(no_mangle)]
         extern "C" fn _start() -> ! {
             $crate::init();
+            $crate::memory::stack::run_on_new_stack(__test_body)
+        }
+
+        extern "C" fn __test_body() -> ! {
             $crate::kprintln!("test binary: {}", env!("CARGO_CRATE_NAME"));
             // The harness checks the boot report (loader version, firmware type) for every run.
             if let Err(e) = $crate::boot::report() {

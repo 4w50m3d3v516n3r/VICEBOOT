@@ -9,6 +9,10 @@ use kernel::{boot, exit, fb, kprintln};
 #[unsafe(no_mangle)]
 extern "C" fn _start() -> ! {
     kernel::init();
+    kernel::memory::stack::run_on_new_stack(kmain)
+}
+
+extern "C" fn kmain() -> ! {
     kprintln!("VICEBOOT kernel {} starting", env!("CARGO_PKG_VERSION"));
 
     if let Err(e) = boot::report() {
