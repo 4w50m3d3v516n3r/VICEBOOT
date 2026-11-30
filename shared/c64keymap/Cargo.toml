@@ -1,0 +1,9 @@
+[package]
+name = "c64keymap"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "PC keyboard (USB HID usages) to C64 keyboard matrix: positional and symbolic mappings. Host tests verify the matrix against the KERNAL source."
+
+[dependencies]

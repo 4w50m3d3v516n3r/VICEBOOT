@@ -196,8 +196,9 @@ impl EventRing {
 // ---------------------------------------------------------------- devices
 
 /// Called for every completed transfer on an interrupt-IN endpoint registered
-/// with `Controller::start_interrupt_in`: (completion code, received bytes).
-pub type InterruptHandler = fn(&'static Controller, u8, u8, &[u8]);
+/// with `Controller::start_interrupt_in`: (controller, slot, device context
+/// index of the endpoint, completion code, received bytes).
+pub type InterruptHandler = fn(&'static Controller, u8, u8, u8, &[u8]);
 
 struct EndpointState {
     ring: Ring,
@@ -675,7 +676,7 @@ impl Controller {
             (e.handler, data)
         };
         if let Some(h) = handler {
-            h(self, slot_id, code, &data);
+            h(self, slot_id, dci, code, &data);
         }
         if code == CC_SUCCESS || code == CC_SHORT_PACKET {
             self.queue_interrupt(slot_id, dci);

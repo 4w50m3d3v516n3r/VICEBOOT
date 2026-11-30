@@ -68,12 +68,17 @@ fn each_cpu_has_its_own_identity_stack_and_tables() {
 
 #[test_case]
 fn every_cpu_takes_its_own_timer_interrupts() {
-    let ticks = smp::parallel(|_| {
-        let (t0, n0) = (apic::timer_ticks(), time::now_ns());
+    // Measure each window with three clocks: APIC ticks, now_ns and the raw TSC
+    // (constant rate under KVM even without the invariant flag), so a disagreement
+    // shows which one is off.
+    let raw = smp::parallel(|_| {
+        let (t0, n0, c0) = (apic::timer_ticks(), time::now_ns(), time::rdtsc());
         time::busy_wait_us(100_000);
-        // Per 100 ms of time that actually passed on this CPU.
-        (apic::timer_ticks() - t0) * 100_000_000 / (time::now_ns() - n0)
+        (apic::timer_ticks() - t0, (time::now_ns() - n0) / 1000, (time::rdtsc() - c0) * 1000 / time::tsc_hz().max(1))
     });
+    kprintln!("smp: per CPU (ticks, now_ns us, tsc ms): {raw:?}");
+    // Per 100 ms of time that actually passed on this CPU.
+    let ticks: Vec<u64> = raw.iter().map(|&(t, us, _)| t * 100_000 / us.max(1)).collect();
     kprintln!("smp: timer ticks per CPU in 100 ms: {ticks:?}");
     for (i, &t) in ticks.iter().enumerate() {
         if cpu::timers_are_coarse() {

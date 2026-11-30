@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 2 complete + owner follow-ups (2026-11-30): all CPUs used, bootloader memory reclaimed. `cargo xtask test all` = 66 passed (QEMU 44, VirtualBox 22). Next: Phase 3 (input: PS/2, xHCI, USB HID incl. gamepads, C64 keymap).**
+**Phase 3 complete (2026-11-30): input (PS/2, xHCI, USB HID, C64 keymaps). Next: Phase 4 (storage: ramdisk from Limine modules, then AHCI/NVMe/USB mass storage + FAT32).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -145,7 +145,23 @@ Step 1 (only sound path on DSP laptops like LAPTOP-VEGA). Wi-Fi and laptop audio
   AuthenticAMD, 4 CPUs, clocks agree with the RTC). Under TCG the busy-wait smoothness limit is 20 ms
   (software emulation delivers interrupts late; 8 ms observed). Real AMD hardware: not tested yet.
 
-Phases 3–12: not started.
+## Phase 3: Input (ADR 0011)
+
+- [x] **3a** Input event core (HID usage IDs for all keyboards, bounded queue), PS/2 i8042 driver (set-1 decoder incl. E0/Pause/PrintScreen, IntelliMouse wheel), debug-image input echo. Test: keys + mouse injected over QMP (QEMU) and `keyboardputscancode` (VirtualBox). Bug found by the test: 0xAA (left Shift release) was filtered as "self-test OK".
+- [x] **3b** xHCI driver: BIOS handoff, reset, rings, USB2/USB3 root ports, enumeration, descriptors, USB 2 hubs (route string, TT), interrupt-IN endpoints; events polled from the 1 kHz tick. Test: QEMU keyboard/mouse/tablet/hub + device behind the hub; VirtualBox's own xHCI with its USB keyboard + tablet.
+- [x] **3c** USB HID: report-descriptor parser, keyboards (incl. NKRO), mice, tablets, joysticks/gamepads (axes, hat, buttons), boot-protocol fallback, Xbox 360 XInput decoder. Test: USB keyboard/mouse/tablet reports injected over QMP and checked event by event; gamepad + XInput decoders on synthetic data.
+- [x] **3d** C64 keymaps (`shared/c64keymap`): positional (default) + symbolic (US, German); matrix and all symbolic characters verified against the KERNAL decode tables; host tests now part of `xtask test` (`host-*` rows). `docs/keymap.md`.
+- Also: clock extension made lock-free (CAS): the lock with interrupts off lost timer ticks with 4 CPUs on the PM timer.
+
+Open / not yet verified:
+- **Real gamepads untested** (QEMU can't emulate one): needs the owner's pad + `viceboot-debug.img`.
+- Xbox One/Series pads (GIP protocol) unsupported; USB 3 hubs not configured as hubs (their USB 2 half works); xHCI uses polling, no MSI-X yet.
+- High-speed hub + low/full-speed device (TT path) not testable in QEMU (only full-speed hub) → real hardware.
+- Gamepad → C64 joystick port assignment and configuration: Phase 10 menu (default pad 0 → port 2).
+- Real hardware: PS/2 and USB input not yet tried on LAPTOP-VEGA / DESKTOP-ORION.
+- **Intermittent:** `ktest-smp-pmtimer-uefi` (4 CPUs reading QEMU's PM timer concurrently) failed twice in full-suite runs, with different symptoms (84 ticks / 100 ms, later 198 ticks / 100 ms). 10/10 isolated runs and the following full run passed. The test now measures each window with three clocks (APIC ticks, now_ns, raw TSC), so the next occurrence shows which one is off. Suspected: host load on the nested KVM (QEMU serialises PM-timer reads in userspace), not yet proven.
+
+Phases 4–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
 

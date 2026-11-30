@@ -3,7 +3,7 @@
 # script; xtask drives it.
 [workspace]
 resolver = "3"
-members = ["xtask", "shared/testpattern"]
+members = ["xtask", "shared/testpattern", "shared/c64keymap"]
 
 [workspace.package]
 edition = "2024"

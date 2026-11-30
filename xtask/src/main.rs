@@ -334,6 +334,13 @@ fn qemu_devices_for(test: &str) -> Vec<&'static str> {
             "-device", "usb-hub,bus=xhci.0,port=4",
             "-device", "usb-kbd,bus=xhci.0,port=4.1",
         ],
+        // HID: devices with IDs so input can be aimed at exactly one of them.
+        "hid" => vec![
+            "-device", "qemu-xhci,id=xhci",
+            "-device", "usb-kbd,bus=xhci.0,port=1,id=ukbd",
+            "-device", "usb-mouse,bus=xhci.0,port=2,id=umouse",
+            "-device", "usb-tablet,bus=xhci.0,port=3,id=utab",
+        ],
         _ => Vec::new(),
     }
 }
@@ -369,6 +376,46 @@ fn interactions_for(test: &str) -> Vec<qemu::Interaction> {
                 ],
             },
         ],
+        "hid" => {
+            // No `device`: in QEMU 8.2 it names a *display* device and aborts with -display none.
+            // Input goes to the most recently added handler: the USB keyboard (added after the
+            // machine's PS/2 keyboard), the USB mouse for relative and the tablet for absolute events.
+            let to = |_dev: &str, events: serde_json::Value| ("input-send-event", json!({ "events": events }));
+            let k = |q: &str, down: bool| json!({"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": q}}});
+            let b = |btn: &str, down: bool| json!({"type": "btn", "data": {"down": down, "button": btn}});
+            vec![
+                qemu::Interaction {
+                    when: "VICEBOOT-INPUT-READY: usb-keys",
+                    commands: vec![
+                        to("ukbd", json!([k("shift", true)])),
+                        to("ukbd", json!([k("a", true)])),
+                        to("ukbd", json!([k("a", false)])),
+                        to("ukbd", json!([k("shift", false)])),
+                        to("ukbd", json!([k("up", true)])),
+                        to("ukbd", json!([k("up", false)])),
+                        to("ukbd", json!([k("ctrl_r", true)])),
+                        to("ukbd", json!([k("ctrl_r", false)])),
+                    ],
+                },
+                qemu::Interaction {
+                    when: "VICEBOOT-INPUT-READY: usb-mouse",
+                    commands: vec![
+                        to("umouse", json!([{"type": "rel", "data": {"axis": "x", "value": 15}}, {"type": "rel", "data": {"axis": "y", "value": -7}}])),
+                        to("umouse", json!([b("right", true)])),
+                        to("umouse", json!([b("right", false)])),
+                        to("umouse", json!([b("wheel-down", true)])),
+                        to("umouse", json!([b("wheel-down", false)])),
+                    ],
+                },
+                qemu::Interaction {
+                    when: "VICEBOOT-INPUT-READY: usb-tablet",
+                    commands: vec![to(
+                        "utab",
+                        json!([{"type": "abs", "data": {"axis": "x", "value": 16384}}, {"type": "abs", "data": {"axis": "y", "value": 8192}}]),
+                    )],
+                },
+            ]
+        }
         _ => Vec::new(),
     }
 }
@@ -604,6 +651,36 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
         }
     }
 
+    // USB HID on VirtualBox's own xHCI: its emulated USB keyboard and tablet must be
+    // enumerated and classified (Phase 3c; the QEMU-specific `hid` test is skipped here).
+    let name = "boot-efi-usb-hid".to_string();
+    if selected(&name) {
+        eprintln!("xtask: vbox {name} ...");
+        let r = match vbox::run_case_full(&name, Fw::Uefi, Media::Img, &imgs.img, Duration::from_secs(90), &[], &["--keyboard", "usb", "--mouse", "usbtablet"]) {
+            Ok(o) => {
+                let mut problems = Vec::new();
+                if !o.got_result {
+                    problems.push("no VICEBOOT-RESULT line within 90 s".to_string());
+                }
+                if let Err(e) = check_log(&o.log, Fw::Uefi, Expect::Boot) {
+                    problems.push(e);
+                }
+                for want in ["Keyboard", "Tablet"] {
+                    if !o.log.lines().any(|l| l.starts_with("usb.hid: ") && l.trim_end().ends_with(want)) {
+                        problems.push(format!("no USB HID {want} in the boot report"));
+                    }
+                }
+                if problems.is_empty() {
+                    CaseResult { suite: "vbox", name, ok: true, detail: format!("{:.1} s, USB keyboard + tablet classified", o.elapsed.as_secs_f64()) }
+                } else {
+                    CaseResult { suite: "vbox", name, ok: false, detail: problems.join("; ") }
+                }
+            }
+            Err(e) => CaseResult { suite: "vbox", name, ok: false, detail: e },
+        };
+        results.push(r);
+    }
+
     // Kernel test binaries on VirtualBox's platform too (PIIX3, no HPET, xAPIC,
     // different timer behaviour under Hyper-V), EFI only to keep the suite short.
     let dir = out().join("test");
@@ -657,10 +734,37 @@ fn preserve_failure_logs(results: &[CaseResult]) {
     }
 }
 
+/// `cargo test` of the host-testable shared crates; one result row per crate.
+fn host_suite(results: &mut Vec<CaseResult>) {
+    for krate in ["testpattern", "c64keymap"] {
+        let name = format!("host-{krate}");
+        if !selected(&name) {
+            continue;
+        }
+        let out = std::process::Command::new("cargo").current_dir(util::root()).args(["test", "-q", "-p", krate]).output();
+        let r = match out {
+            Ok(o) => {
+                let text = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+                let summary = text.lines().find(|l| l.starts_with("test result:") && !l.contains(" 0 passed")).unwrap_or("").to_string();
+                if o.status.success() {
+                    CaseResult { suite: "host", name, ok: true, detail: summary }
+                } else {
+                    let fails: Vec<&str> = text.lines().filter(|l| l.contains("FAILED") || l.contains("panicked")).take(4).collect();
+                    CaseResult { suite: "host", name, ok: false, detail: fails.join(" / ") }
+                }
+            }
+            Err(e) => CaseResult { suite: "host", name, ok: false, detail: format!("cannot run cargo: {e}") },
+        };
+        results.push(r);
+    }
+}
+
 fn cmd_test(do_qemu: bool, do_vbox: bool) -> R<()> {
     util::require_linux()?;
     let mut results = Vec::new();
     let mut errors = Vec::new();
+    // Host unit tests of the shared crates (pattern, keymap): fast, run with every suite.
+    host_suite(&mut results);
     if do_qemu {
         if let Err(e) = qemu_suite(&mut results) {
             errors.push(format!("qemu suite aborted: {e}"));

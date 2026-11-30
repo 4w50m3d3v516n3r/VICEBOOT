@@ -66,6 +66,11 @@ pub struct KeyInjection {
 }
 
 pub fn run_case_with(case: &str, fw: Fw, media: Media, image: &Path, timeout: Duration, keys: &[KeyInjection]) -> R<Outcome> {
+    run_case_full(case, fw, media, image, timeout, keys, &[])
+}
+
+/// `vm_extra`: additional `modifyvm` arguments (e.g. USB keyboard/tablet).
+pub fn run_case_full(case: &str, fw: Fw, media: Media, image: &Path, timeout: Duration, keys: &[KeyInjection], vm_extra: &[&str]) -> R<Outcome> {
     let vm = format!("viceboot-test-{case}");
     let base = out().join("vbox");
     let results = out().join("test");
@@ -105,6 +110,7 @@ pub fn run_case_with(case: &str, fw: Fw, media: Media, image: &Path, timeout: Du
         .args(["--graphicscontroller", "vmsvga"])
         .args(["--audio-enabled", "off", "--nic1", "none"])
         .args(["--usb-xhci", "on"])
+        .args(vm_extra)
         .args(["--uart1", "0x3F8", "4", "--uartmode1", "file"])
         .arg(win(&log)?)
         .args(["--boot1", if media == Media::Iso { "dvd" } else { "disk" }, "--boot2", "none", "--boot3", "none", "--boot4", "none"]))?;

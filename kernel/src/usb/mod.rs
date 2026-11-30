@@ -2,6 +2,8 @@
 //! (keyboard, mouse, gamepads) build on this in Phase 3c.
 
 pub mod desc;
+pub mod hid;
+pub mod hidparse;
 pub mod xhci;
 
 use alloc::vec::Vec;
@@ -25,6 +27,7 @@ pub fn init() {
         }
         v
     });
+    hid::attach_all();
 }
 
 pub fn controllers() -> &'static [&'static xhci::Controller] {
@@ -64,6 +67,7 @@ pub fn report() {
             c.handoff
         );
     }
+    hid::report();
     for (i, d) in devices() {
         let mut path = alloc::format!("{}", d.root_port);
         for p in &d.path {

@@ -32,6 +32,28 @@ pub enum Event {
     MouseButton { button: u8, down: bool, source: Source },
     /// Wheel detents, + = away from the user (scroll up).
     MouseWheel { delta: i32, source: Source },
+    /// Absolute pointer (tablet): position within 0..=max on each axis.
+    MouseAbs { x: u32, y: u32, max_x: u32, max_y: u32, source: Source },
+    /// Joystick/gamepad state changed (`pad` = pad index, 0 = first found).
+    Gamepad { pad: u8, state: PadState, source: Source },
+}
+
+/// A joystick/gamepad's full state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PadState {
+    /// X, Y, Z, Rx, Ry, Rz scaled to -32768..=32767 (+Y = down, like the screen).
+    /// XInput pads: left stick X/Y, left trigger, right stick X/Y, right trigger.
+    pub axes: [i16; 6],
+    /// Hat / D-pad: 0 = up, then clockwise in 45° steps to 7 = up-left; 8 = centred.
+    pub hat: u8,
+    /// Button n is bit n (HID button usage n+1).
+    pub buttons: u32,
+}
+
+impl Default for PadState {
+    fn default() -> Self {
+        PadState { axes: [0; 6], hat: 8, buttons: 0 }
+    }
 }
 
 const CAPACITY: usize = 4096;
