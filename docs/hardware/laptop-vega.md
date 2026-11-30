@@ -43,3 +43,15 @@ Pasted by the owner on 2026-11-30 (output of `tools/hwprobe.ps1`, header trimmed
   needed: VICEBOOT uses the firmware framebuffer (GOP).
 - `hwprobe.ps1` doesn't list the Intel DSP audio device because its Windows device class isn't one the
   script filters for. To be improved.
+
+## VICEBOOT input test (2026-11-30, `viceboot-debug.img`, photo of the input echo)
+
+Boot summary unchanged: UEFI, 28/28 CPUs, TSC trusted, 172 MiB reclaimed, 32302 MiB usable, 1920x1080.
+
+| Device | Result |
+|---|---|
+| USB keyboard (slot 4) | **works**: `T` down/up, positional map → C64 `T` |
+| USB mouse (slot 1) | **works**: left button, relative motion |
+| USB gamepad (slot 2, model not recorded) | **works**: buttons (bits 2, 3), D-pad as hat (0 = up, 4 = down, 8 = centred), left stick Y full sweep −128 → −32767 → back, smooth. Rest values: sticks ±128 (0.4 % offset, inside any dead zone), triggers −32768 (released). Axis layout `[LX, LY, LT, RX, RY, RT]` = XInput order. |
+| Internal keyboard (PS/2 or other) | not shown in the photo: to check |
+| Touchpad | not shown; Windows lists a "HID-compliant touch pad", most likely I2C-HID (not supported by VICEBOOT) |
