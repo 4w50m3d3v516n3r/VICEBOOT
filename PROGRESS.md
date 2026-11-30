@@ -24,7 +24,7 @@ Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]`
 - [x] `xtask build` → `out/viceboot.img` (128 MiB GPT: FAT32 ESP `VICEBOOT` + 1 MiB BIOS-boot partition, see ADR 0001 for why it isn't a single partition) + `out/viceboot.iso` (hybrid). Limine fetched, SHA-256-pinned, GPG-verified once.
 - [x] `xtask test qemu`: 7/7 green: boot BIOS/UEFI × img/ISO, kernel tests BIOS/UEFI, harness self-check (failing kernel must show FAIL)
 - [x] `xtask test vbox`: 4/4 green: BIOS/EFI × img/ISO on VirtualBox 7.2.22 (throw-away VMs, serial log + screenshot in `out/test/`, cleaned up afterwards)
-- [ ] KVM in WSL: `kvm_intel` isn't loaded at WSL start (no systemd). The fix is in SETUP.md §3 and needs the owner (the change to `/etc/wsl.conf` was outside what I'm allowed to do). Until then QEMU runs in TCG; all tests pass anyway.
+- [x] KVM in WSL: owner added the `[boot]` command (2026-11-30). `/dev/kvm` is `root:kvm 660`, and `xtask test qemu` runs with `accel: kvm` (7/7 green, UEFI cases 2.0–2.2 s instead of 2.6–3.1 s). Note: the boot command runs asynchronously, so a command issued in the very first moment after WSL starts may still see no `/dev/kvm`; xtask then falls back to TCG and the tests still pass.
 
 ### Phase 0 test report (2026-11-30, `cargo xtask test all`)
 
