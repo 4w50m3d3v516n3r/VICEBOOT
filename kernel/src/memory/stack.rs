@@ -12,6 +12,8 @@ use super::paging::{FLAGS_RAM, STACK_AREA, STACK_BASE, map_new};
 pub const DEFAULT_PAGES: u64 = 16;
 
 static NEXT: AtomicU64 = AtomicU64::new(STACK_BASE);
+/// (bottom, top) of every stack handed out.
+static STACKS: spin::Mutex<alloc::vec::Vec<(u64, u64)>> = spin::Mutex::new(alloc::vec::Vec::new());
 
 /// Allocate a stack of `pages` pages below a guard page. Returns its top (16-byte aligned).
 pub fn alloc(pages: u64) -> u64 {
@@ -19,7 +21,14 @@ pub fn alloc(pages: u64) -> u64 {
     let base = NEXT.fetch_add(slot, Ordering::SeqCst);
     assert!(base + slot <= STACK_BASE + STACK_AREA, "kernel stack area exhausted");
     map_new(base + PAGE, pages, FLAGS_RAM);
-    base + slot
+    let (bottom, top) = (base + PAGE, base + slot);
+    super::critical(|| STACKS.lock().push((bottom, top)));
+    top
+}
+
+/// (bottom, top) of the kernel stack containing `addr`, if any.
+pub fn containing(addr: u64) -> Option<(u64, u64)> {
+    super::critical(|| STACKS.lock().iter().copied().find(|&(b, t)| addr >= b && addr < t))
 }
 
 /// Lowest mapped address of the stack whose top is `top`, and its guard page.

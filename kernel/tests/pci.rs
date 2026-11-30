@@ -79,7 +79,7 @@ fn bars_are_power_of_two_aligned_and_disjoint() {
 
 #[test_case]
 fn framebuffer_lies_in_a_display_device_bar() {
-    let fb_virt = boot::FRAMEBUFFER.response().unwrap().framebuffers()[0].address() as u64;
+    let fb_virt = boot::info().framebuffers[0].address;
     let fb_phys = fb_virt - hhdm();
     let hit = pci::devices().iter().filter(|d| d.class == 0x03).find_map(|d| {
         d.bars.iter().find_map(|b| match *b {

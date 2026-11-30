@@ -86,17 +86,21 @@ fn ecam_and_legacy_config_access_agree() {
 fn pm_timer_counts() {
     let (port, bits) = info().pm_timer.expect("FADT describes no PM timer");
     assert!(bits == 24 || bits == 32);
+    // Rate against the time that actually passed (a host preemption inside the
+    // window then cancels out). 20 ms keeps a 24-bit counter far from wrapping.
+    let t0 = kernel::time::now_ns();
     // SAFETY: PM_TMR port from the FADT; read-only.
     let a = unsafe { kernel::port::inl(port) };
-    kernel::time::busy_wait_us(1000);
+    kernel::time::busy_wait_us(20_000);
     let b = unsafe { kernel::port::inl(port) };
-    // 1 ms at 3.579545 MHz is ~3580 ticks.
+    let elapsed_ns = kernel::time::now_ns() - t0;
     let mask = if bits == 32 { u32::MAX } else { 0xFF_FFFF };
-    let d = b.wrapping_sub(a) & mask;
+    let d = (b.wrapping_sub(a) & mask) as u64;
+    let hz = d * 1_000_000_000 / elapsed_ns;
     if kernel::cpu::timers_are_coarse() {
-        // Rate is asserted over 3 RTC seconds in tests/time.rs; 1 ms windows are meaningless there.
-        kernel::kprintln!("REPORT-ONLY on {}: PM timer advanced {d} ticks in 1 ms", kernel::cpu::hypervisor_name());
+        // Rate is asserted over 3 RTC seconds in tests/time.rs; short windows are meaningless there.
+        kernel::kprintln!("REPORT-ONLY on {}: PM timer rate {hz} Hz over 20 ms", kernel::cpu::hypervisor_name());
         return;
     }
-    assert!((3000..20_000).contains(&d), "PM timer advanced {d} ticks in 1 ms");
+    assert!((3_400_000..3_760_000).contains(&hz), "PM timer runs at {hz} Hz, want 3579545 Hz +-5 %");
 }

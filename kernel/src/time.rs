@@ -17,17 +17,22 @@ use crate::port::inl;
 const PM_TIMER_HZ: u64 = 3_579_545;
 
 enum Ref {
-    /// Virtual address of the HPET register block, counter frequency in Hz.
-    Hpet { regs: u64, hz: u64 },
-    /// I/O port of PM_TMR, counter width in bits.
+    /// Virtual address of the HPET register block, counter frequency in Hz,
+    /// counter width (64, or 32 if COUNT_SIZE_CAP is clear).
+    Hpet { regs: u64, hz: u64, bits: u32 },
+    /// I/O port of PM_TMR, counter width in bits (24 or 32).
     PmTimer { port: u16, bits: u32 },
 }
 
 static REF: Once<Ref> = Once::new();
-/// Extension state for the 24/32-bit PM timer: (last raw value, accumulated 64-bit count).
-static PM_EXT: Mutex<(u64, u64)> = Mutex::new((0, 0));
+/// Extension state for narrow counters (24/32-bit PM timer, 32-bit HPET):
+/// (last raw value, accumulated 64-bit count).
+static EXT: Mutex<(u64, u64)> = Mutex::new((0, 0));
 static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 static TSC_INVARIANT: AtomicBool = AtomicBool::new(false);
+/// The TSC passed every check in `trust_tsc` and drives `now_ns`.
+static TSC_TRUSTED: AtomicBool = AtomicBool::new(false);
+static TSC_VERDICT: Once<&'static str> = Once::new();
 static TSC_BASE: AtomicU64 = AtomicU64::new(0);
 static REF_BASE: AtomicU64 = AtomicU64::new(0);
 
@@ -46,19 +51,49 @@ fn hpet_write(regs: u64, off: u64, v: u64) {
     unsafe { ((regs + off) as *mut u64).write_volatile(v) }
 }
 
+/// The hardware counter value, masked to its width.
+fn raw_counter(r: &Ref) -> u64 {
+    match r {
+        Ref::Hpet { regs, bits, .. } => hpet_read(*regs, 0xF0) & mask(*bits),
+        // SAFETY: PM_TMR is a read-only counter port described by the FADT.
+        Ref::PmTimer { port, bits } => (unsafe { inl(*port) } as u64) & mask(*bits),
+    }
+}
+
+fn mask(bits: u32) -> u64 {
+    if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 }
+}
+
 /// Raw reference counter, extended to 64 bits.
+///
+/// For narrow counters the hardware read happens *inside* the lock: reading
+/// first and locking second let two CPUs apply their deltas out of order, which
+/// wrapped the delta into a 20-minute forward jump (found on 4-vCPU VirtualBox).
+/// The extension needs a read at least once per wrap period (4.7 s for a 24-bit
+/// PM timer); `tick` takes care of that.
 pub fn ref_ticks() -> u64 {
-    match REF.get().expect("time::init not called") {
-        Ref::Hpet { regs, .. } => hpet_read(*regs, 0xF0),
-        Ref::PmTimer { port, bits } => crate::memory::critical(|| {
-            // SAFETY: PM_TMR is a read-only counter port described by the FADT.
-            let raw = unsafe { inl(*port) } as u64 & ((1u64 << bits) - 1);
-            let mut g = PM_EXT.lock();
-            let delta = raw.wrapping_sub(g.0) & ((1u64 << bits) - 1);
-            g.0 = raw;
-            g.1 += delta;
-            g.1
-        }),
+    let r = REF.get().expect("time::init not called");
+    let bits = match r {
+        Ref::Hpet { bits, .. } | Ref::PmTimer { bits, .. } => *bits,
+    };
+    if bits >= 64 {
+        return raw_counter(r);
+    }
+    crate::memory::critical(|| {
+        let mut g = EXT.lock();
+        let raw = raw_counter(r);
+        let delta = raw.wrapping_sub(g.0) & mask(bits);
+        g.0 = raw;
+        g.1 += delta;
+        g.1
+    })
+}
+
+/// Called once per second from the boot CPU's timer interrupt: keeps the
+/// software extension of narrow counters from missing a wrap.
+pub fn tick() {
+    if REF.get().is_some() {
+        let _ = ref_ticks();
     }
 }
 
@@ -71,6 +106,7 @@ pub fn ref_hz() -> u64 {
 
 pub fn ref_name() -> &'static str {
     match REF.get() {
+        Some(Ref::Hpet { bits: 32, .. }) => "hpet32",
         Some(Ref::Hpet { .. }) => "hpet",
         Some(Ref::PmTimer { .. }) => "acpi-pm-timer",
         None => "none",
@@ -85,9 +121,64 @@ pub fn tsc_invariant() -> bool {
     TSC_INVARIANT.load(Ordering::Relaxed)
 }
 
+/// Whether the TSC drives `now_ns`, and why (or why not).
+pub fn tsc_trusted() -> bool {
+    TSC_TRUSTED.load(Ordering::Relaxed)
+}
+
+pub fn tsc_verdict() -> &'static str {
+    TSC_VERDICT.get().copied().unwrap_or("not checked")
+}
+
+/// TSC frequency claimed by the CPU itself: exact from CPUID 0x15 (TSC/crystal
+/// ratio and crystal frequency), else approximate (nominal frequency, CPUID 0x16).
+/// Returns (Hz, exact).
+pub fn cpuid_tsc_hz() -> Option<(u64, bool)> {
+    let max = __cpuid(0).eax;
+    if max >= 0x15 {
+        let l = __cpuid(0x15);
+        if l.eax != 0 && l.ebx != 0 && l.ecx != 0 {
+            return Some((l.ecx as u64 * l.ebx as u64 / l.eax as u64, true));
+        }
+    }
+    if max >= 0x16 {
+        let mhz = __cpuid(0x16).eax & 0xFFFF;
+        if mhz != 0 {
+            return Some((mhz as u64 * 1_000_000, false));
+        }
+    }
+    None
+}
+
+/// Decide whether the TSC may drive the clock. The CPUID "invariant" bit alone is
+/// not enough: VirtualBox on Hyper-V with more than one vCPU sets it, yet its TSC
+/// doesn't advance at the real-time rate (calibrated 27 MHz instead of 2.5 GHz
+/// with 4 vCPUs; ADR 0009).
+fn trust_tsc(invariant: bool, short: &[u64; 3], long: u64) -> (bool, &'static str) {
+    if !invariant {
+        return (false, "not invariant (CPUID 0x80000007)");
+    }
+    let med = short[1];
+    let close = |a: u64, b: u64, permille: u64| a.abs_diff(b) * 1000 <= b * permille;
+    if !short.iter().all(|&m| close(m, med, 5)) || !close(long, med, 5) {
+        return (false, "unstable: repeated calibrations disagree by more than 0.5 %");
+    }
+    match cpuid_tsc_hz() {
+        Some((hz, true)) if !close(med, hz, 10) => return (false, "differs from CPUID 0x15 by more than 1 %"),
+        Some((hz, false)) if !close(med, hz, 100) => return (false, "differs from the nominal frequency (CPUID 0x16) by more than 10 %"),
+        Some(_) => return (true, "invariant, stable, matches CPUID"),
+        None => {}
+    }
+    match crate::boot::info().tsc_freq {
+        Some(l) if !close(med, l, 20) => (false, "differs from Limine's measurement by more than 2 %"),
+        Some(_) => (true, "invariant, stable, matches Limine's measurement"),
+        None => (false, "nothing independent to check the calibration against"),
+    }
+}
+
 /// Nanoseconds since `init`. Monotonic.
 pub fn now_ns() -> u64 {
-    if tsc_invariant() {
+    if tsc_trusted() {
         let d = rdtsc().saturating_sub(TSC_BASE.load(Ordering::Relaxed));
         (d as u128 * 1_000_000_000 / tsc_hz() as u128) as u64
     } else {
@@ -134,29 +225,32 @@ pub fn init() -> Result<(), &'static str> {
         // General config: ENABLE_CNF on, LEG_RT_CNF off (we don't use legacy routing).
         let cfg = hpet_read(regs, 0x10);
         hpet_write(regs, 0x10, (cfg | 1) & !2);
-        Ref::Hpet { regs, hz: 1_000_000_000_000_000 / period_fs }
+        // COUNT_SIZE_CAP (bit 13): 64-bit main counter.
+        let bits = if cap & (1 << 13) != 0 { 64 } else { 32 };
+        Ref::Hpet { regs, hz: 1_000_000_000_000_000 / period_fs, bits }
     } else if let Some((port, bits)) = acpi.and_then(|a| a.pm_timer) {
         Ref::PmTimer { port, bits }
     } else {
         return Err("no reference clock: neither HPET nor ACPI PM timer described by ACPI");
     };
     REF.call_once(|| r);
-    if let Ref::PmTimer { port, bits } = REF.get().unwrap() {
-        // SAFETY: PM_TMR port from the FADT.
-        let raw = unsafe { inl(*port) } as u64 & ((1u64 << bits) - 1);
-        *PM_EXT.lock() = (raw, 0);
-    }
+    let raw = raw_counter(REF.get().unwrap());
+    crate::memory::critical(|| *EXT.lock() = (raw, 0));
 
     // (`__cpuid` is safe on x86-64: CPUID always exists.)
     let max_ext = __cpuid(0x8000_0000).eax;
     let invariant = max_ext >= 0x8000_0007 && __cpuid(0x8000_0007).edx & (1 << 8) != 0;
 
-    // Median of three 20 ms measurements.
+    // Median of three 20 ms measurements, plus one 100 ms measurement as a stability check.
     let mut m = [measure_tsc_hz(20), measure_tsc_hz(20), measure_tsc_hz(20)];
     m.sort_unstable();
+    let long = measure_tsc_hz(100);
+    let (trusted, verdict) = trust_tsc(invariant, &m, long);
     TSC_HZ.store(m[1], Ordering::Relaxed);
     REF_BASE.store(ref_ticks(), Ordering::Relaxed);
     TSC_BASE.store(rdtsc(), Ordering::Relaxed);
     TSC_INVARIANT.store(invariant, Ordering::Relaxed);
+    TSC_TRUSTED.store(trusted, Ordering::Relaxed);
+    TSC_VERDICT.call_once(|| verdict);
     Ok(())
 }

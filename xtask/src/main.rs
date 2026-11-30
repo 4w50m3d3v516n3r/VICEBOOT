@@ -24,7 +24,30 @@ cargo xtask <command>
   test qemu                         headless QEMU suite (BIOS+UEFI, disk image + ISO, kernel tests)
   test vbox                         VirtualBox acceptance suite (BIOS+EFI, disk image + ISO)
   test all                          everything that runs without real hardware
+    test ... --only <text>          only cases whose name contains <text> (e.g. --only ktest-time)
 ";
+
+static FILTER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+fn set_filter(rest: &[&str]) -> R<()> {
+    let f = match rest {
+        [] => None,
+        ["--only", s] => Some(s.to_string()),
+        _ => return Err(format!("unknown test options: {}", rest.join(" "))),
+    };
+    let _ = FILTER.set(f);
+    Ok(())
+}
+
+/// Whether a case is selected by `--only`.
+fn selected(name: &str) -> bool {
+    FILTER.get().and_then(|f| f.as_deref()).is_none_or(|f| name.contains(f))
+}
+
+/// Placeholder for a case skipped by `--only` (dropped from the report).
+fn skipped(name: String) -> CaseResult {
+    CaseResult { suite: "skip", name, ok: true, detail: String::new() }
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,9 +55,9 @@ fn main() {
     let r = match a.as_slice() {
         ["build", rest @ ..] => cmd_build(rest.contains(&"--release")).map(|_| ()),
         ["qemu", rest @ ..] => cmd_qemu(rest),
-        ["test", "qemu"] => cmd_test(true, false),
-        ["test", "vbox"] => cmd_test(false, true),
-        ["test", "all"] => cmd_test(true, true),
+        ["test", "qemu", rest @ ..] => set_filter(rest).and_then(|_| cmd_test(true, false)),
+        ["test", "vbox", rest @ ..] => set_filter(rest).and_then(|_| cmd_test(false, true)),
+        ["test", "all", rest @ ..] => set_filter(rest).and_then(|_| cmd_test(true, true)),
         ["help"] | ["--help"] | ["-h"] | [] => {
             print!("{HELP}");
             Ok(())
@@ -121,6 +144,9 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                 ("acpi.ioapic: ", "I/O APIC from the MADT"),
                 ("time: ref=", "calibrated clock"),
                 ("pci.dev: 00:00.0 ", "PCI host bridge at 00:00.0"),
+                ("mem.reclaimed: true", "bootloader memory reclaimed"),
+                // Test VMs have 4 CPUs (QEMU -smp 4, VirtualBox --cpus 4); all must come up.
+                ("smp: 4 CPUs online of 4", "all 4 CPUs online"),
                 ("boot.selftest_module: ok", "intact selftest module"),
                 ("boot.fb0.pattern: drawn, 0 readback mismatches", "test pattern drawn and read back"),
             ] {
@@ -183,6 +209,9 @@ fn run_qemu_case_with(
     extra: &[&str],
     must_contain: &[&str],
 ) -> R<CaseResult> {
+    if !selected(&name) {
+        return Ok(skipped(name));
+    }
     let log_path = qemu::log_path(&name);
     let png = qemu::png_path(&name);
     let _ = std::fs::remove_file(&png);
@@ -282,7 +311,7 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     }
     let ref_png = qemu::png_path("boot-uefi-img");
     let ref_log = std::fs::read_to_string(qemu::log_path("boot-uefi-img")).unwrap_or_default();
-    if ref_png.exists() {
+    if ref_png.exists() && selected("harness-rejects-wrong-screenshot") {
         results.push(screenshot_checker_rejects_wrong_image(&ref_png, &ref_log));
     }
 
@@ -324,6 +353,18 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 )?);
             }
         }
+        if test == "smp" {
+            // Concurrent clock reads on the narrow-counter path (QEMU's 24-bit PM timer).
+            results.push(run_qemu_case_with(
+                "ktest-smp-pmtimer-uefi".into(),
+                Fw::Uefi,
+                Media::Img,
+                &t.img,
+                Expect::UnitTests,
+                &["-machine", "hpet=off"],
+                &["time: ref=acpi-pm-timer"],
+            )?);
+        }
         if test == "pci" {
             // Legacy-only config access (Phase 2e): i440FX has no MCFG/ECAM.
             results.push(run_qemu_case_with(
@@ -356,7 +397,7 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                     &t.img,
                     Expect::UnitTests,
                     &["-cpu", "host,+invtsc"],
-                    &["invariant=true"],
+                    &["clock=tsc"],
                 )?);
             } else {
                 results.push(CaseResult {
@@ -376,14 +417,41 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     Ok(())
 }
 
+/// VirtualBox cases that hung before Limine ran (no serial output at all) and were retried once.
+static VBOX_RETRIES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Run one VirtualBox case. If the VM produced *no serial output at all* (it hung
+/// in VirtualBox's own UEFI firmware, observed in `CpuMpPei.efi` with several
+/// vCPUs, 2 of ~40 boots), keep that attempt's logs in out/test/failed/ and retry
+/// once. Any case that printed something is never retried.
+fn run_vbox_case(name: &str, fw: Fw, media: Media, image: &Path) -> R<vbox::Outcome> {
+    let o = vbox::run_case(name, fw, media, image, Duration::from_secs(90))?;
+    if o.got_result || !o.log.trim().is_empty() {
+        return Ok(o);
+    }
+    let dir = out().join("test/failed");
+    let _ = std::fs::create_dir_all(&dir);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    for ext in ["log", "png", "vmstate", "vboxlog"] {
+        let src = out().join("test").join(format!("vbox-{name}.{ext}"));
+        let _ = std::fs::copy(&src, dir.join(format!("{stamp}-vbox-{name}-firmware-hang.{ext}")));
+    }
+    eprintln!("xtask: vbox {name}: no output at all (VM firmware hang?), retrying once");
+    VBOX_RETRIES.lock().unwrap().push(name.to_string());
+    vbox::run_case(name, fw, media, image, Duration::from_secs(90))
+}
+
 fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
     eprintln!("xtask: VirtualBox suite (VBoxManage {})", vbox::version()?);
     let imgs = cmd_build(false)?;
     for fw in [Fw::Bios, Fw::Uefi] {
         for (media, image) in [(Media::Img, &imgs.img), (Media::Iso, &imgs.iso)] {
             let name = format!("boot-{}-{}", if fw == Fw::Uefi { "efi" } else { "bios" }, media_tag(media));
+            if !selected(&name) {
+                continue;
+            }
             eprintln!("xtask: vbox {name} ...");
-            let r = match vbox::run_case(&name, fw, media, image, Duration::from_secs(90)) {
+            let r = match run_vbox_case(&name, fw, media, image) {
                 Ok(o) => {
                     let mut problems = Vec::new();
                     if !o.got_result {
@@ -423,8 +491,11 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
     for (test, exe) in kernel::build_tests()? {
         let t = make_images(&exe, &dir, &format!("ktest-{test}"))?;
         let name = format!("ktest-{test}-efi");
+        if !selected(&name) {
+            continue;
+        }
         eprintln!("xtask: vbox {name} ...");
-        let r = match vbox::run_case(&name, Fw::Uefi, Media::Img, &t.img, Duration::from_secs(90)) {
+        let r = match run_vbox_case(&name, Fw::Uefi, Media::Img, &t.img) {
             Ok(o) => {
                 let mut problems = Vec::new();
                 if !o.got_result {
@@ -446,6 +517,22 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
     Ok(())
 }
 
+/// Copy the serial log (and screenshot) of every failed case to out/test/failed/,
+/// so a later passing run doesn't overwrite the evidence.
+fn preserve_failure_logs(results: &[CaseResult]) {
+    let dir = out().join("test/failed");
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    for r in results.iter().filter(|r| !r.ok) {
+        for ext in ["log", "png", "stderr", "vmstate", "vboxlog"] {
+            let src = out().join("test").join(format!("{}-{}.{ext}", r.suite, r.name));
+            if src.exists() {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::fs::copy(&src, dir.join(format!("{stamp}-{}-{}.{ext}", r.suite, r.name)));
+            }
+        }
+    }
+}
+
 fn cmd_test(do_qemu: bool, do_vbox: bool) -> R<()> {
     util::require_linux()?;
     let mut results = Vec::new();
@@ -461,12 +548,17 @@ fn cmd_test(do_qemu: bool, do_vbox: bool) -> R<()> {
         }
     }
 
+    results.retain(|r| r.suite != "skip");
+    preserve_failure_logs(&results);
     let mut report = String::from("| suite | case | result | detail |\n|---|---|---|---|\n");
     for r in &results {
         report.push_str(&format!("| {} | {} | {} | {} |\n", r.suite, r.name, if r.ok { "PASS" } else { "FAIL" }, r.detail));
     }
     for e in &errors {
         report.push_str(&format!("| - | - | ERROR | {e} |\n"));
+    }
+    for name in VBOX_RETRIES.lock().unwrap().iter() {
+        report.push_str(&format!("| vbox | {name} | RETRIED | first attempt: no output at all (firmware hang); logs in out/test/failed/ |\n"));
     }
     let failed = results.iter().filter(|r| !r.ok).count() + errors.len();
     println!("\n{report}");

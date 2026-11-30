@@ -18,13 +18,37 @@ pub mod stack;
 
 pub const PAGE: u64 = 4096;
 
-/// Bring up memory management. Requires the Limine HHDM + memory map responses.
+/// Bring up memory management. Reads Limine's responses directly (the heap,
+/// and with it `boot::capture`, only exists afterwards).
 pub fn init() {
-    let hhdm = crate::boot::HHDM.response().expect("no HHDM response from Limine").offset;
-    let entries = crate::boot::MEMMAP.response().expect("no memory map from Limine").entries();
+    let hhdm = crate::boot::limine_hhdm();
+    let entries = crate::boot::limine_memmap();
     phys::init(entries, hhdm);
     paging::init(entries, hhdm);
     heap::init();
+}
+
+/// Give the bootloader-reclaimable memory (Limine's page tables, GDT, boot
+/// stacks, responses) to the frame allocator.
+///
+/// Preconditions, checked where possible:
+/// - `boot::capture` has copied everything the kernel needs,
+/// - every CPU runs on our page tables and its own kernel stack (`smp::start`),
+/// - nothing holds a pointer into a Limine response.
+///
+/// Afterwards the raw Limine accessors in `boot` panic.
+pub fn reclaim_bootloader_memory() {
+    assert!(!crate::boot::reclaimed(), "bootloader memory reclaimed twice");
+    let _ = crate::boot::info(); // capture must have happened
+    assert!(crate::smp::all_cpus_on_kernel_stacks(), "an AP may still run on a Limine stack");
+    let regions: alloc::vec::Vec<(u64, u64)> = crate::boot::info()
+        .memmap
+        .iter()
+        .filter(|e| e.kind == limine::memmap::MEMMAP_BOOTLOADER_RECLAIMABLE)
+        .map(|e| (e.base, e.length))
+        .collect();
+    crate::boot::mark_reclaimed();
+    phys::reclaim(&regions);
 }
 
 /// HHDM offset (physical address + offset = virtual address).

@@ -24,25 +24,34 @@ fn clock_is_monotonic() {
 #[test_case]
 fn tsc_frequency_is_plausible_and_matches_limine() {
     let hz = time::tsc_hz();
+    kprintln!("tsc: {hz} Hz, trusted={} ({})", time::tsc_trusted(), time::tsc_verdict());
+    if !time::tsc_trusted() {
+        // An invariant TSC that fails the checks is expected only on VirtualBox (ADR 0009).
+        assert!(!time::tsc_invariant() || cpu::timers_are_coarse(), "invariant TSC rejected: {}", time::tsc_verdict());
+        return;
+    }
     assert!((100_000_000..10_000_000_000).contains(&hz), "TSC {hz} Hz");
     // Limine measures the TSC frequency too (if it can); both must agree within 2 %.
-    if let Some(r) = boot::TSC_FREQ.response() {
-        let l = r.frequency;
+    if let Some(l) = boot::info().tsc_freq {
         kprintln!("tsc: ours {hz} Hz, Limine {l} Hz");
         assert!(hz.abs_diff(l) * 50 < l, "ours {hz} Hz vs Limine {l} Hz");
     }
 }
 
+/// A wait must never be shorter than asked (by the independent reference
+/// counter). An upper bound can't be asserted: the host may deschedule a VM.
 #[test_case]
-fn wait_10ms_matches_reference_counter() {
+fn wait_10ms_is_never_shorter_by_reference_counter() {
     let r0 = time::ref_ticks();
     time::busy_wait_us(10_000);
-    let ms = (time::ref_ticks() - r0) * 1000 / time::ref_hz();
+    let us = (time::ref_ticks() - r0) * 1_000_000 / time::ref_hz();
+    kprintln!("10 ms wait = {us} us by the reference counter");
     if cpu::timers_are_coarse() {
-        kprintln!("REPORT-ONLY on {}: 10 ms wait = {ms} ms by the reference counter", cpu::hypervisor_name());
+        kprintln!("REPORT-ONLY on {}: 10 ms wait", cpu::hypervisor_name());
         return;
     }
-    assert!((10..=15).contains(&ms), "10 ms wait took {ms} ms by the reference counter");
+    // 1 % slack for TSC calibration when now_ns runs on the TSC.
+    assert!(us >= 9_900, "10 ms wait took only {us} us by the reference counter");
 }
 
 /// How smoothly do the emulated timers advance? Over 2 s (by TSC), record the longest
@@ -54,8 +63,20 @@ fn timer_smoothness() {
     let (mut last_ref, mut last_tick) = (time::ref_ticks(), kernel::apic::timer_ticks());
     let (mut ref_since, mut tick_since) = (time::rdtsc(), time::rdtsc());
     let (mut ref_stall, mut tick_stall) = (0u64, 0u64);
+    // A virtual CPU descheduled by the host shows up as a jump between two loop
+    // iterations (normally microseconds apart). Such windows say nothing about the
+    // kernel: restart the stall measurement after them, and count them.
+    let preempt_limit = hz / 2000; // 0.5 ms
+    let (mut preemptions, mut longest_preemption) = (0u64, 0u64);
+    let mut prev = time::rdtsc();
     while time::rdtsc() < end {
         let now = time::rdtsc();
+        if now - prev > preempt_limit {
+            preemptions += 1;
+            longest_preemption = longest_preemption.max(now - prev);
+            (ref_since, tick_since) = (now, now);
+        }
+        prev = now;
         let (r, a) = (time::ref_ticks(), kernel::apic::timer_ticks());
         if r != last_ref {
             ref_stall = ref_stall.max(now - ref_since);
@@ -85,17 +106,45 @@ fn timer_smoothness() {
     }
     let idle_ms = idle_stall * 1000 / hz;
     kprintln!(
-        "smoothness ({}): busy-wait: longest {} stall {ref_ms} ms, longest APIC tick gap {tick_ms} ms; idle (hlt): longest APIC tick gap {idle_ms} ms",
+        "smoothness ({}): busy-wait: longest {} stall {ref_ms} ms, longest APIC tick gap {tick_ms} ms \
+         (excluding {preemptions} host preemptions, longest {} ms); idle (hlt): longest APIC tick gap {idle_ms} ms",
         cpu::hypervisor_name(),
-        time::ref_name()
+        time::ref_name(),
+        longest_preemption * 1000 / hz
     );
     if cpu::timers_are_coarse() {
         kprintln!("REPORT-ONLY on {}: timer smoothness", cpu::hypervisor_name());
         return;
     }
-    for (what, ms) in [("reference counter (busy)", ref_ms), ("APIC tick gap (busy)", tick_ms), ("APIC tick gap (idle)", idle_ms)] {
-        assert!(ms <= 5, "{what}: {ms} ms without progress");
+    // Idle gaps can't be separated from a late host wake-up; under a hypervisor allow more.
+    let idle_limit = if cpu::hypervisor().is_some() { 20 } else { 5 };
+    for (what, ms, limit) in [
+        ("reference counter (busy)", ref_ms, 5),
+        ("APIC tick gap (busy)", tick_ms, 5),
+        ("APIC tick gap (idle)", idle_ms, idle_limit),
+    ] {
+        assert!(ms <= limit, "{what}: {ms} ms without progress (limit {limit} ms)");
     }
+}
+
+/// Sleep 6 RTC seconds without reading our clock: longer than a 24-bit PM timer
+/// wraps (4.7 s). The once-per-second refresh from the timer tick must keep the
+/// software extension correct.
+#[test_case]
+fn clock_survives_counter_wrap_while_idle() {
+    rtc::wait_for_tick();
+    let t0 = time::now_ns();
+    let mut ticks = 0;
+    while ticks < 6 {
+        let s = rtc::seconds();
+        while rtc::seconds() == s {
+            cpu::idle();
+        }
+        ticks += 1;
+    }
+    let ms = (time::now_ns() - t0) / 1_000_000;
+    kprintln!("wrap: 6 RTC seconds idle = {ms} ms on our clock ({})", time::ref_name());
+    assert!((5900..=6100).contains(&ms), "6 RTC seconds idle took {ms} ms");
 }
 
 /// The RTC is the arbiter: over 3 RTC seconds, measure every time source we have
@@ -115,7 +164,7 @@ fn clocks_agree_with_rtc_over_3_seconds() {
     kprintln!(
         "rtc: 3 RTC seconds = now_ns {now_ms} ms, tsc {tsc_ms} ms, {} {ref_ms} ms, apic timer {apic_ms} ms (now_ns from {})",
         time::ref_name(),
-        if time::tsc_invariant() { "tsc" } else { "reference" }
+        if time::tsc_trusted() { "tsc" } else { "reference" }
     );
     for (what, ms) in [("now_ns", now_ms), (time::ref_name(), ref_ms), ("apic timer", apic_ms)] {
         assert!((2950..=3050).contains(&ms), "3 RTC seconds took {ms} ms by {what}");

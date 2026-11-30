@@ -1,8 +1,9 @@
 //! Linear framebuffer (UEFI GOP / VBE via Limine). Phase 1: pixel access + test pattern.
 //! Double buffering, scaling and frame pacing come in Phase 5.
 
-use limine::framebuffer::Framebuffer;
 use spin::Once;
+
+use crate::boot::FbInfo;
 use testpattern::Rgb;
 
 /// The framebuffer the kernel draws on (the first usable one Limine reported).
@@ -10,8 +11,7 @@ pub static FB: Once<Fb> = Once::new();
 
 /// Pick the first usable framebuffer. Returns false if there is none (headless PC).
 pub fn init() -> bool {
-    let Some(r) = crate::boot::FRAMEBUFFER.response() else { return false };
-    for f in r.framebuffers() {
+    for f in &crate::boot::info().framebuffers {
         if let Ok(fb) = Fb::new(f) {
             FB.call_once(|| fb);
             return true;
@@ -66,7 +66,7 @@ unsafe impl Send for Fb {}
 unsafe impl Sync for Fb {}
 
 impl Fb {
-    pub fn new(f: &Framebuffer) -> Result<Fb, &'static str> {
+    pub fn new(f: &FbInfo) -> Result<Fb, &'static str> {
         if f.memory_model != LIMINE_FRAMEBUFFER_RGB {
             return Err("framebuffer memory model is not RGB");
         }
@@ -76,20 +76,20 @@ impl Fb {
         if f.width == 0 || f.height == 0 || f.pitch < f.width * (f.bpp as u64 / 8) {
             return Err("inconsistent framebuffer geometry");
         }
-        for (size, shift) in [(f.red_mask_size, f.red_mask_shift), (f.green_mask_size, f.green_mask_shift), (f.blue_mask_size, f.blue_mask_shift)] {
+        for (size, shift) in [f.red, f.green, f.blue] {
             if size == 0 || size > 16 || size as u16 + shift as u16 > f.bpp {
                 return Err("invalid colour mask");
             }
         }
         Ok(Fb {
-            base: f.address() as *mut u8,
+            base: f.address as *mut u8,
             width: f.width as u32,
             height: f.height as u32,
             pitch: f.pitch as usize,
             bpp: f.bpp,
-            r: Channel { size: f.red_mask_size, shift: f.red_mask_shift },
-            g: Channel { size: f.green_mask_size, shift: f.green_mask_shift },
-            b: Channel { size: f.blue_mask_size, shift: f.blue_mask_shift },
+            r: Channel { size: f.red.0, shift: f.red.1 },
+            g: Channel { size: f.green.0, shift: f.green.1 },
+            b: Channel { size: f.blue.0, shift: f.blue.1 },
         })
     }
 

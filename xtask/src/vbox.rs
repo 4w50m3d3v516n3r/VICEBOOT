@@ -17,6 +17,11 @@ fn vboxmanage() -> String {
     std::env::var("VBOXMANAGE").unwrap_or_else(|_| "/mnt/c/Program Files/Oracle/VirtualBox/VBoxManage.exe".into())
 }
 
+/// vCPUs per test VM (default 4; VICEBOOT_VBOX_CPUS overrides, for experiments).
+pub fn cpus() -> u32 {
+    std::env::var("VICEBOOT_VBOX_CPUS").ok().and_then(|v| v.parse().ok()).unwrap_or(4)
+}
+
 fn vbm() -> Command {
     Command::new(vboxmanage())
 }
@@ -87,7 +92,8 @@ pub fn run_case(case: &str, fw: Fw, media: Media, image: &Path, timeout: Duratio
     run(vbm()
         .args(["modifyvm", &vm])
         .args(["--firmware", if fw == Fw::Uefi { "efi" } else { "bios" }])
-        .args(["--memory", "256", "--cpus", "1"])
+        .args(["--memory", "256", "--cpus"])
+        .arg(cpus().to_string())
         .args(["--graphicscontroller", "vmsvga"])
         .args(["--audio-enabled", "off", "--nic1", "none"])
         .args(["--usb-xhci", "on"])
@@ -117,6 +123,17 @@ pub fn run_case(case: &str, fw: Fw, media: Media, image: &Path, timeout: Duratio
     }
     let elapsed = start.elapsed();
     let screenshot = run(vbm().args(["controlvm", &vm, "screenshotpng"]).arg(win(&png)?)).ok().map(|_| png);
+    if !got_result {
+        // Keep VirtualBox's view before the VM is deleted: its state and its own log.
+        let state = vbm()
+            .args(["showvminfo", &vm, "--machinereadable"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).lines().filter(|l| l.starts_with("VMState")).collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
+        let _ = std::fs::write(results.join(format!("vbox-{case}.vmstate")), state);
+        let vbox_log = base.join(&vm).join("Logs").join("VBox.log");
+        let _ = std::fs::copy(&vbox_log, results.join(format!("vbox-{case}.vboxlog")));
+    }
     cleanup(&vm);
     // `unregistervm --delete` removes hard disks (the VDI) but leaves DVD images.
     if media == Media::Iso {

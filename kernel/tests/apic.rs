@@ -29,10 +29,12 @@ fn local_apic_id_matches_cpuid() {
 
 #[test_case]
 fn apic_timer_ticks_at_1khz() {
-    let t0 = apic::timer_ticks();
+    let (t0, n0) = (apic::timer_ticks(), time::now_ns());
     time::busy_wait_us(200_000);
-    let n = apic::timer_ticks() - t0;
-    kprintln!("apic timer: {n} ticks in 200 ms");
+    let (n, ms) = (apic::timer_ticks() - t0, (time::now_ns() - n0) / 1_000_000);
+    kprintln!("apic timer: {n} ticks in {ms} ms");
+    // Rate against the time that actually passed (host preemption cancels out).
+    let n = n * 200 / ms.max(1);
     if cpu::timers_are_coarse() {
         // Long-term rate is asserted in tests/time.rs (3 RTC seconds); here only progress.
         kprintln!("REPORT-ONLY on {}: APIC timer 200 ms window", cpu::hypervisor_name());
@@ -76,9 +78,11 @@ fn pit_irq0_arrives_through_the_ioapic() {
     let entry = apic::redirection_entry(gsi).unwrap();
     assert_eq!(entry & 0xFF, VEC as u64, "vector in redirection entry");
     assert_eq!(entry & (1 << 16), 0, "entry still masked");
-    let n0 = PIT_IRQS.load(Ordering::SeqCst);
+    let (n0, t0) = (PIT_IRQS.load(Ordering::SeqCst), time::now_ns());
     time::busy_wait_us(100_000);
-    let n = PIT_IRQS.load(Ordering::SeqCst) - n0;
+    let (n, ms) = (PIT_IRQS.load(Ordering::SeqCst) - n0, (time::now_ns() - t0) / 1_000_000);
+    // Rate per 100 ms of time that actually passed (host preemption cancels out).
+    let n = n * 100 / ms.max(1);
     apic::mask_gsi(gsi);
     interrupts::unregister(VEC);
     kprintln!("pit: ISA IRQ0 -> GSI {gsi}, {n} interrupts in 100 ms");

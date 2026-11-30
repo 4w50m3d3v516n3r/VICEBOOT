@@ -43,7 +43,6 @@ const LVT_PERIODIC: u32 = 1 << 17;
 
 static X2APIC: AtomicBool = AtomicBool::new(false);
 static XAPIC_BASE: AtomicU64 = AtomicU64::new(0);
-static TIMER_TICKS: AtomicU64 = AtomicU64::new(0);
 /// APIC timer counts per millisecond at divide-by-16.
 static TIMER_PER_MS: AtomicU64 = AtomicU64::new(0);
 /// (max - min) / median of the three calibration runs, in per mille.
@@ -83,8 +82,33 @@ pub fn id() -> u32 {
     if x2apic() { v } else { v >> 24 }
 }
 
+/// APIC timer ticks taken on the current CPU.
 pub fn timer_ticks() -> u64 {
-    TIMER_TICKS.load(Ordering::Relaxed)
+    crate::percpu::current().ticks.load(Ordering::Relaxed)
+}
+
+fn icr_write(dest_apic: u32, low: u32) {
+    if x2apic() {
+        // SAFETY: x2APIC ICR is a single 64-bit MSR (0x830).
+        unsafe { Msr::new(0x830).write((dest_apic as u64) << 32 | low as u64) }
+    } else {
+        write(REG_ICR_HIGH, dest_apic << 24);
+        write(REG_ICR_LOW, low);
+        // Wait for "send pending" (delivery status, bit 12) to clear.
+        while read(REG_ICR_LOW) & (1 << 12) != 0 {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+/// Fixed-delivery IPI with `vector` to the CPU with `apic_id`.
+pub fn send_ipi(apic_id: u32, vector: u8) {
+    crate::memory::critical(|| icr_write(apic_id, vector as u32));
+}
+
+/// NMI to every CPU except this one (shorthand 11, delivery mode NMI).
+pub fn nmi_all_but_self() {
+    icr_write(0, (0b11 << 18) | (0b100 << 8));
 }
 
 /// Send interrupt `vector` to this CPU (tests the local delivery path).
@@ -226,7 +250,13 @@ pub fn redirection_entry(gsi: u32) -> Option<u64> {
 // ---------------------------------------------------------------- init
 
 fn timer_tick(_v: u8) {
-    TIMER_TICKS.fetch_add(1, Ordering::Relaxed);
+    if let Some(p) = crate::percpu::try_current() {
+        let t = p.ticks.fetch_add(1, Ordering::Relaxed);
+        // Boot CPU, once per second: keep narrow clock counters extended (time::tick).
+        if p.index == 0 && t % TIMER_HZ == 0 {
+            time::tick();
+        }
+    }
 }
 
 fn error_interrupt(_v: u8) {
@@ -234,24 +264,39 @@ fn error_interrupt(_v: u8) {
     kprintln!("apic: error interrupt, ESR={:#x}", read(REG_ESR));
 }
 
-pub fn init() -> Result<(), &'static str> {
-    let a = acpi::info().ok_or("no ACPI: can't find the APICs")?;
-
-    // Local APIC mode.
+/// Stage 1 (boot CPU, before the APs start): decide the local APIC access mode
+/// so every CPU can acknowledge interrupts, and silence the legacy PICs. Needs
+/// no ACPI: the local APIC base comes from IA32_APIC_BASE.
+pub fn init_mode() {
+    // Keep what Limine set up. It enables x2APIC on *all* CPUs when possible (MP
+    // request flag); switching modes ourselves on one CPU only would leave the CPUs
+    // inconsistent. Without an MP response (single CPU), we enable x2APIC ourselves
+    // if the CPU has it.
     let mut base = Msr::new(0x1B);
     // SAFETY: IA32_APIC_BASE exists on every x86-64 CPU.
     let base_val = unsafe { base.read() };
+    let have_mp = !crate::boot::info().cpus.is_empty();
     let cpu_x2 = __cpuid(1).ecx & (1 << 21) != 0;
-    let already_x2 = base_val & (1 << 10) != 0;
-    if cpu_x2 || already_x2 {
+    if base_val & (1 << 10) != 0 {
+        X2APIC.store(true, Ordering::Relaxed);
+    } else if !have_mp && cpu_x2 {
         // SAFETY: enable bit 11 + x2APIC bit 10 (supported per CPUID).
         unsafe { base.write(base_val | (1 << 11) | (1 << 10)) };
         X2APIC.store(true, Ordering::Relaxed);
     } else {
-        XAPIC_BASE.store(map_mmio(a.lapic_address, 4096), Ordering::Relaxed);
+        let phys = base_val & 0x000F_FFFF_FFFF_F000;
+        XAPIC_BASE.store(map_mmio(phys, 4096), Ordering::Relaxed);
     }
-
     pic_remap_and_mask();
+}
+
+/// Stage 2 (boot CPU, after `time::init`): I/O APICs, local APIC setup, timer
+/// calibration, interrupts on. The APs follow with `init_ap` (smp::start_timers).
+pub fn init() -> Result<(), &'static str> {
+    let a = acpi::info().ok_or("no ACPI: can't find the APICs")?;
+    if !x2apic() && XAPIC_BASE.load(Ordering::Relaxed) == 0 {
+        return Err("apic::init_mode not called");
+    }
 
     // I/O APICs: map and mask every input.
     let ios: Vec<IoApicDev> = a
@@ -269,11 +314,7 @@ pub fn init() -> Result<(), &'static str> {
         .collect();
     IOAPICS.call_once(|| ios);
 
-    // Local APIC: accept everything, spurious vector + software enable, error LVT.
-    write(REG_TPR, 0);
-    write(REG_SVR, vectors::SPURIOUS as u32 | (1 << 8));
-    write(REG_ESR, 0);
-    write(REG_LVT_ERROR, vectors::APIC_ERROR as u32);
+    local_setup();
     interrupts::register(vectors::APIC_ERROR, error_interrupt);
 
     // Timer: calibrate counts per ms (divide 16, one-shot, masked), then periodic.
@@ -301,6 +342,33 @@ pub fn init() -> Result<(), &'static str> {
     write(REG_TIMER_INIT, (per_ms * 1000 / TIMER_HZ) as u32);
 
     x86_64::instructions::interrupts::enable();
+    Ok(())
+}
+
+/// Per-CPU local APIC setup: accept everything, spurious vector + software enable, error LVT.
+fn local_setup() {
+    write(REG_TPR, 0);
+    write(REG_SVR, vectors::SPURIOUS as u32 | (1 << 8));
+    write(REG_ESR, 0);
+    write(REG_LVT_ERROR, vectors::APIC_ERROR as u32);
+}
+
+/// Application processor: same mode as the boot CPU, local setup, periodic
+/// timer with the boot CPU's calibration (all local APIC timers share the bus clock).
+pub fn init_ap() -> Result<(), &'static str> {
+    // SAFETY: IA32_APIC_BASE exists on every x86-64 CPU.
+    let base_val = unsafe { Msr::new(0x1B).read() };
+    if (base_val & (1 << 10) != 0) != x2apic() {
+        return Err("local APIC mode differs from the boot CPU");
+    }
+    local_setup();
+    let per_ms = TIMER_PER_MS.load(Ordering::Relaxed);
+    if per_ms == 0 {
+        return Err("APIC timer not calibrated");
+    }
+    write(REG_TIMER_DIVIDE, 0x3);
+    write(REG_LVT_TIMER, LVT_PERIODIC | vectors::APIC_TIMER as u32);
+    write(REG_TIMER_INIT, (per_ms * 1000 / TIMER_HZ) as u32);
     Ok(())
 }
 

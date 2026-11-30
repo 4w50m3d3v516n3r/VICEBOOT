@@ -69,7 +69,7 @@ fn contiguous_dma_allocation_respects_alignment_and_limit() {
 #[test_case]
 fn kernel_segments_are_mapped_with_their_permissions() {
     let mut n = 0;
-    for seg in paging::kernel_segments() {
+    for seg in boot::info().kernel_segments.iter() {
         let mut v = seg.vaddr & !(PAGE - 1);
         while v < seg.vaddr + seg.memsz {
             let (_, flags) = paging::translate(v).unwrap_or_else(|| panic!("kernel page {v:#x} not mapped"));
@@ -84,7 +84,7 @@ fn kernel_segments_are_mapped_with_their_permissions() {
 
 #[test_case]
 fn hhdm_still_covers_all_usable_memory() {
-    for e in boot::MEMMAP.response().unwrap().entries().iter().filter(|e| e.type_ == MEMMAP_USABLE) {
+    for e in boot::info().memmap.iter().filter(|e| e.kind == MEMMAP_USABLE) {
         for p in [e.base, e.base + e.length - PAGE] {
             let (phys, flags) = paging::translate(hhdm() + p).unwrap_or_else(|| panic!("HHDM misses {p:#x}"));
             assert_eq!(phys, p);
@@ -99,8 +99,7 @@ fn framebuffer_is_write_combining() {
     // SAFETY: IA32_PAT exists on every x86-64 CPU that Limine boots with PAT.
     let pat = unsafe { Msr::new(0x277).read() };
     assert_eq!((pat >> 40) & 0xff, 0x01, "PAT5 is not WC: {pat:#x}");
-    let r = boot::FRAMEBUFFER.response().unwrap();
-    let virt = r.framebuffers()[0].address() as u64;
+    let virt = boot::info().framebuffers[0].address;
     let (_, flags) = paging::translate(virt).expect("framebuffer not mapped");
     // PAT index 5 = PAT bit (7) + PWT, no PCD.
     assert!(flags.bits() & (1 << 7) != 0 && flags.contains(F::WRITE_THROUGH) && !flags.contains(F::NO_CACHE));
@@ -109,7 +108,7 @@ fn framebuffer_is_write_combining() {
 
 #[test_case]
 fn mmio_mapping_is_uncached_and_reaches_the_physical_address() {
-    let rsdp_virt = boot::RSDP.response().unwrap().address as u64;
+    let rsdp_virt = boot::info().rsdp.unwrap();
     let rsdp_phys = rsdp_virt - hhdm();
     let v = paging::map_mmio(rsdp_phys, 36);
     assert!(v >= paging::MMIO_BASE && v < paging::MMIO_BASE + paging::MMIO_SIZE);
@@ -151,10 +150,8 @@ fn running_on_a_guarded_kernel_stack() {
     // SAFETY: reads the stack pointer only.
     unsafe { core::arch::asm!("mov {}, rsp", out(reg) rsp) };
     assert!(rsp >= paging::STACK_BASE && rsp < paging::STACK_BASE + paging::STACK_AREA, "rsp {rsp:#x}");
-    // First stack: guard page at STACK_BASE, stack above it.
-    let top = paging::STACK_BASE + (stack::DEFAULT_PAGES + 1) * PAGE;
-    let (bottom, guard) = stack::bounds(top, stack::DEFAULT_PAGES);
-    assert!(rsp > bottom && rsp <= top);
+    let (bottom, top) = stack::containing(rsp).expect("rsp is not inside any allocated kernel stack");
+    assert_eq!(top - bottom, stack::DEFAULT_PAGES * PAGE);
     assert!(paging::translate(bottom).is_some());
-    assert!(paging::translate(guard).is_none(), "guard page is mapped");
+    assert!(paging::translate(bottom - PAGE).is_none(), "guard page below the stack is mapped");
 }

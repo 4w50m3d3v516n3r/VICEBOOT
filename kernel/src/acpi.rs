@@ -256,7 +256,7 @@ fn pci_write(a: PciAddress, off: u16, width: u8, v: u32) {
 // ---------------------------------------------------------------- discovery
 
 pub fn init() -> Result<(), &'static str> {
-    let rsdp_virt = crate::boot::RSDP.response().ok_or("no RSDP from Limine (no ACPI)")?.address as u64;
+    let rsdp_virt = crate::boot::info().rsdp.ok_or("no RSDP from Limine (no ACPI)")?;
     let rsdp_phys = rsdp_virt - hhdm();
     // SAFETY: Limine validated the RSDP location; we validated its checksums (rsdp.rs).
     let tables = unsafe { AcpiTables::from_rsdp(KernelAcpiHandler, rsdp_phys as usize) }.map_err(|e| {

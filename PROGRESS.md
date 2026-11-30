@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 2 complete (2026-11-30): `cargo xtask test all` = 53 passed, 0 failed (QEMU 37, VirtualBox 16). Next: Phase 3 (input: PS/2, xHCI, USB HID incl. gamepads, C64 keymap).**
+**Phase 2 complete + owner follow-ups (2026-11-30): all CPUs used, bootloader memory reclaimed. `cargo xtask test all` = 66 passed (QEMU 44, VirtualBox 22). Next: Phase 3 (input: PS/2, xHCI, USB HID incl. gamepads, C64 keymap).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -115,6 +115,24 @@ Open / known limitations:
 - SMP: only the boot CPU is used (SPEC allows single-core start).
 - PCI segments > 0 (multiple MCFG segments) are not enumerated.
 - MSI/MSI-X not set up yet (capabilities are parsed; drivers will use them).
+
+## After Phase 2: owner requests (2026-11-30), ADR 0009
+
+Owner: "always use all available CPU cores and reclaim the bootloader memory; stay clean with memory management". Also: the normal boot looked unchanged on the real PC. That is expected: Phase 2 changes no pixels unless something fails (panic screen) or `cmdline: debug` is set.
+
+- [x] **BootInfo snapshot:** everything from Limine's responses is copied into kernel memory right after the heap exists; the Limine request statics are private, and raw accessors panic after reclaim (`panic_limine_after_reclaim`).
+- [x] **SMP from boot:** APs released early (naked trampoline → our CR3 + guarded stack), per-CPU data via GS (own GDT/TSS with guard-paged IST stacks), shared IDT, per-CPU APIC timers, `run_on` / `parallel` cross-CPU calls with exact completion (run *and dropped*), locked kernel log, panic on any CPU halts the others via NMI. QEMU and VirtualBox test VMs now run with 4 CPUs; every boot must report `smp: 4 CPUs online of 4`.
+- [x] **Bootloader memory reclaimed** after all CPUs left Limine's stacks: 44.5 MiB (QEMU) / 29 MiB (VirtualBox) back in the frame allocator. `ktest-reclaim` overwrites every free frame (244 MiB incl. the reclaimed memory) and checks BootInfo, all CPUs, the selftest module and the framebuffer.
+- [x] **TSC trusted only when proven** (invariant + stable + matches CPUID 0x15/0x16 or Limine). VirtualBox with >1 vCPU presents a TSC that calibrates to 27 MHz–1.3 GHz on a 2.5 GHz CPU, so it's rejected there and the PM timer drives the clock (3 RTC s = 2999–3000 ms at 1/2/4 vCPUs).
+- [x] Real SMP bug found and fixed: the PM-timer 64-bit extension read the counter outside its lock; two CPUs could produce a 20-minute forward jump. Plus: once-per-second refresh against missed 24-bit wraps; 32-bit HPET support. Regression tests: concurrent clock reads on all CPUs (also on a QEMU PM-timer variant), 6 idle RTC seconds = 6000 ms.
+- [x] Test robustness: timing tests measure rates against the time that actually passed; the smoothness test excludes (and counts) host preemptions of the vCPU; failing cases' logs are kept in `out/test/failed/`; `cargo xtask test … --only <name>`.
+
+New tests: `smp` (6), `reclaim` (2), `panic_on_ap`, `panic_limine_after_reclaim`; QEMU variant `ktest-smp-pmtimer-uefi`.
+
+Open / known:
+- **VirtualBox UEFI firmware sometimes hangs** in its own `CpuMpPei.efi` (multi-processor init) before Limine runs: 2 of ~40 multi-vCPU boots, empty serial log, VBox.log stops there. Not our code. The harness retries such a case once (only if there was no output at all) and lists it as `RETRIED` in the report, with the first attempt's logs kept.
+- On VirtualBox every clock read is a PM-timer port read (VM exit). Revisit for VICE frame pacing if it shows up.
+- Real hardware: SMP, reclaim and the TSC verdict are untested on the owner's PC. A `cmdline: debug` boot shows `smp:`, `mem.reclaimed:` and `time.tsc_verdict:`.
 
 Phases 3–12: not started.
 

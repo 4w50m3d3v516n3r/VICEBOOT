@@ -23,6 +23,8 @@ pub mod vectors {
     pub const PIC_BASE: u8 = 0x20;
     /// First vector for device interrupts (I/O APIC routes).
     pub const DEVICE_BASE: u8 = 0x30;
+    /// Wakes an idle CPU to check its mailbox (smp::run_on).
+    pub const SMP_WAKE: u8 = 0xED;
     /// Reserved for tests (self-IPI).
     pub const TEST: u8 = 0xEE;
     pub const APIC_TIMER: u8 = 0xEF;
@@ -69,6 +71,11 @@ fn general_handler(_frame: InterruptStackFrame, vector: u8, _error: Option<u64>)
 
 /// Number of `#BP` exceptions handled (tests use it).
 pub static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
+
+/// Load the (shared) IDT on the current CPU. `init` must have run.
+pub fn load() {
+    IDT.get().expect("interrupts::init not called").load();
+}
 
 pub fn init() {
     let idt = IDT.call_once(|| {
@@ -161,7 +168,13 @@ fatal_handler!(control_protection, "CONTROL PROTECTION", error);
 fatal_handler!(hv_injection, "HYPERVISOR INJECTION");
 fatal_handler!(vmm_communication, "VMM COMMUNICATION", error);
 fatal_handler!(security, "SECURITY EXCEPTION", error);
-fatal_handler!(nmi, "NON-MASKABLE INTERRUPT");
+extern "x86-interrupt" fn nmi(frame: InterruptStackFrame) {
+    // Another CPU panicked and stops the rest of the system (smp::halt_others).
+    if crate::panicking() {
+        crate::exit::halt_forever();
+    }
+    fatal("NON-MASKABLE INTERRUPT", &frame, None)
+}
 
 extern "x86-interrupt" fn breakpoint(frame: InterruptStackFrame) {
     BREAKPOINTS.fetch_add(1, Ordering::SeqCst);

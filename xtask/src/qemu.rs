@@ -42,7 +42,8 @@ pub fn kvm_available() -> bool {
 }
 
 fn base_args(c: &mut Command, fw: Fw, media: Media, image: &Path, tag: &str) -> R<()> {
-    c.args(["-machine", "q35", "-m", "256M", "-smp", "1", "-no-reboot"]);
+    // 4 CPUs: every run exercises SMP bring-up (ADR 0009).
+    c.args(["-machine", "q35", "-m", "256M", "-smp", "4", "-no-reboot"]);
     c.args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]);
     if kvm_available() {
         c.args(["-accel", "kvm"]);

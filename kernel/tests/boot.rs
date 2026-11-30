@@ -9,18 +9,23 @@
 use kernel::{boot, fb};
 use limine::memmap::{MEMMAP_BOOTLOADER_RECLAIMABLE, MEMMAP_USABLE};
 
+fn info() -> &'static boot::BootInfo {
+    boot::info()
+}
+
 kernel::test_entry!(test_main);
 
 #[test_case]
 fn limine_base_revision_6_supported() {
-    assert!(boot::BASE_REVISION.is_supported());
+    assert!(info().base_revision_supported);
+    assert_eq!(info().base_revision_actual, Some(6));
 }
 
 #[test_case]
 fn bootloader_identifies_as_limine_12() {
-    let r = boot::BOOTLOADER.response().expect("no bootloader-info response");
-    assert_eq!(r.name(), "Limine");
-    assert!(r.version().starts_with("12."), "version {}", r.version());
+    let (name, version) = info().loader.as_ref().expect("no bootloader-info response");
+    assert_eq!(name, "Limine");
+    assert!(version.starts_with("12."), "version {version}");
 }
 
 #[test_case]
@@ -31,14 +36,14 @@ fn firmware_type_is_bios_or_uefi64() {
 
 #[test_case]
 fn memmap_is_sorted_and_usable_regions_are_aligned_and_disjoint() {
-    let e = boot::MEMMAP.response().expect("no memory map").entries();
+    let e = &info().memmap;
     assert!(e.len() >= 3, "only {} entries", e.len());
     for w in e.windows(2) {
         assert!(w[0].base <= w[1].base, "not sorted at {:#x}", w[1].base);
     }
     let strict = |t| t == MEMMAP_USABLE || t == MEMMAP_BOOTLOADER_RECLAIMABLE;
     for (i, a) in e.iter().enumerate() {
-        if !strict(a.type_) {
+        if !strict(a.kind) {
             continue;
         }
         assert!(a.base % 4096 == 0 && a.length % 4096 == 0 && a.length > 0, "unaligned at {:#x}", a.base);
@@ -59,23 +64,23 @@ fn memmap_has_plausible_usable_ram() {
 
 #[test_case]
 fn hhdm_offset_is_in_the_higher_half() {
-    let off = boot::HHDM.response().expect("no HHDM").offset;
+    let off = info().hhdm;
     assert!(off >= 0xffff_8000_0000_0000, "hhdm {off:#x}");
 }
 
 #[test_case]
 fn rsdp_is_valid() {
-    let r = boot::RSDP.response().expect("no RSDP (QEMU/VirtualBox always have ACPI)");
+    let r = info().rsdp.expect("no RSDP (QEMU/VirtualBox always have ACPI)");
     // SAFETY: base revision >= 4: RSDP is HHDM-mapped.
-    let p = unsafe { kernel::rsdp::parse(r.address as *const u8) }.expect("invalid RSDP");
+    let p = unsafe { kernel::rsdp::parse(r as *const u8) }.expect("invalid RSDP");
     assert!(p.rsdt != 0 || p.xsdt.unwrap_or(0) != 0, "RSDP points to no table");
 }
 
 #[test_case]
 fn selftest_module_loaded_intact() {
     let m = boot::selftest_module().expect("selftest module missing");
-    assert_eq!(m.cmdline(), testpattern::SELFTEST_MODULE_STRING);
-    assert_eq!(boot::selftest_module_mismatches(m), Some(0), "length {}", m.data().len());
+    assert_eq!(m.string, testpattern::SELFTEST_MODULE_STRING);
+    assert_eq!(boot::selftest_module_mismatches(m), Some(0), "length {}", m.data.len());
 }
 
 #[test_case]

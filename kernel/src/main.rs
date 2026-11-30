@@ -13,6 +13,7 @@ extern "C" fn _start() -> ! {
 }
 
 extern "C" fn kmain() -> ! {
+    kernel::late_init();
     kprintln!("VICEBOOT kernel {} starting", env!("CARGO_PKG_VERSION"));
 
     if let Err(e) = boot::report() {
@@ -33,8 +34,7 @@ extern "C" fn kmain() -> ! {
 }
 
 fn draw_test_pattern_on_all_framebuffers() {
-    let Some(r) = boot::FRAMEBUFFER.response() else { return };
-    for (i, f) in r.framebuffers().iter().enumerate() {
+    for (i, f) in boot::info().framebuffers.iter().enumerate() {
         match fb::Fb::new(f) {
             Ok(fb) if fb.width >= testpattern::MIN_W && fb.height >= testpattern::MIN_H => {
                 fb.draw_test_pattern();

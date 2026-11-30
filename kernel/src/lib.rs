@@ -21,11 +21,13 @@ pub mod interrupts;
 pub mod klog;
 pub mod memory;
 pub mod panic_screen;
+pub mod percpu;
 pub mod pci;
 pub mod port;
 pub mod rsdp;
 pub mod rtc;
 pub mod serial;
+pub mod smp;
 pub mod testing;
 pub mod time;
 
@@ -42,9 +44,16 @@ use core::sync::atomic::{AtomicBool, Ordering};
 /// afterwards with `memory::stack::run_on_new_stack`.
 pub fn init() {
     serial::init();
-    gdt::init();
+    gdt::init_early();
     interrupts::init();
     memory::init();
+    // Heap exists now: copy everything out of Limine's responses.
+    boot::capture();
+    // Boot CPU's own per-CPU data, GDT and TSS (guarded IST stacks).
+    percpu::install(percpu::create(0, boot::info().bsp_lapic_id));
+    // All CPUs up before anything is calibrated (see smp::start).
+    apic::init_mode();
+    smp::start();
     let have_fb = fb::init();
     if have_fb && boot::cmdline_has("debug") {
         console::enable();
@@ -62,7 +71,16 @@ pub fn init() {
     if let Err(e) = apic::init() {
         panic!("interrupt controller setup failed: {e}");
     }
+    smp::start_timers();
     pci::init();
+}
+
+/// Second boot stage, on a guarded kernel stack (after `run_on_new_stack`):
+/// reclaim the bootloader memory (every CPU has left Limine's stacks and page
+/// tables by then).
+pub fn late_init() {
+    smp::bsp_on_kernel_stack();
+    memory::reclaim_bootloader_memory();
 }
 
 /// Defines `_start` for a test binary: init, run the tests, report.
@@ -76,6 +94,7 @@ macro_rules! test_entry {
         }
 
         extern "C" fn __test_body() -> ! {
+            $crate::late_init();
             $crate::kprintln!("test binary: {}", env!("CARGO_CRATE_NAME"));
             // The harness checks the boot report (loader version, firmware type) for every run.
             if let Err(e) = $crate::boot::report() {
@@ -89,13 +108,24 @@ macro_rules! test_entry {
 
 static PANICKING: AtomicBool = AtomicBool::new(false);
 
+/// Set once any CPU panics (the NMI handler then halts the other CPUs).
+pub fn panicking() -> bool {
+    PANICKING.load(Ordering::SeqCst)
+}
+
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     x86_64::instructions::interrupts::disable();
     if PANICKING.swap(true, Ordering::SeqCst) {
-        kprintln!("\nNESTED PANIC: {}", info);
-        exit::fail(format_args!("nested panic"));
+        // A second panic: on this CPU (nested) or on another CPU at the same time.
+        // Stop here; the first panic reports.
+        exit::halt_forever();
     }
+    // Stop all other CPUs, then take over the log even if a stopped CPU held its lock.
+    smp::halt_others();
+    time_spin(5);
+    // SAFETY: the other CPUs are halted (or never started).
+    unsafe { serial::force_unlock() };
     kprintln!();
     kprintln!("KERNEL PANIC: {}", info);
     panic_screen::show(info);
@@ -111,5 +141,14 @@ fn panic(info: &PanicInfo) -> ! {
         Some(true) => exit::fail(format_args!("expected panic happened, but the panic screen is not on the framebuffer")),
         Some(false) => exit::fail(format_args!("panic did not match the expected one: {}", info.message())),
         None => exit::fail(format_args!("panic: {}", info.message())),
+    }
+}
+
+/// Busy-wait ~`ms` milliseconds without any lock or clock dependency (panic path).
+fn time_spin(ms: u64) {
+    let hz = time::tsc_hz().max(1_000_000_000);
+    let end = time::rdtsc() + hz / 1000 * ms;
+    while time::rdtsc() < end {
+        core::hint::spin_loop();
     }
 }

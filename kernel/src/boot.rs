@@ -1,84 +1,284 @@
-//! Limine boot protocol requests and the boot report.
+//! Limine boot protocol: requests, the `BootInfo` snapshot, and the boot report.
 //!
-//! The report is a stable, machine-readable block on serial (`key: value` lines).
-//! The harness checks it: `boot.firmware` must match the firmware the VM was
-//! started with, `boot.fb0` must match the screenshot size, and so on.
+//! Everything Limine hands over lives in bootloader-reclaimable memory. Right
+//! after the heap exists, `capture()` copies all of it into kernel-owned
+//! `BootInfo`; from then on the kernel only uses `info()`. When the bootloader
+//! memory is reclaimed (`memory::reclaim_bootloader_memory`), the raw Limine
+//! accessors start panicking, so a stale pointer into reclaimed memory is a
+//! loud bug, not silent corruption.
+//!
+//! The report is a stable, machine-readable block on serial (`key: value`
+//! lines) that the test harness checks.
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use limine::firmware::{FIRMWARE_TYPE_EFI32, FIRMWARE_TYPE_EFI64, FIRMWARE_TYPE_X86BIOS};
 use limine::memmap::*;
+use limine::mp::{MP_FLAG_X2APIC, MpInfo};
 use limine::request::{
-    BootloaderInfoRequest, ExecutableAddressRequest, ExecutableCmdlineRequest, ExecutableFileRequest, FirmwareTypeRequest, FramebufferRequest, HhdmRequest, MemmapRequest,
-    ModulesRequest, RsdpRequest, TscFrequencyRequest,
+    BootloaderInfoRequest, ExecutableAddressRequest, ExecutableCmdlineRequest, ExecutableFileRequest, FirmwareTypeRequest,
+    FramebufferRequest, HhdmRequest, MemmapRequest, ModulesRequest, MpRequest, RsdpRequest, TscFrequencyRequest,
 };
 use limine::{BaseRevision, RequestsEndMarker, RequestsStartMarker};
+use spin::Once;
 
 use crate::kprintln;
+
+// ---------------------------------------------------------------- requests (private)
 
 #[used]
 #[unsafe(link_section = ".requests_start")]
 static REQUESTS_START: RequestsStartMarker = RequestsStartMarker::new();
-
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static BASE_REVISION: BaseRevision = BaseRevision::new();
-
+static BASE_REVISION: BaseRevision = BaseRevision::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static BOOTLOADER: BootloaderInfoRequest = BootloaderInfoRequest::new();
-
+static BOOTLOADER: BootloaderInfoRequest = BootloaderInfoRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static FIRMWARE: FirmwareTypeRequest = FirmwareTypeRequest::new();
-
+static FIRMWARE: FirmwareTypeRequest = FirmwareTypeRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static CMDLINE: ExecutableCmdlineRequest = ExecutableCmdlineRequest::new();
-
+static CMDLINE: ExecutableCmdlineRequest = ExecutableCmdlineRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static HHDM: HhdmRequest = HhdmRequest::new();
-
+static HHDM: HhdmRequest = HhdmRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static MEMMAP: MemmapRequest = MemmapRequest::new();
-
+static MEMMAP: MemmapRequest = MemmapRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static FRAMEBUFFER: FramebufferRequest = FramebufferRequest::new();
-
+static FRAMEBUFFER: FramebufferRequest = FramebufferRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static RSDP: RsdpRequest = RsdpRequest::new();
-
+static RSDP: RsdpRequest = RsdpRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static MODULES: ModulesRequest = ModulesRequest::new();
-
+static MODULES: ModulesRequest = ModulesRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static EXEC_ADDR: ExecutableAddressRequest = ExecutableAddressRequest::new();
-
+static EXEC_ADDR: ExecutableAddressRequest = ExecutableAddressRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static EXEC_FILE: ExecutableFileRequest = ExecutableFileRequest::new();
-
+static EXEC_FILE: ExecutableFileRequest = ExecutableFileRequest::new();
 /// Limine's own TSC frequency measurement (cross-check for time.rs).
 #[used]
 #[unsafe(link_section = ".requests")]
-pub static TSC_FREQ: TscFrequencyRequest = TscFrequencyRequest::new();
-
+static TSC_FREQ: TscFrequencyRequest = TscFrequencyRequest::new();
+/// Start the application processors; x2APIC if possible (if firmware already
+/// enabled x2APIC and we didn't ask, Limine would have to disable it).
+#[used]
+#[unsafe(link_section = ".requests")]
+static MP: MpRequest = MpRequest::new(MP_FLAG_X2APIC);
 #[used]
 #[unsafe(link_section = ".requests_end")]
 static REQUESTS_END: RequestsEndMarker = RequestsEndMarker::new();
 
-pub fn firmware_name() -> &'static str {
-    match FIRMWARE.response().map(|r| r.firmware_type) {
-        Some(FIRMWARE_TYPE_X86BIOS) => "bios",
-        Some(FIRMWARE_TYPE_EFI64) => "uefi",
-        Some(FIRMWARE_TYPE_EFI32) => "uefi32",
-        Some(_) => "other",
-        None => "unknown",
+static RECLAIMED: AtomicBool = AtomicBool::new(false);
+
+fn alive() {
+    assert!(!RECLAIMED.load(Ordering::SeqCst), "Limine response used after bootloader memory was reclaimed");
+}
+
+/// Raw Limine memory map. Only valid before reclaim (panics afterwards).
+pub fn limine_memmap() -> &'static [&'static Entry] {
+    alive();
+    MEMMAP.response().expect("no memory map from Limine").entries()
+}
+
+pub(crate) fn limine_hhdm() -> u64 {
+    alive();
+    HHDM.response().expect("no HHDM response from Limine").offset
+}
+
+pub(crate) fn limine_mp_cpus() -> (&'static [&'static MpInfo], u32, bool) {
+    alive();
+    match MP.response() {
+        Some(r) => (r.cpus(), r.bsp_lapic_id, r.flags & 1 != 0),
+        None => (&[], 0, false),
     }
+}
+
+pub(crate) fn mark_reclaimed() {
+    RECLAIMED.store(true, Ordering::SeqCst);
+}
+
+pub fn reclaimed() -> bool {
+    RECLAIMED.load(Ordering::SeqCst)
+}
+
+// ---------------------------------------------------------------- kernel ELF
+
+/// One loadable segment of the kernel ELF (what Limine actually loaded).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Segment {
+    pub vaddr: u64,
+    pub memsz: u64,
+    pub writable: bool,
+    pub executable: bool,
+}
+
+pub const MAX_SEGMENTS: usize = 16;
+
+/// PT_LOAD segments of the kernel file, plus (virtual base, physical base).
+/// Fixed-size: paging needs this before the heap exists.
+pub(crate) fn limine_kernel_layout() -> ([Segment; MAX_SEGMENTS], usize, u64, u64) {
+    alive();
+    let exe = EXEC_ADDR.response().expect("no executable-address response");
+    let elf = EXEC_FILE.response().expect("no executable-file response").executable_file().data();
+    let u16_at = |o: usize| u16::from_le_bytes([elf[o], elf[o + 1]]) as usize;
+    let u32_at = |o: usize| u32::from_le_bytes(elf[o..o + 4].try_into().unwrap());
+    let u64_at = |o: usize| u64::from_le_bytes(elf[o..o + 8].try_into().unwrap());
+    assert!(elf.len() >= 64 && elf[..4] == [0x7f, b'E', b'L', b'F'] && elf[4] == 2, "kernel file is not ELF64");
+    let (phoff, phentsize, phnum) = (u64_at(0x20) as usize, u16_at(0x36), u16_at(0x38));
+    let mut segs = [Segment::default(); MAX_SEGMENTS];
+    let mut n = 0;
+    for i in 0..phnum {
+        let ph = phoff + i * phentsize;
+        const PT_LOAD: u32 = 1;
+        if u32_at(ph) == PT_LOAD {
+            assert!(n < MAX_SEGMENTS, "kernel has more than {MAX_SEGMENTS} PT_LOAD segments");
+            let flags = u32_at(ph + 4);
+            segs[n] = Segment { vaddr: u64_at(ph + 16), memsz: u64_at(ph + 40), writable: flags & 2 != 0, executable: flags & 1 != 0 };
+            n += 1;
+        }
+    }
+    (segs, n, exe.virtual_base, exe.physical_base)
+}
+
+// ---------------------------------------------------------------- BootInfo
+
+#[derive(Clone, Copy, Debug)]
+pub struct MemEntry {
+    pub base: u64,
+    pub length: u64,
+    pub kind: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FbInfo {
+    /// Virtual address (HHDM).
+    pub address: u64,
+    pub width: u64,
+    pub height: u64,
+    pub pitch: u64,
+    pub bpp: u16,
+    pub memory_model: u8,
+    pub red: (u8, u8),
+    pub green: (u8, u8),
+    pub blue: (u8, u8),
+}
+
+pub struct Module {
+    pub path: String,
+    pub string: String,
+    /// Module contents. Modules live in "executable and modules" memory, which is
+    /// never reclaimed, so this stays valid.
+    pub data: &'static [u8],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CpuEntry {
+    pub processor_id: u32,
+    pub lapic_id: u32,
+}
+
+pub struct BootInfo {
+    pub base_revision_supported: bool,
+    pub base_revision_actual: Option<u64>,
+    pub loader: Option<(String, String)>,
+    pub firmware: &'static str,
+    pub cmdline: String,
+    pub hhdm: u64,
+    pub memmap: Vec<MemEntry>,
+    pub framebuffers: Vec<FbInfo>,
+    /// RSDP virtual address (HHDM; in ACPI memory, never reclaimed).
+    pub rsdp: Option<u64>,
+    pub modules: Vec<Module>,
+    pub kernel_virt_base: u64,
+    pub kernel_phys_base: u64,
+    pub kernel_segments: Vec<Segment>,
+    pub tsc_freq: Option<u64>,
+    pub cpus: Vec<CpuEntry>,
+    pub bsp_lapic_id: u32,
+    pub mp_x2apic: bool,
+}
+
+static INFO: Once<BootInfo> = Once::new();
+
+/// Copy everything from Limine's responses into kernel memory. Needs the heap.
+pub fn capture() {
+    alive();
+    let (segs, nsegs, vbase, pbase) = limine_kernel_layout();
+    let (mp_cpus, bsp_lapic_id, mp_x2apic) = limine_mp_cpus();
+    INFO.call_once(|| BootInfo {
+        base_revision_supported: BASE_REVISION.is_supported(),
+        base_revision_actual: BASE_REVISION.actual_revision(),
+        loader: BOOTLOADER.response().map(|r| (r.name().to_string(), r.version().to_string())),
+        firmware: match FIRMWARE.response().map(|r| r.firmware_type) {
+            Some(FIRMWARE_TYPE_X86BIOS) => "bios",
+            Some(FIRMWARE_TYPE_EFI64) => "uefi",
+            Some(FIRMWARE_TYPE_EFI32) => "uefi32",
+            Some(_) => "other",
+            None => "unknown",
+        },
+        cmdline: CMDLINE.response().map(|r| r.cmdline().to_string()).unwrap_or_default(),
+        hhdm: limine_hhdm(),
+        memmap: limine_memmap().iter().map(|e| MemEntry { base: e.base, length: e.length, kind: e.type_ }).collect(),
+        framebuffers: FRAMEBUFFER
+            .response()
+            .map(|r| {
+                r.framebuffers()
+                    .iter()
+                    .map(|f| FbInfo {
+                        address: f.address() as u64,
+                        width: f.width,
+                        height: f.height,
+                        pitch: f.pitch,
+                        bpp: f.bpp,
+                        memory_model: f.memory_model,
+                        red: (f.red_mask_size, f.red_mask_shift),
+                        green: (f.green_mask_size, f.green_mask_shift),
+                        blue: (f.blue_mask_size, f.blue_mask_shift),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        rsdp: RSDP.response().map(|r| r.address as u64),
+        modules: MODULES
+            .response()
+            .map(|r| {
+                r.modules()
+                    .iter()
+                    .map(|m| {
+                        let d = m.data();
+                        // SAFETY: module data is in executable-and-modules memory (never reclaimed), HHDM-mapped.
+                        let data = unsafe { core::slice::from_raw_parts(d.as_ptr(), d.len()) };
+                        Module { path: m.path().to_string(), string: m.cmdline().to_string(), data }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        kernel_virt_base: vbase,
+        kernel_phys_base: pbase,
+        kernel_segments: segs[..nsegs].to_vec(),
+        tsc_freq: TSC_FREQ.response().map(|r| r.frequency),
+        cpus: mp_cpus.iter().map(|c| CpuEntry { processor_id: c.processor_id, lapic_id: c.lapic_id }).collect(),
+        bsp_lapic_id,
+        mp_x2apic,
+    });
+}
+
+/// The boot information (kernel-owned copy).
+pub fn info() -> &'static BootInfo {
+    INFO.get().expect("boot::capture not called yet")
+}
+
+pub fn firmware_name() -> &'static str {
+    info().firmware
 }
 
 pub fn memmap_type_name(t: u64) -> &'static str {
@@ -100,83 +300,72 @@ pub fn memmap_type_name(t: u64) -> &'static str {
 /// Whether the kernel command line (limine.conf `cmdline:`) contains `word`
 /// as a whitespace-separated token.
 pub fn cmdline_has(word: &str) -> bool {
-    CMDLINE.response().is_some_and(|r| r.cmdline().split_whitespace().any(|w| w == word))
+    info().cmdline.split_whitespace().any(|w| w == word)
 }
 
-/// Bytes of usable RAM in the memory map.
+/// Bytes of the memory map of the given kind.
+pub fn bytes_of(kind: u64) -> u64 {
+    info().memmap.iter().filter(|e| e.kind == kind).map(|e| e.length).sum()
+}
+
 pub fn usable_bytes() -> u64 {
-    MEMMAP.response().map_or(0, |r| r.entries().iter().filter(|e| e.type_ == MEMMAP_USABLE).map(|e| e.length).sum())
+    bytes_of(MEMMAP_USABLE)
 }
 
 /// The selftest module, if Limine loaded it.
-pub fn selftest_module() -> Option<&'static limine::file::File> {
-    MODULES.response()?.modules().iter().copied().find(|m| m.path().ends_with(testpattern::SELFTEST_MODULE_PATH))
+pub fn selftest_module() -> Option<&'static Module> {
+    info().modules.iter().find(|m| m.path.ends_with(testpattern::SELFTEST_MODULE_PATH))
 }
 
 /// Number of bytes in the selftest module that differ from the expected content
 /// (or `None` if the length is wrong).
-pub fn selftest_module_mismatches(m: &limine::file::File) -> Option<usize> {
-    let d = m.data();
-    if d.len() != testpattern::SELFTEST_MODULE_LEN {
+pub fn selftest_module_mismatches(m: &Module) -> Option<usize> {
+    if m.data.len() != testpattern::SELFTEST_MODULE_LEN {
         return None;
     }
-    Some(d.iter().enumerate().filter(|&(i, &b)| b != testpattern::selftest_byte(i)).count())
+    Some(m.data.iter().enumerate().filter(|&(i, &b)| b != testpattern::selftest_byte(i)).count())
 }
 
 /// Print the boot report. Errors only if the boot contract itself is broken;
 /// missing optional things (framebuffer, ACPI, modules) are reported, not fatal,
 /// because a real PC without them must still boot (SPEC §2.3).
 pub fn report() -> Result<(), &'static str> {
-    kprintln!("boot.base_revision_supported: {}", BASE_REVISION.is_supported());
-    kprintln!("boot.base_revision_actual: {:?}", BASE_REVISION.actual_revision());
-    match BOOTLOADER.response() {
-        Some(r) => kprintln!("boot.loader: {} {}", r.name(), r.version()),
+    let i = info();
+    kprintln!("boot.base_revision_supported: {}", i.base_revision_supported);
+    kprintln!("boot.base_revision_actual: {:?}", i.base_revision_actual);
+    match &i.loader {
+        Some((name, version)) => kprintln!("boot.loader: {name} {version}"),
         None => kprintln!("boot.loader: (no response)"),
     }
-    kprintln!("boot.firmware: {}", firmware_name());
-    if let Some(r) = CMDLINE.response() {
-        kprintln!("boot.cmdline: {}", r.cmdline());
+    kprintln!("boot.firmware: {}", i.firmware);
+    kprintln!("boot.cmdline: {}", i.cmdline);
+    kprintln!("boot.hhdm: {:#x}", i.hhdm);
+    for e in &i.memmap {
+        kprintln!("boot.memmap.entry: {:#014x} {:#014x} {}", e.base, e.length, memmap_type_name(e.kind));
     }
-    match HHDM.response() {
-        Some(r) => kprintln!("boot.hhdm: {:#x}", r.offset),
-        None => kprintln!("boot.hhdm: none"),
+    kprintln!("boot.memmap: {} entries, usable {} KiB", i.memmap.len(), usable_bytes() / 1024);
+    if i.framebuffers.is_empty() {
+        kprintln!("boot.fb: none");
     }
-
-    match MEMMAP.response() {
-        Some(r) => {
-            for e in r.entries() {
-                kprintln!("boot.memmap.entry: {:#014x} {:#014x} {}", e.base, e.length, memmap_type_name(e.type_));
-            }
-            kprintln!("boot.memmap: {} entries, usable {} KiB", r.entries().len(), usable_bytes() / 1024);
-        }
-        None => kprintln!("boot.memmap: none"),
+    for (n, f) in i.framebuffers.iter().enumerate() {
+        kprintln!(
+            "boot.fb{}: {}x{} pitch={} bpp={} rgb={}:{}/{}:{}/{}:{}",
+            n,
+            f.width,
+            f.height,
+            f.pitch,
+            f.bpp,
+            f.red.0,
+            f.red.1,
+            f.green.0,
+            f.green.1,
+            f.blue.0,
+            f.blue.1
+        );
     }
-
-    match FRAMEBUFFER.response() {
-        Some(r) => {
-            for (i, f) in r.framebuffers().iter().enumerate() {
-                kprintln!(
-                    "boot.fb{}: {}x{} pitch={} bpp={} rgb={}:{}/{}:{}/{}:{}",
-                    i,
-                    f.width,
-                    f.height,
-                    f.pitch,
-                    f.bpp,
-                    f.red_mask_size,
-                    f.red_mask_shift,
-                    f.green_mask_size,
-                    f.green_mask_shift,
-                    f.blue_mask_size,
-                    f.blue_mask_shift
-                );
-            }
-        }
-        None => kprintln!("boot.fb: none"),
-    }
-
-    match RSDP.response() {
+    match i.rsdp {
         // SAFETY: base revision >= 4 guarantees the RSDP is HHDM-mapped (Limine protocol).
-        Some(r) => match unsafe { crate::rsdp::parse(r.address as *const u8) } {
+        Some(a) => match unsafe { crate::rsdp::parse(a as *const u8) } {
             Ok(p) => kprintln!(
                 "boot.rsdp: ok revision={} oem={} rsdt={:#x} xsdt={:#x}",
                 p.revision,
@@ -188,46 +377,51 @@ pub fn report() -> Result<(), &'static str> {
         },
         None => kprintln!("boot.rsdp: none"),
     }
-
-    match MODULES.response() {
-        Some(r) => {
-            for m in r.modules() {
-                kprintln!("boot.module: {} size={} string={}", m.path(), m.data().len(), m.cmdline());
-            }
-        }
-        None => kprintln!("boot.module: none"),
+    if i.modules.is_empty() {
+        kprintln!("boot.module: none");
+    }
+    for m in &i.modules {
+        kprintln!("boot.module: {} size={} string={}", m.path, m.data.len(), m.string);
     }
     let (total, free) = crate::memory::phys::stats();
     kprintln!("mem.frames: {} KiB managed, {} KiB free", total * 4, free * 4);
+    kprintln!(
+        "mem.reclaimed: {} ({} KiB of bootloader memory returned)",
+        reclaimed(),
+        crate::memory::phys::reclaimed_frames() * 4
+    );
     let (heap_size, heap_used) = crate::memory::heap::stats();
     kprintln!("mem.heap: {} KiB mapped, {} KiB used", heap_size / 1024, heap_used / 1024);
     kprintln!("mem.pml4: {:#x}", crate::memory::paging::pml4_phys());
 
     kprintln!("cpu: hypervisor={}", crate::cpu::hypervisor_name());
+    crate::smp::report();
     crate::acpi::report();
     crate::apic::report();
     crate::pci::report();
     kprintln!(
-        "time: ref={} ({} Hz), tsc={} kHz, invariant={}, now={} us",
+        "time: ref={} ({} Hz), tsc={} kHz, invariant={}, clock={}, now={} us",
         crate::time::ref_name(),
         crate::time::ref_hz(),
         crate::time::tsc_hz() / 1000,
         crate::time::tsc_invariant(),
+        if crate::time::tsc_trusted() { "tsc" } else { "reference" },
         crate::time::now_ns() / 1000
     );
+    kprintln!("time.tsc_verdict: {}", crate::time::tsc_verdict());
 
     if let Some(m) = selftest_module() {
         match selftest_module_mismatches(m) {
             Some(0) => kprintln!("boot.selftest_module: ok"),
             Some(n) => kprintln!("boot.selftest_module: {n} bytes differ"),
-            None => kprintln!("boot.selftest_module: wrong length {}", m.data().len()),
+            None => kprintln!("boot.selftest_module: wrong length {}", m.data.len()),
         }
     }
 
-    if !BASE_REVISION.is_supported() {
+    if !i.base_revision_supported {
         return Err("Limine does not support base revision 6");
     }
-    if FIRMWARE.response().is_none() {
+    if i.firmware == "unknown" {
         return Err("no firmware-type response from Limine");
     }
     Ok(())

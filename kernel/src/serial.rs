@@ -74,16 +74,33 @@ impl fmt::Write for Serial {
     }
 }
 
+/// Serialises log output across CPUs (a whole `kprint!` call is atomic).
+static LOCK: spin::Mutex<()> = spin::Mutex::new(());
+
 #[doc(hidden)]
 pub fn _print(args: fmt::Arguments) {
     use fmt::Write;
-    let _ = Serial.write_fmt(args);
-    // Debug mode on real hardware: mirror to the screen (no-op unless enabled).
-    crate::console::write_fmt(args);
+    crate::memory::critical(|| {
+        let _g = LOCK.lock();
+        let _ = Serial.write_fmt(args);
+        // Debug mode on real hardware: mirror to the screen (no-op unless enabled).
+        crate::console::write_fmt(args);
+    })
 }
 
-/// Print to the kernel log (serial). Single-core and no interrupts yet, so no lock.
-/// Phase 2 adds a lock once interrupts/SMP exist.
+/// Panic path only: the other CPUs have been stopped, one of them may have died
+/// holding the log lock.
+///
+/// # Safety
+/// No other CPU may be printing.
+pub unsafe fn force_unlock() {
+    if LOCK.is_locked() {
+        // SAFETY: caller guarantees nobody else uses the lock any more.
+        unsafe { LOCK.force_unlock() };
+    }
+}
+
+/// Print to the kernel log (serial, plus the screen in debug mode).
 #[macro_export]
 macro_rules! kprint {
     ($($arg:tt)*) => { $crate::serial::_print(format_args!($($arg)*)) };

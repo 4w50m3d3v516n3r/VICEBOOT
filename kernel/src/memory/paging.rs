@@ -38,34 +38,6 @@ static PML4: AtomicU64 = AtomicU64::new(0);
 static MAPPER: Mutex<Option<OffsetPageTable<'static>>> = Mutex::new(None);
 static MMIO_NEXT: AtomicU64 = AtomicU64::new(MMIO_BASE);
 
-/// One loadable segment of the kernel ELF (what Limine actually loaded).
-#[derive(Clone, Copy, Debug)]
-pub struct Segment {
-    pub vaddr: u64,
-    pub memsz: u64,
-    pub writable: bool,
-    pub executable: bool,
-}
-
-/// PT_LOAD segments of the kernel file Limine handed over. Mapping the image from
-/// these (instead of linker-script symbols) can't miss an orphan section.
-pub fn kernel_segments() -> impl Iterator<Item = Segment> {
-    let file = crate::boot::EXEC_FILE.response().expect("no executable-file response").executable_file();
-    let elf = file.data();
-    let u16_at = |o: usize| u16::from_le_bytes([elf[o], elf[o + 1]]) as usize;
-    let u32_at = |o: usize| u32::from_le_bytes(elf[o..o + 4].try_into().unwrap());
-    let u64_at = |o: usize| u64::from_le_bytes(elf[o..o + 8].try_into().unwrap());
-    assert!(elf.len() >= 64 && elf[..4] == [0x7f, b'E', b'L', b'F'] && elf[4] == 2, "kernel file is not ELF64");
-    let (phoff, phentsize, phnum) = (u64_at(0x20) as usize, u16_at(0x36), u16_at(0x38));
-    (0..phnum).filter_map(move |i| {
-        let ph = phoff + i * phentsize;
-        const PT_LOAD: u32 = 1;
-        (u32_at(ph) == PT_LOAD).then(|| {
-            let flags = u32_at(ph + 4);
-            Segment { vaddr: u64_at(ph + 16), memsz: u64_at(ph + 40), writable: flags & 2 != 0, executable: flags & 1 != 0 }
-        })
-    })
-}
 
 struct Frames;
 
@@ -170,10 +142,10 @@ pub fn init(entries: &[&Entry], hhdm: u64) {
         }
     }
 
-    // Kernel image, per ELF segment, with the segment's permissions.
-    let exe = crate::boot::EXEC_ADDR.response().expect("no executable-address response");
-    let (vbase, pbase) = (exe.virtual_base, exe.physical_base);
-    for seg in kernel_segments() {
+    // Kernel image, per ELF PT_LOAD segment, with the segment's permissions
+    // (mapping from linker-script symbols once missed an orphan section).
+    let (segs, nsegs, vbase, pbase) = crate::boot::limine_kernel_layout();
+    for seg in &segs[..nsegs] {
         let mut flags = F::PRESENT | F::GLOBAL;
         if seg.writable {
             flags |= F::WRITABLE;

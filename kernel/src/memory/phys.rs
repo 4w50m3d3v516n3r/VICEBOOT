@@ -4,12 +4,12 @@
 //!
 //! - The first 1 MiB is never handed out (real-mode area; kept free for the
 //!   SMP AP trampoline later).
-//! - Only `usable` memory is managed for now. Bootloader-reclaimable memory still
-//!   holds Limine's responses (memory map, module list, ...) and the boot stack;
-//!   reclaiming it is a later step (PROGRESS.md).
+//! - `usable` memory is free from the start. Bootloader-reclaimable memory is
+//!   covered by the bitmap but marked in use until `reclaim` (see
+//!   `memory::reclaim_bootloader_memory`).
 //! - Freeing a frame that is already free panics (double free).
 
-use limine::memmap::{Entry, MEMMAP_USABLE};
+use limine::memmap::{Entry, MEMMAP_BOOTLOADER_RECLAIMABLE, MEMMAP_USABLE};
 use spin::Mutex;
 
 use super::{PAGE, critical};
@@ -22,6 +22,7 @@ struct Bitmap {
     total_usable: usize,
     free: usize,
     hint: usize,
+    reclaimed: usize,
 }
 
 impl Bitmap {
@@ -41,7 +42,13 @@ static FRAMES: Mutex<Option<Bitmap>> = Mutex::new(None);
 
 pub fn init(entries: &[&Entry], hhdm: u64) {
     let usable = || entries.iter().filter(|e| e.type_ == MEMMAP_USABLE);
-    let top = usable().map(|e| e.base + e.length).max().expect("no usable memory");
+    // The bitmap also covers bootloader-reclaimable memory (handed over later).
+    let top = entries
+        .iter()
+        .filter(|e| e.type_ == MEMMAP_USABLE || e.type_ == MEMMAP_BOOTLOADER_RECLAIMABLE)
+        .map(|e| e.base + e.length)
+        .max()
+        .expect("no usable memory");
     let frames = (top / PAGE) as usize;
     let words = frames.div_ceil(64);
     let bytes = (words * 8) as u64;
@@ -54,7 +61,7 @@ pub fn init(entries: &[&Entry], hhdm: u64) {
     let words_slice = unsafe { core::slice::from_raw_parts_mut((home.base + hhdm) as *mut u64, words) };
     words_slice.fill(u64::MAX);
 
-    let mut bm = Bitmap { words: words_slice, frames, total_usable: 0, free: 0, hint: 0 };
+    let mut bm = Bitmap { words: words_slice, frames, total_usable: 0, free: 0, hint: 0, reclaimed: 0 };
     for e in usable() {
         let start = e.base.max(LOW_RESERVED).div_ceil(PAGE);
         let end = (e.base + e.length) / PAGE;
@@ -141,6 +148,32 @@ pub fn free_contiguous(addr: u64, count: usize) {
     for i in 0..count as u64 {
         free(addr + i * PAGE);
     }
+}
+
+/// Hand regions over to the allocator (bootloader-reclaimable memory). Frames
+/// below 1 MiB stay reserved.
+pub fn reclaim(regions: &[(u64, u64)]) {
+    critical(|| {
+        let mut g = FRAMES.lock();
+        let bm = g.as_mut().expect("frame allocator not initialised");
+        for &(base, len) in regions {
+            let start = base.max(LOW_RESERVED).div_ceil(PAGE);
+            let end = (base + len) / PAGE;
+            for f in start..end {
+                let f = f as usize;
+                assert!(bm.is_used(f), "reclaimed frame {:#x} was already free", f as u64 * PAGE);
+                bm.set(f, false);
+                bm.free += 1;
+                bm.total_usable += 1;
+                bm.reclaimed += 1;
+            }
+        }
+    })
+}
+
+/// Frames gained by `reclaim`.
+pub fn reclaimed_frames() -> usize {
+    critical(|| FRAMES.lock().as_ref().map_or(0, |b| b.reclaimed))
 }
 
 /// (usable frames managed, frames currently free).

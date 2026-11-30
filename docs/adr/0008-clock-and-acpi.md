@@ -65,3 +65,7 @@ log. The kernel itself paces from the TSC (smooth everywhere).
 Consequences to watch: VICE frame pacing and HDA audio in VirtualBox may stutter if they depend on
 the APIC timer or emulated device timing; TSC calibration should use a longer window or the RTC.
 Both are tracked in PROGRESS.md.
+
+**Superseded in part by ADR 0009:** an invariant TSC no longer drives the clock automatically. It must
+pass stability and cross-checks; on VirtualBox it is rejected and the PM timer drives the clock (which
+also removes the ~0.5 % calibration error noted above).

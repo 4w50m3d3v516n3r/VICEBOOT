@@ -19,9 +19,9 @@ pub fn hypervisor() -> Option<[u8; 12]> {
 
 /// ACPI OEM ID from the RSDP (e.g. "BOCHS ", "VBOX  ").
 fn acpi_oem() -> Option<[u8; 6]> {
-    let r = crate::boot::RSDP.response()?;
+    let r = crate::boot::info().rsdp?;
     // SAFETY: base revision >= 4: the RSDP is HHDM-mapped.
-    unsafe { crate::rsdp::parse(r.address as *const u8) }.ok().map(|p| p.oem_id)
+    unsafe { crate::rsdp::parse(r as *const u8) }.ok().map(|p| p.oem_id)
 }
 
 pub fn hypervisor_name() -> &'static str {
