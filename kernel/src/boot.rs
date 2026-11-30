@@ -84,6 +84,12 @@ pub fn memmap_type_name(t: u64) -> &'static str {
     }
 }
 
+/// Whether the kernel command line (limine.conf `cmdline:`) contains `word`
+/// as a whitespace-separated token.
+pub fn cmdline_has(word: &str) -> bool {
+    CMDLINE.response().is_some_and(|r| r.cmdline().split_whitespace().any(|w| w == word))
+}
+
 /// Bytes of usable RAM in the memory map.
 pub fn usable_bytes() -> u64 {
     MEMMAP.response().map_or(0, |r| r.entries().iter().filter(|e| e.type_ == MEMMAP_USABLE).map(|e| e.length).sum())

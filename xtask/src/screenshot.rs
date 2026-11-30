@@ -56,6 +56,34 @@ pub fn fb0_size(log: &str) -> Option<(u32, u32)> {
     Some((w.parse().ok()?, h.parse().ok()?))
 }
 
+/// Check a debug-mode screenshot: the on-screen log is visible (console-coloured
+/// text in the top lines on console background) and the test pattern is not.
+pub fn check_debug_console(png: &Path, log: &str) -> R<String> {
+    let img = Image::load_png(png)?;
+    let (fw, fh) = fb0_size(log).ok_or("kernel reported no framebuffer (no `boot.fb0:` line)")?;
+    if (img.width, img.height) != (fw, fh) {
+        return Err(format!("screenshot is {}x{}, kernel framebuffer is {fw}x{fh}", img.width, img.height));
+    }
+    let (mut text, mut bg, mut other) = (0u32, 0u32, 0u32);
+    for y in 0..fh.min(200) {
+        for x in 0..fw {
+            let c = img.at(x, y);
+            if testpattern::close(c, testpattern::CONSOLE_FG) {
+                text += 1;
+            } else if testpattern::close(c, testpattern::CONSOLE_BG) {
+                bg += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+    // Text covers a few percent of the area; nothing but the two console colours may appear.
+    if text < 2000 || other > 0 || bg < text {
+        return Err(format!("no on-screen log visible (text px {text}, background px {bg}, other px {other})"));
+    }
+    Ok(format!("on-screen log visible ({text} text px), {fw}x{fh}"))
+}
+
 /// Check a screenshot against the test pattern. Ok(summary) or Err(what's wrong).
 pub fn check_test_pattern(png: &Path, log: &str) -> R<String> {
     let img = Image::load_png(png)?;

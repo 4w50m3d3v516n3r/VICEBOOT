@@ -78,6 +78,8 @@ impl fmt::Write for Serial {
 pub fn _print(args: fmt::Arguments) {
     use fmt::Write;
     let _ = Serial.write_fmt(args);
+    // Debug mode on real hardware: mirror to the screen (no-op unless enabled).
+    crate::console::write_fmt(args);
 }
 
 /// Print to the kernel log (serial). Single-core and no interrupts yet, so no lock.

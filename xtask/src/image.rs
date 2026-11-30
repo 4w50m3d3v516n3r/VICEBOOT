@@ -19,6 +19,31 @@ pub struct Payload<'a> {
     pub limine: &'a Path,
     /// Phase 1 selftest module (`/boot/selftest.bin`, see shared/testpattern).
     pub selftest: &'a Path,
+    /// The limine.conf to put on the image (normally boot/limine.conf, see `limine_conf`).
+    pub conf: &'a Path,
+}
+
+/// boot/limine.conf, optionally with a kernel command line added to the VICEBOOT
+/// entry. Written to the cache; returns its path.
+pub fn limine_conf(cmdline: Option<&str>) -> R<std::path::PathBuf> {
+    let src = std::fs::read_to_string(root().join("boot/limine.conf")).map_err(|e| e.to_string())?;
+    let Some(cmd) = cmdline else { return Ok(root().join("boot/limine.conf")) };
+    let mut out = String::new();
+    let mut added = false;
+    for line in src.lines() {
+        out.push_str(line);
+        out.push('\n');
+        if !added && line.trim_start().starts_with("path:") {
+            out.push_str(&format!("cmdline: {cmd}\n"));
+            added = true;
+        }
+    }
+    if !added {
+        return Err("boot/limine.conf has no `path:` line to attach a cmdline to".into());
+    }
+    let dst = cache().join(format!("limine-{}.conf", cmd.replace(|c: char| !c.is_ascii_alphanumeric(), "_")));
+    std::fs::write(&dst, out).map_err(|e| e.to_string())?;
+    Ok(dst)
 }
 
 /// Write the selftest module file (content from `testpattern::selftest_byte`).
@@ -65,7 +90,7 @@ pub fn build_img(p: &Payload, out: &Path) -> R<()> {
     let put = |src: &Path, dst: &str| run(mt("mcopy").args(["-i", &fs]).arg(src).arg(dst));
     put(p.kernel, "::/boot/kernel")?;
     put(p.selftest, "::/boot/selftest.bin")?;
-    put(&root().join("boot/limine.conf"), "::/boot/limine/limine.conf")?;
+    put(p.conf, "::/boot/limine/limine.conf")?;
     put(&p.limine.join("limine-bios.sys"), "::/boot/limine/limine-bios.sys")?;
     put(&p.limine.join("BOOTX64.EFI"), "::/EFI/BOOT/BOOTX64.EFI")?;
     put(&p.limine.join("BOOTIA32.EFI"), "::/EFI/BOOT/BOOTIA32.EFI")?;
@@ -82,7 +107,7 @@ pub fn build_iso(p: &Payload, out: &Path) -> R<()> {
     mkdirs(&stage.join("EFI/BOOT"))?;
     copy(p.kernel, &stage.join("boot/kernel"))?;
     copy(p.selftest, &stage.join("boot/selftest.bin"))?;
-    copy(&root().join("boot/limine.conf"), &stage.join("boot/limine/limine.conf"))?;
+    copy(p.conf, &stage.join("boot/limine/limine.conf"))?;
     for f in ["limine-bios.sys", "limine-bios-cd.bin", "limine-uefi-cd.bin", "LICENSE", "3RDPARTY.md"] {
         copy(&p.limine.join(f), &stage.join("boot/limine").join(f))?;
     }

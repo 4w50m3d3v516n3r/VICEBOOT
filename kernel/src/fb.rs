@@ -2,7 +2,26 @@
 //! Double buffering, scaling and frame pacing come in Phase 5.
 
 use limine::framebuffer::Framebuffer;
+use spin::Once;
 use testpattern::Rgb;
+
+/// The framebuffer the kernel draws on (the first usable one Limine reported).
+pub static FB: Once<Fb> = Once::new();
+
+/// Pick the first usable framebuffer. Returns false if there is none (headless PC).
+pub fn init() -> bool {
+    let Some(r) = crate::boot::FRAMEBUFFER.response() else { return false };
+    for f in r.framebuffers() {
+        if let Ok(fb) = Fb::new(f) {
+            FB.call_once(|| fb);
+            return true;
+        }
+    }
+    false
+}
+
+/// Glyph size in pixels before scaling (font8x8).
+pub const GLYPH: u32 = 8;
 
 #[derive(Clone, Copy)]
 struct Channel {
@@ -40,6 +59,11 @@ pub struct Fb {
 }
 
 const LIMINE_FRAMEBUFFER_RGB: u8 = 1;
+
+// SAFETY: Fb only holds the address of the framebuffer mapping, which stays valid
+// for the kernel's lifetime. Concurrent pixel writes are harmless (last one wins).
+unsafe impl Send for Fb {}
+unsafe impl Sync for Fb {}
 
 impl Fb {
     pub fn new(f: &Framebuffer) -> Result<Fb, &'static str> {
@@ -109,6 +133,31 @@ impl Fb {
             }
         };
         Rgb(self.r.decode(px), self.g.decode(px), self.b.decode(px))
+    }
+
+    pub fn fill_rect(&self, x0: u32, y0: u32, w: u32, h: u32, c: Rgb) {
+        for y in y0..(y0 + h).min(self.height) {
+            for x in x0..(x0 + w).min(self.width) {
+                self.put(x, y, c);
+            }
+        }
+    }
+
+    pub fn fill(&self, c: Rgb) {
+        self.fill_rect(0, 0, self.width, self.height, c);
+    }
+
+    /// Draw one character cell (font8x8, ASCII 0x00-0x7F; others as '?') at pixel (x, y).
+    pub fn draw_char(&self, x: u32, y: u32, ch: char, fg: Rgb, bg: Rgb, scale: u32) {
+        let idx = if (ch as u32) < 128 { ch as usize } else { b'?' as usize };
+        let glyph = font8x8::legacy::BASIC_LEGACY[idx];
+        for (row, bits) in glyph.iter().enumerate() {
+            for col in 0..GLYPH {
+                let on = bits & (1 << col) != 0; // bit 0 = leftmost pixel
+                let c = if on { fg } else { bg };
+                self.fill_rect(x + col * scale, y + row as u32 * scale, scale, scale, c);
+            }
+        }
     }
 
     pub fn draw_test_pattern(&self) {

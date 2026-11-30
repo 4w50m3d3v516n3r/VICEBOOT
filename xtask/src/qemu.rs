@@ -81,8 +81,8 @@ fn result_line(log: &str) -> Option<&str> {
 /// Headless run with serial captured to `serial_log`; killed after `timeout`.
 ///
 /// Kernels that exit by themselves (test binaries, failures) just run to the end.
-/// A normal boot holds after `VICEBOOT-RESULT: PASS`. Then, if `screenshot` is set,
-/// the screen is saved via QMP and QEMU is told to quit.
+/// A kernel that holds prints `VICEBOOT-RESULT: PASS` and then `VICEBOOT-HOLD`. Then,
+/// if `screenshot` is set, the screen is saved via QMP and QEMU is told to quit.
 pub fn run_headless(
     fw: Fw,
     media: Media,
@@ -129,7 +129,9 @@ pub fn run_headless(
         if let Some(path) = screenshot {
             if shot.is_none() {
                 let log = std::fs::read_to_string(serial_log).unwrap_or_default();
-                if result_line(&log) == Some("VICEBOOT-RESULT: PASS") {
+                // Only kernels that announce VICEBOOT-HOLD stay up; others are about to exit.
+                let holding = log.lines().any(|l| l.trim_end() == "VICEBOOT-HOLD");
+                if result_line(&log) == Some("VICEBOOT-RESULT: PASS") && holding {
                     let r = Qmp::connect(&sock, Duration::from_secs(5)).and_then(|mut q| {
                         let r = q.screendump_png(path).map(|_| path.to_path_buf());
                         q.quit().and(r)

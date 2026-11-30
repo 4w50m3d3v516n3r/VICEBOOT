@@ -102,6 +102,10 @@ pub fn sample_points(w: u32, h: u32, out: &mut [(u32, u32, Rgb)]) -> usize {
     n
 }
 
+/// Colours of the kernel's on-screen log (debug mode), C64 light grey on black.
+pub const CONSOLE_FG: Rgb = Rgb(0xAE, 0xAE, 0xAE);
+pub const CONSOLE_BG: Rgb = Rgb(0x00, 0x00, 0x00);
+
 /// Max per-channel difference accepted (covers 16-bpp quantisation).
 pub const TOLERANCE: u8 = 8;
 

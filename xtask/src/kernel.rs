@@ -38,8 +38,9 @@ pub fn build(release: bool, features: &[&str]) -> R<PathBuf> {
     Ok(target_dir.join("x86_64-unknown-none").join(profile).join("kernel"))
 }
 
-/// Build the kernel's in-kernel test binaries (`cargo test --no-run`), return their paths.
-pub fn build_tests() -> R<Vec<PathBuf>> {
+/// Build the kernel's test binaries (`cargo test --no-run`, one per file in
+/// kernel/tests/), return (name, path) pairs.
+pub fn build_tests() -> R<Vec<(String, PathBuf)>> {
     let (mut c, _) = cargo(&[]);
     c.args(["test", "--no-run", "--message-format=json-render-diagnostics"]);
     c.stderr(std::process::Stdio::inherit());
@@ -51,8 +52,8 @@ pub fn build_tests() -> R<Vec<PathBuf>> {
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         if v["reason"] == "compiler-artifact" && v["profile"]["test"] == true {
-            if let Some(exe) = v["executable"].as_str() {
-                exes.push(PathBuf::from(exe));
+            if let (Some(exe), Some(name)) = (v["executable"].as_str(), v["target"]["name"].as_str()) {
+                exes.push((name.to_string(), PathBuf::from(exe)));
             }
         }
     }

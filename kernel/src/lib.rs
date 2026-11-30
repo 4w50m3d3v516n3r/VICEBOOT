@@ -1,0 +1,81 @@
+//! VICEBOOT kernel library. The kernel binary (`src/main.rs`) and every test
+//! binary (`tests/*.rs`) link this and call `init()`.
+
+#![no_std]
+#![feature(abi_x86_interrupt)]
+// A misspelled constant in a `match` silently becomes a catch-all binding; make
+// that a hard error (it happened once with MEMMAP_MAPPED_RESERVED).
+#![deny(unreachable_patterns, non_snake_case)]
+
+pub mod boot;
+pub mod console;
+pub mod exit;
+pub mod fb;
+pub mod gdt;
+pub mod interrupts;
+pub mod panic_screen;
+pub mod port;
+pub mod rsdp;
+pub mod serial;
+pub mod testing;
+
+use core::fmt::Write;
+use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+/// Bring up the CPU basics. Order matters: serial first (so everything after it
+/// can log), then GDT/TSS before the IDT (the IDT references the IST stacks).
+pub fn init() {
+    serial::init();
+    gdt::init();
+    interrupts::init();
+    let have_fb = fb::init();
+    if have_fb && boot::cmdline_has("debug") {
+        console::enable();
+    }
+}
+
+/// Defines `_start` for a test binary: init, run the tests, report.
+#[macro_export]
+macro_rules! test_entry {
+    ($test_main:path) => {
+        #[unsafe(no_mangle)]
+        extern "C" fn _start() -> ! {
+            $crate::init();
+            $crate::kprintln!("test binary: {}", env!("CARGO_CRATE_NAME"));
+            // The harness checks the boot report (loader version, firmware type) for every run.
+            if let Err(e) = $crate::boot::report() {
+                $crate::exit::fail(format_args!("{e}"));
+            }
+            $test_main();
+            $crate::exit::pass_and_exit()
+        }
+    };
+}
+
+static PANICKING: AtomicBool = AtomicBool::new(false);
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+    x86_64::instructions::interrupts::disable();
+    if PANICKING.swap(true, Ordering::SeqCst) {
+        kprintln!("\nNESTED PANIC: {}", info);
+        exit::fail(format_args!("nested panic"));
+    }
+    kprintln!();
+    kprintln!("KERNEL PANIC: {}", info);
+    panic_screen::show(info);
+
+    let mut msg = testing::FmtBuf::<1024>::new();
+    let _ = write!(msg, "{}", info.message());
+    match testing::panic_was_expected(msg.as_str()) {
+        Some(true) if panic_screen::verify_drawn() => {
+            kprintln!("expected panic: ok, panic screen drawn");
+            // Hold (like a normal boot), so the harness can capture the panic screen.
+            exit::pass_and_hold()
+        }
+        Some(true) => exit::fail(format_args!("expected panic happened, but the panic screen is not on the framebuffer")),
+        Some(false) => exit::fail(format_args!("panic did not match the expected one: {}", info.message())),
+        None => exit::fail(format_args!("panic: {}", info.message())),
+    }
+}

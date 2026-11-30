@@ -5,14 +5,24 @@ edition = "2024"
 license = "GPL-2.0-or-later"
 publish = false
 
+# Library = the kernel itself; the binary and every test binary link it.
+# Tests live in tests/*.rs: one test binary per subsystem (SPEC §4), each booted
+# in QEMU by `xtask test qemu`.
+[lib]
+test = false
+bench = false
+
 [[bin]]
 name = "kernel"
-test = true
+test = false
 bench = false
 
 [dependencies]
 limine = "=0.6.5"
 testpattern = { path = "../shared/testpattern" }
+x86_64 = { version = "=0.15.5", default-features = false, features = ["instructions", "abi_x86_interrupt"] }
+spin = "=0.12.3"
+font8x8 = { version = "=0.3.1", default-features = false }
 
 [features]
 # Only for the harness self-check: the kernel fails on purpose, so

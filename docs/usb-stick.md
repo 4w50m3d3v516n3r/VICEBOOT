@@ -49,6 +49,24 @@ red, cyan, purple, green, blue, yellow, orange, brown, light red, dark grey, gre
 light blue, light grey) and a black-and-white checkerboard in the lower quarter. The machine then
 just stops (that's expected); power it off.
 
+## Debug mode: kernel log on screen
+
+Real PCs have no serial port. To see the kernel log on screen, open the stick on Windows
+(it's a normal FAT32 drive named VICEBOOT), edit `boot\limine\limine.conf`, and add a
+`cmdline:` line directly below the `path:` line:
+
+```
+/VICEBOOT
+protocol: limine
+path: boot():/boot/kernel
+cmdline: debug
+```
+
+The kernel then prints its boot report (firmware type, memory map, framebuffer, ACPI, ...)
+in light grey on black instead of drawing the test pattern. A photo of that screen is the most
+useful bug report. A kernel panic always shows a blue panic screen with a red title bar, debug
+mode or not. (This is tested automatically in QEMU: `debug-console-*` cases.)
+
 Skewed checkerboard squares, wrong colours or a partial picture mean a framebuffer-format
 problem. Please take a phone photo. Real PCs have no serial port, so on-screen logging and a
 log file on the stick come in later phases (SPEC §4).

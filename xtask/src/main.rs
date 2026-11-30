@@ -53,11 +53,16 @@ struct Images {
 }
 
 fn make_images(kernel: &Path, dir: &Path, stem: &str) -> R<Images> {
+    make_images_with(kernel, dir, stem, None)
+}
+
+fn make_images_with(kernel: &Path, dir: &Path, stem: &str, cmdline: Option<&str>) -> R<Images> {
     util::require_linux()?;
     let limine = limine::ensure()?;
     let selftest = util::cache().join("selftest.bin");
     image::write_selftest_module(&selftest)?;
-    let p = image::Payload { kernel, limine: &limine, selftest: &selftest };
+    let conf = image::limine_conf(cmdline)?;
+    let p = image::Payload { kernel, limine: &limine, selftest: &selftest, conf: &conf };
     let img = dir.join(format!("{stem}.img"));
     let iso = dir.join(format!("{stem}.iso"));
     image::build_img(&p, &img)?;
@@ -91,6 +96,8 @@ enum Expect {
     UnitTests,
     /// Harness self-check: a deliberately failing kernel must be reported as FAIL.
     MustFail,
+    /// Normal kernel booted with `cmdline: debug`: on-screen log instead of the pattern.
+    DebugConsole,
 }
 
 fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
@@ -122,8 +129,16 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
             }
         }
         Expect::UnitTests => {
-            if !starts("test result: ok.") || !has("VICEBOOT-RESULT: PASS") {
+            // Normal test binaries end with the summary line; expected-panic binaries
+            // end with the panic handler's confirmation instead.
+            let finished = starts("test result: ok.") || has("expected panic: ok, panic screen drawn");
+            if !finished || !has("VICEBOOT-RESULT: PASS") {
                 return Err("kernel tests did not all pass".into());
+            }
+        }
+        Expect::DebugConsole => {
+            if !has("debug mode: on-screen log active, test pattern skipped") || !has("VICEBOOT-RESULT: PASS") {
+                return Err("kernel did not report the debug-mode on-screen log".into());
             }
         }
         Expect::MustFail => {
@@ -153,12 +168,17 @@ fn run_qemu_case(name: String, fw: Fw, media: Media, image: &Path, expect: Expec
     let log_path = qemu::log_path(&name);
     let png = qemu::png_path(&name);
     let _ = std::fs::remove_file(&png);
-    let want_shot = matches!(expect, Expect::Boot);
-    let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name, want_shot.then_some(png.as_path()))?;
-    // A normal boot holds and is stopped by QMP `quit` (exit 0); test binaries and
-    // failures leave through isa-debug-exit.
+    // Boot: screenshot required and checked against the test pattern.
+    // UnitTests: a screenshot is taken if the binary holds after PASS (expected-panic
+    // binaries do, so the panic screen is kept in out/test/); ordinary test binaries
+    // leave through isa-debug-exit before that.
+    let want_shot = matches!(expect, Expect::Boot | Expect::DebugConsole);
+    let take_shot = matches!(expect, Expect::Boot | Expect::UnitTests | Expect::DebugConsole);
+    let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name, take_shot.then_some(png.as_path()))?;
+    // Held runs are stopped by QMP `quit` (exit 0); others leave through isa-debug-exit.
     let want_code = match expect {
-        Expect::Boot => 0,
+        Expect::Boot | Expect::DebugConsole => 0,
+        Expect::UnitTests if o.screenshot.is_some() => 0,
         Expect::UnitTests => qemu::EXIT_PASS,
         Expect::MustFail => qemu::EXIT_FAIL,
     };
@@ -172,11 +192,21 @@ fn run_qemu_case(name: String, fw: Fw, media: Media, image: &Path, expect: Expec
         problems.push(e);
     }
     let mut shot_note = String::new();
-    if want_shot {
+    if !want_shot {
+        match &o.screenshot {
+            Some(Ok(p)) => shot_note = format!(", screen saved: {}", p.display()),
+            Some(Err(e)) => problems.push(format!("screenshot failed: {e}")),
+            None => {}
+        }
+    } else {
         match o.screenshot {
             None => problems.push("no screenshot taken (no PASS line?)".into()),
             Some(Err(e)) => problems.push(format!("screenshot failed: {e}")),
-            Some(Ok(p)) => match screenshot::check_test_pattern(&p, &o.log) {
+            Some(Ok(p)) => match if matches!(expect, Expect::DebugConsole) {
+                screenshot::check_debug_console(&p, &o.log)
+            } else {
+                screenshot::check_test_pattern(&p, &o.log)
+            } {
                 Ok(s) => shot_note = format!(", {s}"),
                 Err(e) => problems.push(format!("{e} ({})", p.display())),
             },
@@ -233,11 +263,19 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         results.push(screenshot_checker_rejects_wrong_image(&ref_png, &ref_log));
     }
 
+    // 1b. Debug mode (`cmdline: debug`): the on-screen log for PCs without serial (SPEC §4).
+    let k = kernel::build(false, &[])?;
+    let d = make_images_with(&k, &dir, "debug-console", Some("debug"))?;
+    for fw in [Fw::Bios, Fw::Uefi] {
+        let name = format!("debug-console-{}", fw_tag(fw));
+        results.push(run_qemu_case(name, fw, Media::Img, &d.img, Expect::DebugConsole)?);
+    }
+
     // 2. In-kernel test binaries (custom_test_frameworks), BIOS + UEFI.
-    for (i, exe) in kernel::build_tests()?.iter().enumerate() {
-        let t = make_images(exe, &dir, &format!("kernel-tests-{i}"))?;
+    for (test, exe) in kernel::build_tests()? {
+        let t = make_images(&exe, &dir, &format!("ktest-{test}"))?;
         for fw in [Fw::Bios, Fw::Uefi] {
-            let name = format!("kernel-tests-{i}-{}", fw_tag(fw));
+            let name = format!("ktest-{test}-{}", fw_tag(fw));
             results.push(run_qemu_case(name, fw, Media::Img, &t.img, Expect::UnitTests)?);
         }
     }
