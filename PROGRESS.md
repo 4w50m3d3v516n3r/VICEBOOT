@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 7 mostly done (2026-12-01): network (ADR 0016). Full run 120/125, the 5 failures were a host-side test bug (UDP responder stopped too early), fixed; all 13 network cases then pass. Open in Step 1: Phase 6b (USB Audio Class) and the Phase 7 drivers that need real hardware to test (7f). Next: Phase 6b or Phase 8 (owner's choice).**
+**Phase 8 done (2026-12-01): userland, musl + Linux syscall subset + libc++ (ADR 0017). `cargo xtask test all`: 130 passed, 0 failed. Open in Step 1: Phase 6b (USB Audio Class), 7f (hardware-only network drivers). Next: Phase 9 (VICE port).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -200,7 +200,16 @@ Open / not yet verified:
 - Found on the way: QEMU's igb has no legacy receive write-back; VirtualBox 7 blocks 10.0.2.2 → host loopback by default; my first UDP host responder quit before the guest's UDP test ran (tests run in name order).
 - [ ] **7f** (Step 1 per ADR 0010, needs real hardware to test): CDC NCM, RTL8152/8153 and AX88179 USB adapters, Intel igc (I225/I226) and I217–I219. Real-hardware check of the r8169 driver.
 
-Phases 8–12: not started.
+## Phase 8: Userland (ADR 0017)
+
+- [x] **8a** Ring 3: TSS RSP0 stacks, SYSCALL/SYSRET entry (interrupts on during calls), static ELF loader (ET_EXEC and static PIE), initial stack with auxv, user memory (brk, mmap incl. private file mappings, mprotect, munmap), SSE enabled for user code, ring-3 exceptions end the process with 128 + signal. Linux x86-64 syscall subset: files/dirs through the VFS (incl. getdents64, fstatat, rename, truncate), fds with dup/fcntl, clocks/sleep, uname, getrandom, arch_prctl (TLS), signals accepted not delivered; unknown calls → ENOSYS logged once.
+- [x] musl 1.2.5 (GPG-verified, pinned) built by xtask with clang; test programs in `userland/tests/` are run **on Linux for the expected result** and must match byte for byte on VICEBOOT: hello (args/env/exit code), files (FAT32 /disks), malloc stress (64 MiB), float/libm, timing, a segfault (exit 139, kernel carries on, no frame leak).
+- [x] **8b** Sockets + poll/ppoll/select/pselect6 as syscalls (TCP blocking and non-blocking, listen pool, accept, lingering close; UDP). `userland/nettests/sockets.c` matches its Linux run against the host side (`xtask/src/sockhost.rs`). Found by it: fcntl(F_GETFL) self-deadlock on sockets; lingering connections reset at process exit (fixed: up to 2 s to finish).
+- [x] **8c** C++: libc++/libc++abi/libunwind 18.1.3 built against musl (GPG-verified LLVM source, pinned); `userland/tests/cxx.cc` (virtuals, RTTI, exceptions, containers, iostream, fstream, static ctors/dtors) matches Linux.
+- Tests: `ktest-user` (QEMU BIOS + UEFI, VirtualBox EFI), `ktest-usernet` (QEMU BIOS + UEFI; VirtualBox skipped, its network is covered by `ktest-net`).
+- Not yet (when VICE needs it, Phase 9): threads (`clone`, real futex waits), pipes, signal delivery, keyboard on stdin. Noted: QEMU's NAT gets no immediate reset when it connects to a guest port nobody listens on yet (it retries after 3 s); worth checking whether smoltcp should answer such a SYN with RST, as Linux does.
+
+Phases 9–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
 
