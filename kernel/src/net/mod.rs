@@ -6,6 +6,8 @@
 //! polled from the 1 kHz timer tick (and by any socket call).
 
 pub mod e1000;
+pub mod r8169;
+pub mod rtl8139;
 pub mod stack;
 pub mod tcp;
 pub mod virtio;
@@ -72,6 +74,8 @@ pub fn mac_text(m: [u8; 6]) -> alloc::string::String {
 pub fn init() {
     virtio::init();
     e1000::init();
+    rtl8139::init();
+    r8169::init();
     stack::init();
 }
 

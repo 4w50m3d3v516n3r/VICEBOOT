@@ -482,6 +482,9 @@ const NET_MODELS: &[(Fw, &str)] = &[
     (Fw::Uefi, "e1000"),
     (Fw::Uefi, "e1000e"),
     (Fw::Uefi, "igb"),
+    // Realtek (Phase 7c).
+    (Fw::Bios, "rtl8139"),
+    (Fw::Uefi, "rtl8139"),
 ];
 
 /// Storage fixture disks (Phase 4b): (tag, block size, QEMU arguments that
