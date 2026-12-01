@@ -171,6 +171,9 @@ fn reads_what_mtools_wrote() {
     let mut fs = load(&img.0, 512);
     let info = fs.info();
     assert_eq!(info.label, "VBTEST");
+    // An 11-character label is not an 8.3 name (found by the kernel storage test).
+    ok(tool("mlabel").arg("-i").arg(&img.0).arg("::LONG-LABEL"));
+    assert_eq!(load(&img.0, 512).info().label, "LONG-LABEL");
     assert!(!info.was_dirty);
     assert_eq!(info.bytes_per_cluster, 512);
     for (i, (p, len)) in files.iter().enumerate() {

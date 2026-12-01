@@ -326,26 +326,50 @@ static STORAGE: spin::Once<StorageInfo> = spin::Once::new();
 fn find_boot_partition() -> core::result::Result<(crate::block::PartitionInfo, &'static str), String> {
     let media = crate::boot::info().boot_media;
     let parts = crate::block::partitions();
+    use crate::block::Scheme;
     if media.gpt_part != [0; 16] {
         let want = gpt::Guid(media.gpt_part);
         return parts
             .into_iter()
-            .find(|p| p.gpt.unique_guid == want)
+            .find(|p| matches!(p.scheme, Scheme::Gpt { unique_guid, .. } if unique_guid == want))
             .map(|p| (p, "partition GUID from Limine"))
             .ok_or_else(|| alloc::format!("boot partition {want} is on a drive no driver can see"));
     }
     if media.gpt_disk != [0; 16] && media.partition_index != 0 {
         let want = gpt::Guid(media.gpt_disk);
-        if let Some(p) = parts.iter().find(|p| p.disk_guid == want && p.gpt.index == media.partition_index) {
+        if let Some(p) = parts.iter().find(|p| matches!(p.scheme, Scheme::Gpt { disk_guid, .. } if disk_guid == want) && p.index == media.partition_index) {
             return Ok((p.clone(), "disk GUID + partition number from Limine"));
         }
     }
-    // Not booted from a GPT partition (CD/ISO): take a VICEBOOT partition if
-    // there is exactly one.
-    let named: Vec<_> = parts.into_iter().filter(|p| p.gpt.name == "VICEBOOT" && p.gpt.type_guid == gpt::TYPE_ESP).collect();
+    // MBR stick (e.g. written by Rufus in ISO mode): disk signature + partition number.
+    if media.media_type == 0 && media.mbr_disk_id != 0 && media.partition_index != 0 {
+        let found: Vec<_> = parts
+            .iter()
+            .filter(|p| matches!(p.scheme, Scheme::Mbr { disk_id, .. } if disk_id == media.mbr_disk_id) && p.index == media.partition_index)
+            .collect();
+        match found.len() {
+            1 => return Ok((found[0].clone(), "MBR disk ID + partition number from Limine")),
+            0 => {
+                return Err(alloc::format!(
+                    "boot partition (MBR disk {:08x}, partition {}) is on a drive no driver can see",
+                    media.mbr_disk_id,
+                    media.partition_index
+                ));
+            }
+            // Two disks with the same signature (a cloned stick): don't guess.
+            n => return Err(alloc::format!("{n} drives have the MBR disk ID {:08x}: not guessing", media.mbr_disk_id)),
+        }
+    }
+    // Not booted from a partition we can identify (CD/ISO): take a VICEBOOT
+    // partition if there is exactly one.
+    let named: Vec<_> = parts.into_iter().filter(|p| p.name == "VICEBOOT" && matches!(p.scheme, Scheme::Gpt { type_guid, .. } if type_guid == gpt::TYPE_ESP)).collect();
     match named.len() {
         0 if media.media_type == 1 => Err("booted from CD/ISO, and no drive has a VICEBOOT partition".into()),
-        0 => Err("no VICEBOOT partition found".into()),
+        0 => Err(alloc::format!(
+            "no VICEBOOT partition found (Limine: partition {}, MBR disk {:08x}, no GPT GUID)",
+            media.partition_index,
+            media.mbr_disk_id
+        )),
         1 => Ok((named.into_iter().next().unwrap(), "name VICEBOOT (Limine gave no partition GUID)")),
         n => Err(alloc::format!("{n} VICEBOOT partitions and no partition GUID from Limine: not guessing")),
     }
@@ -356,7 +380,7 @@ fn mount_storage() -> StorageInfo {
         Ok(x) => x,
         Err(problem) => return StorageInfo { problem: Some(problem), ..Default::default() },
     };
-    let name = alloc::format!("{} #{}", part.dev.name(), part.gpt.index);
+    let name = alloc::format!("{} #{}", part.dev.name(), part.index);
     let vol = match fat::FatFs::mount(crate::block::PartitionDisk::new(&part)) {
         Ok(v) => Arc::new(v),
         Err(e) => {

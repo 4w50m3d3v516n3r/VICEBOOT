@@ -12,6 +12,8 @@
 
 extern crate alloc;
 
+pub mod mbr;
+
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;

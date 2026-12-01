@@ -73,16 +73,36 @@ pub fn check(dev: &dyn BlockDevice, lba: u64, len: usize) -> Result<u64> {
     Ok(n)
 }
 
+/// Which partition table a partition came from, with what identifies it.
+#[derive(Clone, Debug)]
+pub enum Scheme {
+    Gpt { type_guid: gpt::Guid, unique_guid: gpt::Guid, disk_guid: gpt::Guid },
+    /// MBR: partition type byte and the disk signature (byte 440).
+    Mbr { kind: u8, disk_id: u32 },
+}
+
 #[derive(Clone)]
 pub struct PartitionInfo {
     pub dev: Arc<dyn BlockDevice>,
-    pub gpt: gpt::Partition,
-    pub disk_guid: gpt::Guid,
+    /// GPT slot (1-based), or MBR number (1-4 primary, 5.. logical).
+    pub index: u32,
+    pub first_lba: u64,
+    /// Inclusive.
+    pub last_lba: u64,
+    /// GPT partition name ("" for MBR).
+    pub name: String,
+    pub scheme: Scheme,
+}
+
+impl PartitionInfo {
+    pub fn blocks(&self) -> u64 {
+        self.last_lba - self.first_lba + 1
+    }
 }
 
 static DEVICES: Mutex<Vec<Arc<dyn BlockDevice>>> = Mutex::new(Vec::new());
 static PARTITIONS: Mutex<Vec<PartitionInfo>> = Mutex::new(Vec::new());
-/// One line per device that has no usable GPT (why), for the report.
+/// One line per device without a usable partition table (why), for the report.
 static NO_GPT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Adds a device and reads its partition table.
@@ -96,11 +116,35 @@ pub fn register(dev: Arc<dyn BlockDevice>) {
             }
             let mut p = PARTITIONS.lock();
             for part in g.partitions {
-                p.push(PartitionInfo { dev: dev.clone(), gpt: part, disk_guid: g.disk_guid });
+                p.push(PartitionInfo {
+                    dev: dev.clone(),
+                    index: part.index,
+                    first_lba: part.first_lba,
+                    last_lba: part.last_lba,
+                    name: part.name,
+                    scheme: Scheme::Gpt { type_guid: part.type_guid, unique_guid: part.unique_guid, disk_guid: g.disk_guid },
+                });
             }
         }
+        // No GPT: many USB sticks have an MBR (DOS) partition table.
         Err(gpt::Error::Invalid { primary: gpt::Problem::NoSignature, backup: gpt::Problem::NoSignature }) => {
-            NO_GPT.lock().push(format!("{}: no GPT", dev.name()));
+            match gpt::mbr::read(bs, dev.blocks(), |lba, buf| dev.read(lba, buf)) {
+                Ok(m) => {
+                    let mut p = PARTITIONS.lock();
+                    for part in m.partitions {
+                        p.push(PartitionInfo {
+                            dev: dev.clone(),
+                            index: part.index,
+                            first_lba: part.first_lba,
+                            last_lba: part.first_lba + part.blocks - 1,
+                            name: String::new(),
+                            scheme: Scheme::Mbr { kind: part.kind, disk_id: m.disk_id },
+                        });
+                    }
+                }
+                Err(gpt::mbr::MbrError::NotMbr) => NO_GPT.lock().push(format!("{}: no partition table", dev.name())),
+                Err(e) => NO_GPT.lock().push(format!("{}: no GPT, MBR unusable: {e:?}", dev.name())),
+            }
         }
         Err(e) => NO_GPT.lock().push(format!("{}: GPT unusable: {e:?}", dev.name())),
     }
@@ -149,20 +193,25 @@ pub fn report() {
         kprintln!("block.gpt: {l}");
     }
     for p in partitions() {
-        let kind = match p.gpt.type_guid {
-            gpt::TYPE_ESP => "ESP",
-            gpt::TYPE_BASIC_DATA => "basic-data",
-            _ => "other",
+        let (kind, id) = match &p.scheme {
+            Scheme::Gpt { type_guid, unique_guid, .. } => (
+                match *type_guid {
+                    gpt::TYPE_ESP => String::from("ESP"),
+                    gpt::TYPE_BASIC_DATA => String::from("basic-data"),
+                    _ => String::from("other"),
+                },
+                format!("guid {unique_guid}"),
+            ),
+            Scheme::Mbr { kind, disk_id } => (format!("MBR type {kind:#04x}"), format!("disk id {disk_id:08x}")),
         };
         kprintln!(
-            "block.part: {} #{} \"{}\" {kind} LBA {}..{} ({}) guid {}",
+            "block.part: {} #{} \"{}\" {kind} LBA {}..{} ({}) {id}",
             p.dev.name(),
-            p.gpt.index,
-            p.gpt.name,
-            p.gpt.first_lba,
-            p.gpt.last_lba,
-            size_text(p.gpt.blocks() * p.dev.block_size() as u64),
-            p.gpt.unique_guid
+            p.index,
+            p.name,
+            p.first_lba,
+            p.last_lba,
+            size_text(p.blocks() * p.dev.block_size() as u64),
         );
     }
 }
@@ -177,7 +226,7 @@ pub struct PartitionDisk {
 
 impl PartitionDisk {
     pub fn new(p: &PartitionInfo) -> PartitionDisk {
-        PartitionDisk { dev: p.dev.clone(), first: p.gpt.first_lba, count: p.gpt.blocks() }
+        PartitionDisk { dev: p.dev.clone(), first: p.first_lba, count: p.blocks() }
     }
 
     fn range(&self, block: u64, len: usize) -> core::result::Result<u64, fat32::DiskError> {

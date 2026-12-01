@@ -88,12 +88,27 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
 }
 
 pub fn build_img(p: &Payload, out: &Path) -> R<()> {
+    build_img_as(p, out, false)
+}
+
+/// The same boot filesystem on an **MBR** disk: one bootable FAT32 partition
+/// (type 0x0C), like a stick prepared by Rufus in ISO mode or formatted by
+/// Windows. Not a release format: the test that VICEBOOT finds its boot
+/// partition on such sticks too (Phase 4b, found on LAPTOP-VEGA).
+pub fn build_img_mbr(p: &Payload, out: &Path) -> R<()> {
+    build_img_as(p, out, true)
+}
+
+/// MBR disk signature of `build_img_mbr` images.
+pub const MBR_DISK_ID: u32 = 0x5649_4345;
+
+fn build_img_as(p: &Payload, out: &Path, mbr: bool) -> R<()> {
     if let Some(d) = out.parent() {
         mkdirs(d)?;
     }
     let _ = std::fs::remove_file(out);
     let total = IMG_MIB * 1024 * 1024 / SECTOR;
-    let last_usable = total - 34; // 33 sectors backup GPT + 1 header
+    let last_usable = if mbr { total - 1 } else { total - 34 }; // GPT: 33 sectors backup + 1 header
     let part_sectors = last_usable - PART_START + 1;
     {
         let f = std::fs::File::create(out).map_err(|e| format!("create {}: {e}", out.display()))?;
@@ -103,6 +118,22 @@ pub fn build_img(p: &Payload, out: &Path) -> R<()> {
     // Partition 2: Limine's BIOS stage 2 (type EF02, no filesystem), in the gap
     // between the GPT entries (LBA 2..33) and partition 1. Limine v12 refuses a
     // BIOS install on GPT without one (ADR 0001).
+    if mbr {
+        let script = format!("label: dos\nlabel-id: {MBR_DISK_ID:#010x}\nstart={PART_START}, size={part_sectors}, type=c, bootable\n");
+        let mut c = Command::new("sfdisk")
+            .arg("-q")
+            .arg(out)
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("sfdisk: {e}"))?;
+        std::io::Write::write_all(&mut c.stdin.take().unwrap(), script.as_bytes()).map_err(|e| e.to_string())?;
+        let o = c.wait_with_output().map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err(format!("sfdisk failed: {}", String::from_utf8_lossy(&o.stderr)));
+        }
+        run(Command::new(p.limine.join("limine")).arg("bios-install").arg(out))?;
+    } else {
     run(Command::new("sgdisk")
         .arg(out)
         .arg("-a=1")
@@ -113,6 +144,7 @@ pub fn build_img(p: &Payload, out: &Path) -> R<()> {
         .arg("-t=2:ef02")
         .arg("-c=2:LIMINE-BIOS"))?;
     run(Command::new(p.limine.join("limine")).arg("bios-install").arg(out).arg("2"))?;
+    }
 
     let fs = format!("{}@@{}", out.display(), PART_START * SECTOR);
     let mt = |c: &str| {
@@ -178,6 +210,17 @@ const FIXTURE_PART_MIB: u64 = 40;
 /// in with mtools. The rest of the disk stays free for raw block tests. The
 /// kernel test (`tests/storage.rs`) compares every file with the ramdisk copy.
 pub fn storage_fixture(out: &Path, tag: &str, bs: usize) -> R<()> {
+    storage_fixture_as(out, tag, bs, false)
+}
+
+/// The same on an MBR disk (partition type 0x0C). MBR partitions have no
+/// names, so the tag goes into the FAT volume label (`VBTEST-<tag>`, at most
+/// 11 characters).
+pub fn storage_fixture_mbr(out: &Path, tag: &str) -> R<()> {
+    storage_fixture_as(out, tag, 512, true)
+}
+
+fn storage_fixture_as(out: &Path, tag: &str, bs: usize, mbr: bool) -> R<()> {
     let blocks = FIXTURE_MIB * 1024 * 1024 / bs as u64;
     let first = 1024 * 1024 / bs as u64;
     let count = FIXTURE_PART_MIB * 1024 * 1024 / bs as u64;
@@ -195,16 +238,30 @@ pub fn storage_fixture(out: &Path, tag: &str, bs: usize) -> R<()> {
         name: format!("VBTEST-{tag}"),
     };
     let mut disk = vec![0u8; (blocks * bs as u64) as usize];
-    for (lba, bytes) in gpt::build(bs, blocks, gpt::Guid([0xD1; 16]), &[part]) {
-        let o = lba as usize * bs;
-        disk[o..o + bytes.len()].copy_from_slice(&bytes);
+    if mbr {
+        disk[440..444].copy_from_slice(&0x5654_4D42u32.to_le_bytes());
+        let e = &mut disk[446..462];
+        e[4] = 0x0C;
+        e[8..12].copy_from_slice(&(first as u32).to_le_bytes());
+        e[12..16].copy_from_slice(&(count as u32).to_le_bytes());
+        disk[510] = 0x55;
+        disk[511] = 0xAA;
+    } else {
+        for (lba, bytes) in gpt::build(bs, blocks, gpt::Guid([0xD1; 16]), &[part]) {
+            let o = lba as usize * bs;
+            disk[o..o + bytes.len()].copy_from_slice(&bytes);
+        }
+    }
+    let label = if mbr { format!("VBTEST-{tag}") } else { "VBTEST".into() };
+    if label.len() > 11 {
+        return Err(format!("FAT label {label} longer than 11 characters"));
     }
     // The filesystem, made and filled as a file of its own, then put in place.
     mkdirs(&cache())?;
     let vol = cache().join(format!("fixture-{tag}.fat"));
     let _ = std::fs::remove_file(&vol);
     std::fs::write(&vol, vec![0u8; (count * bs as u64) as usize]).map_err(|e| e.to_string())?;
-    run(Command::new("mkfs.fat").args(["-F", "32", "-n", "VBTEST", "-S", &bs.to_string(), "-s", "1"]).arg(&vol))?;
+    run(Command::new("mkfs.fat").args(["-F", "32", "-n", &label, "-S", &bs.to_string(), "-s", "1"]).arg(&vol))?;
     let mt = |c: &str| {
         let mut cmd = Command::new(c);
         cmd.env("MTOOLS_SKIP_CHECK", "1");

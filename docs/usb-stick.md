@@ -1,7 +1,7 @@
 # Booting VICEBOOT on a real PC from a USB stick
 
-**Status:** procedure written in Phase 1 and **not yet tried on real hardware**. The first
-real-hardware result goes into `docs/hardware-compat.md`.
+**Status:** booted on LAPTOP-VEGA (UEFI) since Phase 1; results in `docs/hardware-compat.md` and
+`docs/hardware/laptop-vega.md`.
 
 ## What to write
 
@@ -33,6 +33,21 @@ sudo dd if=out/viceboot.img of=/dev/sdX bs=4M conv=fsync status=progress
 
 (`cargo xtask usb-image /dev/sdX` from SPEC §4 is not implemented yet. It can't be tested from
 WSL2, which has no direct access to USB drives.)
+
+## Saving settings and disk images (Phase 4)
+
+VICEBOOT writes `/config`, `/disks` and `/logs` to the stick it booted from. Whether that works
+depends on how the stick was written:
+
+| How the stick was written | Partition table | Saving |
+|---|---|---|
+| `viceboot.img` with Rufus in **DD image mode**, balenaEtcher, or `dd` | GPT | works (partition found by its GPT GUID) |
+| Rufus with the ISO in **ISO image mode**, or files copied onto a FAT32 stick formatted by Windows | usually MBR + FAT32 | works (found by the MBR disk ID + partition number, since 2026-12-01) |
+| `viceboot.iso` written raw (DD) | ISO 9660 (hybrid) | **no**: the ISO filesystem is read-only (not tried on a real stick yet; the boot log says why) |
+| exFAT or NTFS stick | any | **no** (FAT32 only, ADR 0013) |
+
+In the debug log, the line `fs.boot-volume:` tells you: either the partition and how it was
+found, or `none (...)` with the reason. `boot.media:` shows what Limine reported.
 
 ## Firmware settings on the PC
 

@@ -120,14 +120,27 @@ fn disk_images_with_long_names() {
 
 #[test_case]
 fn fixture_disks_through_every_driver() {
-    let fixtures: Vec<block::PartitionInfo> = block::partitions().into_iter().filter(|p| p.gpt.name.starts_with("VBTEST-")).collect();
+    // GPT fixtures are named VBTEST-<tag>; MBR partitions have no name, so MBR
+    // fixtures carry it as their FAT volume label instead.
+    let mut fixtures = Vec::new();
+    for p in block::partitions() {
+        if let Some(t) = p.name.strip_prefix("VBTEST-") {
+            fixtures.push((String::from(t), p));
+        } else if matches!(p.scheme, block::Scheme::Mbr { .. })
+            && let Ok(v) = fs::fat::FatFs::mount(PartitionDisk::new(&p))
+            && let Some(t) = v.info().label.strip_prefix("VBTEST-")
+        {
+            fixtures.push((String::from(t), p));
+        }
+    }
     kprintln!("storage: {} fixture disk(s)", fixtures.len());
-    for p in fixtures {
-        let tag = String::from(&p.gpt.name["VBTEST-".len()..]).to_lowercase();
+    for (tag, p) in fixtures {
+        let full = format!("VBTEST-{tag}");
+        let tag = tag.to_lowercase();
         let dev = p.dev.clone();
         let at = format!("/mnt/{tag}");
-        let vol = fs::fat::FatFs::mount(PartitionDisk::new(&p)).unwrap_or_else(|e| panic!("{}: mount: {e:?}", p.gpt.name));
-        assert_eq!(vol.info().label, "VBTEST");
+        let vol = fs::fat::FatFs::mount(PartitionDisk::new(&p)).unwrap_or_else(|e| panic!("{full}: mount: {e:?}"));
+        assert!(vol.info().label.starts_with("VBTEST"), "{}", vol.info().label);
         let free = vol.free_bytes().unwrap();
         let vol = Arc::new(vol);
         fs::mount(&at, vol.clone()).unwrap();
@@ -150,7 +163,7 @@ fn fixture_disks_through_every_driver() {
 
         // Raw blocks after the partition: several bounce-buffer chunks at once.
         let bs = dev.block_size();
-        let lba = p.gpt.last_lba + 1;
+        let lba = p.last_lba + 1;
         let raw = pattern(300 * 1024 / bs * bs, 4);
         dev.write(lba, &raw).unwrap();
         dev.flush().unwrap();
@@ -165,6 +178,6 @@ fn fixture_disks_through_every_driver() {
         assert_eq!(dev.read(0, &mut [0u8; 100]), Err(BlockError::BadBuffer));
 
         fs::unmount(&at).unwrap();
-        kprintln!("storage: fixture {} ok ({bs} B blocks) on {}", p.gpt.name, dev.name());
+        kprintln!("storage: fixture {full} ok ({bs} B blocks) on {}", dev.name());
     }
 }

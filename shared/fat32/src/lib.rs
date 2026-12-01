@@ -322,7 +322,7 @@ impl<D: Disk> Fs<D> {
         } else {
             (0..nfats).map(|i| reserved + i * fat_size).collect()
         };
-        let bpb_label = if b[66] == 0x29 { name::display_short(b[71..82].try_into().unwrap(), 0) } else { String::new() };
+        let bpb_label = if b[66] == 0x29 { name::display_label(b[71..82].try_into().unwrap()) } else { String::new() };
         let mut fs = Fs {
             disk,
             clock,
@@ -367,7 +367,7 @@ impl<D: Disk> Fs<D> {
         let mut label = None;
         fs.scan_dir(root, |raw, _| {
             if raw[11] & ATTR_VOLUME != 0 && raw[11] != ATTR_LFN && raw[0] != 0xE5 {
-                label = Some(name::display_short(raw[..11].try_into().unwrap(), 0));
+                label = Some(name::display_label(raw[..11].try_into().unwrap()));
             }
         })?;
         if let Some(l) = label {

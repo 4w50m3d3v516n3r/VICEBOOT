@@ -74,6 +74,8 @@ fn main() {
 struct Images {
     img: PathBuf,
     iso: PathBuf,
+    /// The production image's content on an MBR disk (only for the `viceboot` stem).
+    img_mbr: Option<PathBuf>,
 }
 
 fn make_images(kernel: &Path, dir: &Path, stem: &str) -> R<Images> {
@@ -101,7 +103,14 @@ fn make_images_with(kernel: &Path, dir: &Path, stem: &str, cmdline: Option<&str>
     let iso = dir.join(format!("{stem}.iso"));
     image::build_img(&p, &img)?;
     image::build_iso(&p, &iso)?;
-    Ok(Images { img, iso })
+    let img_mbr = if stem == "viceboot" {
+        let m = cache().join("viceboot-mbr.img");
+        image::build_img_mbr(&p, &m)?;
+        Some(m)
+    } else {
+        None
+    };
+    Ok(Images { img, iso, img_mbr })
 }
 
 fn cmd_build(release: bool) -> R<Images> {
@@ -184,8 +193,13 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                         return Err(format!("no {what} (`{prefix}...`)"));
                     }
                 }
-                if !log.lines().any(|l| l.starts_with("fs.boot-volume: ") && l.contains("found by partition GUID from Limine")) {
-                    return Err("boot partition not identified by Limine's partition GUID".into());
+                // GPT disks: by partition GUID; MBR sticks: by disk ID + partition number
+                // (the cases that boot an MBR image require that one explicitly).
+                if !log.lines().any(|l| {
+                    l.starts_with("fs.boot-volume: ")
+                        && (l.contains("found by partition GUID from Limine") || l.contains("found by MBR disk ID + partition number from Limine"))
+                }) {
+                    return Err("boot partition not identified by what Limine reported".into());
                 }
             } else if starts("boot.media: type=optical") {
                 if !starts("fs.boot-volume: none (booted from CD/ISO") {
@@ -438,6 +452,8 @@ const STORAGE_FIXTURES: &[(&str, usize, &str, &str)] = &[
     // NVMe (SPEC device profile `nvme`), 512 B and 4 KiB logical blocks.
     ("NVME", 512, "nvme", "-drive if=none,id=fxnvme,format=raw,snapshot=on,file={file} -device nvme,serial=vbnvme1,drive=fxnvme"),
     ("NVME4K", 4096, "nvme", "-drive if=none,id=fxnvme4k,format=raw,snapshot=on,file={file} -device nvme,serial=vbnvme2,drive=fxnvme4k,logical_block_size=4096,physical_block_size=4096"),
+    // An MBR disk (tag in the FAT label), on the chipset AHCI controller.
+    ("MBR", 512, "ahci", "-drive if=none,id=fxmbr,format=raw,snapshot=on,file={file} -device ide-hd,drive=fxmbr,bus=ide.3"),
     // USB mass storage (SPEC device profile `usb-storage`): on a root port and behind a hub.
     ("USB", 512, "usb", "-device qemu-xhci,id=xhci -drive if=none,id=fxusb,format=raw,snapshot=on,file={file} -device usb-storage,bus=xhci.0,port=1,drive=fxusb"),
     ("USBHUB", 512, "usb", "-device usb-hub,bus=xhci.0,port=2 -drive if=none,id=fxusbhub,format=raw,snapshot=on,file={file} -device usb-storage,bus=xhci.0,port=2.1,drive=fxusbhub"),
@@ -455,7 +471,11 @@ fn qemu_devices_for(test: &str) -> R<Vec<String>> {
         let mut v = Vec::new();
         for (tag, bs, _, args) in STORAGE_FIXTURES {
             let file = out().join("test").join(format!("fixture-{}.img", tag.to_lowercase()));
-            image::storage_fixture(&file, tag, *bs)?;
+            if *tag == "MBR" {
+                image::storage_fixture_mbr(&file, tag)?;
+            } else {
+                image::storage_fixture(&file, tag, *bs)?;
+            }
             v.extend(args.replace("{file}", &file.display().to_string()).split(' ').map(String::from));
         }
         return Ok(v);
@@ -576,6 +596,19 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     for fw in [Fw::Bios, Fw::Uefi] {
         let name = format!("boot-{}-usb", fw_tag(fw));
         results.push(run_qemu_case_with(name, fw, Media::UsbStick, &imgs.img, Expect::Boot, &[], &["fs.boot-volume: usb0.s1.l0 #1 \"VICEBOOT\" found by partition GUID from Limine"])?);
+        // The same on an MBR stick (what Rufus makes in ISO mode; LAPTOP-VEGA, 2026-12-01).
+        let name = format!("boot-{}-usb-mbr", fw_tag(fw));
+        let mbr = imgs.img_mbr.as_ref().ok_or("no MBR image built")?;
+        let want = format!("disk id {:08x}", image::MBR_DISK_ID);
+        results.push(run_qemu_case_with(
+            name,
+            fw,
+            Media::UsbStick,
+            mbr,
+            Expect::Boot,
+            &[],
+            &["fs.boot-volume: usb0.s1.l0 #1 \"VICEBOOT\" found by MBR disk ID + partition number from Limine", "MBR type 0x0c", &want],
+        )?);
     }
     let ref_png = qemu::png_path("boot-uefi-img");
     let ref_log = std::fs::read_to_string(qemu::log_path("boot-uefi-img")).unwrap_or_default();

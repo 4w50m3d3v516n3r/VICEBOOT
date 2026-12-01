@@ -129,6 +129,17 @@ pub fn display_short(sn: &[u8; 11], case: u8) -> String {
     s
 }
 
+/// A volume label: 11 bytes, no 8.3 split (unlike a short name), trailing
+/// spaces removed.
+pub fn display_label(l: &[u8; 11]) -> String {
+    let mut b = *l;
+    if b[0] == 0x05 {
+        b[0] = 0xE5;
+    }
+    let s: String = b.iter().map(|&c| if c.is_ascii() { c as char } else { '_' }).collect();
+    String::from(s.trim_end())
+}
+
 pub fn lfn_checksum(sn: &[u8; 11]) -> u8 {
     sn.iter().fold(0u8, |sum, &c| ((sum & 1) << 7).wrapping_add(sum >> 1).wrapping_add(c))
 }
@@ -191,6 +202,8 @@ mod tests {
         assert_eq!(exact_short("x.long"), None);
         assert_eq!(display_short(b"GAME    D64", CASE_LOWER_BASE), "game.D64");
         assert_eq!(display_short(b"README     ", 0), "README");
+        assert_eq!(display_label(b"VBTEST-MBR "), "VBTEST-MBR");
+        assert_eq!(display_label(b"MY DISK    "), "MY DISK");
     }
 
     #[test]

@@ -55,3 +55,13 @@ Boot summary unchanged: UEFI, 28/28 CPUs, TSC trusted, 172 MiB reclaimed, 32302 
 | USB gamepad: Logitech F310 (slot 2) | **works**: buttons (bits 2, 3), D-pad as hat (0 = up, 4 = down, 8 = centred), left stick Y full sweep −128 → −32767 → back, smooth. Rest values: sticks ±128 (0.4 % offset, inside any dead zone), triggers −32768 (released). Axis layout `[LX, LY, LT, RX, RY, RT]` = XInput order: the F310 in its default "X" mode uses the Xbox 360 decoder. Its "D" (DirectInput) mode would use the generic HID path: not tested. |
 | Internal keyboard | **works** (owner confirmed; PS/2 via i8042) |
 | Touchpad | **does not work** (owner confirmed). Windows lists a "HID-compliant touch pad": most likely I2C-HID behind Intel Serial IO, which VICEBOOT doesn't support. A USB mouse works. |
+
+## VICEBOOT storage test (2026-12-01, Phase 4b debug image, photo of the boot log)
+
+UEFI boot from a USB stick. Boot summary unchanged (28/28 CPUs, TSC trusted, 32300 MiB usable).
+
+| Device | Result |
+|---|---|
+| NVMe `WD PC SN7100S SDFPMSL-1T00-1101`, 2000409264 x 512 B (953 GiB) | **works**: GPT read, all 5 partitions listed (ESP, MSR, two basic-data, one Linux-type) |
+| USB stick `General USB Flash Disk` (slot 5, high speed), 243404800 x 512 B (116 GiB) | **driver works** (INQUIRY, capacity), but `block.gpt: no GPT`: the stick has an **MBR** partition table, so `fs.boot-volume: none (no VICEBOOT partition found)`. Fixed after this test: MBR partition tables + finding the boot partition by Limine's MBR disk ID. |
+| Other USB devices | integrated camera (class ef), Bluetooth (e0), ITE 8258 (HID): listed, not used |
