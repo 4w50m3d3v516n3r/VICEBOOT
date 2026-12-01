@@ -167,3 +167,70 @@ pub fn build_iso(p: &Payload, out: &Path) -> R<()> {
     run(Command::new(p.limine.join("limine")).arg("bios-install").arg(out))?;
     Ok(())
 }
+
+/// Size of a storage fixture disk, and of its one FAT32 partition.
+pub const FIXTURE_MIB: u64 = 64;
+const FIXTURE_PART_MIB: u64 = 40;
+
+/// A test disk for the storage drivers (Phase 4b): GPT (written by our `gpt`
+/// crate, so 4 KiB-sector disks work too) with one partition `VBTEST-<tag>`,
+/// FAT32 made by `mkfs.fat`, holding the ramdisk's `/selftest` fixture copied
+/// in with mtools. The rest of the disk stays free for raw block tests. The
+/// kernel test (`tests/storage.rs`) compares every file with the ramdisk copy.
+pub fn storage_fixture(out: &Path, tag: &str, bs: usize) -> R<()> {
+    let blocks = FIXTURE_MIB * 1024 * 1024 / bs as u64;
+    let first = 1024 * 1024 / bs as u64;
+    let count = FIXTURE_PART_MIB * 1024 * 1024 / bs as u64;
+    let mut guid = [0x5Au8; 16];
+    for (i, b) in tag.bytes().enumerate().take(16) {
+        guid[i] = b;
+    }
+    let part = gpt::Partition {
+        index: 1,
+        type_guid: gpt::TYPE_BASIC_DATA,
+        unique_guid: gpt::Guid(guid),
+        first_lba: first,
+        last_lba: first + count - 1,
+        attributes: 0,
+        name: format!("VBTEST-{tag}"),
+    };
+    let mut disk = vec![0u8; (blocks * bs as u64) as usize];
+    for (lba, bytes) in gpt::build(bs, blocks, gpt::Guid([0xD1; 16]), &[part]) {
+        let o = lba as usize * bs;
+        disk[o..o + bytes.len()].copy_from_slice(&bytes);
+    }
+    // The filesystem, made and filled as a file of its own, then put in place.
+    mkdirs(&cache())?;
+    let vol = cache().join(format!("fixture-{tag}.fat"));
+    let _ = std::fs::remove_file(&vol);
+    std::fs::write(&vol, vec![0u8; (count * bs as u64) as usize]).map_err(|e| e.to_string())?;
+    run(Command::new("mkfs.fat").args(["-F", "32", "-n", "VBTEST", "-S", &bs.to_string(), "-s", "1"]).arg(&vol))?;
+    let mt = |c: &str| {
+        let mut cmd = Command::new(c);
+        cmd.env("MTOOLS_SKIP_CHECK", "1");
+        cmd
+    };
+    let mut made = std::collections::BTreeSet::new();
+    let src = cache().join(format!("fixture-{tag}.file"));
+    for (n, &(name, len)) in testpattern::RAMDISK_FIXTURE.iter().enumerate() {
+        let parts: Vec<&str> = name.split('/').collect();
+        for k in 1..parts.len() {
+            let dir = parts[..k].join("/");
+            if made.insert(dir.clone()) {
+                run(mt("mmd").arg("-i").arg(&vol).arg(format!("::/{dir}")))?;
+            }
+        }
+        let data: Vec<u8> = (0..len).map(|i| testpattern::ramdisk_fixture_byte(n, i)).collect();
+        std::fs::write(&src, data).map_err(|e| e.to_string())?;
+        run(mt("mcopy").arg("-i").arg(&vol).arg(&src).arg(format!("::/{name}")))?;
+    }
+    let fat = std::fs::read(&vol).map_err(|e| e.to_string())?;
+    let o = first as usize * bs;
+    disk[o..o + fat.len()].copy_from_slice(&fat);
+    let _ = std::fs::remove_file(&vol);
+    let _ = std::fs::remove_file(&src);
+    if let Some(d) = out.parent() {
+        mkdirs(d)?;
+    }
+    std::fs::write(out, disk).map_err(|e| format!("write {}: {e}", out.display()))
+}

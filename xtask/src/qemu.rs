@@ -35,6 +35,8 @@ impl Fw {
 pub enum Media {
     Img,
     Iso,
+    /// The disk image without snapshot: the run's writes stay (persistence tests).
+    ImgWritable,
 }
 
 pub fn kvm_available() -> bool {
@@ -63,7 +65,15 @@ fn base_args(c: &mut Command, fw: Fw, media: Media, image: &Path, tag: &str, own
     }
     match media {
         // snapshot=on: the run never modifies the image.
-        Media::Img => c.arg("-drive").arg(format!("format=raw,file={},snapshot=on", image.display())),
+        // The boot disk gets bootindex 0, so firmware never tries a test fixture disk first.
+        Media::Img | Media::ImgWritable => c
+            .arg("-drive")
+            .arg(format!(
+                "if=none,id=bootdisk,format=raw,file={},snapshot={}",
+                image.display(),
+                if media == Media::Img { "on" } else { "off" }
+            ))
+            .args(["-device", "ide-hd,drive=bootdisk,bus=ide.0,bootindex=0"]),
         Media::Iso => c.arg("-cdrom").arg(image).args(["-boot", "d"]),
     };
     Ok(())

@@ -86,7 +86,7 @@ pub fn run_case_full(case: &str, fw: Fw, media: Media, image: &Path, timeout: Du
     // Medium: VDI converted from the raw image, or a private copy of the ISO
     // (`unregistervm --delete` deletes attached media, never point it at out/viceboot.iso).
     let (medium, kind) = match media {
-        Media::Img => {
+        Media::Img | Media::ImgWritable => {
             let vdi = base.join(format!("{vm}.vdi"));
             let _ = vbm().args(["closemedium", "disk"]).arg(win(&vdi)?).arg("--delete").output();
             let _ = std::fs::remove_file(&vdi);

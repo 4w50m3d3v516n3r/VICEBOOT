@@ -10,3 +10,4 @@ serde_json = "1"
 png = "0.18"
 testpattern = { path = "../shared/testpattern" }
 ustar = { path = "../shared/ustar" }
+gpt = { path = "../shared/gpt" }

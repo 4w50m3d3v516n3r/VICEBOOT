@@ -215,6 +215,71 @@ fn try_table<E>(bs: usize, blocks: u64, lba: u64, read: &mut impl FnMut(u64, &mu
     Ok(Ok(Gpt { disk_guid: Guid(disk_guid), partitions, used_backup: false }))
 }
 
+/// A new GPT for a disk of `blocks` blocks of `block_size` bytes: protective
+/// MBR, primary header + 128-entry array, backup array + header at the end.
+/// Returns (LBA, bytes) pieces to write. Partitions must lie inside the usable
+/// area ([`usable`]); their `index` is ignored (slots are filled in order).
+pub fn build(block_size: usize, blocks: u64, disk_guid: Guid, parts: &[Partition]) -> Vec<(u64, Vec<u8>)> {
+    const ENTRIES: usize = 128;
+    let eblocks = (ENTRIES * 128).div_ceil(block_size) as u64;
+    let (first, last) = usable(block_size, blocks);
+    let mut arr = vec![0u8; eblocks as usize * block_size];
+    for (i, p) in parts.iter().enumerate().take(ENTRIES) {
+        assert!(first <= p.first_lba && p.first_lba <= p.last_lba && p.last_lba <= last, "partition outside the usable area");
+        let e = &mut arr[i * 128..i * 128 + 128];
+        e[0..16].copy_from_slice(&p.type_guid.0);
+        e[16..32].copy_from_slice(&p.unique_guid.0);
+        e[32..40].copy_from_slice(&p.first_lba.to_le_bytes());
+        e[40..48].copy_from_slice(&p.last_lba.to_le_bytes());
+        e[48..56].copy_from_slice(&p.attributes.to_le_bytes());
+        for (k, u) in p.name.encode_utf16().take(36).enumerate() {
+            e[56 + k * 2..58 + k * 2].copy_from_slice(&u.to_le_bytes());
+        }
+    }
+    let arr_crc = crc32(&arr[..ENTRIES * 128]);
+    let header = |my: u64, alt: u64, entries: u64| {
+        let mut h = vec![0u8; block_size];
+        h[0..8].copy_from_slice(b"EFI PART");
+        h[8..12].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+        h[12..16].copy_from_slice(&92u32.to_le_bytes());
+        h[24..32].copy_from_slice(&my.to_le_bytes());
+        h[32..40].copy_from_slice(&alt.to_le_bytes());
+        h[40..48].copy_from_slice(&first.to_le_bytes());
+        h[48..56].copy_from_slice(&last.to_le_bytes());
+        h[56..72].copy_from_slice(&disk_guid.0);
+        h[72..80].copy_from_slice(&entries.to_le_bytes());
+        h[80..84].copy_from_slice(&(ENTRIES as u32).to_le_bytes());
+        h[84..88].copy_from_slice(&128u32.to_le_bytes());
+        h[88..92].copy_from_slice(&arr_crc.to_le_bytes());
+        let c = crc32(&h[..92]);
+        h[16..20].copy_from_slice(&c.to_le_bytes());
+        h
+    };
+    // Protective MBR: one partition of type EE over the whole disk.
+    let mut mbr = vec![0u8; block_size];
+    let size = (blocks - 1).min(u32::MAX as u64) as u32;
+    mbr[446 + 1..446 + 4].copy_from_slice(&[0x00, 0x02, 0x00]);
+    mbr[446 + 4] = 0xEE;
+    mbr[446 + 5..446 + 8].copy_from_slice(&[0xFF, 0xFF, 0xFF]);
+    mbr[446 + 8..446 + 12].copy_from_slice(&1u32.to_le_bytes());
+    mbr[446 + 12..446 + 16].copy_from_slice(&size.to_le_bytes());
+    mbr[510] = 0x55;
+    mbr[511] = 0xAA;
+    vec![
+        (0, mbr),
+        (1, header(1, blocks - 1, 2)),
+        (2, arr.clone()),
+        (blocks - 1 - eblocks, arr),
+        (blocks - 1, header(blocks - 1, 1, blocks - 1 - eblocks)),
+    ]
+}
+
+/// First and last usable LBA of a disk with a 128-entry GPT.
+pub fn usable(block_size: usize, blocks: u64) -> (u64, u64) {
+    let eblocks = (128 * 128usize).div_ceil(block_size) as u64;
+    (2 + eblocks, blocks - 2 - eblocks)
+}
+
 /// CRC-32 (IEEE 802.3, reflected, as used by GPT).
 pub fn crc32(data: &[u8]) -> u32 {
     const TABLE: [u32; 256] = {
@@ -333,5 +398,58 @@ mod tests {
         // I/O error is passed through.
         assert_eq!(read(512, 100, |_, _| Err::<(), u8>(7)), Err(Error::Io(7)));
         assert_eq!(read(500, 100, |_, _| Ok::<(), ()>(())), Err(Error::BadBlockSize));
+    }
+
+    fn image(pieces: &[(u64, std::vec::Vec<u8>)], bs: usize, blocks: u64) -> std::vec::Vec<u8> {
+        let mut d = vec![0u8; bs * blocks as usize];
+        for (lba, b) in pieces {
+            d[*lba as usize * bs..*lba as usize * bs + b.len()].copy_from_slice(b);
+        }
+        d
+    }
+
+    fn sample(first: u64) -> std::vec::Vec<Partition> {
+        std::vec![
+            Partition { index: 1, type_guid: TYPE_BASIC_DATA, unique_guid: Guid([7; 16]), first_lba: first, last_lba: first + 999, attributes: 0, name: "VBTEST-Ä".into() },
+            Partition { index: 2, type_guid: TYPE_ESP, unique_guid: Guid([9; 16]), first_lba: first + 1000, last_lba: first + 1999, attributes: 1, name: "two".into() },
+        ]
+    }
+
+    #[test]
+    fn written_tables_read_back_and_sgdisk_accepts_them() {
+        for bs in [512usize, 4096] {
+            let blocks = (16 << 20) / bs as u64;
+            let (first, _) = usable(bs, blocks);
+            let d = image(&build(bs, blocks, Guid([3; 16]), &sample(first)), bs, blocks);
+            let g = read(bs, blocks, |lba, buf: &mut [u8]| -> Result<(), ()> {
+                buf.copy_from_slice(&d[lba as usize * bs..lba as usize * bs + buf.len()]);
+                Ok(())
+            })
+            .unwrap();
+            assert!(!g.used_backup);
+            assert_eq!((g.disk_guid, g.partitions), (Guid([3; 16]), sample(first)));
+            // The backup alone is valid too.
+            let mut d2 = d.clone();
+            d2[bs..2 * bs].fill(0);
+            let g = read(bs, blocks, |lba, buf: &mut [u8]| -> Result<(), ()> {
+                buf.copy_from_slice(&d2[lba as usize * bs..lba as usize * bs + buf.len()]);
+                Ok(())
+            })
+            .unwrap();
+            assert!(g.used_backup);
+            assert_eq!(g.partitions, sample(first));
+            if bs == 512 {
+                static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                let f = std::env::temp_dir().join(std::format!("gpt-w-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+                std::fs::write(&f, &d).unwrap();
+                let o = Command::new("sgdisk").arg("-v").arg(&f).output().unwrap();
+                let p = Command::new("sgdisk").arg("-i=1").arg(&f).output().unwrap();
+                std::fs::remove_file(&f).unwrap();
+                let text = std::string::String::from_utf8_lossy(&o.stdout).to_string();
+                assert!(text.contains("No problems found"), "{text}");
+                let info = std::string::String::from_utf8_lossy(&p.stdout).to_string();
+                assert!(info.contains("'VBTEST-Ä'") && info.contains("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"), "{info}");
+            }
+        }
     }
 }

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use qemu::{Fw, Media};
-use util::{R, out};
+use util::{R, cache, out};
 
 const HELP: &str = "\
 cargo xtask <command>
@@ -359,8 +359,99 @@ fn screenshot_checker_rejects_wrong_image(good_png: &Path, log: &str) -> CaseRes
 }
 
 /// Extra QEMU devices a test binary needs (Phase 3).
-fn qemu_devices_for(test: &str) -> Vec<&'static str> {
+/// Phase 4b: boot `tests/persist.rs` twice from one writable copy of its image.
+/// Boot 1 writes, boot 2 must find it; mtools and fsck.fat check the image after
+/// each boot (the host tools are the reference for "really on the disk").
+fn persist_case(fw: Fw, img: &Path) -> R<CaseResult> {
+    let name = format!("ktest-persist-{}", fw_tag(fw));
+    if !selected(&name) {
+        return Ok(skipped(name));
+    }
+    let disk = out().join("test").join(format!("{name}-rw.img"));
+    util::copy(img, &disk)?;
+    let mut problems = Vec::new();
+    let part = format!("{}@@{}", disk.display(), 2048 * 512);
+    let host_read = |p: &str| -> R<String> {
+        let o = std::process::Command::new("mtype").env("MTOOLS_SKIP_CHECK", "1").args(["-i", &part, p]).output().map_err(|e| e.to_string())?;
+        if !o.status.success() {
+            return Err(format!("mtype {p}: {}", String::from_utf8_lossy(&o.stderr)));
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let fsck = || -> R<()> {
+        let vol = cache().join(format!("{name}.fat"));
+        let data = std::fs::read(&disk).map_err(|e| e.to_string())?;
+        std::fs::write(&vol, &data[2048 * 512..(262_111) * 512]).map_err(|e| e.to_string())?;
+        let o = std::process::Command::new("fsck.fat").arg("-n").arg(&vol).output().map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&vol);
+        if o.status.success() { Ok(()) } else { Err(format!("fsck.fat: {}", String::from_utf8_lossy(&o.stdout).lines().take(6).collect::<Vec<_>>().join(" / "))) }
+    };
+    // The first kernel line may follow the harness's "test name ... " on the same line.
+    let token_after = |log: &str, marker: &str| log.lines().find_map(|l| l.find(marker).map(|i| l[i + marker.len()..].trim().to_string()));
+    let mut detail = String::new();
+    for boot in 1..=2 {
+        let case = format!("{name}-boot{boot}");
+        let log_path = qemu::log_path(&case);
+        let o = qemu::run_headless(fw, Media::ImgWritable, &disk, &log_path, Duration::from_secs(60), &case, None, &[], &[])?;
+        if o.timed_out || o.exit_code != Some(qemu::EXIT_PASS) {
+            problems.push(format!("boot {boot}: exit {:?}{}", o.exit_code, if o.timed_out { " (timeout)" } else { "" }));
+        }
+        if let Err(e) = check_log(&o.log, fw, Expect::UnitTests) {
+            problems.push(format!("boot {boot}: {e}"));
+        }
+        let expect_tok = if boot == 1 {
+            token_after(&o.log, "persist: wrote ")
+        } else {
+            let found = token_after(&o.log, "persist: found ");
+            let written = token_after(&std::fs::read_to_string(qemu::log_path(&format!("{name}-boot1"))).unwrap_or_default(), "persist: wrote ");
+            if found.is_none() || found != written {
+                problems.push(format!("boot 2 found {found:?}, boot 1 wrote {written:?}"));
+            }
+            token_after(&o.log, "persist: replaced with ")
+        };
+        match (expect_tok, host_read("::/config/persist.txt")) {
+            (Some(t), Ok(h)) if h == t => detail.push_str(&format!("boot {boot}: {t} on disk; ")),
+            (t, h) => problems.push(format!("boot {boot}: kernel says {t:?}, mtools reads {h:?}")),
+        }
+        if let Err(e) = fsck() {
+            problems.push(format!("after boot {boot}: {e}"));
+        }
+    }
+    let _ = std::fs::remove_file(&disk);
+    Ok(if problems.is_empty() {
+        CaseResult { suite: "qemu", name, ok: true, detail: format!("{detail}fsck clean") }
+    } else {
+        CaseResult { suite: "qemu", name, ok: false, detail: problems.join("; ") }
+    })
+}
+
+/// Storage fixture disks (Phase 4b): (tag, block size, QEMU arguments that
+/// attach `{file}`). Each must show up as `storage: fixture VBTEST-<tag> ok on <device>`.
+const STORAGE_FIXTURES: &[(&str, usize, &str, &str)] = &[
+    // Second port of the q35 chipset's own AHCI controller (port 0 = boot disk, 2 = CD).
+    ("SATA", 512, "ahci", "-drive if=none,id=fxsata,format=raw,snapshot=on,file={file} -device ide-hd,drive=fxsata,bus=ide.1"),
+    // A separate AHCI controller (SPEC device profile `ahci`).
+    ("AHCI2", 512, "ahci", "-device ahci,id=ahci2 -drive if=none,id=fxahci,format=raw,snapshot=on,file={file} -device ide-hd,drive=fxahci,bus=ahci2.0"),
+];
+
+fn must_contain_for(test: &str) -> Vec<String> {
     match test {
+        "storage" => STORAGE_FIXTURES.iter().map(|(tag, bs, dev, _)| format!("storage: fixture VBTEST-{tag} ok ({bs} B blocks) on {dev}")).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn qemu_devices_for(test: &str) -> R<Vec<String>> {
+    if test == "storage" {
+        let mut v = Vec::new();
+        for (tag, bs, _, args) in STORAGE_FIXTURES {
+            let file = out().join("test").join(format!("fixture-{}.img", tag.to_lowercase()));
+            image::storage_fixture(&file, tag, *bs)?;
+            v.extend(args.replace("{file}", &file.display().to_string()).split(' ').map(String::from));
+        }
+        return Ok(v);
+    }
+    Ok(match test {
         // xHCI with keyboard, mouse, tablet on root ports and a hub with a keyboard behind it.
         "usb" => vec![
             "-device", "qemu-xhci,id=xhci",
@@ -379,6 +470,9 @@ fn qemu_devices_for(test: &str) -> Vec<&'static str> {
         ],
         _ => Vec::new(),
     }
+    .into_iter()
+    .map(String::from)
+    .collect())
 }
 
 /// QMP input injection for test binaries that wait for it (Phase 3).
@@ -485,11 +579,20 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     // 2. In-kernel test binaries (custom_test_frameworks), BIOS + UEFI.
     for (test, exe) in kernel::build_tests()? {
         let t = make_images(&exe, &dir, &format!("ktest-{test}"))?;
+        if test == "persist" {
+            for fw in [Fw::Bios, Fw::Uefi] {
+                results.push(persist_case(fw, &t.img)?);
+            }
+            continue;
+        }
         for fw in [Fw::Bios, Fw::Uefi] {
             let name = format!("ktest-{test}-{}", fw_tag(fw));
             let inter = interactions_for(&test);
-            let devs = qemu_devices_for(&test);
-            results.push(run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &devs, &[], &inter)?);
+            let devs = qemu_devices_for(&test)?;
+            let devs: Vec<&str> = devs.iter().map(String::as_str).collect();
+            let must = must_contain_for(&test);
+            let must: Vec<&str> = must.iter().map(String::as_str).collect();
+            results.push(run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &devs, &must, &inter)?);
         }
         if test == "apic" {
             // Both local APIC access modes (Phase 2d). Without x2APIC in CPUID: MMIO xAPIC.
@@ -726,7 +829,9 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
         if !selected(&name) {
             continue;
         }
-        if !qemu_devices_for(&test).is_empty() {
+        // storage: its boot-partition tests run on VirtualBox's SATA controller too; the
+        // fixture disks are QEMU-only (and checked only there).
+        if test != "storage" && !qemu_devices_for(&test)?.is_empty() {
             // Needs QEMU's specific device set (e.g. qemu-xhci + usb-kbd/mouse/tablet/hub).
             SKIPPED.lock().unwrap().push((name, "needs QEMU's device set; not run on VirtualBox"));
             continue;
