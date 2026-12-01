@@ -21,6 +21,7 @@ pub struct SockHost {
     threads: Vec<JoinHandle<()>>,
     /// The reply the client got from the program's server ("HELLO SERVER").
     pub served: Arc<Mutex<Option<String>>>,
+    attempts: Arc<Mutex<Vec<String>>>,
 }
 
 pub fn start(client_port: u16, timeout: Duration) -> std::io::Result<SockHost> {
@@ -67,19 +68,23 @@ pub fn start(client_port: u16, timeout: Duration) -> std::io::Result<SockHost> {
             }
         }));
     }
+    let attempts = Arc::new(Mutex::new(Vec::new()));
     {
-        let (stop, served) = (stop.clone(), served.clone());
+        let (stop, served, log) = (stop.clone(), served.clone(), attempts.clone());
+        let t0 = Instant::now();
         threads.push(std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) && Instant::now() < deadline {
-                let attempt = || -> Option<String> {
-                    let s = TcpStream::connect_timeout(&([127, 0, 0, 1], client_port).into(), Duration::from_secs(1)).ok()?;
-                    s.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
-                    (&s).write_all(b"hello server\n").ok()?;
+                let attempt = || -> Result<String, String> {
+                    let s = TcpStream::connect_timeout(&([127, 0, 0, 1], client_port).into(), Duration::from_secs(1)).map_err(|e| format!("connect: {e}"))?;
+                    s.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+                    (&s).write_all(b"hello server\n").map_err(|e| format!("write: {e}"))?;
                     let mut line = String::new();
-                    BufReader::new(&s).read_line(&mut line).ok()?;
-                    (!line.is_empty()).then(|| line.trim_end().to_string())
+                    BufReader::new(&s).read_line(&mut line).map_err(|e| format!("read: {e}"))?;
+                    if line.is_empty() { Err("closed without a reply".into()) } else { Ok(line.trim_end().to_string()) }
                 };
-                if let Some(l) = attempt() {
+                let r = attempt();
+                log.lock().unwrap().push(format!("{:.2}s {r:?}", t0.elapsed().as_secs_f64()));
+                if let Ok(l) = r {
                     *served.lock().unwrap() = Some(l);
                     return;
                 }
@@ -87,15 +92,22 @@ pub fn start(client_port: u16, timeout: Duration) -> std::io::Result<SockHost> {
             }
         }));
     }
-    Ok(SockHost { stop, threads, served })
+    Ok(SockHost { stop, threads, served, attempts })
 }
 
 impl SockHost {
     pub fn finish(self) -> Option<String> {
+        self.finish_with_log().0
+    }
+
+    /// The reply, and the last few client attempts (for failure reports).
+    pub fn finish_with_log(self) -> (Option<String>, String) {
         self.stop.store(true, Ordering::SeqCst);
         for t in self.threads {
             let _ = t.join();
         }
-        self.served.lock().unwrap().clone()
+        let log = self.attempts.lock().unwrap();
+        let tail = log.iter().rev().take(4).rev().cloned().collect::<Vec<_>>().join(" | ");
+        (self.served.lock().unwrap().clone(), tail)
     }
 }

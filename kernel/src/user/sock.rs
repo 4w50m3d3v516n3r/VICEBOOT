@@ -64,8 +64,22 @@ pub fn linger(s: TcpSocket) {
     l.push(s);
 }
 
-/// At process exit: whatever is still lingering is dropped (reset).
+/// At process exit: closed connections get up to 2 s to deliver their last
+/// data and FIN (Linux keeps sending after a process ends), then whatever is
+/// left is dropped (reset).
 pub fn drop_lingering() {
+    let end = time::now_ns() + 2_000_000_000;
+    loop {
+        let busy = {
+            let mut l = LINGER.lock();
+            l.retain(|x| x.is_active());
+            !l.is_empty()
+        };
+        if !busy || time::now_ns() > end {
+            break;
+        }
+        crate::cpu::idle();
+    }
     LINGER.lock().clear();
 }
 
@@ -286,6 +300,8 @@ pub fn send(fd: &FdRef, buf: &[u8], to: Option<(Ipv4Address, u16)>) -> R {
     }
 }
 
+type RecvResult = Result<(i64, Option<(Ipv4Address, u16)>), i64>;
+
 /// recv/recvfrom and read on sockets. Returns (bytes, sender for UDP).
 pub fn recv(fd: &FdRef, buf: &mut [u8]) -> Result<(i64, Option<(Ipv4Address, u16)>), i64> {
     let nonblock = match &*fd.lock() {
@@ -293,7 +309,7 @@ pub fn recv(fd: &FdRef, buf: &mut [u8]) -> Result<(i64, Option<(Ipv4Address, u16
         Fd::Udp(u) => u.nonblock,
         _ => return Err(ENOTSOCK),
     };
-    let mut res: Option<Result<(i64, Option<(Ipv4Address, u16)>), i64>> = None;
+    let mut res: Option<RecvResult> = None;
     wait_until(if nonblock { 0 } else { u64::MAX }, || {
         let g = fd.lock();
         match &*g {

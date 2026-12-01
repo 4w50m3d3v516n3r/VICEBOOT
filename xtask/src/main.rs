@@ -726,10 +726,10 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{hp}-:{}", sockhost::GUEST_LISTEN);
                 let devs = ["-netdev", netdev.as_str(), "-device", "virtio-net-pci,netdev=n0"];
                 let mut r = run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &devs, &[], &[])?;
-                let served = host.finish();
+                let (served, attempts) = host.finish_with_log();
                 if served.as_deref() != Some("HELLO SERVER") {
                     r.ok = false;
-                    r.detail = format!("the host client got {served:?} from the guest's server; {}", r.detail);
+                    r.detail = format!("the host client got {served:?} from the guest's server (attempts: {attempts}); {}", r.detail);
                 } else {
                     r.detail = format!("{}; guest server answered the host", r.detail);
                 }
