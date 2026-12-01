@@ -188,6 +188,7 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                 ("video.mode: ", "video mode report (Phase 5)"),
                 ("video.native: ", "native-resolution report (Phase 5)"),
                 ("audio.out: ", "sound output report (Phase 6)"),
+                ("net.ip: ", "network report (Phase 7)"),
                 ("boot.fb0.pattern: drawn, 0 readback mismatches", "test pattern drawn and read back"),
             ] {
                 if !starts(prefix) {
@@ -474,6 +475,7 @@ fn persist_case(fw: Fw, img: &Path) -> R<CaseResult> {
 }
 
 /// NIC models the network test runs on (Phase 7): (firmware, QEMU device).
+/// `ktest-net-static-uefi` (virtio with `net=static:` instead of DHCP) is extra.
 const NET_MODELS: &[(Fw, &str)] = &[
     (Fw::Bios, "virtio-net-pci"),
     (Fw::Uefi, "virtio-net-pci"),
@@ -712,8 +714,12 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         if test == "net" {
             // Phase 7: each NIC model on QEMU user-mode NAT, with the host side
             // (server for the guest, echo client through a port forward).
-            for (fw, model) in NET_MODELS {
-                let name = format!("ktest-net-{}-{}", model.replace("-pci", ""), fw_tag(*fw));
+            let static_img = make_images_with(&exe, &dir, "ktest-net-static", Some("net=static:10.0.2.15/24,10.0.2.2"))?;
+            let cases = NET_MODELS.iter().map(|&(fw, m)| (fw, m, false)).chain([(Fw::Uefi, "virtio-net-pci", true)]);
+            for (fw, model, is_static) in cases {
+                let (fw, model) = (&fw, &model);
+                let name = if is_static { format!("ktest-net-static-{}", fw_tag(*fw)) } else { format!("ktest-net-{}-{}", model.replace("-pci", ""), fw_tag(*fw)) };
+                let img = if is_static { &static_img.img } else { &t.img };
                 if !selected(&name) {
                     continue;
                 }
@@ -725,12 +731,16 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                     devs.splice(0..0, ["-device", "qemu-xhci,id=xhci"]);
                 }
                 let nonce = host.nonce.clone();
-                let mut r = run_qemu_case_full(name, *fw, Media::Img, &t.img, Expect::UnitTests, &devs, &["net: echo test done"], &[])?;
+                let must: &[&str] = if is_static { &["net: echo test done", "(static)"] } else { &["net: echo test done"] };
+                let mut r = run_qemu_case_full(name, *fw, Media::Img, img, Expect::UnitTests, &devs, must, &[])?;
                 let res = host.finish();
                 let log = std::fs::read_to_string(qemu::log_path(&r.name)).unwrap_or_default();
                 let mut problems = Vec::new();
                 if !log.contains(&format!("net: host replied: HOST {nonce}")) {
                     problems.push(format!("guest did not get the host's nonce (host saw hello from {:?})", res.hello_from));
+                }
+                if !log.contains(&format!("net: host replied over UDP: HOST-UDP {nonce}")) {
+                    problems.push(format!("no UDP round trip (host saw a datagram from {:?})", res.udp_from));
                 }
                 match &res.echo {
                     Some(e) => r.detail = format!("{}; {e} ({} attempts); guest reached the host", r.detail, res.echo_attempts),
@@ -1061,6 +1071,9 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
                         }
                         if !o.log.contains(&format!("net: host replied: HOST {nonce}")) {
                             problems.push(format!("guest did not get the host's nonce (host saw hello from {:?})", res.hello_from));
+                        }
+                        if !o.log.contains(&format!("net: host replied over UDP: HOST-UDP {nonce}")) {
+                            problems.push(format!("no UDP round trip (host saw a datagram from {:?})", res.udp_from));
                         }
                         if res.echo.is_none() {
                             problems.push(format!("echo through the port forward failed: {:?} after {} attempts", res.last_echo_error, res.echo_attempts));

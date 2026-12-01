@@ -10,6 +10,7 @@ pub mod r8169;
 pub mod rtl8139;
 pub mod stack;
 pub mod tcp;
+pub mod udp;
 pub mod virtio;
 
 use alloc::sync::Arc;

@@ -1,0 +1,92 @@
+//! Kernel UDP sockets (Phase 7): bind / send_to / recv_from, non-blocking,
+//! on smoltcp. Phase 8 maps the BSD datagram calls onto this.
+
+use alloc::vec;
+
+use smoltcp::iface::SocketHandle;
+use smoltcp::socket::udp;
+use smoltcp::wire::{IpAddress, IpEndpoint, Ipv4Address};
+
+use super::stack;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UdpError {
+    NoNetwork,
+    NoAddress,
+    /// Port in use, or 0 given where a port is needed.
+    BadPort,
+    /// The send buffer is full (try again after a poll), or the datagram is too big.
+    WouldBlock,
+}
+
+pub struct UdpSocket {
+    h: SocketHandle,
+    pub port: u16,
+}
+
+static NEXT_PORT: spin::Mutex<u16> = spin::Mutex::new(0);
+
+fn ephemeral() -> u16 {
+    let mut p = NEXT_PORT.lock();
+    if *p == 0 {
+        *p = 49152 + (crate::time::rdtsc() % 15000) as u16;
+    }
+    *p = if *p >= 64999 { 49152 } else { *p + 1 };
+    *p
+}
+
+impl UdpSocket {
+    /// Binds to `port` (0 = any free one).
+    pub fn bind(port: u16) -> Result<UdpSocket, UdpError> {
+        let port = if port == 0 { ephemeral() } else { port };
+        stack::with(|s| {
+            let mut sock = udp::Socket::new(
+                udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 32], vec![0u8; 32 * 1024]),
+                udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 32], vec![0u8; 32 * 1024]),
+            );
+            sock.bind(port).map_err(|_| UdpError::BadPort)?;
+            Ok(UdpSocket { h: s.sockets.add(sock), port })
+        })
+        .ok_or(UdpError::NoNetwork)?
+    }
+
+    pub fn send_to(&self, data: &[u8], addr: Ipv4Address, port: u16) -> Result<(), UdpError> {
+        stack::with(|s| {
+            if s.iface.ipv4_addr().is_none() {
+                return Err(UdpError::NoAddress);
+            }
+            s.sockets
+                .get_mut::<udp::Socket>(self.h)
+                .send_slice(data, IpEndpoint::new(IpAddress::Ipv4(addr), port))
+                .map_err(|_| UdpError::WouldBlock)
+        })
+        .ok_or(UdpError::NoNetwork)?
+    }
+
+    /// One datagram, if one is waiting: (length, sender address, sender port).
+    pub fn recv_from(&self, buf: &mut [u8]) -> Result<Option<(usize, Ipv4Address, u16)>, UdpError> {
+        stack::with(|s| {
+            let sock = s.sockets.get_mut::<udp::Socket>(self.h);
+            if !sock.can_recv() {
+                return None;
+            }
+            match sock.recv_slice(buf) {
+                Ok((n, meta)) => match meta.endpoint.addr {
+                    IpAddress::Ipv4(a) => Some((n, a, meta.endpoint.port)),
+                },
+                Err(_) => None, // truncated datagram: dropped
+            }
+        })
+        .ok_or(UdpError::NoNetwork)
+    }
+}
+
+impl Drop for UdpSocket {
+    fn drop(&mut self) {
+        let h = self.h;
+        stack::with(|s| {
+            s.sockets.get_mut::<udp::Socket>(h).close();
+            s.sockets.remove(h);
+        });
+    }
+}

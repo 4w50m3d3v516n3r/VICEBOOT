@@ -15,11 +15,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub const GUEST_TO_HOST_PORT: u16 = 47007;
+pub const GUEST_TO_HOST_UDP_PORT: u16 = 47008;
 const ECHO_BYTES: usize = 65536;
 
 #[derive(Default, Debug)]
 pub struct Results {
     pub hello_from: Option<String>,
+    pub udp_from: Option<String>,
     pub echo: Option<String>,
     pub echo_attempts: u32,
     pub last_echo_error: Option<String>,
@@ -80,6 +82,32 @@ pub fn start_with(timeout: Duration, client: Client) -> std::io::Result<HostSide
         let n2 = nonce.clone();
         threads.push(std::thread::spawn(move || windows_host(echo_port, secs, seed as u8, &n2, r2)));
         return Ok(HostSide { echo_port, nonce, results, threads });
+    }
+
+    // UDP: answer the guest's datagram with the nonce.
+    let udp = std::net::UdpSocket::bind(("127.0.0.1", GUEST_TO_HOST_UDP_PORT))?;
+    udp.set_read_timeout(Some(Duration::from_millis(200)))?;
+    {
+        let (results, nonce) = (results.clone(), nonce.clone());
+        threads.push(std::thread::spawn(move || {
+            let mut buf = [0u8; 256];
+            while Instant::now() < deadline {
+                if let Ok((n, peer)) = udp.recv_from(&mut buf)
+                    && buf[..n].starts_with(b"VICEBOOT-UDP")
+                {
+                    let _ = udp.send_to(format!("HOST-UDP {nonce}
+").as_bytes(), peer);
+                    let mut r = results.lock().unwrap();
+                    if r.udp_from.is_none() {
+                        r.udp_from = Some(peer.to_string());
+                    }
+                    // Keep answering: the guest resends if a reply was lost.
+                }
+                if results.lock().unwrap().echo.is_some() {
+                    return;
+                }
+            }
+        }));
     }
 
     // The server the guest connects out to.
@@ -168,12 +196,15 @@ fn windows_host(port: u16, secs: u64, seed: u8, nonce: &str, results: Arc<Mutex<
         r#"$ErrorActionPreference='Stop'; $deadline=(Get-Date).AddSeconds({secs}); $n=65536
 $data=New-Object byte[] $n; for($i=0;$i -lt $n;$i++){{$data[$i]=[byte](($i*7+{seed}) -band 255)}}
 $l=New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback, {hello}); $l.Start()
+$u=New-Object System.Net.Sockets.UdpClient({udp}); $u.Client.ReceiveTimeout=50
 $attempts=0; $last=''; $hello=$false; $echo=$false
 while(((Get-Date) -lt $deadline) -and -not ($hello -and $echo)){{
  if(-not $hello -and $l.Pending()){{
    try {{ $h=$l.AcceptTcpClient(); $hs=$h.GetStream(); $hs.ReadTimeout=5000; $r=New-Object IO.StreamReader($hs)
      $line=$r.ReadLine(); if($line -eq 'VICEBOOT-HELLO'){{ $b=[Text.Encoding]::ASCII.GetBytes("HOST {nonce}`n"); $hs.Write($b,0,$b.Length); $hs.Flush(); "HELLO $($h.Client.RemoteEndPoint)"; $hello=$true }}
      $h.Client.Shutdown(1); Start-Sleep -Milliseconds 200; $h.Close() }} catch {{ $last="hello: $($_.Exception.Message)" }} }}
+ if($u.Available -gt 0){{ try {{ $ep=New-Object Net.IPEndPoint([Net.IPAddress]::Any,0); $d=$u.Receive([ref]$ep)
+   if([Text.Encoding]::ASCII.GetString($d).StartsWith('VICEBOOT-UDP')){{ $b=[Text.Encoding]::ASCII.GetBytes("HOST-UDP {nonce}`n"); [void]$u.Send($b,$b.Length,$ep); "UDP $ep" }} }} catch {{}} }}
  if(-not $echo){{ $attempts++
  try {{ $c=New-Object System.Net.Sockets.TcpClient; $c.Connect('127.0.0.1',{port}); $s=$c.GetStream(); $s.ReadTimeout=5000
    $sw=[Diagnostics.Stopwatch]::StartNew(); $w=$s.BeginWrite($data,0,$n,$null,$null)
@@ -183,8 +214,9 @@ while(((Get-Date) -lt $deadline) -and -not ($hello -and $echo)){{
    for($i=0;$i -lt $n;$i++){{ if($back[$i] -ne $data[$i]){{ throw "echo differs at byte $i" }} }}
    $c.Close(); "ECHO $attempts $ms"; $echo=$true
  }} catch {{ $last=$_.Exception.Message; Start-Sleep -Milliseconds 300 }} }} }}
-$l.Stop(); if($echo){{ "DONE" }} else {{ "ERR $attempts $last" }}"#,
-        hello = GUEST_TO_HOST_PORT
+$l.Stop(); $u.Close(); if($echo){{ "DONE" }} else {{ "ERR $attempts $last" }}"#,
+        hello = GUEST_TO_HOST_PORT,
+        udp = GUEST_TO_HOST_UDP_PORT
     );
     let out = std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output();
     let mut r = results.lock().unwrap();
@@ -195,6 +227,7 @@ $l.Stop(); if($echo){{ "DONE" }} else {{ "ERR $attempts $last" }}"#,
                 let w: Vec<&str> = line.trim().splitn(3, ' ').collect();
                 match w.first() {
                     Some(&"HELLO") => r.hello_from = Some(w.get(1).unwrap_or(&"?").to_string()),
+                    Some(&"UDP") => r.udp_from = Some(w.get(1).unwrap_or(&"?").to_string()),
                     Some(&"ECHO") => {
                         r.echo_attempts = w.get(1).and_then(|a| a.parse().ok()).unwrap_or(0);
                         r.echo = Some(format!("{ECHO_BYTES} bytes echoed intact in {} ms (host side on Windows)", w.get(2).unwrap_or(&"?")));

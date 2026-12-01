@@ -23,6 +23,7 @@ use smoltcp::wire::Ipv4Address;
 kernel::test_entry!(test_main);
 
 pub const HOST_PORT: u16 = 47007;
+pub const HOST_UDP_PORT: u16 = 47008;
 const ECHO_PORT: u16 = 7;
 
 fn wait_until(ms: u64, mut cond: impl FnMut() -> bool) -> bool {
@@ -57,8 +58,10 @@ fn dhcp_lease() {
     wait_for_address();
     let c = net::stack::config().unwrap();
     let a = c.address.unwrap();
-    kprintln!("net: dhcp {a} gateway {:?} dns {:?} after {} ms", c.gateway, c.dns, c.configured_ms.unwrap_or(0));
-    assert_eq!(c.source, "dhcp");
+    kprintln!("net: address {a} ({}) gateway {:?} dns {:?} after {} ms", c.source, c.gateway, c.dns, c.configured_ms.unwrap_or(0));
+    // `net=static:` on the command line (the static-IP case) instead of DHCP.
+    let want = if kernel::boot::info().cmdline.contains("net=static:") { "static" } else { "dhcp" };
+    assert_eq!(c.source, want);
     // QEMU slirp and VirtualBox NAT both hand out 10.0.2.15/24 via 10.0.2.2.
     assert_eq!(a.prefix_len(), 24);
     assert_eq!(a.address().octets()[..3], [10, 0, 2]);
@@ -89,6 +92,30 @@ fn connects_out_to_the_host() {
     assert!(line.starts_with("HOST "), "{line}");
     kprintln!("net: host replied: {line}");
     s.close();
+}
+
+#[test_case]
+fn udp_round_trip_with_the_host() {
+    wait_for_address();
+    let s = net::udp::UdpSocket::bind(0).expect("bind");
+    let mut buf = [0u8; 128];
+    let mut got = None;
+    // UDP may be lost: send again every 500 ms.
+    for _ in 0..10 {
+        let _ = s.send_to(b"VICEBOOT-UDP
+", Ipv4Address::new(10, 0, 2, 2), HOST_UDP_PORT);
+        if wait_until(500, || {
+            got = s.recv_from(&mut buf).ok().flatten();
+            got.is_some()
+        }) {
+            break;
+        }
+    }
+    let (n, from, port) = got.expect("no UDP reply from the host");
+    let line = core::str::from_utf8(&buf[..n]).unwrap_or("?").trim_end();
+    assert!(line.starts_with("HOST-UDP "), "{line}");
+    assert_eq!((from, port), (Ipv4Address::new(10, 0, 2, 2), HOST_UDP_PORT));
+    kprintln!("net: host replied over UDP: {line} (local port {})", s.port);
 }
 
 #[test_case]
