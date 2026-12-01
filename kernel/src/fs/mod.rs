@@ -2,11 +2,13 @@
 //! up by longest path prefix. Paths are absolute, `/`-separated, UTF-8.
 //!
 //! - Phase 4a: the read-only ramdisk (Limine module, ustar) mounted at `/`.
-//! - Phase 4b: FAT32 partitions on block devices join the table.
+//! - Phase 4b: the FAT32 boot partition (ADR 0013) at `/vol/boot`, and its
+//!   `config`, `disks` and `logs` directories at `/config`, `/disks`, `/logs`.
 //!
 //! Filesystems see paths relative to their mount point, normalized: no leading or
 //! trailing `/`, no `.`/`..`, `""` = the filesystem's root.
 
+pub mod fat;
 pub mod ramfs;
 
 use alloc::boxed::Box;
@@ -29,6 +31,8 @@ pub enum Error {
     AlreadyExists,
     NotEmpty,
     NoSpace,
+    /// The file is open, or it's a mount point.
+    Busy,
     /// The device or the filesystem structures failed (details in the log).
     Io,
 }
@@ -135,7 +139,7 @@ pub fn mount(at: &str, fs: Arc<dyn FileSystem>) -> Result<()> {
     m.retain(|x| x.at != at);
     m.push(Mount { at, fs });
     // Longest mount point first, so the first prefix match is the right one.
-    m.sort_by(|a, b| b.at.len().cmp(&a.at.len()));
+    m.sort_by_key(|x| core::cmp::Reverse(x.at.len()));
     Ok(())
 }
 
@@ -235,6 +239,31 @@ pub fn rename(from: &str, to: &str) -> Result<()> {
     fa.rename(&ra, &rb)
 }
 
+/// Writes a whole file so that a power cut leaves either the old or the new
+/// content (SPEC Phase 4): write `<path>.tmp~`, sync, rename over `path`.
+/// A leftover temp file from an earlier cut is removed first (the FAT driver
+/// knows it may share its clusters with the target, ADR 0013).
+pub fn write_atomic(path: &str, data: &[u8]) -> Result<()> {
+    let p = normalize(path)?;
+    if p.is_empty() {
+        return Err(Error::IsADirectory);
+    }
+    let tmp = alloc::format!("/{p}.tmp~");
+    match remove(&tmp) {
+        Ok(()) | Err(Error::NotFound) => {}
+        Err(e) => return Err(e),
+    }
+    {
+        let mut f = open(&tmp, OpenMode::Write { create: true, truncate: true })?;
+        let mut done = 0;
+        while done < data.len() {
+            done += f.write_at(done as u64, &data[done..])?;
+        }
+        f.sync()?;
+    }
+    rename(&tmp, &alloc::format!("/{p}"))
+}
+
 // ---------------------------------------------------------------- boot
 
 /// Module string of the ramdisk (boot/limine.conf).
@@ -271,7 +300,115 @@ pub fn ramdisk_info() -> RamdiskInfo {
     RAMDISK.get().cloned().unwrap_or_default()
 }
 
+// ---------------------------------------------------------------- boot volume
+
+/// Directories of the boot partition that get their own mount point.
+pub const DATA_DIRS: [&str; 3] = ["config", "disks", "logs"];
+/// Where the whole boot partition is mounted.
+pub const BOOT_VOLUME: &str = "/vol/boot";
+
+#[derive(Clone, Debug, Default)]
+pub struct StorageInfo {
+    /// "ahci0.p0 #1" etc.
+    pub partition: Option<String>,
+    /// How it was found ("partition GUID from Limine", ...).
+    pub found_by: &'static str,
+    pub label: String,
+    pub was_dirty: bool,
+    pub free_bytes: u64,
+    /// Why there is no writable storage, if there isn't.
+    pub problem: Option<String>,
+}
+
+static STORAGE: spin::Once<StorageInfo> = spin::Once::new();
+
+/// The partition we booted from, if a driver can see it.
+fn find_boot_partition() -> core::result::Result<(crate::block::PartitionInfo, &'static str), String> {
+    let media = crate::boot::info().boot_media;
+    let parts = crate::block::partitions();
+    if media.gpt_part != [0; 16] {
+        let want = gpt::Guid(media.gpt_part);
+        return parts
+            .into_iter()
+            .find(|p| p.gpt.unique_guid == want)
+            .map(|p| (p, "partition GUID from Limine"))
+            .ok_or_else(|| alloc::format!("boot partition {want} is on a drive no driver can see"));
+    }
+    if media.gpt_disk != [0; 16] && media.partition_index != 0 {
+        let want = gpt::Guid(media.gpt_disk);
+        if let Some(p) = parts.iter().find(|p| p.disk_guid == want && p.gpt.index == media.partition_index) {
+            return Ok((p.clone(), "disk GUID + partition number from Limine"));
+        }
+    }
+    // Not booted from a GPT partition (CD/ISO): take a VICEBOOT partition if
+    // there is exactly one.
+    let named: Vec<_> = parts.into_iter().filter(|p| p.gpt.name == "VICEBOOT" && p.gpt.type_guid == gpt::TYPE_ESP).collect();
+    match named.len() {
+        0 if media.media_type == 1 => Err("booted from CD/ISO, and no drive has a VICEBOOT partition".into()),
+        0 => Err("no VICEBOOT partition found".into()),
+        1 => Ok((named.into_iter().next().unwrap(), "name VICEBOOT (Limine gave no partition GUID)")),
+        n => Err(alloc::format!("{n} VICEBOOT partitions and no partition GUID from Limine: not guessing")),
+    }
+}
+
+fn mount_storage() -> StorageInfo {
+    let (part, found_by) = match find_boot_partition() {
+        Ok(x) => x,
+        Err(problem) => return StorageInfo { problem: Some(problem), ..Default::default() },
+    };
+    let name = alloc::format!("{} #{}", part.dev.name(), part.gpt.index);
+    let vol = match fat::FatFs::mount(crate::block::PartitionDisk::new(&part)) {
+        Ok(v) => Arc::new(v),
+        Err(e) => {
+            return StorageInfo { partition: Some(name), found_by, problem: Some(alloc::format!("not mountable: {e:?}")), ..Default::default() };
+        }
+    };
+    let info = vol.info();
+    let free_bytes = vol.free_bytes().unwrap_or(0);
+    let fsys: Arc<dyn FileSystem> = vol;
+    if let Err(e) = mount(BOOT_VOLUME, fsys.clone()) {
+        return StorageInfo { partition: Some(name), found_by, problem: Some(alloc::format!("mount: {e:?}")), ..Default::default() };
+    }
+    let mut problem = None;
+    for d in DATA_DIRS {
+        let r = match fsys.metadata(d) {
+            Ok(m) if m.kind == Kind::Dir => Ok(()),
+            Ok(_) => Err(Error::NotADirectory),
+            Err(Error::NotFound) => fsys.create_dir(d),
+            Err(e) => Err(e),
+        };
+        match r {
+            Ok(()) => mount(&alloc::format!("/{d}"), Arc::new(fat::SubdirFs::new(fsys.clone(), d))).expect("mount data dir"),
+            Err(e) => problem = Some(alloc::format!("/{d}: {e:?}")),
+        }
+    }
+    StorageInfo { partition: Some(name), found_by, label: info.label, was_dirty: info.was_dirty, free_bytes, problem }
+}
+
+/// Mounts the boot partition (after the block drivers ran). Missing storage is
+/// logged, not fatal: VICE still runs from the ramdisk, just without saving.
+pub fn init_storage() {
+    STORAGE.call_once(mount_storage);
+}
+
+pub fn storage_info() -> StorageInfo {
+    STORAGE.get().cloned().unwrap_or_default()
+}
+
 pub fn report() {
+    let s = storage_info();
+    match (&s.partition, &s.problem) {
+        (Some(p), None) => kprintln!(
+            "fs.boot-volume: {p} \"{}\" found by {}, {} MiB free{}",
+            s.label,
+            s.found_by,
+            s.free_bytes >> 20,
+            if s.was_dirty { ", was not cleanly unmounted" } else { "" }
+        ),
+        (Some(p), Some(e)) => kprintln!("fs.boot-volume: {p}: {e}"),
+        (None, Some(e)) => kprintln!("fs.boot-volume: none ({e})"),
+        (None, None) => kprintln!("fs.boot-volume: not searched yet"),
+    }
     let r = ramdisk_info();
     match &r.problem {
         None => kprintln!("fs.ramdisk: {} files, {} KiB, mounted at /", r.files, r.bytes / 1024),

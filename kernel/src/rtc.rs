@@ -46,3 +46,42 @@ pub fn wait_for_tick() -> u8 {
         }
     }
 }
+
+/// Wall-clock date and time from the RTC (assumed UTC/local as the firmware set
+/// it; years 2000-2099). Used for FAT timestamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DateTime {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+pub fn datetime() -> DateTime {
+    let regs = || {
+        while read(REG_STATUS_A) & 0x80 != 0 {
+            core::hint::spin_loop();
+        }
+        [read(0x00), read(0x02), read(0x04), read(0x07), read(0x08), read(0x09)]
+    };
+    // Read until two reads agree (an update may happen in between).
+    let mut r = regs();
+    for _ in 0..10 {
+        let again = regs();
+        if again == r {
+            break;
+        }
+        r = again;
+    }
+    let b = read(REG_STATUS_B);
+    let bin = |v: u8| if b & 0x04 != 0 { v } else { (v >> 4) * 10 + (v & 0x0F) };
+    let pm = b & 0x02 == 0 && r[2] & 0x80 != 0;
+    let mut hour = bin(r[2] & 0x7F);
+    if b & 0x02 == 0 {
+        // 12-hour mode: 12 AM is 0, 12 PM is 12.
+        hour = (hour % 12) + if pm { 12 } else { 0 };
+    }
+    DateTime { year: 2000 + bin(r[5]) as u16, month: bin(r[4]), day: bin(r[3]), hour, minute: bin(r[1]), second: bin(r[0]) }
+}

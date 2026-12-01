@@ -121,7 +121,7 @@ pub fn build_img(p: &Payload, out: &Path) -> R<()> {
         cmd
     };
     run(mt("mformat").args(["-i", &fs, "-F", "-v", "VICEBOOT", "-T", &part_sectors.to_string(), "::"]))?;
-    run(mt("mmd").args(["-i", &fs, "::/EFI", "::/EFI/BOOT", "::/boot", "::/boot/limine"]))?;
+    run(mt("mmd").args(["-i", &fs, "::/EFI", "::/EFI/BOOT", "::/boot", "::/boot/limine", "::/config", "::/disks", "::/logs"]))?;
     let put = |src: &Path, dst: &str| run(mt("mcopy").args(["-i", &fs]).arg(src).arg(dst));
     put(p.kernel, "::/boot/kernel")?;
     put(p.selftest, "::/boot/selftest.bin")?;

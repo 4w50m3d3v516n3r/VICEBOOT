@@ -11,6 +11,7 @@ extern crate alloc;
 
 pub mod acpi;
 pub mod apic;
+pub mod block;
 pub mod boot;
 pub mod console;
 pub mod cpu;
@@ -82,6 +83,9 @@ pub fn init() {
     fs::init();
     ps2::init();
     usb::init();
+    // Phase 4b: drives, then the boot partition (/config, /disks, /logs).
+    block::init();
+    fs::init_storage();
 }
 
 /// Second boot stage, on a guarded kernel stack (after `run_on_new_stack`):

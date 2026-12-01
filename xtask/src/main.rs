@@ -171,6 +171,30 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                     return Err(format!("no {what} (`{prefix}...`)"));
                 }
             }
+            // Phase 4b: booted from the disk image, the kernel finds its own partition
+            // (through the SATA driver) and mounts the writable directories. From the
+            // ISO there is nothing writable, and the kernel must say so.
+            if starts("boot.media: type=disk partition=1 ") {
+                for (prefix, what) in [
+                    ("fs.boot-volume: ahci", "boot partition on an AHCI drive"),
+                    ("fs.mount: /config fat32", "/config on the boot partition"),
+                    ("fs.mount: /disks fat32", "/disks on the boot partition"),
+                    ("fs.mount: /logs fat32", "/logs on the boot partition"),
+                ] {
+                    if !starts(prefix) {
+                        return Err(format!("no {what} (`{prefix}...`)"));
+                    }
+                }
+                if !log.lines().any(|l| l.starts_with("fs.boot-volume: ") && l.contains("found by partition GUID from Limine")) {
+                    return Err("boot partition not identified by Limine's partition GUID".into());
+                }
+            } else if starts("boot.media: type=optical") {
+                if !starts("fs.boot-volume: none (booted from CD/ISO") {
+                    return Err("ISO boot: no `fs.boot-volume: none (booted from CD/ISO...` line".into());
+                }
+            } else {
+                return Err("no `boot.media: type=disk partition=1` or `type=optical` line".into());
+            }
             if !has("VICEBOOT-RESULT: PASS") {
                 return Err("no `VICEBOOT-RESULT: PASS`".into());
             }

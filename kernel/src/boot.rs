@@ -172,6 +172,20 @@ pub struct FbInfo {
     pub blue: (u8, u8),
 }
 
+/// Where Limine loaded the kernel from (its executable-file response), used to
+/// find the boot partition again (Phase 4b, ADR 0013).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BootMedia {
+    /// 0 generic (disk), 1 optical, 2 TFTP.
+    pub media_type: u32,
+    /// 1-based partition number, 0 = whole device.
+    pub partition_index: u32,
+    pub mbr_disk_id: u32,
+    /// GPT disk and partition GUID, on-disk byte order; zero if not GPT.
+    pub gpt_disk: [u8; 16],
+    pub gpt_part: [u8; 16],
+}
+
 pub struct Module {
     pub path: String,
     pub string: String,
@@ -198,6 +212,7 @@ pub struct BootInfo {
     /// RSDP virtual address (HHDM; in ACPI memory, never reclaimed).
     pub rsdp: Option<u64>,
     pub modules: Vec<Module>,
+    pub boot_media: BootMedia,
     pub kernel_virt_base: u64,
     pub kernel_phys_base: u64,
     pub kernel_segments: Vec<Segment>,
@@ -260,6 +275,27 @@ pub fn capture() {
                         Module { path: m.path().to_string(), string: m.cmdline().to_string(), data }
                     })
                     .collect()
+            })
+            .unwrap_or_default(),
+        boot_media: EXEC_FILE
+            .response()
+            .map(|r| {
+                // The `limine` crate 0.6.5 lacks the `unused` u32 after `media_type`
+                // that limine.h has, so its later fields are misplaced. Read the
+                // struct by the protocol's offsets (limine-protocol include/limine.h):
+                // media_type @40, unused @44, tftp_ipv4 @48, tftp_port @52,
+                // partition_index @56, mbr_disk_id @60, gpt_disk_uuid @64, gpt_part_uuid @80.
+                let base = r.executable_file() as *const limine::file::File as *const u8;
+                // SAFETY: Limine's file struct is at least 112 bytes (revision 0 layout).
+                let raw = unsafe { core::slice::from_raw_parts(base, 112) };
+                let u32_at = |o: usize| u32::from_le_bytes(raw[o..o + 4].try_into().unwrap());
+                BootMedia {
+                    media_type: u32_at(40),
+                    partition_index: u32_at(56),
+                    mbr_disk_id: u32_at(60),
+                    gpt_disk: raw[64..80].try_into().unwrap(),
+                    gpt_part: raw[80..96].try_into().unwrap(),
+                }
             })
             .unwrap_or_default(),
         kernel_virt_base: vbase,
@@ -383,6 +419,19 @@ pub fn report() -> Result<(), &'static str> {
     for m in &i.modules {
         kprintln!("boot.module: {} size={} string={}", m.path, m.data.len(), m.string);
     }
+    let b = &i.boot_media;
+    kprintln!(
+        "boot.media: type={} partition={} gpt-disk={} gpt-part={}",
+        match b.media_type {
+            0 => "disk",
+            1 => "optical",
+            2 => "tftp",
+            _ => "other",
+        },
+        b.partition_index,
+        gpt::Guid(b.gpt_disk),
+        gpt::Guid(b.gpt_part)
+    );
     let (total, free) = crate::memory::phys::stats();
     kprintln!("mem.frames: {} KiB managed, {} KiB free", total * 4, free * 4);
     kprintln!(
@@ -401,6 +450,7 @@ pub fn report() -> Result<(), &'static str> {
     crate::pci::report();
     crate::ps2::report();
     crate::usb::report();
+    crate::block::report();
     crate::fs::report();
     kprintln!(
         "time: ref={} ({} Hz), tsc={} kHz, invariant={}, clock={}, now={} us",
