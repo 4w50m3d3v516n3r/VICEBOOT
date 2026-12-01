@@ -100,8 +100,8 @@ What each group is for:
 |---|---|---|
 | `clang lld llvm` | Cross C/C++ compiler for VICE and picolibc, target `x86_64-unknown-none-elf`. Clang is a cross-compiler by nature, so no separate `x86_64-elf-gcc` build is needed (ADR follows in Phase 0). | clang 18 |
 | `make autoconf automake libtool pkg-config flex bison texinfo` | VICE's autotools build (VICE also needs flex/bison for the monitor parser, and texinfo for the docs step) | |
-| `meson ninja-build` | picolibc uses Meson | meson 1.3 |
-| `cmake` | some helper builds (Limine host tool is plain `cc`; cmake is a fallback for SDL2) | |
+| `meson ninja-build` | ninja builds libc++ (Phase 8, ADR 0017); meson for later builds | meson 1.3 |
+| `cmake` | configures the libc++/libc++abi/libunwind build for user programs (ADR 0017) | |
 | `xa65` | `xa` assembler, a VICE build dependency | 2.3.x |
 | `dos2unix` | VICE build dependency | |
 | `cc65` | **Not in the SPEC list.** `ca65`/`ld65` assemble `c64-rom-src/` and `1541-rom-src/` (their Makefiles require it), so we can verify the ROM sources against the binaries. | 2.19 |
