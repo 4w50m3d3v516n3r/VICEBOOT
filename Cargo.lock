@@ -201,6 +201,7 @@ version = "0.1.0"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
+ "gpt",
  "png",
  "serde_json",
  "testpattern",
