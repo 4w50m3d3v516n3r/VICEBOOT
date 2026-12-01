@@ -145,6 +145,26 @@ impl Device {
     pub fn class_name(&self) -> &'static str {
         class_name(self.class, self.subclass, self.prog_if)
     }
+
+    /// (capability ID, config-space offset) of every capability in list order.
+    pub fn capability_offsets(&self) -> Vec<(u8, u16)> {
+        let mut v = Vec::new();
+        if (self.read32(0x04) >> 16) & (1 << 4) == 0 {
+            return v;
+        }
+        let mut ptr = (self.read32(0x34) & 0xFC) as u16;
+        while ptr >= 0x40 && v.len() < 48 {
+            let hdr = self.read32(ptr);
+            v.push((hdr as u8, ptr));
+            ptr = ((hdr >> 8) & 0xFC) as u16;
+        }
+        v
+    }
+
+    /// Byte at `off` in the config space.
+    pub fn read8(&self, off: u16) -> u8 {
+        read(self.bus, self.dev, self.func, off, 1) as u8
+    }
 }
 
 impl fmt::Display for Device {

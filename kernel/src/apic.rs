@@ -261,6 +261,8 @@ fn timer_tick(_v: u8) {
             crate::usb::poll();
             // Audio: track the DMA position, keep silence ahead of it.
             crate::audio::poll();
+            // Network: move packets, run DHCP and TCP timers.
+            crate::net::poll();
         }
     }
 }

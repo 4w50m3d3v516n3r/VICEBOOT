@@ -25,6 +25,7 @@ pub mod input;
 pub mod interrupts;
 pub mod klog;
 pub mod memory;
+pub mod net;
 pub mod panic_screen;
 pub mod percpu;
 pub mod pci;
@@ -91,6 +92,8 @@ pub fn init() {
     fs::init_storage();
     // Phase 6: sound (silent until something plays).
     audio::init();
+    // Phase 7: network (DHCP runs in the background).
+    net::init();
 }
 
 /// Second boot stage, on a guarded kernel stack (after `run_on_new_stack`):

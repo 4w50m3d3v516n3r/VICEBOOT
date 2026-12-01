@@ -482,6 +482,7 @@ pub fn report() -> Result<(), &'static str> {
     crate::fs::report();
     crate::gfx::report();
     crate::audio::report();
+    crate::net::report();
     kprintln!(
         "time: ref={} ({} Hz), tsc={} kHz, invariant={}, clock={}, now={} us",
         crate::time::ref_name(),

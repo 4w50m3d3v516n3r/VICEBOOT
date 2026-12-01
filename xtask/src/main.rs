@@ -9,6 +9,7 @@ mod qmp;
 mod roms;
 mod screenshot;
 mod util;
+mod nethost;
 mod vbox;
 mod wav;
 
@@ -472,6 +473,9 @@ fn persist_case(fw: Fw, img: &Path) -> R<CaseResult> {
     })
 }
 
+/// NIC models the network test runs on (Phase 7): (firmware, QEMU device).
+const NET_MODELS: &[(Fw, &str)] = &[(Fw::Bios, "virtio-net-pci"), (Fw::Uefi, "virtio-net-pci")];
+
 /// Storage fixture disks (Phase 4b): (tag, block size, QEMU arguments that
 /// attach `{file}`). Each must show up as `storage: fixture VBTEST-<tag> ok on <device>`.
 const STORAGE_FIXTURES: &[(&str, usize, &str, &str)] = &[
@@ -690,6 +694,38 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                     results.push(run_qemu_case_full(name, fw, Media::Img, &r.img, Expect::UnitTests, &[], &[&want], &[])?);
                 }
             }
+        }
+        if test == "net" {
+            // Phase 7: each NIC model on QEMU user-mode NAT, with the host side
+            // (server for the guest, echo client through a port forward).
+            for (fw, model) in NET_MODELS {
+                let name = format!("ktest-net-{}-{}", model.replace("-pci", ""), fw_tag(*fw));
+                if !selected(&name) {
+                    continue;
+                }
+                let host = nethost::start(Duration::from_secs(60)).map_err(|e| format!("net host side: {e}"))?;
+                let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{}-:7", host.echo_port);
+                let nic = format!("{model},netdev=n0");
+                let devs = ["-netdev", netdev.as_str(), "-device", nic.as_str()];
+                let nonce = host.nonce.clone();
+                let mut r = run_qemu_case_full(name, *fw, Media::Img, &t.img, Expect::UnitTests, &devs, &["net: echo test done"], &[])?;
+                let res = host.finish();
+                let log = std::fs::read_to_string(qemu::log_path(&r.name)).unwrap_or_default();
+                let mut problems = Vec::new();
+                if !log.contains(&format!("net: host replied: HOST {nonce}")) {
+                    problems.push(format!("guest did not get the host's nonce (host saw hello from {:?})", res.hello_from));
+                }
+                match &res.echo {
+                    Some(e) => r.detail = format!("{}; {e} ({} attempts); guest reached the host", r.detail, res.echo_attempts),
+                    None => problems.push(format!("echo through the port forward failed: {:?} after {} attempts", res.last_echo_error, res.echo_attempts)),
+                }
+                if !problems.is_empty() {
+                    r.ok = false;
+                    r.detail = format!("{}; {}", problems.join("; "), r.detail);
+                }
+                results.push(r);
+            }
+            continue;
         }
         if test == "audio" {
             // Phase 6: QEMU records what the guest plays; the WAV is checked here.

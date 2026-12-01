@@ -38,7 +38,7 @@ pub fn read(path: &Path) -> R<Wav> {
             }
             // QEMU may not have patched the length (killed): take everything to EOF.
             let end = if len == 0 || body + len > d.len() { d.len() } else { body + len };
-            let samples = d[body..end].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+            let samples = d[body..end].as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes(*c)).collect();
             return Ok(Wav { rate, channels, samples });
         }
         i = body + len + (len & 1);

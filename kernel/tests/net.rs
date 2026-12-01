@@ -1,0 +1,142 @@
+//! Network tests (Phase 7). Run with a NIC on user-mode NAT (QEMU slirp,
+//! VirtualBox NAT: both 10.0.2.0/24, gateway 10.0.2.2 = the host). xtask
+//! runs the host side:
+//! - a TCP server on the host's port 47007 (reached as 10.0.2.2:47007): the
+//!   guest connects out, says hello, gets a nonce back;
+//! - a TCP client that connects through a port forward to the guest's echo
+//!   server on port 7 and checks that 64 KiB of random bytes come back intact.
+
+#![no_std]
+#![no_main]
+#![feature(custom_test_frameworks)]
+#![test_runner(kernel::testing::run_tests)]
+#![reexport_test_harness_main = "test_main"]
+
+extern crate alloc;
+
+use alloc::vec;
+
+use kernel::net::{self, tcp::TcpSocket};
+use kernel::{kprintln, time};
+use smoltcp::wire::Ipv4Address;
+
+kernel::test_entry!(test_main);
+
+pub const HOST_PORT: u16 = 47007;
+const ECHO_PORT: u16 = 7;
+
+fn wait_until(ms: u64, mut cond: impl FnMut() -> bool) -> bool {
+    let end = time::now_ns() + ms * 1_000_000;
+    while time::now_ns() < end {
+        if cond() {
+            return true;
+        }
+        kernel::cpu::idle();
+    }
+    cond()
+}
+
+/// The tests run in name order: every test that needs an address waits for it.
+fn wait_for_address() {
+    assert!(wait_until(10_000, || net::stack::config().is_some_and(|c| c.address.is_some())), "no DHCP lease within 10 s");
+}
+
+#[test_case]
+fn device_found_with_link() {
+    let d = net::devices();
+    assert!(!d.is_empty(), "no network device");
+    let dev = &d[0];
+    assert!(wait_until(3000, || dev.link_up()), "{}: no link", dev.name());
+    let m = dev.mac();
+    assert!(m[0] & 1 == 0 && m != [0; 6], "MAC {m:02x?} is not unicast");
+    kprintln!("net: {} \"{}\" mac {} link up", dev.name(), dev.model(), net::mac_text(m));
+}
+
+#[test_case]
+fn dhcp_lease() {
+    wait_for_address();
+    let c = net::stack::config().unwrap();
+    let a = c.address.unwrap();
+    kprintln!("net: dhcp {a} gateway {:?} dns {:?} after {} ms", c.gateway, c.dns, c.configured_ms.unwrap_or(0));
+    assert_eq!(c.source, "dhcp");
+    // QEMU slirp and VirtualBox NAT both hand out 10.0.2.15/24 via 10.0.2.2.
+    assert_eq!(a.prefix_len(), 24);
+    assert_eq!(a.address().octets()[..3], [10, 0, 2]);
+    assert_eq!(c.gateway, Some(Ipv4Address::new(10, 0, 2, 2)));
+}
+
+#[test_case]
+fn connects_out_to_the_host() {
+    wait_for_address();
+    let s = TcpSocket::connect(Ipv4Address::new(10, 0, 2, 2), HOST_PORT).expect("connect");
+    assert!(wait_until(5000, || s.is_connected()), "no connection to 10.0.2.2:{HOST_PORT} ({:?})", s.state());
+    let hello = b"VICEBOOT-HELLO\n";
+    let mut sent = 0;
+    assert!(wait_until(2000, || {
+        sent += s.send(&hello[sent..]).unwrap_or(0);
+        sent == hello.len()
+    }));
+    let mut reply = [0u8; 64];
+    let mut n = 0;
+    assert!(
+        wait_until(5000, || {
+            n += s.recv(&mut reply[n..]).unwrap_or(0);
+            reply[..n].contains(&b'\n')
+        }),
+        "no reply from the host"
+    );
+    let line = core::str::from_utf8(&reply[..n]).unwrap_or("?").trim_end();
+    assert!(line.starts_with("HOST "), "{line}");
+    kprintln!("net: host replied: {line}");
+    s.close();
+}
+
+#[test_case]
+fn echo_server_for_the_host() {
+    wait_for_address();
+    let a = net::stack::config().unwrap().address.unwrap().address();
+    let mut total = 0usize;
+    let mut buf = vec![0u8; 8192];
+    // Serve connections until one has echoed at least 64 KiB (xtask may probe
+    // first; QEMU's forwarder accepts before the guest listens).
+    let deadline = time::now_ns() + 40_000_000_000;
+    kprintln!("VICEBOOT-NET-READY: echo on {a}:{ECHO_PORT}");
+    while time::now_ns() < deadline {
+        let s = TcpSocket::listen(ECHO_PORT).expect("listen");
+        if !wait_until(20_000, || s.is_connected() || !s.is_active()) {
+            continue;
+        }
+        let peer = s.remote();
+        let mut n_conn = 0usize;
+        loop {
+            match s.recv(&mut buf) {
+                Ok(0) => kernel::cpu::idle(),
+                Ok(n) => {
+                    let mut off = 0;
+                    while off < n {
+                        match s.send(&buf[off..n]) {
+                            Ok(0) => kernel::cpu::idle(),
+                            Ok(k) => off += k,
+                            Err(_) => break,
+                        }
+                    }
+                    n_conn += n;
+                }
+                Err(_) => break, // peer closed
+            }
+            if time::now_ns() > deadline {
+                break;
+            }
+        }
+        wait_until(2000, || s.send_queue() == 0);
+        s.close();
+        wait_until(500, || !s.is_active());
+        kprintln!("net: echo session of {n_conn} bytes with {peer:?}");
+        total = total.max(n_conn);
+        if total >= 65536 {
+            break;
+        }
+    }
+    assert!(total >= 65536, "no echo session of 64 KiB (best {total} bytes)");
+    kprintln!("net: echo test done");
+}

@@ -1,0 +1,90 @@
+//! Network (Phase 7, ADR 0016): Ethernet drivers behind one `NetDevice`
+//! trait, smoltcp on top (`stack`), and a small kernel socket API (`tcp`)
+//! that the Phase 8 syscalls will wrap.
+//!
+//! Everything is polled: drivers expose `send`/`recv`, and the stack is
+//! polled from the 1 kHz timer tick (and by any socket call).
+
+pub mod stack;
+pub mod tcp;
+pub mod virtio;
+
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::fmt;
+
+use spin::Mutex;
+
+use crate::kprintln;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetError {
+    /// No free transmit slot right now (try again after a poll).
+    Busy,
+    /// Frame larger than the device takes.
+    TooBig,
+    Device,
+}
+
+impl fmt::Display for NetError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            NetError::Busy => "transmit queue full",
+            NetError::TooBig => "frame too big",
+            NetError::Device => "device error",
+        })
+    }
+}
+
+/// An Ethernet device. Frames are whole Ethernet frames without the FCS.
+pub trait NetDevice: Send + Sync {
+    /// "virtio0", "e1000-0", ...
+    fn name(&self) -> &str;
+    /// Chip or device model for the log.
+    fn model(&self) -> &str;
+    fn mac(&self) -> [u8; 6];
+    fn link_up(&self) -> bool;
+    fn send(&self, frame: &[u8]) -> Result<(), NetError>;
+    /// One received frame into `buf` (at least 1514 bytes), if there is one.
+    fn recv(&self, buf: &mut [u8]) -> Option<usize>;
+}
+
+/// Largest frame we send or accept (no jumbo frames).
+pub const MTU_FRAME: usize = 1514;
+
+static DEVICES: Mutex<Vec<Arc<dyn NetDevice>>> = Mutex::new(Vec::new());
+
+pub fn register(d: Arc<dyn NetDevice>) {
+    DEVICES.lock().push(d);
+}
+
+pub fn devices() -> Vec<Arc<dyn NetDevice>> {
+    DEVICES.lock().clone()
+}
+
+pub fn mac_text(m: [u8; 6]) -> alloc::string::String {
+    alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5])
+}
+
+/// Finds the network chips, then starts the IP stack on the first one with a
+/// link (DHCP in the background; nothing here waits for the network).
+pub fn init() {
+    virtio::init();
+    stack::init();
+}
+
+/// Timer tick (boot CPU, 1 kHz).
+pub fn poll() {
+    stack::poll_from_tick();
+}
+
+pub fn report() {
+    let devs = devices();
+    if devs.is_empty() {
+        kprintln!("net: no supported network device");
+    }
+    for d in &devs {
+        kprintln!("net.dev: {} \"{}\" mac {} link {}", d.name(), d.model(), mac_text(d.mac()), if d.link_up() { "up" } else { "down" });
+    }
+    stack::report();
+}
