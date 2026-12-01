@@ -85,6 +85,9 @@ pub struct InterfaceDesc {
     pub endpoints: Vec<EndpointDesc>,
     /// HID: length of the report descriptor (from the HID class descriptor).
     pub hid_report_len: Option<u16>,
+    /// CDC Ethernet Networking functional descriptor: string index of the MAC
+    /// address (12 hex digits), Phase 7d.
+    pub cdc_mac_string: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,7 +122,14 @@ impl ConfigDesc {
                     protocol: d[7],
                     endpoints: Vec::new(),
                     hid_report_len: None,
+                    cdc_mac_string: None,
                 }),
+                // CS_INTERFACE, subtype 0x0F: Ethernet Networking (CDC ECM 1.2 §5.4; NCM uses it too).
+                0x24 if len >= 13 && d[2] == 0x0F => {
+                    if let Some(itf) = cfg.interfaces.last_mut() {
+                        itf.cdc_mac_string = Some(d[3]);
+                    }
+                }
                 DESC_ENDPOINT if len >= 7 => {
                     if let Some(itf) = cfg.interfaces.last_mut() {
                         itf.endpoints.push(EndpointDesc {

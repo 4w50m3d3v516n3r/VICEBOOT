@@ -401,7 +401,7 @@ impl Controller {
         Ok(v)
     }
 
-    fn get_string(&'static self, slot: u8, index: u8) -> Option<String> {
+    pub fn get_string(&'static self, slot: u8, index: u8) -> Option<String> {
         if index == 0 {
             return None;
         }
@@ -478,9 +478,19 @@ impl Controller {
             self.fix_ep0_mps(slot, mps0)?;
         }
         let dd = DeviceDesc::parse(&self.get_descriptor(slot, desc::DESC_DEVICE, 0, 0, 18)?).ok_or(UsbError::BadDescriptor)?;
-        let ch = self.get_descriptor(slot, desc::DESC_CONFIG, 0, 0, 9)?;
-        let total = u16::from_le_bytes([ch[2], ch[3]]) as usize;
-        let config = ConfigDesc::parse(&self.get_descriptor(slot, desc::DESC_CONFIG, 0, 0, total.max(9))?).ok_or(UsbError::BadDescriptor)?;
+        let mut config = self.read_config(slot, 0)?;
+        // Devices with several configurations (USB network adapters: RNDIS first,
+        // CDC ECM/NCM second): prefer one with a standard CDC networking interface.
+        if dd.num_configs > 1 && !has_cdc_net(&config) {
+            for i in 1..dd.num_configs.min(4) {
+                if let Ok(c) = self.read_config(slot, i)
+                    && has_cdc_net(&c)
+                {
+                    config = c;
+                    break;
+                }
+            }
+        }
         self.control(slot, 0x00, 9, config.value as u16, 0, None, true)?; // SET_CONFIGURATION
         let product = self.get_string(slot, dd.product_str);
         let manufacturer = self.get_string(slot, dd.manufacturer_str);
@@ -509,6 +519,12 @@ impl Controller {
             }
         }
         Ok(())
+    }
+
+    fn read_config(&'static self, slot: u8, index: u8) -> Result<ConfigDesc> {
+        let ch = self.get_descriptor(slot, desc::DESC_CONFIG, index, 0, 9)?;
+        let total = u16::from_le_bytes([ch[2], ch[3]]) as usize;
+        ConfigDesc::parse(&self.get_descriptor(slot, desc::DESC_CONFIG, index, 0, total.max(9))?).ok_or(UsbError::BadDescriptor)
     }
 
     /// USB 2 hub: tell the controller it's a hub, power its ports, enumerate what's attached.
@@ -723,6 +739,27 @@ impl Controller {
         Ok(len.saturating_sub(residual as usize))
     }
 
+    /// Starts a bulk transfer without waiting (one TRB, as `bulk`). Returns a
+    /// ticket for `bulk_poll`.
+    pub fn bulk_submit(&'static self, slot_id: u8, dci: u8, phys: u64, len: usize) -> Result<u64> {
+        debug_assert!(len <= 65536 && (phys & 0xFFFF) as usize + len <= 65536);
+        let trb = {
+            let mut slots = self.slots.lock();
+            let e = slots.get_mut(&slot_id).and_then(|s| s.eps.get_mut(&dci)).ok_or(UsbError::NoDevice)?;
+            e.ring.push(phys, len as u32, (TRB_NORMAL << 10) | TRB_IOC | (1 << 2))
+        };
+        self.doorbell(slot_id, dci as u32);
+        Ok(trb)
+    }
+
+    /// The result of a `bulk_submit`, if it has completed: bytes transferred
+    /// (`len` minus the residue).
+    pub fn bulk_poll(&'static self, ticket: u64, len: usize) -> Option<Result<usize>> {
+        self.process_events();
+        let (code, _, residual) = self.done.lock().remove(&ticket)?;
+        Some(if code == CC_SUCCESS || code == CC_SHORT_PACKET { Ok(len.saturating_sub(residual as usize)) } else { Err(UsbError::Completion(code)) })
+    }
+
     /// After a STALL: Reset Endpoint, move the dequeue pointer past the failed
     /// TRB, and CLEAR_FEATURE(ENDPOINT_HALT) on the device.
     pub fn clear_halt(&'static self, slot_id: u8, dci: u8, ep_address: u8) -> Result<()> {
@@ -760,6 +797,11 @@ impl Controller {
             self.queue_interrupt(slot_id, dci);
         }
     }
+}
+
+/// A configuration with a CDC Ethernet (ECM, subclass 06) or NCM (0D) interface.
+fn has_cdc_net(c: &ConfigDesc) -> bool {
+    c.interfaces.iter().any(|i| i.class == 0x02 && (i.subclass == 0x06 || i.subclass == 0x0D))
 }
 
 // ---------------------------------------------------------------- bring-up

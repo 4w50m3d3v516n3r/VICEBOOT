@@ -76,6 +76,7 @@ pub fn init() {
     e1000::init();
     rtl8139::init();
     r8169::init();
+    crate::usb::cdc_net::attach_all();
     stack::init();
 }
 

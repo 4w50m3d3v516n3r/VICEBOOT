@@ -485,6 +485,9 @@ const NET_MODELS: &[(Fw, &str)] = &[
     // Realtek (Phase 7c).
     (Fw::Bios, "rtl8139"),
     (Fw::Uefi, "rtl8139"),
+    // USB Ethernet, CDC ECM (Phase 7d): QEMU usb-net behind xHCI.
+    (Fw::Bios, "usb-net"),
+    (Fw::Uefi, "usb-net"),
 ];
 
 /// Storage fixture disks (Phase 4b): (tag, block size, QEMU arguments that
@@ -716,8 +719,11 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 }
                 let host = nethost::start(Duration::from_secs(60)).map_err(|e| format!("net host side: {e}"))?;
                 let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{}-:7", host.echo_port);
-                let nic = format!("{model},netdev=n0");
-                let devs = ["-netdev", netdev.as_str(), "-device", nic.as_str()];
+                let nic = if *model == "usb-net" { format!("{model},netdev=n0,bus=xhci.0") } else { format!("{model},netdev=n0") };
+                let mut devs = vec!["-netdev", netdev.as_str(), "-device", nic.as_str()];
+                if *model == "usb-net" {
+                    devs.splice(0..0, ["-device", "qemu-xhci,id=xhci"]);
+                }
                 let nonce = host.nonce.clone();
                 let mut r = run_qemu_case_full(name, *fw, Media::Img, &t.img, Expect::UnitTests, &devs, &["net: echo test done"], &[])?;
                 let res = host.finish();

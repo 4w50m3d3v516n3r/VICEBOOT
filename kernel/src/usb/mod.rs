@@ -1,6 +1,7 @@
 //! USB (Phase 3): xHCI host controllers, device enumeration, hubs. HID drivers
 //! (keyboard, mouse, gamepads) build on this in Phase 3c.
 
+pub mod cdc_net;
 pub mod desc;
 pub mod hid;
 pub mod hidparse;
