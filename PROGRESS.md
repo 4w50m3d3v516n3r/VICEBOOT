@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 6 done (2026-12-01): Intel HDA sound (ADR 0015). `cargo xtask test all`: 112 passed, 0 failed. Next: Phase 7 (network).**
+**Phase 7 in progress (2026-12-01): network. Phase 6 is only partly done: Intel HDA works (ADR 0015, 112/112 passed), but USB Audio Class (Step 1 per ADR 0010) is still open as 6b, planned after Phase 7.**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -182,11 +182,13 @@ Open / not yet verified:
 
 ## Phase 6: Audio (ADR 0015)
 
+- [ ] **6b USB Audio Class 1/2** (moved into Step 1 by ADR 0010: the only sound path on laptops like LAPTOP-VEGA). Needs isochronous transfers in the xHCI driver. Not started; planned after Phase 7. (The first Phase 6 write-up wrongly called it "later": corrected 2026-12-01.)
+
 - [x] `shared/hda`: verbs, connection lists (ranges; length counts entries), output path planning over the widget graph (all analog line-out/speaker/headphone pins, DFS through mixers/selectors, loop-safe, no selector conflicts), setup verbs (power, stream tag, format, selects, amps at 0 dB, pin out/HP, EAPD), stream formats, sine generator without libm. 7 host tests with modelled codecs.
 - [x] Kernel HDA driver: reset, CORB/RIRB (polled; RIRBSTS cleared after each response, QEMU stops otherwise), codec/AFG/widget discovery, one 48 kHz 16-bit stereo output stream with a 32 KiB ring. Ring management: 40 ms latency limit, zero invariant (never stale audio after an underrun), underrun recovery past the FIFO, counters. 1 kHz tick tracks the position.
 - [x] Tests: `ktest-audio` on QEMU (ICH6 + hda-output BIOS/UEFI, ICH9 + hda-duplex UEFI) with the WAV recording checked by xtask: 999.99 / 1999.96 Hz, 1500.0 / 1000.0 ms, peak 16384, silent gap, no clicks; underrun counts exact; latency ≤ 40 ms. VirtualBox (STAC9221): 4 outputs found, DMA rate within 0.2 %. Debug mode plays a chime (tested). Boot tests require `audio.out:`.
 - Found and fixed while testing: RIRB flow control (QEMU stopped answering after one response); stale audio after underruns (20 ms silence-ahead was not enough when QEMU fetched in bursts → zero invariant). QEMU's `hda-*` codecs run with `use-timer=false`: with timer pacing QEMU itself dropped 2048-frame chunks (kernel saw all frames consumed, ADR 0015).
-- Not tested yet: real hardware. LAPTOP-VEGA's speakers are on Intel's audio DSP (`8086:7a50` class 04.01, not HDA) and its HDMI audio is digital: no sound there in Phase 6. The desktop-orion (Realtek ALC897) is the real-HDA test machine: boot `viceboot-debug.img`, listen for the chime, photo of the `audio.*` lines.
+- Not tested yet: real hardware. LAPTOP-VEGA's speakers are on Intel's audio DSP (`8086:7a50` class 04.01, not HDA) and its HDMI audio is digital: no sound there in Phase 6. The desktop-orion (Realtek ALC897) is the real-HDA test machine: boot `viceboot-debug.img`, listen for the chime, photo of the `audio.*` lines. **Deferred**: the owner works on it over RDP (2026-12-01), so it can't be booted from a stick for now.
 
 Phases 7–12: not started.
 

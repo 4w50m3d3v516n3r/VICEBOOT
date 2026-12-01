@@ -30,7 +30,8 @@ Status: accepted, 2026-12-01 (Phase 6)
      it.
    - **Underrun recovery**: new data restarts just past the DMA's FIFO size (+1 ms); each underrun
      episode is counted.
-5. USB Audio Class 1/2 (SPEC "later"), HDMI audio and Intel's audio DSP (SST/SOF, where laptops put
+5. **USB Audio Class 1/2 is a Step 1 requirement (ADR 0010) but not part of this ADR**: it is open
+   as Phase 6b (isochronous USB transfers first). HDMI audio and Intel's audio DSP (SST/SOF, where laptops put
    their speakers, e.g. LAPTOP-VEGA's `8086:7a50` class 04.01) are not in Phase 6. A machine without an
    HDA codec reports `audio.out: none (...)` and VICE runs silent.
 
