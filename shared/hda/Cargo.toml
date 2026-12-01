@@ -1,0 +1,9 @@
+[package]
+name = "hda"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "Intel HD Audio codec logic: verbs, widget graph, output path planning, stream formats, test tones (Phase 6, ADR 0015)."
+
+[dependencies]

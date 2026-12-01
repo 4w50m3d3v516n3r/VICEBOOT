@@ -37,6 +37,7 @@ extern "C" fn kmain() -> ! {
     }
 
     if kernel::console::enabled() {
+        chime();
         exit::announce_pass_hold();
         input_echo()
     }
@@ -72,6 +73,35 @@ mod heapless_name {
             f.pad(core::str::from_utf8(&self.buf[..self.len]).unwrap_or("?"))
         }
     }
+}
+
+/// Debug mode: a short three-note chime (A4, C#5, E5, 200 ms each), so sound
+/// output can be checked by ear on a real PC. The paths it plays on are in
+/// the boot report (`audio.path:` lines).
+fn chime() {
+    if !kernel::audio::active() {
+        kprintln!("audio: no output, no chime");
+        return;
+    }
+    for freq in [440, 554, 659] {
+        let mut s = hda::tone::Sine::new(freq, 48000, 8192);
+        let mut buf = [0i16; 512];
+        let mut left = 48 * 200usize;
+        while left > 0 {
+            let n = left.min(256);
+            s.fill_stereo(&mut buf[..n * 2]);
+            let mut off = 0;
+            while off < n {
+                let k = kernel::audio::write(&buf[off * 2..n * 2]);
+                if k == 0 {
+                    kernel::cpu::idle();
+                }
+                off += k;
+            }
+            left -= n;
+        }
+    }
+    kprintln!("audio: chime played (440, 554, 659 Hz, 200 ms each)");
 }
 
 /// Debug mode on real hardware: show every input event, so keyboard, mouse and

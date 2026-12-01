@@ -259,6 +259,8 @@ fn timer_tick(_v: u8) {
             }
             // USB events (HID reports etc.): 1 ms latency is plenty for input.
             crate::usb::poll();
+            // Audio: track the DMA position, keep silence ahead of it.
+            crate::audio::poll();
         }
     }
 }

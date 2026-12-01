@@ -12,3 +12,4 @@ testpattern = { path = "../shared/testpattern" }
 ustar = { path = "../shared/ustar" }
 gpt = { path = "../shared/gpt" }
 video = { path = "../shared/video" }
+hda = { path = "../shared/hda" }

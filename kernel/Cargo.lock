@@ -59,6 +59,10 @@ name = "gpt"
 version = "0.1.0"
 
 [[package]]
+name = "hda"
+version = "0.1.0"
+
+[[package]]
 name = "kernel"
 version = "0.1.0"
 dependencies = [
@@ -67,6 +71,7 @@ dependencies = [
  "fat32",
  "font8x8",
  "gpt",
+ "hda",
  "limine",
  "linked_list_allocator",
  "log",

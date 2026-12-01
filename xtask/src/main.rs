@@ -10,6 +10,7 @@ mod roms;
 mod screenshot;
 mod util;
 mod vbox;
+mod wav;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -185,6 +186,7 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                 ("fs.mount: / ramfs", "ramdisk mounted at / (Phase 4a)"),
                 ("video.mode: ", "video mode report (Phase 5)"),
                 ("video.native: ", "native-resolution report (Phase 5)"),
+                ("audio.out: ", "sound output report (Phase 6)"),
                 ("boot.fb0.pattern: drawn, 0 readback mismatches", "test pattern drawn and read back"),
             ] {
                 if !starts(prefix) {
@@ -654,7 +656,11 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     let d = make_images_with(&k, &dir, "debug-console", Some("debug"))?;
     for fw in [Fw::Bios, Fw::Uefi] {
         let name = format!("debug-console-{}", fw_tag(fw));
-        results.push(run_qemu_case(name, fw, Media::Img, &d.img, Expect::DebugConsole)?);
+        // With an HDA controller: debug mode plays its chime (Phase 6).
+        let wav = cache().join(format!("{name}.wav"));
+        let dev = format!("wav,id=snd0,path={},out.frequency=48000,out.channels=2,out.format=s16", wav.display());
+        let devs = ["-audiodev", dev.as_str(), "-device", "intel-hda,id=hda", "-device", "hda-output,audiodev=snd0,bus=hda.0,use-timer=false"];
+        results.push(run_qemu_case_full(name, fw, Media::Img, &d.img, Expect::DebugConsole, &devs, &["audio: chime played"], &[])?);
     }
 
     // 1c. `cmdline: video-test` (out/viceboot-video.img for real screens): keys 2
@@ -684,6 +690,37 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                     results.push(run_qemu_case_full(name, fw, Media::Img, &r.img, Expect::UnitTests, &[], &[&want], &[])?);
                 }
             }
+        }
+        if test == "audio" {
+            // Phase 6: QEMU records what the guest plays; the WAV is checked here.
+            // ICH6 HDA + output-only codec (BIOS and UEFI), ICH9 HDA + duplex codec (UEFI).
+            for (fw, ctrl, codec) in [(Fw::Bios, "intel-hda", "hda-output"), (Fw::Uefi, "intel-hda", "hda-output"), (Fw::Uefi, "ich9-intel-hda", "hda-duplex")] {
+                let name = if ctrl == "intel-hda" { format!("ktest-audio-{}", fw_tag(fw)) } else { format!("ktest-audio-ich9-duplex-{}", fw_tag(fw)) };
+                if !selected(&name) {
+                    continue;
+                }
+                let wav = out().join("test").join(format!("qemu-{name}.wav"));
+                let _ = std::fs::remove_file(&wav);
+                let dev = format!("wav,id=snd0,path={},out.frequency=48000,out.channels=2,out.format=s16", wav.display());
+                // use-timer=false: the audio backend pulls the data. With QEMU's default
+                // timer-driven pacing, the emulated DMA sometimes runs ~4 % fast and QEMU
+                // drops 2048-frame chunks of what the guest played (observed 2026-12-01).
+                let codec_dev = format!("{codec},audiodev=snd0,bus=hda.0,use-timer=false");
+                let ctrl_dev = format!("{ctrl},id=hda");
+                let devs = ["-audiodev", dev.as_str(), "-device", ctrl_dev.as_str(), "-device", codec_dev.as_str()];
+                let mut r = run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &devs, &["audio: tone sequence done"], &[])?;
+                if r.ok {
+                    match wav::check_tone_sequence(&wav) {
+                        Ok(s) => r.detail = format!("{}; recorded: {s}", r.detail),
+                        Err(e) => {
+                            r.ok = false;
+                            r.detail = format!("recording ({}): {e}", wav.display());
+                        }
+                    }
+                }
+                results.push(r);
+            }
+            continue;
         }
         if test == "persist" {
             for fw in [Fw::Bios, Fw::Uefi] {
@@ -834,9 +871,20 @@ static VBOX_RETRIES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::
 /// in VirtualBox's own UEFI firmware, observed in `CpuMpPei.efi` with several
 /// vCPUs, 2 of ~40 boots), keep that attempt's logs in out/test/failed/ and retry
 /// once. Any case that printed something is never retried.
+/// Extra VirtualBox settings per case: the audio test gets VirtualBox's HDA with
+/// its STAC9221 codec and the null backend (Phase 6).
+fn vbox_extra_for(name: &str) -> Vec<&'static str> {
+    if name.starts_with("ktest-audio") {
+        vec!["--audio-enabled", "on", "--audio-controller", "hda", "--audio-codec", "stac9221", "--audio-driver", "null", "--audio-out", "on"]
+    } else {
+        Vec::new()
+    }
+}
+
 fn run_vbox_case(name: &str, fw: Fw, media: Media, image: &Path) -> R<vbox::Outcome> {
     let keys = vbox_keys_for(name);
-    let o = vbox::run_case_with(name, fw, media, image, Duration::from_secs(90), &keys)?;
+    let extra = vbox_extra_for(name);
+    let o = vbox::run_case_full(name, fw, media, image, Duration::from_secs(90), &keys, &extra)?;
     if o.got_result || !o.log.trim().is_empty() {
         return Ok(o);
     }
@@ -849,7 +897,7 @@ fn run_vbox_case(name: &str, fw: Fw, media: Media, image: &Path) -> R<vbox::Outc
     }
     eprintln!("xtask: vbox {name}: no output at all (VM firmware hang?), retrying once");
     VBOX_RETRIES.lock().unwrap().push(name.to_string());
-    vbox::run_case_with(name, fw, media, image, Duration::from_secs(90), &keys)
+    vbox::run_case_full(name, fw, media, image, Duration::from_secs(90), &keys, &extra)
 }
 
 fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
@@ -983,7 +1031,7 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Vec<CaseResult>) {
-    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "xtask"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "xtask"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;

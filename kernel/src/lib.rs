@@ -11,6 +11,7 @@ extern crate alloc;
 
 pub mod acpi;
 pub mod apic;
+pub mod audio;
 pub mod block;
 pub mod boot;
 pub mod console;
@@ -88,6 +89,8 @@ pub fn init() {
     // Phase 4b: drives, then the boot partition (/config, /disks, /logs).
     block::init();
     fs::init_storage();
+    // Phase 6: sound (silent until something plays).
+    audio::init();
 }
 
 /// Second boot stage, on a guarded kernel stack (after `run_on_new_stack`):

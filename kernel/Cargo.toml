@@ -25,6 +25,7 @@ c64keymap = { path = "../shared/c64keymap" }
 gpt = { path = "../shared/gpt" }
 fat32 = { path = "../shared/fat32" }
 video = { path = "../shared/video" }
+hda = { path = "../shared/hda" }
 x86_64 = { version = "=0.15.5", default-features = false, features = ["instructions", "abi_x86_interrupt"] }
 spin = "=0.12.3"
 acpi = { version = "=6.1.1", default-features = false, features = ["alloc", "aml"] }
