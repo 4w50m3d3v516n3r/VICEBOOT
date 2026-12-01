@@ -1,0 +1,337 @@
+//! GUID partition table reader (UEFI 2.10 §5.3), Phase 4b, ADR 0013.
+//!
+//! Strict: header and entry-array CRC32s are checked, LBAs are bounds-checked
+//! against the disk. If the primary table (LBA 1) is damaged, the backup table
+//! (last LBA) is used, as the UEFI spec requires of firmware.
+//!
+//! The reader is generic over the block size (512 or 4096 bytes: a GPT's "LBA"
+//! is the device's logical block) and over the read function, so it runs on the
+//! host (tests against `sgdisk`) and in the kernel (any block device).
+
+#![no_std]
+
+extern crate alloc;
+
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt;
+
+/// A GUID in its on-disk byte order (first three fields little-endian).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct Guid(pub [u8; 16]);
+
+impl Guid {
+    /// From the usual text fields (`a-b-c-d0d1-d2..d7`).
+    pub const fn from_fields(a: u32, b: u16, c: u16, d: [u8; 8]) -> Guid {
+        let a = a.to_le_bytes();
+        let b = b.to_le_bytes();
+        let c = c.to_le_bytes();
+        Guid([a[0], a[1], a[2], a[3], b[0], b[1], c[0], c[1], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]])
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.0 == [0; 16]
+    }
+}
+
+impl fmt::Display for Guid {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let g = &self.0;
+        write!(
+            f,
+            "{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+            u32::from_le_bytes([g[0], g[1], g[2], g[3]]),
+            u16::from_le_bytes([g[4], g[5]]),
+            u16::from_le_bytes([g[6], g[7]]),
+            g[8],
+            g[9],
+            g[10],
+            g[11],
+            g[12],
+            g[13],
+            g[14],
+            g[15]
+        )
+    }
+}
+
+impl fmt::Debug for Guid {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+/// EFI system partition, C12A7328-F81F-11D2-BA4B-00A0C93EC93B.
+pub const TYPE_ESP: Guid = Guid::from_fields(0xC12A7328, 0xF81F, 0x11D2, [0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B]);
+/// Microsoft basic data, EBD0A0A2-B9E5-4433-87C0-68B6B72699C7.
+pub const TYPE_BASIC_DATA: Guid = Guid::from_fields(0xEBD0A0A2, 0xB9E5, 0x4433, [0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7]);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Partition {
+    /// 1-based slot number in the entry array (what `sgdisk` and Limine call it).
+    pub index: u32,
+    pub type_guid: Guid,
+    pub unique_guid: Guid,
+    pub first_lba: u64,
+    /// Inclusive.
+    pub last_lba: u64,
+    pub attributes: u64,
+    pub name: String,
+}
+
+impl Partition {
+    pub fn blocks(&self) -> u64 {
+        self.last_lba - self.first_lba + 1
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gpt {
+    pub disk_guid: Guid,
+    pub partitions: Vec<Partition>,
+    /// The primary table was damaged and the backup was used.
+    pub used_backup: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error<E> {
+    /// The read function failed.
+    Io(E),
+    /// Neither table is valid; the reasons for primary and backup.
+    Invalid { primary: Problem, backup: Problem },
+    BadBlockSize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// No "EFI PART" signature (no GPT at all).
+    NoSignature,
+    HeaderCrc,
+    /// Header size, entry size, entry count or an LBA is out of range.
+    BadHeader,
+    EntriesCrc,
+    /// A partition's LBAs are outside the usable area or reversed.
+    BadEntry,
+}
+
+/// Reads the GPT of a disk with `blocks` blocks of `block_size` bytes.
+/// `read(lba, buf)` fills `buf` (a whole number of blocks) starting at `lba`.
+pub fn read<E: Clone>(block_size: usize, blocks: u64, mut read: impl FnMut(u64, &mut [u8]) -> Result<(), E>) -> Result<Gpt, Error<E>> {
+    if !(512..=65536).contains(&block_size) || !block_size.is_power_of_two() || blocks < 3 {
+        return Err(Error::BadBlockSize);
+    }
+    let primary = try_table(block_size, blocks, 1, &mut read)?;
+    let primary = match primary {
+        Ok(g) => return Ok(g),
+        Err(p) => p,
+    };
+    match try_table(block_size, blocks, blocks - 1, &mut read)? {
+        Ok(mut g) => {
+            g.used_backup = true;
+            Ok(g)
+        }
+        Err(backup) => Err(Error::Invalid { primary, backup }),
+    }
+}
+
+fn le32(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+fn le64(b: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+}
+
+/// Outer Err: I/O. Inner Err: this copy of the table is invalid.
+fn try_table<E>(bs: usize, blocks: u64, lba: u64, read: &mut impl FnMut(u64, &mut [u8]) -> Result<(), E>) -> Result<Result<Gpt, Problem>, Error<E>> {
+    let mut h = vec![0u8; bs];
+    read(lba, &mut h).map_err(Error::Io)?;
+    if &h[0..8] != b"EFI PART" {
+        return Ok(Err(Problem::NoSignature));
+    }
+    let hsize = le32(&h, 12) as usize;
+    if !(92..=bs).contains(&hsize) {
+        return Ok(Err(Problem::BadHeader));
+    }
+    let stored = le32(&h, 16);
+    h[16..20].fill(0);
+    if crc32(&h[..hsize]) != stored {
+        return Ok(Err(Problem::HeaderCrc));
+    }
+    let (my_lba, first_usable, last_usable) = (le64(&h, 24), le64(&h, 40), le64(&h, 48));
+    let (entries_lba, count, esize, entries_crc) = (le64(&h, 72), le32(&h, 80) as usize, le32(&h, 84) as usize, le32(&h, 88));
+    let mut disk_guid = [0u8; 16];
+    disk_guid.copy_from_slice(&h[56..72]);
+    // Entry size: 128 * 2^n (spec); the count limit keeps a hostile header from
+    // asking for gigabytes.
+    let bytes = count.saturating_mul(esize);
+    if my_lba != lba
+        || esize < 128
+        || !esize.is_power_of_two()
+        || count > 16384
+        || bytes > 4 << 20
+        || first_usable > last_usable
+        || last_usable >= blocks
+    {
+        return Ok(Err(Problem::BadHeader));
+    }
+    let nblocks = bytes.div_ceil(bs) as u64;
+    if entries_lba < 2 || entries_lba.checked_add(nblocks).is_none_or(|end| end > blocks) {
+        return Ok(Err(Problem::BadHeader));
+    }
+    let mut e = vec![0u8; nblocks as usize * bs];
+    if !e.is_empty() {
+        read(entries_lba, &mut e).map_err(Error::Io)?;
+    }
+    if crc32(&e[..bytes]) != entries_crc {
+        return Ok(Err(Problem::EntriesCrc));
+    }
+    let mut partitions = Vec::new();
+    for i in 0..count {
+        let x = &e[i * esize..i * esize + 128];
+        let mut type_guid = [0u8; 16];
+        type_guid.copy_from_slice(&x[0..16]);
+        if type_guid == [0; 16] {
+            continue; // unused slot
+        }
+        let mut unique = [0u8; 16];
+        unique.copy_from_slice(&x[16..32]);
+        let (first, last) = (le64(x, 32), le64(x, 40));
+        if first > last || first < first_usable || last > last_usable {
+            return Ok(Err(Problem::BadEntry));
+        }
+        let units: Vec<u16> = x[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
+        let name = char::decode_utf16(units).map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
+        partitions.push(Partition {
+            index: i as u32 + 1,
+            type_guid: Guid(type_guid),
+            unique_guid: Guid(unique),
+            first_lba: first,
+            last_lba: last,
+            attributes: le64(x, 48),
+            name,
+        });
+    }
+    Ok(Ok(Gpt { disk_guid: Guid(disk_guid), partitions, used_backup: false }))
+}
+
+/// CRC-32 (IEEE 802.3, reflected, as used by GPT).
+pub fn crc32(data: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut t = [0u32; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut c = i as u32;
+            let mut k = 0;
+            while k < 8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                k += 1;
+            }
+            t[i] = c;
+            i += 1;
+        }
+        t
+    };
+    let mut c = !0u32;
+    for &b in data {
+        c = TABLE[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8);
+    }
+    !c
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use std::process::Command;
+    use std::string::ToString;
+
+    #[test]
+    fn crc32_known_value() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn guid_text_form() {
+        assert_eq!(TYPE_ESP.to_string(), "C12A7328-F81F-11D2-BA4B-00A0C93EC93B");
+        assert_eq!(TYPE_ESP.0[0..4], [0x28, 0x73, 0x2A, 0xC1]);
+    }
+
+    /// A disk made by sgdisk (the tool xtask uses for the real image).
+    fn sgdisk_disk(mib: u64) -> std::vec::Vec<u8> {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(std::format!("gpt-test-{}-{n}-{mib}", std::process::id()));
+        let _ = std::fs::remove_file(&dir);
+        std::fs::write(&dir, vec![0u8; (mib << 20) as usize]).unwrap();
+        let st = Command::new("sgdisk")
+            .arg(&dir)
+            .args(["-a=1", "-n=1:2048:+8M", "-t=1:ef00", "-c=1:VICEBOOT", "-n=2:34:2047", "-t=2:ef02", "-c=2:LIMINE-BIOS"])
+            .args(["-u=1:01234567-89AB-CDEF-0123-456789ABCDEF", "-n=5:0:0", "-c=5:Dätä ✓"])
+            .output()
+            .expect("sgdisk must be installed (tools/check-setup.sh)");
+        assert!(st.status.success(), "{}", std::string::String::from_utf8_lossy(&st.stderr));
+        let d = std::fs::read(&dir).unwrap();
+        std::fs::remove_file(&dir).unwrap();
+        d
+    }
+
+    fn reader(d: &[u8]) -> impl FnMut(u64, &mut [u8]) -> Result<(), ()> + '_ {
+        move |lba, buf| {
+            let o = lba as usize * 512;
+            buf.copy_from_slice(d.get(o..o + buf.len()).ok_or(())?);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn reads_an_sgdisk_table() {
+        let d = sgdisk_disk(16);
+        let g = read(512, d.len() as u64 / 512, reader(&d)).unwrap();
+        assert!(!g.used_backup);
+        assert_eq!(g.partitions.len(), 3);
+        let p = &g.partitions[0];
+        assert_eq!((p.index, p.type_guid, p.name.as_str()), (1, TYPE_ESP, "VICEBOOT"));
+        assert_eq!((p.first_lba, p.last_lba, p.blocks()), (2048, 2048 + 16384 - 1, 16384));
+        assert_eq!(p.unique_guid.to_string(), "01234567-89AB-CDEF-0123-456789ABCDEF");
+        assert_eq!((g.partitions[1].index, g.partitions[1].first_lba, g.partitions[1].last_lba), (2, 34, 2047));
+        let last = &g.partitions[2];
+        assert_eq!((last.index, last.name.as_str(), last.type_guid), (5, "Dätä ✓", Guid::from_fields(0x0FC63DAF, 0x8483, 0x4772, [0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4])));
+        assert_eq!(last.last_lba, d.len() as u64 / 512 - 34);
+    }
+
+    #[test]
+    fn damaged_primary_falls_back_to_backup() {
+        let mut d = sgdisk_disk(16);
+        let good = read(512, d.len() as u64 / 512, reader(&d)).unwrap();
+        d[512 + 40] ^= 1; // first usable LBA: inside the header CRC range
+        let g = read(512, d.len() as u64 / 512, reader(&d)).unwrap();
+        assert!(g.used_backup);
+        assert_eq!(g.partitions, good.partitions);
+        assert_eq!(g.disk_guid, good.disk_guid);
+        // Damaged primary entry array (header fine): backup again.
+        let mut d = sgdisk_disk(16);
+        let good = read(512, d.len() as u64 / 512, reader(&d)).unwrap();
+        d[1024 + 5] ^= 0x80;
+        let g = read(512, d.len() as u64 / 512, reader(&d)).unwrap();
+        assert!(g.used_backup);
+        assert_eq!(g.partitions, good.partitions);
+    }
+
+    #[test]
+    fn rejects_broken_disks() {
+        let d = vec![0u8; 1 << 20];
+        assert_eq!(read(512, 2048, reader(&d)), Err(Error::Invalid { primary: Problem::NoSignature, backup: Problem::NoSignature }));
+        let mut d = sgdisk_disk(16);
+        let n = d.len();
+        d[512 + 40] ^= 1;
+        d[n - 512 + 40] ^= 1;
+        assert_eq!(read(512, n as u64 / 512, reader(&d)), Err(Error::Invalid { primary: Problem::HeaderCrc, backup: Problem::HeaderCrc }));
+        // Disk smaller than the table claims: reads past the end are refused, not attempted.
+        let d = sgdisk_disk(16);
+        assert!(matches!(read(512, 1024, reader(&d[..1024 * 512])), Err(Error::Invalid { primary: Problem::BadHeader, .. })));
+        // I/O error is passed through.
+        assert_eq!(read(512, 100, |_, _| Err::<(), u8>(7)), Err(Error::Io(7)));
+        assert_eq!(read(500, 100, |_, _| Ok::<(), ()>(())), Err(Error::BadBlockSize));
+    }
+}

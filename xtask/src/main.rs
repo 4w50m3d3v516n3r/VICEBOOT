@@ -748,7 +748,7 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Vec<CaseResult>) {
-    for krate in ["testpattern", "c64keymap", "ustar", "xtask"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "xtask"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;

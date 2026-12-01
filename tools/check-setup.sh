@@ -67,6 +67,7 @@ need "mtools (mcopy)" mcopy --version
 need "sgdisk" sgdisk --version
 need "parted" parted --version
 need "mkfs.fat" mkfs.fat --help
+need "fsck.fat" fsck.fat --help
 
 echo "== Emulation / debug"
 need "qemu-system-x86_64" qemu-system-x86_64 --version

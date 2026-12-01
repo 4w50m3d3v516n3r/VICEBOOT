@@ -1,0 +1,9 @@
+[package]
+name = "gpt"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "GUID partition table reader (UEFI spec ch. 5), strict about CRCs, falls back to the backup table (Phase 4b)."
+
+[dependencies]
