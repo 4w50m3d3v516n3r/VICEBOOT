@@ -37,6 +37,9 @@ pub enum Media {
     Iso,
     /// The disk image without snapshot: the run's writes stay (persistence tests).
     ImgWritable,
+    /// The disk image as a USB stick (xHCI + usb-storage), the only drive: what
+    /// real PCs boot VICEBOOT from.
+    UsbStick,
 }
 
 pub fn kvm_available() -> bool {
@@ -75,6 +78,11 @@ fn base_args(c: &mut Command, fw: Fw, media: Media, image: &Path, tag: &str, own
             ))
             .args(["-device", "ide-hd,drive=bootdisk,bus=ide.0,bootindex=0"]),
         Media::Iso => c.arg("-cdrom").arg(image).args(["-boot", "d"]),
+        Media::UsbStick => c
+            .args(["-device", "qemu-xhci,id=xhci"])
+            .arg("-drive")
+            .arg(format!("if=none,id=bootdisk,format=raw,file={},snapshot=on", image.display()))
+            .args(["-device", "usb-storage,bus=xhci.0,port=1,drive=bootdisk,bootindex=0"]),
     };
     Ok(())
 }

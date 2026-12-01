@@ -4,6 +4,7 @@
 pub mod desc;
 pub mod hid;
 pub mod hidparse;
+pub mod msc;
 pub mod xhci;
 
 use alloc::vec::Vec;

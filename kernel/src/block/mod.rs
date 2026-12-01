@@ -119,6 +119,7 @@ pub fn partitions() -> Vec<PartitionInfo> {
 pub fn init() {
     ahci::init();
     nvme::init();
+    crate::usb::msc::attach_all();
 }
 
 fn size_text(bytes: u64) -> String {

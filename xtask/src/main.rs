@@ -176,7 +176,6 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
             // ISO there is nothing writable, and the kernel must say so.
             if starts("boot.media: type=disk partition=1 ") {
                 for (prefix, what) in [
-                    ("fs.boot-volume: ahci", "boot partition on an AHCI drive"),
                     ("fs.mount: /config fat32", "/config on the boot partition"),
                     ("fs.mount: /disks fat32", "/disks on the boot partition"),
                     ("fs.mount: /logs fat32", "/logs on the boot partition"),
@@ -232,7 +231,11 @@ fn fw_tag(fw: Fw) -> &'static str {
     if fw == Fw::Uefi { "uefi" } else { "bios" }
 }
 fn media_tag(m: Media) -> &'static str {
-    if m == Media::Iso { "iso" } else { "img" }
+    match m {
+        Media::Iso => "iso",
+        Media::UsbStick => "usb",
+        _ => "img",
+    }
 }
 
 fn run_qemu_case(name: String, fw: Fw, media: Media, image: &Path, expect: Expect) -> R<CaseResult> {
@@ -435,6 +438,9 @@ const STORAGE_FIXTURES: &[(&str, usize, &str, &str)] = &[
     // NVMe (SPEC device profile `nvme`), 512 B and 4 KiB logical blocks.
     ("NVME", 512, "nvme", "-drive if=none,id=fxnvme,format=raw,snapshot=on,file={file} -device nvme,serial=vbnvme1,drive=fxnvme"),
     ("NVME4K", 4096, "nvme", "-drive if=none,id=fxnvme4k,format=raw,snapshot=on,file={file} -device nvme,serial=vbnvme2,drive=fxnvme4k,logical_block_size=4096,physical_block_size=4096"),
+    // USB mass storage (SPEC device profile `usb-storage`): on a root port and behind a hub.
+    ("USB", 512, "usb", "-device qemu-xhci,id=xhci -drive if=none,id=fxusb,format=raw,snapshot=on,file={file} -device usb-storage,bus=xhci.0,port=1,drive=fxusb"),
+    ("USBHUB", 512, "usb", "-device usb-hub,bus=xhci.0,port=2 -drive if=none,id=fxusbhub,format=raw,snapshot=on,file={file} -device usb-storage,bus=xhci.0,port=2.1,drive=fxusbhub"),
 ];
 
 fn must_contain_for(test: &str) -> Vec<String> {
@@ -564,6 +570,12 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             let name = format!("boot-{}-{}", fw_tag(fw), media_tag(media));
             results.push(run_qemu_case(name, fw, media, image, Expect::Boot)?);
         }
+    }
+    // 1a. Booted from a USB stick (the image as the only drive, on xHCI): the
+    //     kernel must find its partition on the stick through the USB storage driver.
+    for fw in [Fw::Bios, Fw::Uefi] {
+        let name = format!("boot-{}-usb", fw_tag(fw));
+        results.push(run_qemu_case_with(name, fw, Media::UsbStick, &imgs.img, Expect::Boot, &[], &["fs.boot-volume: usb0.s1.l0 #1 \"VICEBOOT\" found by partition GUID from Limine"])?);
     }
     let ref_png = qemu::png_path("boot-uefi-img");
     let ref_log = std::fs::read_to_string(qemu::log_path("boot-uefi-img")).unwrap_or_default();

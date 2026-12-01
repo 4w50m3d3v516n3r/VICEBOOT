@@ -36,12 +36,15 @@ const TRB_ENABLE_SLOT: u32 = 9;
 const TRB_ADDRESS_DEVICE: u32 = 11;
 const TRB_CONFIGURE_EP: u32 = 12;
 const TRB_EVALUATE_CTX: u32 = 13;
+const TRB_RESET_EP: u32 = 14;
+const TRB_SET_TR_DEQUEUE: u32 = 16;
 const EV_TRANSFER: u32 = 32;
 const EV_COMMAND: u32 = 33;
 const EV_PORT: u32 = 34;
 
 // Completion codes.
 pub const CC_SUCCESS: u8 = 1;
+pub const CC_STALL: u8 = 6;
 pub const CC_SHORT_PACKET: u8 = 13;
 
 const TRB_IOC: u32 = 1 << 5;
@@ -125,6 +128,11 @@ impl Ring {
 
     pub fn phys(&self) -> u64 {
         self.buf.phys()
+    }
+
+    /// Where the next TRB goes, with the cycle state (for Set TR Dequeue Pointer).
+    fn enqueue_ptr(&self) -> u64 {
+        (self.buf.phys() + self.enq as u64 * 16) | self.cycle as u64
     }
 
     /// Queue one TRB; returns its physical address. The cycle bit (control word)
@@ -270,7 +278,7 @@ impl Controller {
         self.op.w32(0x400 + 0x10 * (port as u64 - 1), v);
     }
 
-    fn below_4g(&self) -> bool {
+    pub fn below_4g(&self) -> bool {
         !self.ac64
     }
 
@@ -655,6 +663,76 @@ impl Controller {
         };
         self.command(in_phys, 0, (TRB_CONFIGURE_EP << 10) | (slot_id as u32) << 24)?;
         self.queue_interrupt(slot_id, dci);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ bulk endpoints
+
+    /// Configure bulk endpoints (Phase 4b, USB mass storage), all in one
+    /// Configure Endpoint command.
+    pub fn configure_bulk(&'static self, slot_id: u8, eps: &[&desc::EndpointDesc]) -> Result<()> {
+        let in_phys = {
+            let mut slots = self.slots.lock();
+            let s = slots.get_mut(&slot_id).ok_or(UsbError::NoDevice)?;
+            let mut add = 1u32;
+            let mut max_dci = 0u8;
+            let mut rings = Vec::new();
+            for ep in eps {
+                let dci = ep.number() * 2 + ep.is_in() as u8;
+                add |= 1 << dci;
+                max_dci = max_dci.max(dci);
+                rings.push((dci, ep, Ring::new(self.below_4g())?));
+            }
+            self.input_reset(s, add);
+            let sc = self.ctx_off(1);
+            for d in 0..4 {
+                s.in_ctx.write_u32(sc + d * 4, s.out_ctx.read_u32(d * 4));
+            }
+            let entries = (s.out_ctx.read_u32(0) >> 27).max(max_dci as u32);
+            s.in_ctx.write_u32(sc, (s.out_ctx.read_u32(0) & !(0x1F << 27)) | entries << 27);
+            for (dci, ep, ring) in rings {
+                let mps = (ep.max_packet & 0x7FF) as u32;
+                let ty = if ep.is_in() { 6 } else { 2 }; // bulk IN / bulk OUT
+                let ec = self.ctx_off(dci as usize + 1);
+                s.in_ctx.write_u32(ec, 0);
+                s.in_ctx.write_u32(ec + 4, (3 << 1) | (ty << 3) | mps << 16); // CErr 3
+                s.in_ctx.write_u64(ec + 8, ring.phys() | 1);
+                s.in_ctx.write_u32(ec + 16, 3072); // average TRB length (bulk)
+                s.eps.insert(dci, EndpointState { ring, buf: None, size: 0, pending: 0, handler: None });
+            }
+            s.in_ctx.phys()
+        };
+        self.command(in_phys, 0, (TRB_CONFIGURE_EP << 10) | (slot_id as u32) << 24)?;
+        Ok(())
+    }
+
+    /// One bulk transfer of `len` bytes at `phys` (one TRB: at most 64 KiB, not
+    /// crossing a 64 KiB boundary). Returns the bytes actually transferred.
+    pub fn bulk(&'static self, slot_id: u8, dci: u8, phys: u64, len: usize, timeout_ms: u64) -> Result<usize> {
+        debug_assert!(len <= 65536 && (phys & 0xFFFF) as usize + len <= 65536);
+        let trb = {
+            let mut slots = self.slots.lock();
+            let e = slots.get_mut(&slot_id).and_then(|s| s.eps.get_mut(&dci)).ok_or(UsbError::NoDevice)?;
+            e.ring.push(phys, len as u32, (TRB_NORMAL << 10) | TRB_IOC | (1 << 2))
+        };
+        self.doorbell(slot_id, dci as u32);
+        let (code, _, residual) = self.wait(trb, timeout_ms)?;
+        if code != CC_SUCCESS && code != CC_SHORT_PACKET {
+            return Err(UsbError::Completion(code));
+        }
+        Ok(len.saturating_sub(residual as usize))
+    }
+
+    /// After a STALL: Reset Endpoint, move the dequeue pointer past the failed
+    /// TRB, and CLEAR_FEATURE(ENDPOINT_HALT) on the device.
+    pub fn clear_halt(&'static self, slot_id: u8, dci: u8, ep_address: u8) -> Result<()> {
+        self.command(0, 0, (TRB_RESET_EP << 10) | (dci as u32) << 16 | (slot_id as u32) << 24)?;
+        let deq = {
+            let slots = self.slots.lock();
+            slots.get(&slot_id).and_then(|s| s.eps.get(&dci)).ok_or(UsbError::NoDevice)?.ring.enqueue_ptr()
+        };
+        self.command(deq, 0, (TRB_SET_TR_DEQUEUE << 10) | (dci as u32) << 16 | (slot_id as u32) << 24)?;
+        self.control(slot_id, 0x02, 1, 0, ep_address as u16, None, true)?;
         Ok(())
     }
 
