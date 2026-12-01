@@ -51,7 +51,9 @@ static HHDM: HhdmRequest = HhdmRequest::new();
 static MEMMAP: MemmapRequest = MemmapRequest::new();
 #[used]
 #[unsafe(link_section = ".requests")]
-static FRAMEBUFFER: FramebufferRequest = FramebufferRequest::new();
+// Revision 1: the response also lists the other video modes (Phase 5).
+// SAFETY: the framebuffer request's ID (limine.h LIMINE_FRAMEBUFFER_REQUEST_ID), revision 1.
+static FRAMEBUFFER: FramebufferRequest = unsafe { FramebufferRequest::new_raw([0x9d5827dcd881dd75, 0xa3148604f6fab11b], 1, ()) };
 #[used]
 #[unsafe(link_section = ".requests")]
 static RSDP: RsdpRequest = RsdpRequest::new();
@@ -172,6 +174,21 @@ pub struct FbInfo {
     pub blue: (u8, u8),
 }
 
+/// The EDID of a Limine framebuffer. Read by the offsets of `struct
+/// limine_framebuffer` (edid_size @48, edid @56) instead of the crate's
+/// `edid()`, which makes a slice from the pointer even when it is null.
+fn limine_edid(f: &limine::framebuffer::Framebuffer) -> Vec<u8> {
+    let base = f as *const _ as *const u8;
+    // SAFETY: the struct is at least 64 bytes (revision 0 layout, limine.h).
+    let (size, ptr) = unsafe { ((base.add(48) as *const u64).read_unaligned(), (base.add(56) as *const u64).read_unaligned()) };
+    if ptr == 0 || size == 0 || size > 32768 {
+        return Vec::new();
+    }
+    // SAFETY: Limine's EDID copy lives in bootloader-reclaimable memory, still mapped
+    // at capture time (before reclaim); we copy it out.
+    unsafe { core::slice::from_raw_parts(ptr as *const u8, size as usize) }.to_vec()
+}
+
 /// Where Limine loaded the kernel from (its executable-file response), used to
 /// find the boot partition again (Phase 4b, ADR 0013).
 #[derive(Clone, Copy, Debug, Default)]
@@ -209,6 +226,11 @@ pub struct BootInfo {
     pub hhdm: u64,
     pub memmap: Vec<MemEntry>,
     pub framebuffers: Vec<FbInfo>,
+    /// Video modes the firmware offers for framebuffer 0 (width, height, bpp);
+    /// empty if Limine answered with revision 0.
+    pub fb_modes: Vec<(u32, u32, u16)>,
+    /// The monitor's EDID block for framebuffer 0, if the firmware had one.
+    pub edid: Vec<u8>,
     /// RSDP virtual address (HHDM; in ACPI memory, never reclaimed).
     pub rsdp: Option<u64>,
     pub modules: Vec<Module>,
@@ -262,6 +284,12 @@ pub fn capture() {
                     .collect()
             })
             .unwrap_or_default(),
+        fb_modes: FRAMEBUFFER
+            .response()
+            .and_then(|r| r.framebuffers_rev1())
+            .and_then(|f| f.first().map(|f| f.modes().iter().map(|m| (m.width as u32, m.height as u32, m.bpp)).collect()))
+            .unwrap_or_default(),
+        edid: FRAMEBUFFER.response().and_then(|r| r.framebuffers().first().map(|f| limine_edid(f))).unwrap_or_default(),
         rsdp: RSDP.response().map(|r| r.address as u64),
         modules: MODULES
             .response()
@@ -452,6 +480,7 @@ pub fn report() -> Result<(), &'static str> {
     crate::usb::report();
     crate::block::report();
     crate::fs::report();
+    crate::gfx::report();
     kprintln!(
         "time: ref={} ({} Hz), tsc={} kHz, invariant={}, clock={}, now={} us",
         crate::time::ref_name(),

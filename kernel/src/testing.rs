@@ -33,7 +33,18 @@ pub fn run_tests(tests: &[&dyn Testable]) {
         t.run();
     }
     kprintln!("test result: ok. {} passed", tests.len());
+    if HOLD_AFTER_TESTS.load(core::sync::atomic::Ordering::SeqCst) {
+        crate::exit::pass_and_hold();
+    }
     crate::exit::pass_and_exit();
+}
+
+static HOLD_AFTER_TESTS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// After all tests passed, keep the screen as it is (PASS + HOLD) instead of
+/// leaving QEMU, so the harness can take a screenshot and check it.
+pub fn hold_screen_after_tests() {
+    HOLD_AFTER_TESTS.store(true, core::sync::atomic::Ordering::SeqCst);
 }
 
 static EXPECTED_PANIC: Mutex<Option<&'static str>> = Mutex::new(None);

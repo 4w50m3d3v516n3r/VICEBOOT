@@ -28,20 +28,31 @@ pub struct Payload<'a> {
 /// boot/limine.conf, optionally with a kernel command line added to the VICEBOOT
 /// entry. Written to the cache; returns its path.
 pub fn limine_conf(cmdline: Option<&str>) -> R<std::path::PathBuf> {
+    limine_conf_with(cmdline.map(|c| format!("cmdline: {c}")))
+}
+
+/// boot/limine.conf with a fixed framebuffer resolution (Limine protocol
+/// per-entry option `resolution: WxH`, CONFIG.md v12.11.3).
+pub fn limine_conf_resolution(w: u32, h: u32) -> R<std::path::PathBuf> {
+    limine_conf_with(Some(format!("resolution: {w}x{h}")))
+}
+
+/// boot/limine.conf with one extra line in the VICEBOOT entry.
+fn limine_conf_with(extra: Option<String>) -> R<std::path::PathBuf> {
     let src = std::fs::read_to_string(root().join("boot/limine.conf")).map_err(|e| e.to_string())?;
-    let Some(cmd) = cmdline else { return Ok(root().join("boot/limine.conf")) };
+    let Some(cmd) = extra else { return Ok(root().join("boot/limine.conf")) };
     let mut out = String::new();
     let mut added = false;
     for line in src.lines() {
         out.push_str(line);
         out.push('\n');
         if !added && line.trim_start().starts_with("path:") {
-            out.push_str(&format!("cmdline: {cmd}\n"));
+            out.push_str(&format!("{cmd}\n"));
             added = true;
         }
     }
     if !added {
-        return Err("boot/limine.conf has no `path:` line to attach a cmdline to".into());
+        return Err("boot/limine.conf has no `path:` line to attach an option to".into());
     }
     let dst = cache().join(format!("limine-{}.conf", cmd.replace(|c: char| !c.is_ascii_alphanumeric(), "_")));
     std::fs::write(&dst, out).map_err(|e| e.to_string())?;

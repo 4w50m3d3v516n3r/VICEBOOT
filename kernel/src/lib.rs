@@ -36,6 +36,8 @@ pub mod smp;
 pub mod testing;
 pub mod time;
 pub mod usb;
+// Phase 5: picture pipeline (`gfx`, so it does not shadow the `video` crate).
+pub mod gfx;
 
 use core::fmt::Write;
 use core::panic::PanicInfo;

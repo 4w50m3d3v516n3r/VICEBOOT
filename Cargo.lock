@@ -198,6 +198,10 @@ name = "ustar"
 version = "0.1.0"
 
 [[package]]
+name = "video"
+version = "0.1.0"
+
+[[package]]
 name = "xtask"
 version = "0.1.0"
 dependencies = [
@@ -206,6 +210,7 @@ dependencies = [
  "serde_json",
  "testpattern",
  "ustar",
+ "video",
 ]
 
 [[package]]

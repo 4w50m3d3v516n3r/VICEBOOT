@@ -73,6 +73,7 @@ dependencies = [
  "spin",
  "testpattern",
  "ustar",
+ "video",
  "x86_64",
 ]
 
@@ -149,6 +150,10 @@ version = "0.1.0"
 
 [[package]]
 name = "ustar"
+version = "0.1.0"
+
+[[package]]
+name = "video"
 version = "0.1.0"
 
 [[package]]

@@ -83,6 +83,10 @@ fn make_images(kernel: &Path, dir: &Path, stem: &str) -> R<Images> {
 }
 
 fn make_images_with(kernel: &Path, dir: &Path, stem: &str, cmdline: Option<&str>) -> R<Images> {
+    make_images_conf(kernel, dir, stem, image::limine_conf(cmdline)?)
+}
+
+fn make_images_conf(kernel: &Path, dir: &Path, stem: &str, conf: PathBuf) -> R<Images> {
     util::require_linux()?;
     let limine = limine::ensure()?;
     let selftest = util::cache().join("selftest.bin");
@@ -97,7 +101,6 @@ fn make_images_with(kernel: &Path, dir: &Path, stem: &str, cmdline: Option<&str>
             eprintln!("xtask: ramdisk ROMs: {}", roms.join(" "));
         }
     });
-    let conf = image::limine_conf(cmdline)?;
     let p = image::Payload { kernel, limine: &limine, selftest: &selftest, ramdisk: &ramdisk, conf: &conf };
     let img = dir.join(format!("{stem}.img"));
     let iso = dir.join(format!("{stem}.iso"));
@@ -174,6 +177,8 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                 ("smp: 4 CPUs online of 4", "all 4 CPUs online"),
                 ("boot.selftest_module: ok", "intact selftest module"),
                 ("fs.mount: / ramfs", "ramdisk mounted at / (Phase 4a)"),
+                ("video.mode: ", "video mode report (Phase 5)"),
+                ("video.native: ", "native-resolution report (Phase 5)"),
                 ("boot.fb0.pattern: drawn, 0 readback mismatches", "test pattern drawn and read back"),
             ] {
                 if !starts(prefix) {
@@ -324,7 +329,17 @@ fn run_qemu_case_full(
     let mut shot_note = String::new();
     if !want_shot {
         match &o.screenshot {
-            Some(Ok(p)) => shot_note = format!(", screen saved: {}", p.display()),
+            Some(Ok(p)) => {
+                shot_note = format!(", screen saved: {}", p.display());
+                // Phase 5: the video test leaves its picture up; it must match the
+                // expected screen exactly.
+                if o.log.contains("video: final screen ") {
+                    match screenshot::check_video_screen(p, &o.log) {
+                        Ok(s) => shot_note = format!(", {s}"),
+                        Err(e) => problems.push(format!("{e} ({})", p.display())),
+                    }
+                }
+            }
             Some(Err(e)) => problems.push(format!("screenshot failed: {e}")),
             None => {}
         }
@@ -627,6 +642,20 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     // 2. In-kernel test binaries (custom_test_frameworks), BIOS + UEFI.
     for (test, exe) in kernel::build_tests()? {
         let t = make_images(&exe, &dir, &format!("ktest-{test}"))?;
+        if test == "video" {
+            // Other screen sizes: scale 3 (1080p), 2 with a narrow margin (800x600),
+            // 1 (640x480). Limine sets the mode (`resolution:`); the test and the
+            // screenshot check follow whatever size the kernel reports.
+            for (w, h, fws) in [(1920u32, 1080u32, &[Fw::Uefi, Fw::Bios][..]), (800, 600, &[Fw::Uefi][..]), (640, 480, &[Fw::Uefi][..])] {
+                let conf = image::limine_conf_resolution(w, h)?;
+                let r = make_images_conf(&exe, &dir, &format!("ktest-video-{w}x{h}"), conf)?;
+                for &fw in fws {
+                    let name = format!("ktest-video-{w}x{h}-{}", fw_tag(fw));
+                    let want = format!("video: final screen {w}x{h} ");
+                    results.push(run_qemu_case_full(name, fw, Media::Img, &r.img, Expect::UnitTests, &[], &[&want], &[])?);
+                }
+            }
+        }
         if test == "persist" {
             for fw in [Fw::Bios, Fw::Uefi] {
                 results.push(persist_case(fw, &t.img)?);
@@ -925,7 +954,7 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Vec<CaseResult>) {
-    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "xtask"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "xtask"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;

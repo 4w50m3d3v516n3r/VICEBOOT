@@ -135,6 +135,42 @@ impl Fb {
         unsafe { core::ptr::copy_nonoverlapping(src.base.add(off), self.base.add(off), len) };
     }
 
+    /// True if a pixel `0x00RRGGBB` is already in this framebuffer's format
+    /// (32 bpp, 8-bit channels at 16/8/0: what practically every GOP gives).
+    pub fn is_xrgb8888(&self) -> bool {
+        self.bpp == 32
+            && (self.r.size, self.r.shift, self.g.size, self.g.shift, self.b.size, self.b.shift) == (8, 16, 8, 8, 8, 0)
+    }
+
+    /// Copies the rectangle (`x`, `y`, `w`, `h`) of `src` (`0x00RRGGBB` pixels,
+    /// rows of `stride`, same coordinates as the screen) to the framebuffer.
+    /// XRGB8888 framebuffers get whole rows copied (fast on write-combined
+    /// memory); other formats are converted pixel by pixel.
+    pub fn blit_xrgb(&self, src: &[u32], stride: usize, x: u32, y: u32, w: u32, h: u32) {
+        let (w, h) = (w.min(self.width.saturating_sub(x)), h.min(self.height.saturating_sub(y)));
+        if w == 0 || h == 0 {
+            return;
+        }
+        let fast = self.is_xrgb8888();
+        for row in y..y + h {
+            let s = &src[row as usize * stride + x as usize..][..w as usize];
+            if fast {
+                // SAFETY: the row segment lies inside the framebuffer (clipped above).
+                unsafe { core::ptr::copy_nonoverlapping(s.as_ptr() as *const u8, self.base.add(self.offset(x, row)), w as usize * 4) };
+            } else {
+                for (i, &p) in s.iter().enumerate() {
+                    self.put(x + i as u32, row, Rgb((p >> 16) as u8, (p >> 8) as u8, p as u8));
+                }
+            }
+        }
+    }
+
+    /// Reads a pixel back as `0x00RRGGBB` (tests; slow on video memory).
+    pub fn get_xrgb(&self, x: u32, y: u32) -> u32 {
+        let c = self.get(x, y);
+        (c.0 as u32) << 16 | (c.1 as u32) << 8 | c.2 as u32
+    }
+
     fn offset(&self, x: u32, y: u32) -> usize {
         y as usize * self.pitch + x as usize * (self.bpp as usize / 8)
     }

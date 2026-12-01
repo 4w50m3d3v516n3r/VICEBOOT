@@ -48,6 +48,47 @@ impl Image {
     }
 }
 
+/// Phase 5: the video test's final screen (`video: final screen WxH borders
+/// normal aspect off scanlines off out X,Y WxH scale S`). The expected screen is
+/// rendered here with the same `video` crate from the test frame, the layout is
+/// recomputed independently, and every pixel of the screenshot must match.
+pub fn check_video_screen(png: &Path, log: &str) -> R<String> {
+    let line = log.lines().find_map(|l| l.split_once("video: final screen ").map(|(_, r)| r)).ok_or("no `video: final screen` line")?;
+    let dims = line.split_whitespace().next().ok_or("bad final-screen line")?;
+    let (w, h) = dims.split_once('x').ok_or("bad screen size")?;
+    let (w, h): (u32, u32) = (w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?);
+    if !line.contains("borders normal aspect off scanlines off") {
+        return Err(format!("unexpected final-screen settings: {line}"));
+    }
+    let (fw, _, frame) = video::test_frame(video::Standard::Pal);
+    let l = video::Layout::new(video::border_crop(video::Standard::Pal, video::Borders::Normal), w, h, None);
+    let want_line = format!("out {},{} {}x{} scale {}", l.out.x, l.out.y, l.out.w, l.out.h, l.sy);
+    if !line.contains(&want_line) {
+        return Err(format!("kernel layout `{line}` differs from the expected `{want_line}`"));
+    }
+    let img = Image::load_png(png)?;
+    if (img.width, img.height) != (w, h) {
+        return Err(format!("screenshot is {}x{}, kernel says {w}x{h}", img.width, img.height));
+    }
+    let want = video::render_screen(&l, &frame, fw as usize, w, h, false);
+    let mut bad = 0usize;
+    let mut first = None;
+    for y in 0..h {
+        for x in 0..w {
+            let p = img.at(x, y);
+            let got = (p.0 as u32) << 16 | (p.1 as u32) << 8 | p.2 as u32;
+            if got != want[(y * w + x) as usize] {
+                bad += 1;
+                first.get_or_insert((x, y, got, want[(y * w + x) as usize]));
+            }
+        }
+    }
+    match first {
+        None => Ok(format!("screenshot = expected screen, all {} pixels ({want_line})", w * h)),
+        Some((x, y, g, e)) => Err(format!("{bad} of {} pixels differ, first at {x},{y}: {g:06x} instead of {e:06x}", w * h)),
+    }
+}
+
 /// Size the kernel reported for framebuffer 0 (`boot.fb0: 1280x800 pitch=...`).
 pub fn fb0_size(log: &str) -> Option<(u32, u32)> {
     let line = log.lines().find_map(|l| l.strip_prefix("boot.fb0: "))?;
@@ -103,5 +144,43 @@ pub fn check_test_pattern(png: &Path, log: &str) -> R<String> {
         Ok(format!("pattern ok at {n} points, {fw}x{fh}"))
     } else {
         Err(format!("pattern mismatch: {}", bad.join(", ")))
+    }
+}
+
+#[cfg(test)]
+mod video_check_tests {
+    use super::*;
+
+    fn write_png(path: &Path, w: u32, h: u32, px: &[u32]) {
+        let f = std::fs::File::create(path).unwrap();
+        let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        let mut wr = e.write_header().unwrap();
+        let data: Vec<u8> = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+        wr.write_image_data(&data).unwrap();
+    }
+
+    /// The exact-screen check accepts the right screen and catches one wrong pixel
+    /// or a wrong layout claim.
+    #[test]
+    fn video_screen_check_catches_one_pixel() {
+        let (w, h) = (800u32, 600u32);
+        let (fw, _, frame) = video::test_frame(video::Standard::Pal);
+        let l = video::Layout::new(video::border_crop(video::Standard::Pal, video::Borders::Normal), w, h, None);
+        let mut px = video::render_screen(&l, &frame, fw as usize, w, h, false);
+        let log = format!(
+            "test x ... video: final screen {w}x{h} borders normal aspect off scanlines off out {},{} {}x{} scale {}\n",
+            l.out.x, l.out.y, l.out.w, l.out.h, l.sy
+        );
+        let p = std::env::temp_dir().join(format!("xtask-video-check-{}.png", std::process::id()));
+        write_png(&p, w, h, &px);
+        assert!(check_video_screen(&p, &log).is_ok());
+        px[(300 * w + 400) as usize] ^= 0x000001;
+        write_png(&p, w, h, &px);
+        let e = check_video_screen(&p, &log).unwrap_err();
+        assert!(e.starts_with("1 of 480000 pixels differ, first at 400,300"), "{e}");
+        assert!(check_video_screen(&p, &log.replace("scale 2", "scale 3")).is_err());
+        std::fs::remove_file(&p).unwrap();
     }
 }
