@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 4 in progress (2026-11-30): 4a ramdisk + VFS done. Next: 4b (AHCI, NVMe, USB mass storage, GPT, FAT32).**
+**Phase 4 done (2026-12-01): ramdisk + VFS (4a), AHCI/NVMe/USB storage, GPT, FAT32 read/write, persistent `/config` `/disks` `/logs` (4b). `cargo xtask test all`: 95 passed, 0 failed. Next: Phase 5 (graphics).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -165,7 +165,9 @@ Open / not yet verified:
 
 - [x] **4a** Ramdisk: one ustar archive (`/boot/ramdisk.tar`, Limine module) mounted read-only at `/` through a new VFS (mount table, longest prefix, path normalization, File/FileSystem traits). `shared/ustar` reader/writer (host tests incl. GNU tar cross-check and corrupt-archive rejection; found and fixed: a cut-off header was taken as the archive end). ROMs from `roms/` verified at build time (size + SHA-1 of the original revisions; wrong ROM = build error). Test: `tests/fs.rs` reads every fixture byte back, listings, errors, nested mounts (QEMU BIOS+UEFI); every boot test requires the mount. With the 5 VICE ROMs in `roms/`: all 5 visible under `/roms` in the kernel.
 - Also: `vbox ktest-time-efi` failed once in the 4a full run: the APIC timer delivered 2943 of 3000 interrupts in 3 RTC seconds (VirtualBox on Hyper-V drops timer interrupts under load); `now_ns` and the PM timer were exact (2999 ms). The tick count isn't used as a clock, so on VirtualBox it now gets ±5 % instead of ±1.7 %; QEMU and real hardware stay strict.
-- [ ] **4b** Block devices (AHCI, NVMe, USB mass storage), GPT, FAT32 read/write, persistent `/config` with safe writes.
+- [x] **4b** (ADR 0013) Own `shared/gpt` (reader + writer) and `shared/fat32` (LFN, ordered write-back data → FAT → directory, atomic replace via rename, dirty flag), host-tested against sgdisk / mkfs.fat / mtools / fsck.fat, incl. a power cut after each of the 28 sector writes of a safe replace (a planted bug in the cleanup makes it fail). Kernel: block layer, AHCI, NVMe (512 B + 4 KiB blocks), USB mass storage (Bulk-Only + SCSI; xHCI got bulk endpoints + STALL recovery). Boot partition found by Limine's GPT partition GUID, mounted at `/vol/boot` + `/config`, `/disks`, `/logs`; `fs::write_atomic` for config. Tests: `ktest-storage` (six fixture disks: 2× AHCI, 2× NVMe, USB on root port and behind a hub, read byte for byte + written + raw blocks), `ktest-persist` (two boots of one image, mtools + fsck.fat after each), `boot-*-usb` (image as the only drive, a USB stick), boot tests require the mounts; VirtualBox EFI runs storage + persist on its SATA controller.
+- Found: the `limine` crate 0.6.5 lays out `struct limine_file` without the `unused` u32 after `media_type`, so its partition GUID fields are wrong; `boot.rs` reads them at the offsets from `limine.h` (docs/resources.md).
+- Not tested yet: real hardware (USB stick on LAPTOP-VEGA, NVMe/SATA on the desktop-orion); UAS-only devices; FAT volumes not made by us (other sticks with disk images: Phase 10). A power cut in the last step of a replace can leak the old file's clusters (space only, ADR 0013).
 
 Phases 5–12: not started.
 

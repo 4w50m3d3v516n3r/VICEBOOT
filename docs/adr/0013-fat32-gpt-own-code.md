@@ -74,3 +74,47 @@ Host tests (`cargo xtask test`, rows `host-gpt`, `host-fat32`) run against the r
   files from our writes, but Windows shows only one partition per USB stick on older versions and
   SPEC asks for one partition. Rejected for now; the ordered writes protect the boot files instead.
   (Writes only ever touch `/config`, `/disks`, `/logs`; nothing writes to `/boot` or `/EFI`.)
+
+## Drivers and integration (added when 4b was done)
+
+- **Block layer** (`kernel/src/block`): one `BlockDevice` trait (whole blocks, explicit LBA,
+  `flush`); every device's GPT is read at registration; `PartitionDisk` gives FAT32 a bounds-checked
+  view of one partition. All drivers poll (no interrupts): storage I/O happens at boot and on
+  saves, never in a hot path. Each uses a 64 KiB DMA bounce buffer.
+- **AHCI**: BIOS/OS handoff, AHCI mode, no HBA reset (the firmware already brought the links up,
+  and a reset costs up to a second per port); ATA disks only (ATAPI is reported and skipped);
+  READ/WRITE DMA EXT, FLUSH CACHE EXT, 28-bit fallbacks; port restart after an error.
+- **NVMe**: controller reset, admin queue + one I/O queue pair, every active namespace with
+  512 B–4 KiB blocks and no metadata; PRP list for the bounce buffer; MDTS respected.
+- **USB mass storage**: Bulk-Only Transport + SCSI (class 08/06/50), all LUNs, READ/WRITE(10) or
+  (16), READ CAPACITY(10/16), TEST UNIT READY with sense handling ("no medium" vs "becoming ready"),
+  SYNCHRONIZE CACHE (devices that reject it have no cache to flush), STALL → clear halt, phase
+  error → BOT reset recovery, one retry per command. Needed bulk endpoints in the xHCI driver.
+- **Finding the boot partition**: by the GPT partition GUID from Limine's executable-file
+  response. The `limine` crate 0.6.5 misses the `unused` u32 after `media_type` in
+  `struct limine_file` (checked against limine-protocol `include/limine.h`), so its
+  `partition_index` and GUID fields read the wrong bytes; `boot.rs` reads them at the header's
+  offsets. Without a GUID (CD/ISO boot) a single `VICEBOOT` ESP partition is used; several are
+  refused rather than guessed.
+- **Mounts**: the whole volume at `/vol/boot`; its `config`, `disks`, `logs` directories at
+  `/config`, `/disks`, `/logs` (a `SubdirFs` wrapper). The image builder creates the three
+  directories, so a first boot doesn't have to write. `fs::write_atomic` = write `<name>.tmp~`,
+  sync, rename over the target.
+
+### Kernel and pipeline tests
+
+- `ktest-storage` (BIOS + UEFI): boot partition found by GUID and mounted; atomic config writes
+  incl. cleanup of a leftover temp file; long-name disk images with in-place sector writes,
+  rename into a new directory, removal. Then six fixture disks, each GPT + FAT32 made by
+  `mkfs.fat` with the ramdisk's `/selftest` files copied in by mtools: on the chipset's AHCI
+  controller, on a second AHCI controller, on two NVMe controllers (512 B and **4 KiB** logical
+  blocks), on a USB stick on a root port, and one behind a USB hub. Each is read byte for byte
+  through its driver, written (1 MB, uneven chunks), checked, cleaned up (free space restored),
+  and raw blocks after the partition are written and read across several bounce-buffer chunks;
+  out-of-range and partial-block requests are refused.
+- `ktest-persist` (BIOS + UEFI): two boots of one writable image. Boot 2 must find what boot 1
+  wrote; after each boot mtools reads the same token on the host and `fsck.fat` finds nothing.
+- `boot-{bios,uefi}-img`: boot partition found by GUID on SATA, `/config`, `/disks`, `/logs`
+  mounted. `boot-{bios,uefi}-iso`: "nothing writable" is reported.
+  `boot-{bios,uefi}-usb`: the image as the **only** drive, a USB stick: the partition must be
+  found on `usb0…` through the USB storage driver, which is how real PCs boot VICEBOOT.
