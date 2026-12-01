@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 7 in progress (2026-12-01): network. Phase 6 is only partly done: Intel HDA works (ADR 0015, 112/112 passed), but USB Audio Class (Step 1 per ADR 0010) is still open as 6b, planned after Phase 7.**
+**Phase 7 mostly done (2026-12-01): network (ADR 0016). Full run 120/125, the 5 failures were a host-side test bug (UDP responder stopped too early), fixed; all 13 network cases then pass. Open in Step 1: Phase 6b (USB Audio Class) and the Phase 7 drivers that need real hardware to test (7f). Next: Phase 6b or Phase 8 (owner's choice).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -190,7 +190,17 @@ Open / not yet verified:
 - Found and fixed while testing: RIRB flow control (QEMU stopped answering after one response); stale audio after underruns (20 ms silence-ahead was not enough when QEMU fetched in bursts → zero invariant). QEMU's `hda-*` codecs run with `use-timer=false`: with timer pacing QEMU itself dropped 2048-frame chunks (kernel saw all frames consumed, ADR 0015).
 - Not tested yet: real hardware. LAPTOP-VEGA's speakers are on Intel's audio DSP (`8086:7a50` class 04.01, not HDA) and its HDMI audio is digital: no sound there in Phase 6. The desktop-orion (Realtek ALC897) is the real-HDA test machine: boot `viceboot-debug.img`, listen for the chime, photo of the `audio.*` lines. **Deferred**: the owner works on it over RDP (2026-12-01), so it can't be booted from a stick for now.
 
-Phases 7–12: not started.
+## Phase 7: Network (ADR 0016)
+
+- [x] **7a** Core: `NetDevice` trait, smoltcp 0.14 (0BSD) polled from the 1 kHz tick, DHCP or `net=static:` on the command line, kernel TCP and UDP sockets (non-blocking; what Phase 8's BSD calls wrap). virtio-net 1.0 driver.
+- [x] **7b** Intel e1000 family in one driver: 8254x, 82574L/82583, 82575/82576/I210/I211 (igb: queue enables, advanced receive descriptors because QEMU's 82576 lacks legacy write-back, PHY power-up over MDIO).
+- [x] **7c** RTL8139 (tested). RTL8169/8111/8168/810x/8125/8126 "r8169" driver written but **not tested** (no emulator; needs LAPTOP-VEGA RTL8168 / DESKTOP-ORION RTL8125).
+- [x] **7d** USB Ethernet CDC ECM, with USB-layer support: CDC MAC descriptor, configuration choice preferring CDC over RNDIS, non-blocking bulk transfers.
+- [x] Tests (`ktest-net`): link, DHCP (or static), guest→host TCP (nonce), UDP round trip (nonce), host→guest TCP echo of 64 KiB through a port forward. QEMU: virtio (BIOS, UEFI, static), e1000 (BIOS, UEFI), e1000e, igb, rtl8139 (BIOS, UEFI), usb-net (BIOS, UEFI). VirtualBox NAT: 82540EM, virtio (host side as a PowerShell script on Windows; `--nat-localhostreachable1 on`). Boot tests require `net.ip:`.
+- Found on the way: QEMU's igb has no legacy receive write-back; VirtualBox 7 blocks 10.0.2.2 → host loopback by default; my first UDP host responder quit before the guest's UDP test ran (tests run in name order).
+- [ ] **7f** (Step 1 per ADR 0010, needs real hardware to test): CDC NCM, RTL8152/8153 and AX88179 USB adapters, Intel igc (I225/I226) and I217–I219. Real-hardware check of the r8169 driver.
+
+Phases 8–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
 

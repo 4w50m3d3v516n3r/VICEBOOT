@@ -42,7 +42,7 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | https://github.com/llvm-mos/llvm-mos-sdk | 200 | Step 2 |
 | https://github.com/kassane/rust-mos-examples | 200 | Step 2 |
 | https://bitbucket.org/ptv_claus/cc1541 | **404** | Moved or removed. Find current location before Step 2 |
-| https://github.com/smoltcp-rs/smoltcp | 200 | Phase 7; license to record then |
+| https://github.com/smoltcp-rs/smoltcp | 200 | Phase 7: used as crate smoltcp =0.14.0 (crates.io), license **0BSD** (checked 2026-12-01, ADR 0016) |
 | https://vice-emu.sourceforge.io/vice_13.html | 403 (bot block) | Binary monitor docs, Phase 9; also in `vice/doc/` locally |
 | https://github.com/KimJorgensen/KungFuFlash | 200 | Phase 10/11; license to record then |
 | https://sourceforge.net/p/opencbm/ | 403 (bot block) | Mirror https://github.com/zeldin/OpenCBM is 200 |

@@ -97,13 +97,17 @@ pub fn start_with(timeout: Duration, client: Client) -> std::io::Result<HostSide
                 {
                     let _ = udp.send_to(format!("HOST-UDP {nonce}
 ").as_bytes(), peer);
-                    let mut r = results.lock().unwrap();
-                    if r.udp_from.is_none() {
-                        r.udp_from = Some(peer.to_string());
+                    results.lock().unwrap().udp_from = Some(peer.to_string());
+                    // The guest resends if this reply is lost: answer for a moment more.
+                    let until = Instant::now() + Duration::from_secs(2);
+                    while Instant::now() < until {
+                        if let Ok((n, p)) = udp.recv_from(&mut buf)
+                            && buf[..n].starts_with(b"VICEBOOT-UDP")
+                        {
+                            let _ = udp.send_to(format!("HOST-UDP {nonce}
+").as_bytes(), p);
+                        }
                     }
-                    // Keep answering: the guest resends if a reply was lost.
-                }
-                if results.lock().unwrap().echo.is_some() {
                     return;
                 }
             }
@@ -197,14 +201,15 @@ fn windows_host(port: u16, secs: u64, seed: u8, nonce: &str, results: Arc<Mutex<
 $data=New-Object byte[] $n; for($i=0;$i -lt $n;$i++){{$data[$i]=[byte](($i*7+{seed}) -band 255)}}
 $l=New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback, {hello}); $l.Start()
 $u=New-Object System.Net.Sockets.UdpClient({udp}); $u.Client.ReceiveTimeout=50
-$attempts=0; $last=''; $hello=$false; $echo=$false
-while(((Get-Date) -lt $deadline) -and -not ($hello -and $echo)){{
+$attempts=0; $last=''; $hello=$false; $echo=$false; $udpdone=$false
+while(((Get-Date) -lt $deadline) -and -not ($hello -and $echo -and $udpdone)){{
  if(-not $hello -and $l.Pending()){{
    try {{ $h=$l.AcceptTcpClient(); $hs=$h.GetStream(); $hs.ReadTimeout=5000; $r=New-Object IO.StreamReader($hs)
      $line=$r.ReadLine(); if($line -eq 'VICEBOOT-HELLO'){{ $b=[Text.Encoding]::ASCII.GetBytes("HOST {nonce}`n"); $hs.Write($b,0,$b.Length); $hs.Flush(); "HELLO $($h.Client.RemoteEndPoint)"; $hello=$true }}
      $h.Client.Shutdown(1); Start-Sleep -Milliseconds 200; $h.Close() }} catch {{ $last="hello: $($_.Exception.Message)" }} }}
  if($u.Available -gt 0){{ try {{ $ep=New-Object Net.IPEndPoint([Net.IPAddress]::Any,0); $d=$u.Receive([ref]$ep)
-   if([Text.Encoding]::ASCII.GetString($d).StartsWith('VICEBOOT-UDP')){{ $b=[Text.Encoding]::ASCII.GetBytes("HOST-UDP {nonce}`n"); [void]$u.Send($b,$b.Length,$ep); "UDP $ep" }} }} catch {{}} }}
+   if([Text.Encoding]::ASCII.GetString($d).StartsWith('VICEBOOT-UDP')){{ $b=[Text.Encoding]::ASCII.GetBytes("HOST-UDP {nonce}`n"); [void]$u.Send($b,$b.Length,$ep); "UDP $ep"; $udpdone=$true }} }} catch {{}} }}
+ if($echo -and $hello -and -not $udpdone){{ Start-Sleep -Milliseconds 50 }}
  if(-not $echo){{ $attempts++
  try {{ $c=New-Object System.Net.Sockets.TcpClient; $c.Connect('127.0.0.1',{port}); $s=$c.GetStream(); $s.ReadTimeout=5000
    $sw=[Diagnostics.Stopwatch]::StartNew(); $w=$s.BeginWrite($data,0,$n,$null,$null)
