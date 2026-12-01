@@ -4,6 +4,8 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 use kernel::{boot, exit, fb, kprintln};
 
 #[unsafe(no_mangle)]
@@ -18,6 +20,10 @@ extern "C" fn kmain() -> ! {
 
     if let Err(e) = boot::report() {
         exit::fail(format_args!("{e}"));
+    }
+
+    if boot::cmdline_has("video-test") {
+        video_test();
     }
 
     if kernel::console::enabled() {
@@ -108,6 +114,133 @@ fn input_echo() -> ! {
             }
         }
         kernel::cpu::idle();
+    }
+}
+
+/// `cmdline: video-test` (`out/viceboot-video.img`): the Phase 5 C64 test
+/// picture through the real picture pipeline at 50.125 Hz, for checking
+/// scaling, borders and tearing on real screens. Keys: 1-4 border mode
+/// (normal, full, debug, none), A aspect, S scanlines, N PAL/NTSC, M a moving
+/// bar (shows tearing and pacing). A status line sits in the black margin.
+///
+/// Test hook: `hold-after=N` prints PASS + HOLD after N handled key presses,
+/// so the harness can take its screenshot then (`video-test-*` cases).
+fn video_test() -> ! {
+    use kernel::gfx::{self, Borders, Frame, Options, Standard};
+    use kernel::input::{self, Event};
+    let Some(fbuf) = fb::FB.get() else { exit::fail(format_args!("video-test: no framebuffer")) };
+    let hold_after: Option<u32> = boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("hold-after=")).and_then(|n| n.parse().ok());
+    let (mut borders, mut opts, mut std, mut motion) = (Borders::Normal, Options::default(), Standard::Pal, false);
+    let mut frames = [video::test_frame(Standard::Pal), video::test_frame(Standard::Ntsc)];
+    let mut keys = 0u32;
+    let mut dirty_text = true;
+    let mut bar = 0u32;
+    let mut last_status = kernel::time::now_ns();
+    kprintln!("VICEBOOT-INPUT-READY: video-test");
+    loop {
+        // Input.
+        while let Some(e) = input::pop() {
+            let Event::Key { usage, down: true, .. } = e else { continue };
+            let handled = match usage {
+                0x1E => { borders = Borders::Normal; true }
+                0x1F => { borders = Borders::Full; true }
+                0x20 => { borders = Borders::Debug; true }
+                0x21 => { borders = Borders::None; true }
+                0x04 => { opts.aspect = !opts.aspect; true }
+                0x16 => { opts.scanlines = !opts.scanlines; true }
+                0x11 => { std = if std == Standard::Pal { Standard::Ntsc } else { Standard::Pal }; true }
+                0x10 => { motion = !motion; true }
+                _ => false,
+            };
+            if handled {
+                keys += 1;
+                dirty_text = true;
+            }
+        }
+        // The frame: the test picture, with a moving 4-pixel bar if wanted.
+        let idx = if std == Standard::Pal { 0 } else { 1 };
+        let (w, h) = (frames[idx].0, frames[idx].1);
+        let text = video::border_crop(std, Borders::None);
+        if motion {
+            let base = video::test_frame(std).2;
+            frames[idx].2.copy_from_slice(&base);
+            bar = (bar + 2) % (320 - 4);
+            for y in text.y..text.y + 200 {
+                for x in 0..4 {
+                    frames[idx].2[(y * w + text.x + bar + x) as usize] = 0xFFFFFF;
+                }
+            }
+        } else if bar != 0 {
+            frames[idx].2 = video::test_frame(std).2;
+            bar = 0;
+        }
+        let f = Frame { pixels: &frames[idx].2, width: w, height: h, standard: std, show: video::border_crop(std, borders) };
+        let before = gfx::layout();
+        let t = match gfx::present(&f, opts) {
+            Ok(t) => t,
+            Err(e) => exit::fail(format_args!("video-test: {e}")),
+        };
+        let l = gfx::layout().unwrap();
+        let now = kernel::time::now_ns();
+        if before.as_ref() != Some(&l) || dirty_text || now - last_status > 1_000_000_000 {
+            // Status in the top margin (if there is one; the screen was just cleared
+            // on a layout change).
+            // Double-size text only where the ~100-character lines fit.
+            let scale = if fbuf.width >= 1640 { 2 } else { 1 };
+            let rows = 2 * (8 + kernel::console::LINE_GAP) * scale + 8;
+            let name = |b: Borders| match b {
+                Borders::Normal => "normal",
+                Borders::Full => "full",
+                Borders::Debug => "debug",
+                Borders::None => "none",
+            };
+            let onoff = |b: bool| if b { "on" } else { "off" };
+            let line1 = alloc::format!(
+                "C64 test picture  {}x{}  borders {}  aspect {}  scanlines {}  {}  scale {}  frame {} us   ",
+                fbuf.width,
+                fbuf.height,
+                name(borders),
+                onoff(opts.aspect),
+                onoff(opts.scanlines),
+                if std == Standard::Pal { "PAL" } else { "NTSC" },
+                l.sy,
+                (t.scale_ns + t.blit_ns) / 1000
+            );
+            let line2 = "keys: 1-4 borders (normal/full/debug/none)  A aspect  S scanlines  N PAL/NTSC  M moving bar";
+            if l.out.y >= rows {
+                for (i, line) in [line1.as_str(), line2].iter().enumerate() {
+                    for (k, ch) in line.chars().enumerate() {
+                        let x = 8 + k as u32 * 8 * scale;
+                        if x + 8 * scale <= fbuf.width {
+                            fbuf.draw_char(x, 8 + i as u32 * (8 + kernel::console::LINE_GAP) * scale, ch, testpattern::Rgb(0xC0, 0xC0, 0xC0), testpattern::Rgb(0, 0, 0), scale);
+                        }
+                    }
+                }
+            }
+            if dirty_text {
+                kprintln!(
+                    "video: final screen {}x{} borders {} aspect {} scanlines {} standard {} out {},{} {}x{} scale {} text-rows {}",
+                    fbuf.width,
+                    fbuf.height,
+                    name(borders),
+                    onoff(opts.aspect),
+                    onoff(opts.scanlines),
+                    if std == Standard::Pal { "pal" } else { "ntsc" },
+                    l.out.x,
+                    l.out.y,
+                    l.out.w,
+                    l.out.h,
+                    l.sy,
+                    if l.out.y >= rows { rows } else { 0 }
+                );
+                if hold_after == Some(keys) {
+                    exit::announce_pass_hold();
+                }
+            }
+            dirty_text = false;
+            last_status = now;
+        }
+        gfx::wait_next_frame(if std == Standard::Pal { gfx::PAL_FRAME_NS } else { gfx::NTSC_FRAME_NS });
     }
 }
 

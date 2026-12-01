@@ -126,6 +126,9 @@ fn cmd_build(release: bool) -> R<Images> {
     // simply be edited there.
     let dbg = make_images_with(&k, &out(), "viceboot-debug", Some("debug"))?;
     eprintln!("xtask: built {} and {} (debug: kernel log on screen)", dbg.img.display(), dbg.iso.display());
+    // `cmdline: video-test`: the Phase 5 C64 test picture with key controls, for real screens.
+    let vid = make_images_with(&k, &out(), "viceboot-video", Some("video-test"))?;
+    eprintln!("xtask: built {} (video test picture)", vid.img.display());
     Ok(imgs)
 }
 
@@ -149,6 +152,9 @@ enum Expect {
     MustFail,
     /// Normal kernel booted with `cmdline: debug`: on-screen log instead of the pattern.
     DebugConsole,
+    /// Normal kernel with `cmdline: video-test hold-after=N`: the C64 test picture,
+    /// changed by injected keys, then compared with the expected screen.
+    VideoTest,
 }
 
 fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
@@ -225,6 +231,11 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                 return Err("kernel tests did not all pass".into());
             }
         }
+        Expect::VideoTest => {
+            if !has("VICEBOOT-RESULT: PASS") || !log.contains("video: final screen ") {
+                return Err("video-test did not report its final screen".into());
+            }
+        }
         Expect::DebugConsole => {
             if !has("debug mode: on-screen log active, test pattern skipped") || !has("VICEBOOT-RESULT: PASS") {
                 return Err("kernel did not report the debug-mode on-screen log".into());
@@ -297,12 +308,12 @@ fn run_qemu_case_full(
     // UnitTests: a screenshot is taken if the binary holds after PASS (expected-panic
     // binaries do, so the panic screen is kept in out/test/); ordinary test binaries
     // leave through isa-debug-exit before that.
-    let want_shot = matches!(expect, Expect::Boot | Expect::DebugConsole);
-    let take_shot = matches!(expect, Expect::Boot | Expect::UnitTests | Expect::DebugConsole);
+    let want_shot = matches!(expect, Expect::Boot | Expect::DebugConsole | Expect::VideoTest);
+    let take_shot = matches!(expect, Expect::Boot | Expect::UnitTests | Expect::DebugConsole | Expect::VideoTest);
     let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name, take_shot.then_some(png.as_path()), extra, interactions)?;
     // Held runs are stopped by QMP `quit` (exit 0); others leave through isa-debug-exit.
     let want_code = match expect {
-        Expect::Boot | Expect::DebugConsole => 0,
+        Expect::Boot | Expect::DebugConsole | Expect::VideoTest => 0,
         Expect::UnitTests if o.screenshot.is_some() => 0,
         Expect::UnitTests => qemu::EXIT_PASS,
         Expect::MustFail => qemu::EXIT_FAIL,
@@ -349,6 +360,8 @@ fn run_qemu_case_full(
             Some(Err(e)) => problems.push(format!("screenshot failed: {e}")),
             Some(Ok(p)) => match if matches!(expect, Expect::DebugConsole) {
                 screenshot::check_debug_console(&p, &o.log)
+            } else if matches!(expect, Expect::VideoTest) {
+                screenshot::check_video_screen(&p, &o.log)
             } else {
                 screenshot::check_test_pattern(&p, &o.log)
             } {
@@ -520,6 +533,11 @@ fn qemu_devices_for(test: &str) -> R<Vec<String>> {
 }
 
 /// QMP input injection for test binaries that wait for it (Phase 3).
+/// QMP `send-key` for one key (QEMU qcode).
+fn key_cmd(q: &'static str) -> (&'static str, serde_json::Value) {
+    ("send-key", serde_json::json!({ "keys": [{"type": "qcode", "data": q}] }))
+}
+
 fn interactions_for(test: &str) -> Vec<qemu::Interaction> {
     use serde_json::json;
     let key = |k: &[&str]| ("send-key", json!({ "keys": k.iter().map(|q| json!({"type": "qcode", "data": q})).collect::<Vec<_>>() }));
@@ -637,6 +655,17 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     for fw in [Fw::Bios, Fw::Uefi] {
         let name = format!("debug-console-{}", fw_tag(fw));
         results.push(run_qemu_case(name, fw, Media::Img, &d.img, Expect::DebugConsole)?);
+    }
+
+    // 1c. `cmdline: video-test` (out/viceboot-video.img for real screens): keys 2
+    //     (full borders) and S (scanlines) are typed through QMP; the screenshot
+    //     must then be the expected screen for those settings, status line aside.
+    let v = make_images_with(&k, &dir, "video-test", Some("video-test hold-after=2"))?;
+    for fw in [Fw::Bios, Fw::Uefi] {
+        let name = format!("video-test-{}", fw_tag(fw));
+        let keys = vec![qemu::Interaction { when: "VICEBOOT-INPUT-READY: video-test", commands: vec![key_cmd("2"), key_cmd("s")] }];
+        let must = ["borders full aspect off scanlines on standard pal"];
+        results.push(run_qemu_case_full(name, fw, Media::Img, &v.img, Expect::VideoTest, &[], &must, &keys)?);
     }
 
     // 2. In-kernel test binaries (custom_test_frameworks), BIOS + UEFI.

@@ -62,6 +62,11 @@ Status: accepted, 2026-12-01 (Phase 5)
   screen in **every pixel**, at 1280×800 (BIOS, UEFI), 1920×1080 (BIOS, UEFI), 800×600, 640×480
   (scales 2, 3, 2, 1). A host test proves the comparison catches a single wrong pixel.
 
+- `cmdline: video-test` (`out/viceboot-video.img`, for real screens): the test picture at
+  50.125 Hz with key controls (border mode, aspect, scanlines, PAL/NTSC, moving bar) and a status
+  line. QEMU `video-test-{bios,uefi}` types `2` and `S` through QMP and compares the screenshot with
+  the expected screen for full borders + scanlines (everything below the status line, exactly).
+
 ## Alternatives
 
 - Bilinear / fractional scaling to fill the screen: blurry C64 pixels and more CPU. Rejected as the

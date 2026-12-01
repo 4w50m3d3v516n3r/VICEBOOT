@@ -177,6 +177,7 @@ Open / not yet verified:
 - [x] Tests: `ktest-video` (QEMU BIOS + UEFI, VirtualBox EFI): 16 layouts read back exactly; 100-frame timing; pacing; EDID parser. The final screen is compared with the expected screen in **every pixel** at 1280×800 (BIOS, UEFI), 1920×1080 (BIOS, UEFI), 800×600, 640×480 (scales 2, 3, 2, 1); a host test shows the comparison catches one wrong pixel. Boot tests require the `video.mode`/`video.native` lines.
 - Measured per frame: QEMU/KVM 1280×800 ≈ 0.2 ms, 1920×1080 ≈ 0.4 ms; VirtualBox 1024×768 ≈ 1.1 ms (max 3.2 ms). Pacing: 50 frames within 0.01 ms (QEMU) / 0.3 ms (VirtualBox) of 50 × 19.950 ms.
 - Deviation (ADR 0014): native (EDID) mode instead of "highest GOP mode"; a wrong mode is fixed with `resolution:` in `limine.conf` (settings UI in Phase 10). No vsync on GOP: tearing possible, documented.
+- `out/viceboot-video.img` (`cmdline: video-test`): the C64 test picture at 50 Hz with keys 1-4/A/S/N/M and a status line, for real screens (`docs/usb-stick.md`); QEMU `video-test-*` cases type keys and compare the screenshot.
 - Not tested yet: real hardware (LAPTOP-VEGA 1920×1080 should give scale 3); non-XRGB8888 framebuffers only by the per-pixel path's code review, no test machine has one.
 
 Phases 6–12: not started.

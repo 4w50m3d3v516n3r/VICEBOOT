@@ -34,6 +34,35 @@ sudo dd if=out/viceboot.img of=/dev/sdX bs=4M conv=fsync status=progress
 (`cargo xtask usb-image /dev/sdX` from SPEC §4 is not implemented yet. It can't be tested from
 WSL2, which has no direct access to USB drives.)
 
+## Which image shows what
+
+| Image | On screen |
+|---|---|
+| `out/viceboot.img` | Phase 1 test pattern (colour bars, checkerboard), then the machine stops |
+| `out/viceboot-debug.img` | The kernel log, then an input echo (keys, mouse, gamepads) |
+| `out/viceboot-video.img` | The Phase 5 **C64 test picture** through the real picture pipeline at 50 Hz |
+
+All three are the same kernel; only `cmdline:` in `limine.conf` differs (none, `debug`,
+`video-test`). `cargo xtask build` makes all three.
+
+### The C64 test picture (`viceboot-video.img`)
+
+A C64-sized test frame: a dark grey ring (only visible with "debug" borders), an orange ring
+("full"), the light blue C64 border ("normal") and the 320×200 text area with 1-pixel grid lines
+and 8×8 colour cells. It is scaled by an integer factor and centred, and every grid line must look
+equally thick. The status line at the top shows the screen size, the settings, the scale factor
+and how long the last frame took to draw.
+
+| Key | Effect |
+|---|---|
+| `1` `2` `3` `4` | border mode: normal (384×272) / full / debug / none (320×200 only) |
+| `A` | pixel-aspect correction on/off (C64 pixels are slightly narrow; columns become 2 or 3 pixels wide) |
+| `S` | scanlines on/off |
+| `N` | PAL / NTSC (also switches the frame rate, 50.125 / 59.826 Hz) |
+| `M` | a moving white bar: shows tearing (a horizontal seam, expected without vsync) and stutter |
+
+Power off to end. A photo of the screen with the status line readable is the best report.
+
 ## Saving settings and disk images (Phase 4)
 
 VICEBOOT writes `/config`, `/disks` and `/logs` to the stick it booted from. Whether that works

@@ -48,20 +48,38 @@ impl Image {
     }
 }
 
-/// Phase 5: the video test's final screen (`video: final screen WxH borders
-/// normal aspect off scanlines off out X,Y WxH scale S`). The expected screen is
-/// rendered here with the same `video` crate from the test frame, the layout is
-/// recomputed independently, and every pixel of the screenshot must match.
+/// Phase 5: the final screen of the video test binary or of `cmdline:
+/// video-test` (the last `video: final screen WxH borders B aspect on|off
+/// scanlines on|off [standard pal|ntsc] out X,Y WxH scale S [text-rows N]` line).
+/// The expected screen is rendered here with the same `video` crate from the
+/// test frame, the layout is recomputed independently, and every pixel must
+/// match; the top `text-rows` (status line) only have to contain some text.
 pub fn check_video_screen(png: &Path, log: &str) -> R<String> {
-    let line = log.lines().find_map(|l| l.split_once("video: final screen ").map(|(_, r)| r)).ok_or("no `video: final screen` line")?;
-    let dims = line.split_whitespace().next().ok_or("bad final-screen line")?;
+    let line = log.lines().filter_map(|l| l.split_once("video: final screen ").map(|(_, r)| r)).last().ok_or("no `video: final screen` line")?;
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let dims = words.first().ok_or("bad final-screen line")?;
     let (w, h) = dims.split_once('x').ok_or("bad screen size")?;
     let (w, h): (u32, u32) = (w.parse().map_err(|_| "bad width")?, h.parse().map_err(|_| "bad height")?);
-    if !line.contains("borders normal aspect off scanlines off") {
-        return Err(format!("unexpected final-screen settings: {line}"));
-    }
-    let (fw, _, frame) = video::test_frame(video::Standard::Pal);
-    let l = video::Layout::new(video::border_crop(video::Standard::Pal, video::Borders::Normal), w, h, None);
+    let val = |k: &str| words.windows(2).find(|p| p[0] == k).map(|p| p[1]);
+    let borders = match val("borders") {
+        Some("normal") => video::Borders::Normal,
+        Some("full") => video::Borders::Full,
+        Some("debug") => video::Borders::Debug,
+        Some("none") => video::Borders::None,
+        b => return Err(format!("bad borders {b:?} in `{line}`")),
+    };
+    let flag = |k: &str| -> R<bool> {
+        match val(k) {
+            Some("on") => Ok(true),
+            Some("off") => Ok(false),
+            v => Err(format!("bad {k} {v:?} in `{line}`")),
+        }
+    };
+    let (aspect, scanlines) = (flag("aspect")?, flag("scanlines")?);
+    let std = if val("standard") == Some("ntsc") { video::Standard::Ntsc } else { video::Standard::Pal };
+    let text_rows: u32 = val("text-rows").map(|v| v.parse().unwrap_or(0)).unwrap_or(0);
+    let (fw, _, frame) = video::test_frame(std);
+    let l = video::Layout::new(video::border_crop(std, borders), w, h, aspect.then(|| video::pixel_aspect(std)));
     let want_line = format!("out {},{} {}x{} scale {}", l.out.x, l.out.y, l.out.w, l.out.h, l.sy);
     if !line.contains(&want_line) {
         return Err(format!("kernel layout `{line}` differs from the expected `{want_line}`"));
@@ -70,10 +88,19 @@ pub fn check_video_screen(png: &Path, log: &str) -> R<String> {
     if (img.width, img.height) != (w, h) {
         return Err(format!("screenshot is {}x{}, kernel says {w}x{h}", img.width, img.height));
     }
-    let want = video::render_screen(&l, &frame, fw as usize, w, h, false);
+    let want = video::render_screen(&l, &frame, fw as usize, w, h, scanlines);
     let mut bad = 0usize;
     let mut first = None;
-    for y in 0..h {
+    if text_rows > 0 {
+        if text_rows > l.out.y {
+            return Err(format!("status text rows {text_rows} overlap the picture at y {}", l.out.y));
+        }
+        let lit = (0..text_rows).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| img.at(x, y) != Rgb(0, 0, 0)).count();
+        if lit < 100 {
+            return Err(format!("no status text in the top {text_rows} rows ({lit} lit pixels)"));
+        }
+    }
+    for y in text_rows..h {
         for x in 0..w {
             let p = img.at(x, y);
             let got = (p.0 as u32) << 16 | (p.1 as u32) << 8 | p.2 as u32;
@@ -84,8 +111,8 @@ pub fn check_video_screen(png: &Path, log: &str) -> R<String> {
         }
     }
     match first {
-        None => Ok(format!("screenshot = expected screen, all {} pixels ({want_line})", w * h)),
-        Some((x, y, g, e)) => Err(format!("{bad} of {} pixels differ, first at {x},{y}: {g:06x} instead of {e:06x}", w * h)),
+        None => Ok(format!("screenshot = expected screen, all {} pixels below the status rows ({want_line})", w * (h - text_rows))),
+        Some((x, y, g, e)) => Err(format!("{bad} of {} pixels differ, first at {x},{y}: {g:06x} instead of {e:06x}", w * (h - text_rows))),
     }
 }
 

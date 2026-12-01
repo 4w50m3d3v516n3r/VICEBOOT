@@ -162,6 +162,8 @@ pub fn wait_next_frame(period_ns: u64) -> u64 {
 
 /// PAL C64 frame period: 312 lines × 63 cycles at 985248 Hz = 19.950 ms (50.125 Hz).
 pub const PAL_FRAME_NS: u64 = 312 * 63 * 1_000_000_000 / 985_248;
+/// NTSC: 263 lines × 65 cycles at 1022727 Hz = 16.716 ms (59.826 Hz).
+pub const NTSC_FRAME_NS: u64 = 263 * 65 * 1_000_000_000 / 1_022_727;
 
 /// The preferred (native) mode from an EDID block: first detailed timing.
 pub fn edid_native(e: &[u8]) -> Option<(u32, u32)> {

@@ -65,3 +65,13 @@ UEFI boot from a USB stick. Boot summary unchanged (28/28 CPUs, TSC trusted, 323
 | NVMe `WD PC SN7100S SDFPMSL-1T00-1101`, 2000409264 x 512 B (953 GiB) | **works**: GPT read, all 5 partitions listed (ESP, MSR, two basic-data, one Linux-type) |
 | USB stick `General USB Flash Disk` (slot 5, high speed), 243404800 x 512 B (116 GiB) | **driver works** (INQUIRY, capacity), but `block.gpt: no GPT`: the stick has an **MBR** partition table, so `fs.boot-volume: none (no VICEBOOT partition found)`. Fixed after this test: MBR partition tables + finding the boot partition by Limine's MBR disk ID. |
 | Other USB devices | integrated camera (class ef), Bluetooth (e0), ITE 8258 (HID): listed, not used |
+
+## Re-test after the MBR fix (2026-12-01, same stick, written by the owner with Rufus, DD mode, `viceboot-debug.img`)
+
+- `block.part: usb0.s5.l0 #1 "VICEBOOT" ESP` + `#2 "LIMINE-BIOS"`: the stick's **GPT** is read now.
+- `fs.boot-volume: usb0.s5.l0 #1 "VICEBOOT" found by partition GUID from Limine, 119 MiB free`;
+  `/vol/boot`, `/config`, `/disks`, `/logs` mounted. **Persistent storage works on real hardware.**
+- Open question: the first test the same day printed `block.gpt: usb0.s5.l0: no GPT` for this stick
+  (owner: always written with Rufus, DD mode, `.img`). Not explained by the photos; that kernel
+  printed no detail. The current kernel tells a protective MBR without a readable GPT (a read
+  problem) apart from a real MBR stick, so a repeat would show which.
