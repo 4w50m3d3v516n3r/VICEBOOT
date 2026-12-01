@@ -22,7 +22,11 @@ pub struct UserTest {
 }
 
 fn sources() -> R<Vec<PathBuf>> {
-    let dir = root().join("userland/tests");
+    sources_in("userland/tests")
+}
+
+fn sources_in(rel: &str) -> R<Vec<PathBuf>> {
+    let dir = root().join(rel);
     let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .flatten()
@@ -42,16 +46,50 @@ fn run_on_linux(elf: &Path) -> R<String> {
     let scratch = cache().join(format!("utest-scratch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     mkdirs(&scratch)?;
+    let r = run_with_args(elf, &[scratch.to_string_lossy().as_ref()]);
+    let _ = std::fs::remove_dir_all(&scratch);
+    r
+}
+
+fn run_with_args(elf: &Path, args: &[&str]) -> R<String> {
     let o = Command::new(elf)
-        .arg(&scratch)
+        .args(args)
         .env_clear()
         .env("VICEBOOT_TEST", "1")
         .output()
         .map_err(|e| format!("running {} on Linux: {e}", elf.display()))?;
-    let _ = std::fs::remove_dir_all(&scratch);
     use std::os::unix::process::ExitStatusExt;
     let code = o.status.code().unwrap_or_else(|| 128 + o.status.signal().unwrap_or(0));
     Ok(format_result(code, &o.stdout, &o.stderr))
+}
+
+/// Network test programs (`userland/nettests`, Phase 8b), with their Linux
+/// result taken against the host side (`sockhost`) on localhost. On VICEBOOT
+/// they run as `NAME 10.0.2.2 TCP_ECHO UDP_ECHO GUEST_LISTEN`.
+pub fn net_tests() -> R<&'static [UserTest]> {
+    static CACHE: std::sync::OnceLock<Vec<UserTest>> = std::sync::OnceLock::new();
+    if let Some(v) = CACHE.get() {
+        return Ok(v);
+    }
+    let out = cache().join("unettests");
+    mkdirs(&out)?;
+    let mut v = Vec::new();
+    for src in sources_in("userland/nettests")? {
+        let name = src.file_stem().unwrap().to_string_lossy().into_owned();
+        let elf = out.join(&name);
+        musl::build_c(&[&src], &elf, &[])?;
+        let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
+        let host = crate::sockhost::start(port, std::time::Duration::from_secs(30)).map_err(|e| format!("sockets host side: {e}"))?;
+        let expected = run_with_args(&elf, &["127.0.0.1", &crate::sockhost::TCP_ECHO.to_string(), &crate::sockhost::UDP_ECHO.to_string(), &port.to_string()]);
+        let served = host.finish();
+        let expected = expected?;
+        if served.as_deref() != Some("HELLO SERVER") {
+            return Err(format!("{name} on Linux: the host client got {served:?} from the program's server
+{expected}"));
+        }
+        v.push(UserTest { name, elf: std::fs::read(&elf).map_err(|e| e.to_string())?, expected });
+    }
+    Ok(CACHE.get_or_init(|| v))
 }
 
 /// `build_tests`, once per xtask run (every image's ramdisk carries them).

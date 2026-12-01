@@ -86,6 +86,25 @@ impl TcpSocket {
         self.with(|s| s.is_active() || s.is_listening()).unwrap_or(false)
     }
 
+    pub fn local(&self) -> Option<IpEndpoint> {
+        self.with(|s| s.local_endpoint()).ok().flatten()
+    }
+
+    /// (data can be read now, data can be queued now, the peer closed or the
+    /// connection is gone): what poll/select report.
+    pub fn readiness(&self) -> (bool, bool, bool) {
+        self.with(|s| {
+            let gone = !s.is_open() || (!s.may_recv() && !s.is_listening() && !matches!(s.state(), tcp::State::SynSent | tcp::State::SynReceived));
+            (s.can_recv() || gone, s.can_send(), gone)
+        })
+        .unwrap_or((true, false, true))
+    }
+
+    /// The connection attempt failed (refused or reset before it was established).
+    pub fn failed(&self) -> bool {
+        self.with(|s| s.state() == tcp::State::Closed).unwrap_or(true)
+    }
+
     pub fn remote(&self) -> Option<IpEndpoint> {
         self.with(|s| s.remote_endpoint()).ok().flatten()
     }

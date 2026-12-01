@@ -63,6 +63,11 @@ impl UdpSocket {
         .ok_or(UdpError::NoNetwork)?
     }
 
+    /// A datagram is waiting.
+    pub fn can_recv(&self) -> bool {
+        stack::with(|s| s.sockets.get_mut::<udp::Socket>(self.h).can_recv()).unwrap_or(false)
+    }
+
     /// One datagram, if one is waiting: (length, sender address, sender port).
     pub fn recv_from(&self, buf: &mut [u8]) -> Result<Option<(usize, Ipv4Address, u16)>, UdpError> {
         stack::with(|s| {

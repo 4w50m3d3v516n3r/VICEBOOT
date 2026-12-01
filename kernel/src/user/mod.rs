@@ -9,6 +9,7 @@
 
 pub mod elf;
 pub mod entry;
+pub mod sock;
 pub mod sys;
 
 use alloc::string::String;
@@ -163,7 +164,9 @@ pub fn run(path: &str, args: &[&str], env: &[&str]) -> Result<Exit, String> {
     let code = entry::enter(l.entry, rsp);
     // SAFETY: back in the kernel; user code no longer runs. Reset FS for the kernel.
     unsafe { x86_64::registers::model_specific::Msr::new(entry::IA32_FS_BASE).write(0) };
-    let p = PROC.lock().take().expect("process state");
+    let mut p = PROC.lock().take().expect("process state");
+    p.fds.clear(); // closes files and sockets
+    sock::drop_lingering();
     unmap_all(&p);
     Ok(Exit {
         code: code as i32,

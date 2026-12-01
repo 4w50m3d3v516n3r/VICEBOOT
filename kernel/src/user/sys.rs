@@ -65,6 +65,17 @@ pub enum Fd {
     Console(u8),
     File { f: Box<dyn fs::File>, pos: u64, append: bool, flags: u64, path: String },
     Dir { entries: Vec<fs::DirEntry>, pos: usize, path: String },
+    Tcp(Box<super::sock::TcpFd>),
+    Udp(Box<super::sock::UdpFd>),
+}
+
+impl Drop for super::sock::TcpFd {
+    fn drop(&mut self) {
+        // The last descriptor closed: let the connection finish sending (FIN).
+        if let super::sock::TcpState::Conn(s) = core::mem::replace(&mut self.state, super::sock::TcpState::Fresh(0)) {
+            super::sock::linger(s);
+        }
+    }
 }
 
 pub type FdRef = Arc<Mutex<Fd>>;
@@ -106,7 +117,7 @@ fn user_ok(ptr: u64, len: u64, write: bool) -> bool {
     true
 }
 
-fn ubuf<'a>(ptr: u64, len: u64) -> Result<&'a [u8], i64> {
+pub(super) fn ubuf<'a>(ptr: u64, len: u64) -> Result<&'a [u8], i64> {
     if !user_ok(ptr, len, false) {
         return Err(EFAULT);
     }
@@ -114,7 +125,7 @@ fn ubuf<'a>(ptr: u64, len: u64) -> Result<&'a [u8], i64> {
     Ok(if len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) } })
 }
 
-fn ubuf_mut<'a>(ptr: u64, len: u64) -> Result<&'a mut [u8], i64> {
+pub(super) fn ubuf_mut<'a>(ptr: u64, len: u64) -> Result<&'a mut [u8], i64> {
     if !user_ok(ptr, len, true) {
         return Err(EFAULT);
     }
@@ -122,14 +133,14 @@ fn ubuf_mut<'a>(ptr: u64, len: u64) -> Result<&'a mut [u8], i64> {
     Ok(if len == 0 { &mut [] } else { unsafe { core::slice::from_raw_parts_mut(ptr as *mut u8, len as usize) } })
 }
 
-fn put<T: Copy>(ptr: u64, v: T) -> Result<(), i64> {
+pub(super) fn put<T: Copy>(ptr: u64, v: T) -> Result<(), i64> {
     let b = ubuf_mut(ptr, size_of::<T>() as u64)?;
     // SAFETY: the buffer has exactly size_of::<T>() writable bytes.
     unsafe { (b.as_mut_ptr() as *mut T).write_unaligned(v) };
     Ok(())
 }
 
-fn get<T: Copy>(ptr: u64) -> Result<T, i64> {
+pub(super) fn get<T: Copy>(ptr: u64) -> Result<T, i64> {
     let b = ubuf(ptr, size_of::<T>() as u64)?;
     // SAFETY: as above, readable.
     Ok(unsafe { (b.as_ptr() as *const T).read_unaligned() })
@@ -161,6 +172,18 @@ fn ustr(ptr: u64) -> Result<String, i64> {
 
 fn with_proc<T>(f: impl FnOnce(&mut Process) -> T) -> T {
     f(PROC.lock().as_mut().expect("system call without a process"))
+}
+
+pub(super) fn with_proc_pub<T>(f: impl FnOnce(&mut Process) -> T) -> T {
+    with_proc(f)
+}
+
+pub(super) fn fd_get_pub(fd: u64) -> Result<FdRef, i64> {
+    fd_get(fd)
+}
+
+pub(super) fn fd_alloc_pub(p: &mut Process, f: FdRef, min: usize) -> R {
+    fd_alloc(p, f, min)
 }
 
 fn fd_get(fd: u64) -> Result<FdRef, i64> {
@@ -208,10 +231,14 @@ fn console_write(stream: u8, b: &[u8]) {
 
 fn do_read(fd: u64, buf: &mut [u8], at: Option<u64>) -> R {
     let f = fd_get(fd)?;
+    if matches!(&*f.lock(), Fd::Tcp(_) | Fd::Udp(_)) {
+        return if at.is_some() { Err(ESPIPE) } else { super::sock::recv(&f, buf).map(|r| r.0) };
+    }
     let mut g = f.lock();
     match &mut *g {
         Fd::Console(_) => Ok(0), // stdin: end of file (keyboard input comes with VICE)
         Fd::Dir { .. } => Err(EISDIR),
+        Fd::Tcp(_) | Fd::Udp(_) => Err(ESPIPE),
         Fd::File { f, pos, .. } => {
             let off = at.unwrap_or(*pos);
             let n = f.read_at(off, buf).map_err(errno)?;
@@ -225,6 +252,9 @@ fn do_read(fd: u64, buf: &mut [u8], at: Option<u64>) -> R {
 
 fn do_write(fd: u64, buf: &[u8], at: Option<u64>) -> R {
     let f = fd_get(fd)?;
+    if matches!(&*f.lock(), Fd::Tcp(_) | Fd::Udp(_)) {
+        return if at.is_some() { Err(ESPIPE) } else { super::sock::send(&f, buf, None) };
+    }
     let mut g = f.lock();
     match &mut *g {
         Fd::Console(s) => {
@@ -234,6 +264,7 @@ fn do_write(fd: u64, buf: &[u8], at: Option<u64>) -> R {
             Ok(buf.len() as i64)
         }
         Fd::Dir { .. } => Err(EISDIR),
+        Fd::Tcp(_) | Fd::Udp(_) => Err(ESPIPE),
         Fd::File { f, pos, append, flags, .. } => {
             if *flags & O_ACCMODE == 0 {
                 return Err(EBADF);
@@ -328,6 +359,7 @@ fn fstat(fd: u64, out: u64) -> R {
         Fd::Console(_) => stat_of(None, 0, "/dev/console"),
         Fd::Dir { path, .. } => stat_of(Some(fs::Kind::Dir), 0, path),
         Fd::File { f, path, .. } => stat_of(Some(fs::Kind::File), f.size(), path),
+        Fd::Tcp(_) | Fd::Udp(_) => Stat { mode: 0o140777, nlink: 1, blksize: 4096, ..Default::default() },
     };
     put(out, st)?;
     Ok(0)
@@ -650,11 +682,20 @@ pub fn dispatch(f: &mut SyscallFrame) -> i64 {
         }),
         72 => fd_get(a0).and_then(|fd| match a1 {
             0 | 1030 => with_proc(|p| fd_alloc(p, fd, a2 as usize)), // F_DUPFD(_CLOEXEC)
-            1 | 2 | 4 => Ok(0),                                    // F_GETFD, F_SETFD, F_SETFL
-            3 => Ok(match &*fd.lock() {
-                Fd::File { flags, .. } => (*flags & 0o3) as i64,
-                _ => 2,
-            }),
+            1 | 2 => Ok(0),                                         // F_GETFD, F_SETFD
+            4 => {
+                // F_SETFL: only O_NONBLOCK means something (sockets).
+                super::sock::set_nonblock(&fd, a2 & 0x800 != 0);
+                Ok(0)
+            }
+            3 => {
+                // (Don't hold the descriptor's lock while is_nonblock takes it.)
+                let file_flags = match &*fd.lock() {
+                    Fd::File { flags, .. } => Some((*flags & 0o3) as i64),
+                    _ => None,
+                };
+                Ok(file_flags.unwrap_or_else(|| 2 | if super::sock::is_nonblock(&fd) { 0x800 } else { 0 }))
+            }
             _ => Err(EINVAL),
         }),
         32 => fd_get(a0).and_then(|fd| with_proc(|p| fd_alloc(p, fd, 0))),
@@ -770,6 +811,37 @@ pub fn dispatch(f: &mut SyscallFrame) -> i64 {
         }
         95 => Ok(0o022),
         89 | 267 => Err(EINVAL), // readlink: there are no symbolic links
+        // Sockets (8b).
+        41 => super::sock::socket(a0, a1),
+        49 => super::sock::bind(a0, a1, a2),
+        50 => super::sock::listen(a0, a1),
+        43 => super::sock::accept(a0, a1, a2, 0),
+        288 => super::sock::accept(a0, a1, a2, a3),
+        42 => super::sock::connect(a0, a1, a2),
+        44 => super::sock::sendto(a0, a1, a2, a4, a5),
+        45 => super::sock::recvfrom(a0, a1, a2, a4, a5),
+        46 | 47 => super::sock::unsupported(), // sendmsg/recvmsg
+        48 => super::sock::shutdown(a0),
+        51 => super::sock::sockname(a0, a1, a2, false),
+        52 => super::sock::sockname(a0, a1, a2, true),
+        54 => fd_get(a0).map(|_| 0), // setsockopt: accepted, no effect
+        55 => super::sock::getsockopt(a0, a1, a2, a3, a4),
+        7 => super::sock::poll(a0, a1, if (a2 as i64) < 0 { None } else { Some(a2) }),
+        271 => (|| {
+            let t = if a2 == 0 { None } else { Some(read_timespec(a2)? / 1_000_000) };
+            super::sock::poll(a0, a1, t)
+        })(),
+        23 => (|| {
+            let t = if a4 == 0 { None } else {
+                let tv: [i64; 2] = get(a4)?;
+                Some((tv[0].max(0) as u64) * 1000 + (tv[1].max(0) as u64) / 1000)
+            };
+            super::sock::select(a0, a1, a2, a3, t)
+        })(),
+        270 => (|| {
+            let t = if a4 == 0 { None } else { Some(read_timespec(a4)? / 1_000_000) };
+            super::sock::select(a0, a1, a2, a3, t)
+        })(),
         202 => match a1 & 0x7F {
             // futex: one thread, so a wait could only wait forever.
             0 => Err(EAGAIN),

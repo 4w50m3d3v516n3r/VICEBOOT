@@ -83,6 +83,11 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.file(&format!("bin/tests/{}", t.name), &t.elf).map_err(wr)?;
         w.file(&format!("bin/tests/{}.expected", t.name), t.expected.as_bytes()).map_err(wr)?;
     }
+    w.dir("bin/nettests").map_err(wr)?;
+    for t in crate::userland::net_tests()? {
+        w.file(&format!("bin/nettests/{}", t.name), &t.elf).map_err(wr)?;
+        w.file(&format!("bin/nettests/{}.expected", t.name), t.expected.as_bytes()).map_err(wr)?;
+    }
     let mut roms = Vec::new();
     let dir = root().join("roms");
     if let Ok(rd) = std::fs::read_dir(&dir) {

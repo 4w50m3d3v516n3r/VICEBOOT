@@ -1,0 +1,159 @@
+/* Phase 8b: BSD sockets through the C library.
+ * Usage: sockets HOST TCP_ECHO_PORT UDP_ECHO_PORT LISTEN_PORT
+ * The host side (xtask/src/sockhost.rs) runs a TCP echo server, a UDP echo
+ * server, and a client that connects to LISTEN_PORT, sends "hello server\n"
+ * and expects "HELLO SERVER\n". Output is the same on Linux and VICEBOOT. */
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static struct sockaddr_in addr(const char *ip, int port) {
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    inet_pton(AF_INET, ip, &a.sin_addr);
+    return a;
+}
+
+static int fail(const char *what) {
+    printf("%s failed: %s\n", what, strerror(errno));
+    return 1;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 5) return 2;
+    const char *host = argv[1];
+    int tcp = atoi(argv[2]), udp = atoi(argv[3]), lport = atoi(argv[4]);
+    setvbuf(stdout, 0, _IOLBF, 0);
+
+    /* 1. TCP client: 64 KiB through the echo server. */
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = addr(host, tcp);
+    if (connect(s, (struct sockaddr *)&a, sizeof a) != 0) return fail("connect");
+    static unsigned char out[65536], in[65536];
+    for (int i = 0; i < 65536; i++) out[i] = (unsigned char)(i * 13 + (i >> 9));
+    size_t sent = 0, got = 0;
+    while (sent < sizeof out) {
+        ssize_t n = send(s, out + sent, sizeof out - sent, 0);
+        if (n <= 0) return fail("send");
+        sent += n;
+        /* Read what is already back, so neither side's window fills up. */
+        while (got < sent) {
+            struct pollfd p = { s, POLLIN, 0 };
+            if (poll(&p, 1, 0) <= 0) break;
+            ssize_t r = recv(s, in + got, sizeof in - got, 0);
+            if (r <= 0) return fail("recv");
+            got += r;
+        }
+    }
+    while (got < sizeof in) {
+        ssize_t r = recv(s, in + got, sizeof in - got, 0);
+        if (r <= 0) return fail("recv");
+        got += r;
+    }
+    printf("tcp client: %zu bytes echoed %s\n", got, memcmp(in, out, sizeof in) ? "DIFFERENT" : "intact");
+    struct sockaddr_in peer;
+    socklen_t plen = sizeof peer;
+    getpeername(s, (struct sockaddr *)&peer, &plen);
+    printf("getpeername: port %s\n", ntohs(peer.sin_port) == tcp ? "matches" : "WRONG");
+    struct sockaddr_in me;
+    socklen_t mlen = sizeof me;
+    getsockname(s, (struct sockaddr *)&me, &mlen);
+    printf("getsockname: family %d, port %s\n", me.sin_family, ntohs(me.sin_port) ? "set" : "ZERO");
+    close(s);
+
+    /* 2. Non-blocking connect, poll for writable, SO_ERROR. */
+    s = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    int r = connect(s, (struct sockaddr *)&a, sizeof a);
+    printf("nonblocking connect: %s\n", r == 0 ? "connected at once" : errno == EINPROGRESS ? "in progress" : strerror(errno));
+    struct pollfd p = { s, POLLOUT, 0 };
+    printf("poll for writable: %d\n", poll(&p, 1, 5000));
+    int err = -1;
+    socklen_t elen = sizeof err;
+    getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &elen);
+    printf("SO_ERROR: %d\n", err);
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL) & ~O_NONBLOCK);
+    send(s, "ping", 4, 0);
+    char b4[5] = { 0 };
+    for (size_t k = 0; k < 4;) {
+        ssize_t n = recv(s, b4 + k, 4 - k, 0);
+        if (n <= 0) return fail("recv ping");
+        k += n;
+    }
+    printf("echo after nonblocking connect: %s\n", b4);
+    close(s);
+
+    /* 3. UDP: three datagrams to the echo server. */
+    int u = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in ua = addr(host, udp);
+    int echoed = 0;
+    for (int i = 1; i <= 3; i++) {
+        char msg[32], back[64];
+        snprintf(msg, sizeof msg, "datagram %d", i);
+        for (int tries = 0; tries < 5; tries++) {
+            sendto(u, msg, strlen(msg), 0, (struct sockaddr *)&ua, sizeof ua);
+            struct pollfd up = { u, POLLIN, 0 };
+            if (poll(&up, 1, 1000) == 1) {
+                struct sockaddr_in from;
+                socklen_t fl = sizeof from;
+                ssize_t n = recvfrom(u, back, sizeof back - 1, 0, (struct sockaddr *)&from, &fl);
+                if (n > 0) {
+                    back[n] = 0;
+                    if (!strcmp(back, msg) && ntohs(from.sin_port) == udp) echoed++;
+                    break;
+                }
+            }
+        }
+    }
+    printf("udp: %d of 3 echoed\n", echoed);
+    close(u);
+
+    /* 4. Refused: nothing listens on port 1. */
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in none = addr(host, 1);
+    printf("connect to a closed port: %s\n", connect(s, (struct sockaddr *)&none, sizeof none) == 0 ? "connected?!" : strerror(errno));
+    close(s);
+
+    /* 5. Server: select() until the host connects, accept, answer in capitals. */
+    int l = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(l, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in la = addr("0.0.0.0", lport);
+    if (bind(l, (struct sockaddr *)&la, sizeof la) != 0) return fail("bind");
+    if (listen(l, 4) != 0) return fail("listen");
+    printf("listening\n");
+    fd_set rs;
+    FD_ZERO(&rs);
+    FD_SET(l, &rs);
+    struct timeval tv = { 30, 0 };
+    printf("select: %d\n", select(l + 1, &rs, 0, 0, &tv));
+    struct sockaddr_in ca;
+    socklen_t clen = sizeof ca;
+    int c = accept(l, (struct sockaddr *)&ca, &clen);
+    if (c < 0) return fail("accept");
+    char line[64];
+    size_t n = 0;
+    while (n < sizeof line - 1) {
+        ssize_t k = recv(c, line + n, 1, 0);
+        if (k <= 0 || line[n] == '\n') { n += k > 0; break; }
+        n++;
+    }
+    line[n] = 0;
+    for (size_t i = 0; i < n; i++) line[i] = toupper((unsigned char)line[i]);
+    send(c, line, n, 0);
+    line[n ? n - 1 : 0] = 0;
+    printf("served: %s\n", line);
+    close(c);
+    close(l);
+    return 0;
+}

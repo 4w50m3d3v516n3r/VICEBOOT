@@ -8,6 +8,7 @@ mod qemu;
 mod qmp;
 mod roms;
 mod screenshot;
+mod sockhost;
 mod util;
 mod musl;
 mod nethost;
@@ -713,6 +714,29 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 }
             }
         }
+        if test == "usernet" {
+            // Phase 8b: socket programs in ring 3 against the host side (sockhost).
+            for fw in [Fw::Bios, Fw::Uefi] {
+                let name = format!("ktest-usernet-{}", fw_tag(fw));
+                if !selected(&name) {
+                    continue;
+                }
+                let hp = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
+                let host = sockhost::start(hp, Duration::from_secs(60)).map_err(|e| format!("sockets host side: {e}"))?;
+                let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{hp}-:{}", sockhost::GUEST_LISTEN);
+                let devs = ["-netdev", netdev.as_str(), "-device", "virtio-net-pci,netdev=n0"];
+                let mut r = run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &devs, &[], &[])?;
+                let served = host.finish();
+                if served.as_deref() != Some("HELLO SERVER") {
+                    r.ok = false;
+                    r.detail = format!("the host client got {served:?} from the guest's server; {}", r.detail);
+                } else {
+                    r.detail = format!("{}; guest server answered the host", r.detail);
+                }
+                results.push(r);
+            }
+            continue;
+        }
         if test == "net" {
             // Phase 7: each NIC model on QEMU user-mode NAT, with the host side
             // (server for the guest, echo client through a port forward).
@@ -1095,6 +1119,10 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
         }
         // storage: its boot-partition tests run on VirtualBox's SATA controller too; the
         // fixture disks are QEMU-only (and checked only there).
+        if test == "usernet" {
+            SKIPPED.lock().unwrap().push((name, "needs QEMU's user-mode NAT and the WSL host side; ktest-net covers VirtualBox's network"));
+            continue;
+        }
         if test != "storage" && !qemu_devices_for(&test)?.is_empty() {
             // Needs QEMU's specific device set (e.g. qemu-xhci + usb-kbd/mouse/tablet/hub).
             SKIPPED.lock().unwrap().push((name, "needs QEMU's device set; not run on VirtualBox"));
