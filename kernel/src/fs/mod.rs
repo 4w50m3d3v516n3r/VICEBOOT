@@ -9,6 +9,7 @@
 //! trailing `/`, no `.`/`..`, `""` = the filesystem's root.
 
 pub mod fat;
+pub mod memfs;
 pub mod ramfs;
 
 use alloc::boxed::Box;
@@ -412,8 +413,24 @@ fn mount_storage() -> StorageInfo {
 /// Mounts the boot partition (after the block drivers ran). Missing storage is
 /// logged, not fatal: VICE still runs from the ramdisk, just without saving.
 pub fn init_storage() {
-    STORAGE.call_once(mount_storage);
+    STORAGE.call_once(|| {
+        let info = mount_storage();
+        // /tmp, and the data directories the boot partition couldn't provide
+        // (ISO boot), live in RAM: VICE needs somewhere to write (Phase 9).
+        let _ = mount("/tmp", Arc::new(memfs::MemFs::new(MEMFS_LIMIT)));
+        let have: Vec<String> = mounts().into_iter().map(|(at, _)| at).collect();
+        for d in DATA_DIRS {
+            let at = alloc::format!("/{d}");
+            if !have.contains(&at) {
+                let _ = mount(&at, Arc::new(memfs::MemFs::new(MEMFS_LIMIT)));
+            }
+        }
+        info
+    });
 }
+
+/// Upper bound for the contents of each RAM filesystem.
+const MEMFS_LIMIT: usize = 16 << 20;
 
 pub fn storage_info() -> StorageInfo {
     STORAGE.get().cloned().unwrap_or_default()

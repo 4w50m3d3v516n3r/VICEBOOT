@@ -90,6 +90,11 @@ pub fn pop() -> Option<Event> {
     crate::memory::critical(|| QUEUE.lock().pop_front())
 }
 
+/// Something is queued.
+pub fn pending() -> bool {
+    crate::memory::critical(|| !QUEUE.lock().is_empty())
+}
+
 /// Drop everything queued (tests start from a clean state).
 pub fn clear() {
     crate::memory::critical(|| QUEUE.lock().clear())

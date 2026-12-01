@@ -9,12 +9,14 @@ mod qmp;
 mod roms;
 mod screenshot;
 mod sockhost;
+mod testprogs;
 mod util;
 mod cxx;
 mod musl;
 mod nethost;
 mod userland;
 mod vbox;
+mod vice;
 mod wav;
 
 use std::path::{Path, PathBuf};
@@ -158,6 +160,9 @@ enum Expect {
     MustFail,
     /// Normal kernel booted with `cmdline: debug`: on-screen log instead of the pattern.
     DebugConsole,
+    /// Normal kernel with `cmdline: test-pattern`: the Phase 1 test pattern instead
+    /// of VICE, drawn, read back and checked on the screenshot.
+    TestPattern,
     /// Normal kernel with `cmdline: video-test hold-after=N`: the C64 test picture,
     /// changed by injected keys, then compared with the expected screen.
     VideoTest,
@@ -193,7 +198,10 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                 ("video.native: ", "native-resolution report (Phase 5)"),
                 ("audio.out: ", "sound output report (Phase 6)"),
                 ("net.ip: ", "network report (Phase 7)"),
-                ("boot.fb0.pattern: drawn, 0 readback mismatches", "test pattern drawn and read back"),
+                // Phase 9: straight into VICE; the kernel reports when READY is up.
+                ("vice: start 1: x64sc ", "VICE started"),
+                ("vice.ready: READY on screen ", "READY prompt reached (boot time)"),
+                ("vice: screen ", "the screen layout after READY"),
             ] {
                 if !starts(prefix) {
                     return Err(format!("no {what} (`{prefix}...`)"));
@@ -244,6 +252,11 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
                 return Err("video-test did not report its final screen".into());
             }
         }
+        Expect::TestPattern => {
+            if !starts("boot.fb0.pattern: drawn, 0 readback mismatches") || !has("VICEBOOT-RESULT: PASS") {
+                return Err("test pattern not drawn and read back".into());
+            }
+        }
         Expect::DebugConsole => {
             if !has("debug mode: on-screen log active, test pattern skipped") || !has("VICEBOOT-RESULT: PASS") {
                 return Err("kernel did not report the debug-mode on-screen log".into());
@@ -256,6 +269,13 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// VICE's start screen as x64sc renders it on Linux (Phase 9 boot checks).
+fn vice_reference() -> R<Vec<u8>> {
+    static REF: std::sync::OnceLock<Result<Vec<u8>, String>> = std::sync::OnceLock::new();
+    REF.get_or_init(|| vice::x64sc().and_then(|x| vice::reference_frame(&x)).and_then(|f| f.ok_or_else(|| "no C64 ROMs in roms/: no VICE reference frame".to_string())))
+        .clone()
 }
 
 struct CaseResult {
@@ -316,12 +336,14 @@ fn run_qemu_case_full(
     // UnitTests: a screenshot is taken if the binary holds after PASS (expected-panic
     // binaries do, so the panic screen is kept in out/test/); ordinary test binaries
     // leave through isa-debug-exit before that.
-    let want_shot = matches!(expect, Expect::Boot | Expect::DebugConsole | Expect::VideoTest);
-    let take_shot = matches!(expect, Expect::Boot | Expect::UnitTests | Expect::DebugConsole | Expect::VideoTest);
-    let o = qemu::run_headless(fw, media, image, &log_path, Duration::from_secs(60), &name, take_shot.then_some(png.as_path()), extra, interactions)?;
+    let want_shot = matches!(expect, Expect::Boot | Expect::DebugConsole | Expect::VideoTest | Expect::TestPattern);
+    let take_shot = matches!(expect, Expect::Boot | Expect::UnitTests | Expect::DebugConsole | Expect::VideoTest | Expect::TestPattern);
+    // The testprogs accuracy check starts VICE 66 times.
+    let limit = Duration::from_secs(if name.starts_with("ktest-testprogs") { 600 } else { 60 });
+    let o = qemu::run_headless(fw, media, image, &log_path, limit, &name, take_shot.then_some(png.as_path()), extra, interactions)?;
     // Held runs are stopped by QMP `quit` (exit 0); others leave through isa-debug-exit.
     let want_code = match expect {
-        Expect::Boot | Expect::DebugConsole | Expect::VideoTest => 0,
+        Expect::Boot | Expect::DebugConsole | Expect::VideoTest | Expect::TestPattern => 0,
         Expect::UnitTests if o.screenshot.is_some() => 0,
         Expect::UnitTests => qemu::EXIT_PASS,
         Expect::MustFail => qemu::EXIT_FAIL,
@@ -370,8 +392,10 @@ fn run_qemu_case_full(
                 screenshot::check_debug_console(&p, &o.log)
             } else if matches!(expect, Expect::VideoTest) {
                 screenshot::check_video_screen(&p, &o.log)
-            } else {
+            } else if matches!(expect, Expect::TestPattern) {
                 screenshot::check_test_pattern(&p, &o.log)
+            } else {
+                vice_reference().and_then(|r| screenshot::check_vice_screen(&p, &o.log, &r))
             } {
                 Ok(s) => shot_note = format!(", {s}"),
                 Err(e) => problems.push(format!("{e} ({})", p.display())),
@@ -400,7 +424,7 @@ fn screenshot_checker_rejects_wrong_image(good_png: &Path, log: &str) -> CaseRes
         let mut w = enc.write_header().map_err(|e| e.to_string())?;
         w.write_image_data(&vec![0u8; (img.width * img.height * 3) as usize]).map_err(|e| e.to_string())?;
         drop(w);
-        match screenshot::check_test_pattern(&bad, log) {
+        match screenshot::check_vice_screen(&bad, log, &vice_reference()?) {
             Ok(_) => Err("an all-black screenshot was accepted".into()),
             Err(_) => Ok(()),
         }
@@ -690,6 +714,12 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     // 1c. `cmdline: video-test` (out/viceboot-video.img for real screens): keys 2
     //     (full borders) and S (scanlines) are typed through QMP; the screenshot
     //     must then be the expected screen for those settings, status line aside.
+    // 1b'. `cmdline: test-pattern`: the Phase 1 pattern (framebuffer written and
+    //      read back) instead of VICE.
+    let tp = make_images_with(&k, &dir, "test-pattern", Some("test-pattern"))?;
+    for fw in [Fw::Bios, Fw::Uefi] {
+        results.push(run_qemu_case(format!("test-pattern-{}", fw_tag(fw)), fw, Media::Img, &tp.img, Expect::TestPattern)?);
+    }
     let v = make_images_with(&k, &dir, "video-test", Some("video-test hold-after=2"))?;
     for fw in [Fw::Bios, Fw::Uefi] {
         let name = format!("video-test-{}", fw_tag(fw));
@@ -818,6 +848,16 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             }
             continue;
         }
+        if test == "testprogs" {
+            // VICE's emulation doesn't depend on the firmware: one run. With the
+            // invariant TSC (what real PCs have) reading the clock is cheap, and VICE
+            // reads it every raster line in warp; with QEMU's HPET this case takes
+            // 9 minutes instead of about 2 (ADR 0018).
+            let (name, extra): (&str, &[&str]) =
+                if qemu::kvm_available() { ("ktest-testprogs-invtsc-uefi", &["-cpu", "host,+invtsc"]) } else { ("ktest-testprogs-uefi", &[]) };
+            results.push(run_qemu_case_with(name.into(), Fw::Uefi, Media::Img, &t.img, Expect::UnitTests, extra, &[])?);
+            continue;
+        }
         for fw in [Fw::Bios, Fw::Uefi] {
             let name = format!("ktest-{test}-{}", fw_tag(fw));
             let inter = interactions_for(&test);
@@ -873,6 +913,18 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 Expect::UnitTests,
                 &["-machine", "hpet=off"],
                 &["time: ref=acpi-pm-timer"],
+            )?);
+        }
+        if test == "vice" && qemu::kvm_available() {
+            // VICE with the clock real PCs have (invariant TSC: reading it costs no VM exit).
+            results.push(run_qemu_case_with(
+                "ktest-vice-invtsc-uefi".into(),
+                Fw::Uefi,
+                Media::Img,
+                &t.img,
+                Expect::UnitTests,
+                &["-cpu", "host,+invtsc"],
+                &["clock=tsc"],
             )?);
         }
         if test == "pci" {
@@ -1014,7 +1066,7 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
                             problems.push("no screenshot".into());
                             String::new()
                         }
-                        Some(p) => match screenshot::check_test_pattern(p, &o.log) {
+                        Some(p) => match vice_reference().and_then(|r| screenshot::check_vice_screen(p, &o.log, &r)) {
                             Ok(s) => s,
                             Err(e) => {
                                 problems.push(e);

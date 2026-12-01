@@ -174,6 +174,65 @@ pub fn check_test_pattern(png: &Path, log: &str) -> R<String> {
     }
 }
 
+/// Normal boot (Phase 9): the screen after READY must be VICE's start screen
+/// exactly as the same x64sc binary rendered it on Linux (`reference`, a
+/// `VBFRAME1` dump), scaled with the layout the kernel reports (the last
+/// `vice: screen WxH frame FWxFH out X,Y WxH scale S` line). The cursor cell
+/// (below READY.) is left out: its blink phase depends on timing.
+pub fn check_vice_screen(png: &Path, log: &str, reference: &[u8]) -> R<String> {
+    let line = log.lines().filter_map(|l| l.split_once("vice: screen ").map(|(_, r)| r)).last().ok_or("no `vice: screen` line (READY not reached?)")?;
+    let w: Vec<&str> = line.split_whitespace().collect();
+    let pair = |s: &str, sep: char| -> R<(u32, u32)> {
+        let (a, b) = s.split_once(sep).ok_or_else(|| format!("bad `{s}` in `{line}`"))?;
+        Ok((a.parse().map_err(|_| format!("bad `{s}`"))?, b.parse().map_err(|_| format!("bad `{s}`"))?))
+    };
+    let (sw, sh) = pair(w.first().ok_or("bad vice screen line")?, 'x')?;
+    let (fw, fh) = pair(w.get(2).ok_or("bad vice screen line")?, 'x')?;
+    if reference.len() < 16 || &reference[..8] != b"VBFRAME1" {
+        return Err("reference frame is not a VBFRAME1 dump".into());
+    }
+    let rw = u32::from_le_bytes(reference[8..12].try_into().unwrap());
+    let rh = u32::from_le_bytes(reference[12..16].try_into().unwrap());
+    if (rw, rh) != (fw, fh) {
+        return Err(format!("VICE's frame is {fw}x{fh} on VICEBOOT, {rw}x{rh} on Linux"));
+    }
+    let frame: Vec<u32> = reference[16..].chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let l = video::Layout::new(video::Rect { x: 0, y: 0, w: fw, h: fh }, sw, sh, None);
+    let want_line = format!("out {},{} {}x{} scale {}", l.out.x, l.out.y, l.out.w, l.out.h, l.sy);
+    if !line.contains(&want_line) {
+        return Err(format!("kernel layout `{line}` differs from the expected `{want_line}`"));
+    }
+    let img = Image::load_png(png)?;
+    if (img.width, img.height) != (sw, sh) {
+        return Err(format!("screenshot is {}x{}, kernel says {sw}x{sh}", img.width, img.height));
+    }
+    let want = video::render_screen(&l, &frame, fw as usize, sw, sh, false);
+    // Text starts at (32, 35) with VICE's normal borders; READY. is on row 5.
+    // VICE's PAL emulation blends neighbouring pixels, so the cursor also
+    // tints the pixels next to its cell: 2 pixels of margin.
+    let cursor = |fx: u32, fy: u32| (30..42).contains(&fx) && (35 + 6 * 8 - 2..35 + 7 * 8 + 2).contains(&fy);
+    let (mut bad, mut first, mut compared) = (0usize, None, 0usize);
+    for y in 0..sh {
+        for x in 0..sw {
+            let inside = x >= l.out.x && x < l.out.x + l.out.w && y >= l.out.y && y < l.out.y + l.out.h;
+            if inside && cursor(l.xmap[(x - l.out.x) as usize], (y - l.out.y) / l.sy) {
+                continue;
+            }
+            compared += 1;
+            let p = want[(y * sw + x) as usize];
+            let wantc = Rgb((p >> 16) as u8, (p >> 8) as u8, p as u8);
+            if img.at(x, y) != wantc {
+                bad += 1;
+                first.get_or_insert((x, y, img.at(x, y), wantc));
+            }
+        }
+    }
+    match first {
+        None => Ok(format!("VICE start screen as on Linux ({compared} pixels, cursor cell left out)")),
+        Some((x, y, got, wantc)) => Err(format!("{bad} pixels differ from VICE's Linux frame; first at ({x},{y}): got {got:?}, want {wantc:?}")),
+    }
+}
+
 #[cfg(test)]
 mod video_check_tests {
     use super::*;

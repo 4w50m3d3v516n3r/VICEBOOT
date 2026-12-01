@@ -38,12 +38,16 @@ WSL2, which has no direct access to USB drives.)
 
 | Image | On screen |
 |---|---|
-| `out/viceboot.img` | Phase 1 test pattern (colour bars, checkerboard), then the machine stops |
+| `out/viceboot.img` | **The C64** (Phase 9): VICE starts straight away, `READY.` with a blinking cursor after about 2 s |
 | `out/viceboot-debug.img` | The kernel log, then an input echo (keys, mouse, gamepads) |
 | `out/viceboot-video.img` | The Phase 5 **C64 test picture** through the real picture pipeline at 50 Hz |
 
 All three are the same kernel; only `cmdline:` in `limine.conf` differs (none, `debug`,
-`video-test`). `cargo xtask build` makes all three.
+`video-test`). `cargo xtask build` makes all three. (`cmdline: test-pattern` brings back the
+Phase 1 test pattern instead of VICE.)
+
+**The images contain the C64 ROMs from `roms/`. Use them on your own machines only; never publish
+or share them** (the ROMs are copyrighted, ADR 0004).
 
 ### The C64 test picture (`viceboot-video.img`)
 
@@ -86,12 +90,17 @@ found, or `none (...)` with the reason. `boot.media:` shows what Limine reported
 - Gigabyte B760M (your PC, `docs/hardware/desktop-orion.md`): F12 = boot menu; Secure Boot and CSM are under *Boot*.
   With CSM on, the RTX 3060 needs a legacy-capable VBIOS for a picture. If the screen stays black with CSM, that is the likely cause.
 
-## What you should see (Phase 1)
+## What you should see (Phase 9)
 
-A full-screen test pattern: a white frame, 16 vertical bars in the C64 palette (black, white,
-red, cyan, purple, green, blue, yellow, orange, brown, light red, dark grey, grey, light green,
-light blue, light grey) and a black-and-white checkerboard in the lower quarter. The machine then
-just stops (that's expected); power it off.
+The C64 start screen, scaled to fill the screen: `**** COMMODORE 64 BASIC V2 ****`, `READY.` and
+a blinking cursor, after about 2 seconds (the C64's own cold start runs in warp mode until READY,
+then real time). Keyboard (positional layout, docs/keymap.md) and the first gamepad (port 2) are
+connected to VICE, but not yet tested end to end (Phase 9c); please report what works. If VICE
+stops, a blue screen titled **VICE STOPPED** shows the reason and the log path
+(`/logs/vice.log`, `/logs/crash.txt` on the stick) for 5 seconds, then VICE starts again.
+
+The earlier Phase 1 test pattern (white frame, 16 bars in the C64 palette, checkerboard) is still
+in the kernel: `cmdline: test-pattern`.
 
 ## Debug mode: kernel log on screen
 
@@ -99,7 +108,7 @@ Real PCs have no serial port. To see the kernel log on screen, write
 **`out/viceboot-debug.img`** instead of `viceboot.img` (same kernel; its `limine.conf` adds
 `cmdline: debug`). `cargo xtask build` always produces both.
 
-Instead of the test pattern you then get the kernel log in light grey on black. It scrolls, and
+Instead of the C64 you then get the kernel log in light grey on black. It scrolls, and
 it ends with a `---- summary ----` block: firmware, number of CPUs, reclaimed memory, clock source and
 the TSC verdict, screen mode, PCI device count. A phone photo of that last screen is the most
 useful bug report. A kernel panic always shows a blue panic screen with a red title bar, debug mode or

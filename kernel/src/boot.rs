@@ -502,6 +502,8 @@ pub fn report() -> Result<(), &'static str> {
         }
     }
 
+    crate::boot_steps_report();
+
     // Short summary last: on a real PC the on-screen log wraps (no scrollback), so
     // the key facts must be on the final screen.
     kprintln!("---- summary ----");

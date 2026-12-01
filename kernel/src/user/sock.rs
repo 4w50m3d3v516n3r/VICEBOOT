@@ -441,6 +441,10 @@ pub fn readiness(f: &FdRef) -> (bool, bool, bool) {
             TcpState::Fresh(_) => (false, false, true),
         },
         Fd::Udp(u) => (u.sock.as_ref().is_some_and(|s| s.can_recv()), true, false),
+        Fd::Dev(d) => {
+            let (r, w) = super::dev::readiness(*d);
+            (r, w, false)
+        }
     }
 }
 

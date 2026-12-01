@@ -39,6 +39,7 @@ pub mod testing;
 pub mod time;
 pub mod usb;
 pub mod user;
+pub mod vicerun;
 // Phase 5: picture pipeline (`gfx`, so it does not shadow the `video` crate).
 pub mod gfx;
 
@@ -53,7 +54,42 @@ use core::sync::atomic::{AtomicBool, Ordering};
 ///
 /// Still runs on Limine's boot stack; callers switch to a guarded kernel stack
 /// afterwards with `memory::stack::run_on_new_stack`.
+/// Boot-time breakdown (Phase 9): the TSC at the end of each `init` step;
+/// converted to milliseconds in `boot_steps_report` once the TSC is calibrated.
+const STEPS: usize = 16;
+static STEP_TSC: [core::sync::atomic::AtomicU64; STEPS] = [const { core::sync::atomic::AtomicU64::new(0) }; STEPS];
+static STEP_NAME: spin::Mutex<[&str; STEPS]> = spin::Mutex::new([""; STEPS]);
+static STEP_N: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static START_TSC: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn step(name: &'static str) {
+    let i = STEP_N.fetch_add(1, Ordering::Relaxed);
+    if i < STEPS {
+        STEP_TSC[i].store(time::rdtsc(), Ordering::Relaxed);
+        STEP_NAME.lock()[i] = name;
+    }
+}
+
+/// `boot.steps: smp 412 ms, acpi 3 ms, ...`: how long each init step took
+/// (TSC-based; only meaningful where the TSC runs at a constant rate).
+pub fn boot_steps_report() {
+    let hz = time::tsc_hz();
+    if hz == 0 {
+        return;
+    }
+    let names = STEP_NAME.lock();
+    let mut last = START_TSC.load(Ordering::Relaxed);
+    let mut s = alloc::string::String::new();
+    for i in 0..STEP_N.load(Ordering::Relaxed).min(STEPS) {
+        let t = STEP_TSC[i].load(Ordering::Relaxed);
+        let _ = write!(s, "{}{} {} ms", if i > 0 { ", " } else { "" }, names[i], t.saturating_sub(last) * 1000 / hz);
+        last = t;
+    }
+    kprintln!("boot.steps: {s}{}", if time::tsc_trusted() { "" } else { " (TSC not trusted: rough)" });
+}
+
 pub fn init() {
+    START_TSC.store(time::rdtsc(), Ordering::Relaxed);
     serial::init();
     gdt::init_early();
     interrupts::init();
@@ -62,9 +98,11 @@ pub fn init() {
     boot::capture();
     // Boot CPU's own per-CPU data, GDT and TSS (guarded IST stacks).
     percpu::install(percpu::create(0, boot::info().bsp_lapic_id));
+    step("early");
     // All CPUs up before anything is calibrated (see smp::start).
     apic::init_mode();
     smp::start();
+    step("smp");
     let have_fb = fb::init();
     if have_fb && boot::cmdline_has("debug") {
         console::enable();
@@ -74,27 +112,36 @@ pub fn init() {
     if let Err(e) = acpi::init() {
         kprintln!("acpi: init failed: {e}");
     }
+    step("fb+acpi");
     if let Err(e) = time::init() {
         // No clock means no emulation timing; nothing sensible can run.
         panic!("no usable clock: {e}");
     }
+    step("clock");
     // Enables interrupts.
     if let Err(e) = apic::init() {
         panic!("interrupt controller setup failed: {e}");
     }
     smp::start_timers();
+    step("apic");
     pci::init();
     // Ramdisk (Phase 4a): ROMs, config defaults, VICE data.
     fs::init();
+    step("pci+ramdisk");
     ps2::init();
+    step("ps2");
     usb::init();
+    step("usb");
     // Phase 4b: drives, then the boot partition (/config, /disks, /logs).
     block::init();
     fs::init_storage();
+    step("storage");
     // Phase 6: sound (silent until something plays).
     audio::init();
+    step("audio");
     // Phase 7: network (DHCP runs in the background).
     net::init();
+    step("net");
 }
 
 /// Second boot stage, on a guarded kernel stack (after `run_on_new_stack`):

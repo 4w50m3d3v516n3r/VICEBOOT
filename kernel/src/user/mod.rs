@@ -7,6 +7,7 @@
 //! end, and frees everything. stdout/stderr go to the kernel log and are
 //! captured (tests compare them).
 
+pub mod dev;
 pub mod elf;
 pub mod entry;
 pub mod sock;
@@ -53,6 +54,8 @@ pub(crate) struct Process {
     pub errout: Vec<u8>,
     pub fault: Option<String>,
     pub fs_base: u64,
+    /// The program's path (`readlink("/proc/self/exe")`).
+    pub exe: String,
 }
 
 pub(crate) static PROC: Mutex<Option<Process>> = Mutex::new(None);
@@ -130,7 +133,11 @@ fn unmap_all(p: &Process) {
 
 /// Runs the static executable at `path` with `args` (args[0] is the program
 /// name) and environment `env` until it exits. Only one process at a time.
+/// When the latest program was started (ns since the kernel started; boot-time report).
+pub static STARTED_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 pub fn run(path: &str, args: &[&str], env: &[&str]) -> Result<Exit, String> {
+    STARTED_NS.store(crate::time::now_ns(), core::sync::atomic::Ordering::Relaxed);
     let data = crate::fs::read(path).map_err(|e| alloc::format!("{path}: {e:?}"))?;
     if PROC.lock().is_some() {
         return Err("a process is already running".into());
@@ -159,6 +166,7 @@ pub fn run(path: &str, args: &[&str], env: &[&str]) -> Result<Exit, String> {
         errout: Vec::new(),
         fault: None,
         fs_base: 0,
+        exe: String::from(path),
     });
     entry::init_cpu();
     let code = entry::enter(l.entry, rsp);

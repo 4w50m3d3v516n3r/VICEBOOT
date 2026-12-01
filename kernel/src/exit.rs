@@ -19,6 +19,8 @@ const QEMU_PASS: u32 = 0x10;
 const QEMU_FAIL: u32 = 0x11;
 
 fn qemu_exit(code: u32) {
+    // Everything printed must be on the wire before QEMU goes away.
+    crate::serial::flush();
     // SAFETY: port 0xF4 is QEMU's debug-exit device when configured, otherwise unused.
     unsafe { outl(ISA_DEBUG_EXIT, code) };
 }
@@ -51,6 +53,8 @@ pub fn fail(why: core::fmt::Arguments) -> ! {
 }
 
 pub fn halt_forever() -> ! {
+    // No more timer ticks to feed the UART after this.
+    crate::serial::flush();
     loop {
         // SAFETY: interrupts are off; hlt just parks the CPU.
         unsafe { core::arch::asm!("cli; hlt", options(nomem, nostack)) };

@@ -131,6 +131,13 @@ pub fn run_headless(
         mkdirs(d)?;
     }
     let _ = std::fs::remove_file(serial_log);
+    // QEMU writes the serial port byte by byte. On /mnt/f (9P to Windows) every
+    // write costs ~200 us, which the guest feels: a 6 KB boot report took over a
+    // second (Phase 9). So QEMU writes to the Linux filesystem; the log is copied
+    // to `serial_log` at the end.
+    let live = cache().join("serial").join(format!("{tag}.log"));
+    mkdirs(live.parent().unwrap())?;
+    let _ = std::fs::remove_file(&live);
     // Unix sockets don't work on /mnt/f (9P), so the QMP socket lives in the cache.
     let sock = cache().join(format!("qmp-{tag}.sock"));
     let _ = std::fs::remove_file(&sock);
@@ -139,7 +146,7 @@ pub fn run_headless(
     // Per-case machine variations (e.g. no HPET, invariant TSC); later options win.
     c.args(extra);
     c.args(["-display", "none", "-monitor", "none"]);
-    c.arg("-serial").arg(format!("file:{}", serial_log.display()));
+    c.arg("-serial").arg(format!("file:{}", live.display()));
     c.arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display()));
     // stderr to a file: an unread pipe would block QEMU once its buffer fills.
     let stderr = std::fs::File::create(serial_log.with_extension("stderr")).map_err(|e| e.to_string())?;
@@ -168,7 +175,7 @@ pub fn run_headless(
             break (None, true);
         }
         if next_interaction < interactions.len() && interaction_error.is_none() {
-            let log = std::fs::read_to_string(serial_log).unwrap_or_default();
+            let log = std::fs::read_to_string(&live).unwrap_or_default();
             let i = &interactions[next_interaction];
             if log.contains(i.when) {
                 let r = (|| -> R<()> {
@@ -189,7 +196,7 @@ pub fn run_headless(
         }
         if let Some(path) = screenshot {
             if shot.is_none() {
-                let log = std::fs::read_to_string(serial_log).unwrap_or_default();
+                let log = std::fs::read_to_string(&live).unwrap_or_default();
                 // Only kernels that announce VICEBOOT-HOLD stay up; others are about to exit.
                 let holding = log.lines().any(|l| l.trim_end() == "VICEBOOT-HOLD");
                 if result_line(&log) == Some("VICEBOOT-RESULT: PASS") && holding {
@@ -213,7 +220,8 @@ pub fn run_headless(
     };
     let elapsed = start.elapsed();
     let _ = std::fs::remove_file(&sock);
-    let log = std::fs::read_to_string(serial_log).unwrap_or_default();
+    let log = std::fs::read_to_string(&live).unwrap_or_default();
+    std::fs::write(serial_log, &log).map_err(|e| format!("write {}: {e}", serial_log.display()))?;
     Ok(Outcome { exit_code, timed_out, log, elapsed, screenshot: shot, interactions_done: next_interaction, interaction_error })
 }
 

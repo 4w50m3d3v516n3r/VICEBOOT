@@ -21,7 +21,7 @@ use super::{BRK_MAX, MMAP_END, PROC, Process};
 use crate::fs::{self, OpenMode};
 use crate::memory::PAGE;
 use crate::memory::paging::{self, USER_TOP};
-use crate::{kprint, kprintln, time};
+use crate::{kprintln, time};
 
 // Linux error numbers.
 pub const EPERM: i64 = 1;
@@ -67,6 +67,8 @@ pub enum Fd {
     Dir { entries: Vec<fs::DirEntry>, pos: usize, path: String },
     Tcp(Box<super::sock::TcpFd>),
     Udp(Box<super::sock::UdpFd>),
+    /// /dev/vbvideo, /dev/vbaudio, /dev/vbinput, /dev/null, /dev/zero (Phase 9).
+    Dev(super::dev::Dev),
 }
 
 impl Drop for super::sock::TcpFd {
@@ -222,9 +224,12 @@ fn resolve(dirfd: i64, path: &str) -> Result<String, i64> {
 
 // ------------------------------------------------------------------ console
 
+/// stdout/stderr: kept per process (tests, the crash screen), not mirrored to
+/// the kernel log: on the serial port that costs the program the transmit
+/// time (VICE writes its own log file). The debug image shows it on screen.
 fn console_write(stream: u8, b: &[u8]) {
     with_proc(|p| if stream == 2 { p.errout.extend_from_slice(b) } else { p.output.extend_from_slice(b) });
-    kprint!("{}", String::from_utf8_lossy(b));
+    crate::console::write_fmt(format_args!("{}", String::from_utf8_lossy(b)));
 }
 
 // ------------------------------------------------------------------ files
@@ -234,11 +239,15 @@ fn do_read(fd: u64, buf: &mut [u8], at: Option<u64>) -> R {
     if matches!(&*f.lock(), Fd::Tcp(_) | Fd::Udp(_)) {
         return if at.is_some() { Err(ESPIPE) } else { super::sock::recv(&f, buf).map(|r| r.0) };
     }
+    let dev = if let Fd::Dev(d) = &*f.lock() { Some(*d) } else { None };
+    if let Some(d) = dev {
+        return super::dev::read(d, buf);
+    }
     let mut g = f.lock();
     match &mut *g {
         Fd::Console(_) => Ok(0), // stdin: end of file (keyboard input comes with VICE)
         Fd::Dir { .. } => Err(EISDIR),
-        Fd::Tcp(_) | Fd::Udp(_) => Err(ESPIPE),
+        Fd::Tcp(_) | Fd::Udp(_) | Fd::Dev(_) => Err(ESPIPE),
         Fd::File { f, pos, .. } => {
             let off = at.unwrap_or(*pos);
             let n = f.read_at(off, buf).map_err(errno)?;
@@ -255,6 +264,10 @@ fn do_write(fd: u64, buf: &[u8], at: Option<u64>) -> R {
     if matches!(&*f.lock(), Fd::Tcp(_) | Fd::Udp(_)) {
         return if at.is_some() { Err(ESPIPE) } else { super::sock::send(&f, buf, None) };
     }
+    let dev = if let Fd::Dev(d) = &*f.lock() { Some(*d) } else { None };
+    if let Some(d) = dev {
+        return super::dev::write(d, buf);
+    }
     let mut g = f.lock();
     match &mut *g {
         Fd::Console(s) => {
@@ -264,7 +277,7 @@ fn do_write(fd: u64, buf: &[u8], at: Option<u64>) -> R {
             Ok(buf.len() as i64)
         }
         Fd::Dir { .. } => Err(EISDIR),
-        Fd::Tcp(_) | Fd::Udp(_) => Err(ESPIPE),
+        Fd::Tcp(_) | Fd::Udp(_) | Fd::Dev(_) => Err(ESPIPE),
         Fd::File { f, pos, append, flags, .. } => {
             if *flags & O_ACCMODE == 0 {
                 return Err(EBADF);
@@ -290,8 +303,25 @@ fn do_write(fd: u64, buf: &[u8], at: Option<u64>) -> R {
     }
 }
 
+fn readlink(dirfd: i64, path: u64, buf: u64, size: u64) -> R {
+    let p = ustr(path)?;
+    if p == "/proc/self/exe" {
+        let exe = with_proc(|p| p.exe.clone());
+        let n = exe.len().min(size as usize);
+        ubuf_mut(buf, n as u64)?.copy_from_slice(&exe.as_bytes()[..n]);
+        return Ok(n as i64);
+    }
+    let p = resolve(dirfd, &p)?;
+    fs::metadata(&p).map_err(errno)?;
+    Err(EINVAL) // exists, but is not a link
+}
+
 fn openat(dirfd: i64, path: u64, flags: u64) -> R {
     let path = resolve(dirfd, &ustr(path)?)?;
+    if let Some(d) = super::dev::open(&path) {
+        let fd = Arc::new(Mutex::new(Fd::Dev(d)));
+        return with_proc(|p| fd_alloc(p, fd, 0));
+    }
     let meta = fs::metadata(&path);
     if let Ok(m) = meta {
         if flags & O_CREAT != 0 && flags & O_EXCL != 0 {
@@ -360,6 +390,7 @@ fn fstat(fd: u64, out: u64) -> R {
         Fd::Dir { path, .. } => stat_of(Some(fs::Kind::Dir), 0, path),
         Fd::File { f, path, .. } => stat_of(Some(fs::Kind::File), f.size(), path),
         Fd::Tcp(_) | Fd::Udp(_) => Stat { mode: 0o140777, nlink: 1, blksize: 4096, ..Default::default() },
+        Fd::Dev(_) => stat_of(None, 0, "/dev"),
     };
     put(out, st)?;
     Ok(0)
@@ -585,7 +616,44 @@ fn uname(out: u64) -> R {
 
 static UNKNOWN: spin::Mutex<BTreeSet<u64>> = spin::Mutex::new(BTreeSet::new());
 
+/// Per system call number: calls and nanoseconds spent (diagnostics, tests).
+const NSTAT: usize = 512;
+static CALLS: [core::sync::atomic::AtomicU64; NSTAT] = [const { core::sync::atomic::AtomicU64::new(0) }; NSTAT];
+static CALL_NS: [core::sync::atomic::AtomicU64; NSTAT] = [const { core::sync::atomic::AtomicU64::new(0) }; NSTAT];
+
+/// (number, calls, total ns) for every system call used since the last reset, most time first.
+pub fn call_stats() -> alloc::vec::Vec<(usize, u64, u64)> {
+    use core::sync::atomic::Ordering::Relaxed;
+    let mut v: alloc::vec::Vec<_> = (0..NSTAT).filter(|&i| CALLS[i].load(Relaxed) > 0).map(|i| (i, CALLS[i].load(Relaxed), CALL_NS[i].load(Relaxed))).collect();
+    v.sort_by(|a, b| b.2.cmp(&a.2));
+    v
+}
+
+/// nanosleep: total time asked for (the time spent is in `call_stats`).
+pub static SLEEP_ASKED_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub fn reset_call_stats() {
+    SLEEP_ASKED_NS.store(0, core::sync::atomic::Ordering::Relaxed);
+    use core::sync::atomic::Ordering::Relaxed;
+    for i in 0..NSTAT {
+        CALLS[i].store(0, Relaxed);
+        CALL_NS[i].store(0, Relaxed);
+    }
+}
+
 pub fn dispatch(f: &mut SyscallFrame) -> i64 {
+    use core::sync::atomic::Ordering::Relaxed;
+    let nr = f.nr as usize;
+    let t0 = time::now_ns();
+    let r = dispatch_inner(f);
+    if nr < NSTAT {
+        CALLS[nr].fetch_add(1, Relaxed);
+        CALL_NS[nr].fetch_add(time::now_ns() - t0, Relaxed);
+    }
+    r
+}
+
+fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
     let (a0, a1, a2, a3, a4, a5) = (f.a0, f.a1, f.a2, f.a3, f.a4, f.a5);
     let r: R = match f.nr {
         0 => ubuf_mut(a1, a2).and_then(|b| do_read(a0, b, None)),
@@ -673,6 +741,10 @@ pub fn dispatch(f: &mut SyscallFrame) -> i64 {
             out[b.len()] = 0;
             Ok(b.len() as i64 + 1)
         })(),
+        // readlink(path, buf, size), readlinkat(dirfd, path, buf, size): there are
+        // no symbolic links; only /proc/self/exe exists (VICE finds its files with it).
+        89 => readlink(AT_FDCWD, a0, a1, a2),
+        267 => readlink(a0 as i64, a1, a2, a3),
         80 => ustr(a0).and_then(|p| resolve(AT_FDCWD, &p)).and_then(|p| {
             if fs::metadata(&p).map_err(errno)?.kind != fs::Kind::Dir {
                 return Err(ENOTDIR);
@@ -712,6 +784,7 @@ pub fn dispatch(f: &mut SyscallFrame) -> i64 {
             })
         }),
         16 => fd_get(a0).and_then(|fd| match (&*fd.lock(), a1) {
+            (Fd::Dev(d), _) => super::dev::ioctl(*d, a1, a2),
             // TIOCGWINSZ on the console: 25 rows, 80 columns (so stdout is a tty).
             (Fd::Console(_), 0x5413) => put(a2, [25u16, 80, 0, 0]).map(|_| 0),
             (Fd::Console(_), _) => Err(EINVAL),
@@ -788,6 +861,7 @@ pub fn dispatch(f: &mut SyscallFrame) -> i64 {
             Ok(s)
         }
         35 => read_timespec(a0).map(|d| {
+            SLEEP_ASKED_NS.fetch_add(d, core::sync::atomic::Ordering::Relaxed);
             sleep_until(time::now_ns() + d);
             0
         }),
@@ -810,7 +884,6 @@ pub fn dispatch(f: &mut SyscallFrame) -> i64 {
             if out != 0 { put(out, v).map(|_| 0) } else { Ok(0) }
         }
         95 => Ok(0o022),
-        89 | 267 => Err(EINVAL), // readlink: there are no symbolic links
         // Sockets (8b).
         41 => super::sock::socket(a0, a1),
         49 => super::sock::bind(a0, a1, a2),

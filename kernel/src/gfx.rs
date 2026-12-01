@@ -120,6 +120,14 @@ pub fn stats() -> Stats {
     STATE.lock().as_ref().map(|s| s.stats).unwrap_or_default()
 }
 
+/// Something else drew on the screen (error screen): the next `present`
+/// repaints everything, borders included.
+pub fn invalidate() {
+    if let Some(s) = STATE.lock().as_mut() {
+        s.key = None;
+    }
+}
+
 pub fn reset_stats() {
     if let Some(s) = STATE.lock().as_mut() {
         s.stats = Stats::default();

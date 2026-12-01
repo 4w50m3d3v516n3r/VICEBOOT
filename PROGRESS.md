@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 8 done (2026-12-01): userland, musl + Linux syscall subset + libc++ (ADR 0017). `cargo xtask test all`: 130 passed, 0 failed. Open in Step 1: Phase 6b (USB Audio Class), 7f (hardware-only network drivers). Next: Phase 9 (VICE port).**
+**Phase 9 in progress (2026-12-01): VICE x64sc runs on VICEBOOT: frame byte-identical to Linux, real time, 66/66 testprogs as on Linux (ADR 0018). Open in Phase 9: default boot into VICE + boot time (9b), binary monitor / input / sound / media tests (9c). Open in Step 1: Phase 6b (USB Audio Class), 7f (hardware-only network drivers).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -209,7 +209,18 @@ Open / not yet verified:
 - Tests: `ktest-user` (QEMU BIOS + UEFI, VirtualBox EFI), `ktest-usernet` (QEMU BIOS + UEFI; VirtualBox skipped, its network is covered by `ktest-net`).
 - Not yet (when VICE needs it, Phase 9): threads (`clone`, real futex waits), pipes, signal delivery, keyboard on stdin. Noted: QEMU's NAT gets no immediate reset when it connects to a guest port nobody listens on yet (it retries after 3 s); worth checking whether smoltcp should answer such a SYN with RST, as Linux does.
 
-Phases 9–12: not started.
+## Phase 9: VICE port (ADR 0018)
+
+- [x] **9a** x64sc 3.10 built static for musl by xtask (`xtask/src/vice.rs`): pristine `vice/` mirrored into the cache, overlay `vice-port/` (headless UI's `video.c`, `vsyncarch.c`, `ui.c`, `archdep.h`), VICE's own configure with generated `vb-cc`/`vb-c++` wrappers, zlib 1.3.1 (GPG-verified, pinned), incremental (only changed libraries are rebuilt; a header change reaches every library). Stripped binary 3.7 MiB in the ramdisk with VICE's palettes and the ROMs from `roms/` under `/vice`.
+- [x] Kernel devices `/dev/vbvideo` (frame → Phase 5 scaler), `/dev/vbaudio` (→ HDA queue; a 48 kHz null sink without audio hardware), `/dev/vbinput` (keyboard through `c64keymap` → C64 matrix + SHIFT handling, RESTORE, first pad → port 2), `/dev/null`, `/dev/zero`; `readlink("/proc/self/exe")`; per-syscall statistics.
+- [x] `ktest-vice` (QEMU BIOS, UEFI, UEFI + invariant TSC): the frame after 3 C64 seconds is **byte-identical to the same binary on Linux**; real time 50.11–50.14 frames/s (PAL 50.125) from frame 50 on, with and without the sound device; clock monotonic; no VICE errors.
+- [x] **9d** Accuracy: 66 VICE testprogs (CPU 64doc/Acid800/asap, CIA ciavarious/irqdelay, VIC-II sprite collisions; options from VICE's own testbench list, SVN r46462, SHA-256 pinned, test-only, no licence statement) give **exit 0 on Linux and the same on VICEBOOT: 66/66** (`ktest-testprogs-invtsc-uefi`, 114 s). The first version "passed" with VICE failing to start on both sides (program path not last); xtask now rejects a reference that isn't all 0, and the kernel test asserts it.
+- [~] **9b** Boot straight into VICE: the normal kernel starts `/bin/x64sc` under a supervisor (`kernel/src/vicerun.rs`: restart on exit; after a crash an error screen with the log paths, `/logs/crash.txt`, restart; `ktest-vicerun` BIOS + UEFI). VICE's home is `/config/vice`, its log `/logs/vice.log`; a RAM filesystem provides `/tmp` and, after an ISO boot, `/config`, `/disks`, `/logs`. The overlay detects BASIC's READY in screen memory and reports it (`vice.ready:` with a breakdown). **Fast cold start**: warp from power-on until READY (at most 3 C64 seconds; untouched if warp is already on; `+vbfastboot` turns it off). The boot cases (QEMU BIOS/UEFI × img/ISO/USB/USB-MBR) compare the screenshot with VICE's start screen as the same binary renders it on Linux, pixel for pixel except the cursor cell: 8/8 identical. **Boot time in QEMU: READY 1.7–1.9 s after the kernel started** (VICE starts at 120–250 ms). The Phase 1 test pattern stays available (`cmdline: test-pattern`, cases `test-pattern-*`). Still to do: VirtualBox runs (boot time target < 3 s there).
+- [ ] **9c** Binary monitor reachable on TCP 6502 (host test), keyboard injection through the whole chain (type a BASIC line, check the result through the monitor), sound through HDA (SID tone in the QEMU recording), disk image and cartridge autostart.
+- Found and fixed on the way: serial output blocked callers for the transmit time (now a ring fed by the timer tick); user stdout mirrored to the serial port cost VICE a second (now kept per process); **QEMU's serial log on /mnt/f cost ~230 µs per byte** (9P write per byte; the 6 KB boot report took 1.1 s), now written on the Linux filesystem and copied at the end: 7 µs per byte, every QEMU case got faster; VICE's `-default` resets `-directory`; warp mode drops frames by wall clock (no warp for frame comparisons); VICE 3.10 has no `WarpMode` resource and applies its start-up warp setting after the first frame; a stub `readlink`.
+- Limitation (ADR 0018): where the TSC isn't usable (QEMU without `+invtsc`, VirtualBox on Hyper-V) every clock read is a timer-device access. Real time is unaffected, but warp mode reaches only ~4× instead of ~7×.
+
+Phases 10–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
 
@@ -237,6 +248,8 @@ Toolchain gaps found while checking: `cc65` (ca65/ld65) is needed for the ROM so
 - Secure Boot state: unknown (the check needs admin).
 
 ## Known failures
+
+- (open, 2026-12-01) `ktest-storage-uefi` timed out once in a full QEMU run: the USB mass-storage fixtures (after AHCI and NVMe, which passed) didn't finish within 60 s. Not reproduced in the next 3 runs of the case (8.3–8.5 s each). Cause unknown; watching it. Log of the failed run: `out/test/qemu-ktest-storage-uefi.log` at the time (not kept).
 
 - (resolved 2026-11-30) WSL2 did not start. History:
   - 2026-11-30 01:37 reboot: the hypervisor now runs (`HypervisorPresent=True`), but the VirtualMachinePlatform install was **not applied**. CBS.log: "Deferring startup processing at users request … requiring shutdown processing", and `RebootPending` is still set, so `vmcompute.exe` (Host Compute Service) is missing and WSL keeps failing with `HCS_E_SERVICE_NOT_AVAILABLE`. Fix: a clean Start-menu restart so servicing runs (SETUP.md §1).

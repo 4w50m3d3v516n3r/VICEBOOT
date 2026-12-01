@@ -121,6 +121,13 @@ fn next(x: &mut u64) -> u64 {
 
 #[test_case]
 fn heap_is_correct_under_concurrent_use() {
+    // The heap total is compared before and after: the network stack must not
+    // allocate in between, so wait until DHCP has its lease (it once arrived in
+    // the middle of this test, 28 KiB "leaked").
+    let until = time::now_ns() + 10_000_000_000;
+    while kernel::net::stack::config().is_some_and(|c| c.address.is_none()) && time::now_ns() < until {
+        cpu::idle();
+    }
     let used_before = heap::stats().1;
     let sums = smp::parallel(|cpu| {
         let mut rng = 0x9E37_79B9_7F4A_7C15u64 ^ (cpu as u64 + 1) * 0x1000_0001;

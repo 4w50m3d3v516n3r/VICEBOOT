@@ -1,0 +1,74 @@
+/*
+ * viceboot.h - the devices the VICEBOOT kernel offers VICE (Phase 9, ADR 0018).
+ *
+ * Kept in sync with kernel/src/user/dev.rs. GPL-2.0-or-later (part of the
+ * VICE port).
+ *
+ *   /dev/vbvideo  ioctl VB_IOC_PRESENT: show a frame of 0x00RRGGBB pixels;
+ *                 the kernel scales it to the screen (Phase 5 pipeline).
+ *                 ioctl VB_IOC_READY: the READY prompt appeared (boot time).
+ *   /dev/vbaudio  write(): interleaved 16-bit stereo PCM, blocks until queued;
+ *                 ioctl VB_IOC_AUDIO_SPACE: free space in frames;
+ *                 ioctl VB_IOC_AUDIO_RATE: sample rate in Hz;
+ *                 ioctl VB_IOC_AUDIO_LATENCY(arg = frames): the queue limit.
+ *   /dev/vbinput  read(): struct vb_event records, non-blocking (0 = none).
+ */
+#ifndef VICEBOOT_DEVICES_H
+#define VICEBOOT_DEVICES_H
+
+#include <stdint.h>
+
+#define VB_DEV_VIDEO "/dev/vbvideo"
+#define VB_DEV_AUDIO "/dev/vbaudio"
+#define VB_DEV_INPUT "/dev/vbinput"
+
+#define VB_IOC_PRESENT        0x56420001u
+#define VB_IOC_SCREEN_INFO    0x56420002u
+#define VB_IOC_READY          0x56420003u  /* arg = frame: BASIC's READY. is on screen */
+#define VB_IOC_AUDIO_SPACE    0x56420010u
+#define VB_IOC_AUDIO_RATE     0x56420011u
+#define VB_IOC_AUDIO_LATENCY  0x56420012u
+
+/* VB_IOC_PRESENT flags */
+#define VB_PRESENT_ASPECT     0x1u  /* correct the pixel aspect */
+#define VB_PRESENT_SCANLINES  0x2u
+#define VB_PRESENT_NTSC       0x4u  /* NTSC pixel aspect instead of PAL */
+
+struct vb_present {
+    uint64_t pixels;       /* user address of the first pixel */
+    uint32_t width;        /* pixels per row shown */
+    uint32_t height;       /* rows */
+    uint32_t pitch;        /* bytes per row in memory */
+    uint32_t flags;        /* VB_PRESENT_* */
+};
+
+struct vb_screen_info {
+    uint32_t width;
+    uint32_t height;
+};
+
+/* struct vb_event.type */
+#define VB_EV_KEY      1  /* C64 matrix key: a = row, b = column, c = VB_KEY_* */
+#define VB_EV_RESTORE  2  /* c = 1 down, 0 up */
+#define VB_EV_JOY      3  /* a = control port (1 or 2), value = VB_JOY_* bits */
+#define VB_EV_HOSTKEY  4  /* a host key without a C64 meaning: a = HID usage, c = 1 down */
+
+#define VB_KEY_DOWN       0x01
+#define VB_KEY_SHIFT_ON   0x10  /* press SHIFT with it (e.g. CRSR UP = SHIFT + CRSR DOWN) */
+#define VB_KEY_SHIFT_OFF  0x20  /* release SHIFT while it is down */
+
+#define VB_JOY_UP    0x01
+#define VB_JOY_DOWN  0x02
+#define VB_JOY_LEFT  0x04
+#define VB_JOY_RIGHT 0x08
+#define VB_JOY_FIRE  0x10
+
+struct vb_event {
+    uint8_t type;
+    uint8_t a;
+    uint8_t b;
+    uint8_t c;
+    uint32_t value;
+};
+
+#endif

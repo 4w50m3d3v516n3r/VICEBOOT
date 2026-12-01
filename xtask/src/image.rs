@@ -88,6 +88,44 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.file(&format!("bin/nettests/{}", t.name), &t.elf).map_err(wr)?;
         w.file(&format!("bin/nettests/{}.expected", t.name), t.expected.as_bytes()).map_err(wr)?;
     }
+    // Phase 9: VICE x64sc and its data files (ADR 0018).
+    let x64sc = crate::vice::x64sc()?;
+    w.file("bin/x64sc", &std::fs::read(&x64sc).map_err(|e| format!("read {}: {e}", x64sc.display()))?).map_err(wr)?;
+    w.dir("vice").map_err(wr)?;
+    w.dir("vice/C64").map_err(wr)?;
+    w.dir("vice/DRIVES").map_err(wr)?;
+    for (name, data) in crate::vice::data_files()? {
+        w.file(&format!("vice/{name}"), &data).map_err(wr)?;
+    }
+    // The Linux reference run for ktest-vice: its arguments (one per line) and frame.
+    if let Some(frame) = crate::vice::reference_frame(&x64sc)? {
+        w.dir("vice-test").map_err(wr)?;
+        w.file("vice-test/args", crate::vice::REFERENCE_ARGS.join("\n").as_bytes()).map_err(wr)?;
+        w.file("vice-test/last.frame", &frame).map_err(wr)?;
+        // The testprogs accuracy check (ktest-testprogs): the programs and, per
+        // test, the Linux exit code and the arguments (tab-separated).
+        let progs = crate::testprogs::fetch()?;
+        let (sys, home) = crate::vice::stage_linux()?;
+        let codes = crate::testprogs::reference(&x64sc, &progs, &sys, &home)?;
+        let mut list = String::new();
+        let mut dirs = std::collections::BTreeSet::new();
+        w.dir("testprogs").map_err(wr)?;
+        for (t, code) in crate::testprogs::TESTS.iter().zip(&codes) {
+            let mut d = String::from("testprogs");
+            for part in t.dir.split('/') {
+                d = format!("{d}/{part}");
+                if dirs.insert(d.clone()) {
+                    w.dir(&d).map_err(wr)?;
+                }
+            }
+            let path = format!("testprogs/{}/{}", t.dir, t.prg);
+            let data = std::fs::read(progs.join(t.dir).join(t.prg)).map_err(|e| e.to_string())?;
+            w.file(&path, &data).map_err(wr)?;
+            let args = crate::testprogs::args(t);
+            list.push_str(&format!("{code}\t{}/{}\t/{path}\t{}\n", t.dir, t.prg, args.join("\t")));
+        }
+        w.file("testprogs/list", list.as_bytes()).map_err(wr)?;
+    }
     let mut roms = Vec::new();
     let dir = root().join("roms");
     if let Ok(rd) = std::fs::read_dir(&dir) {

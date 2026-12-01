@@ -42,12 +42,18 @@ pub fn show(info: &PanicInfo) {
 /// both text pixels and title background, and the body has the body colour.
 /// Used by expected-panic tests.
 pub fn verify_drawn() -> bool {
+    verify_drawn_title(TITLE)
+}
+
+/// The same check for any screen in this style with the title `title`
+/// (also `vicerun`'s error screen).
+pub fn verify_drawn_title(title: &str) -> bool {
     let Some(fb) = FB.get() else { return false };
     let scale = crate::console::scale_for(fb);
     let (mut text, mut bar) = (0u32, 0u32);
     let row_y = GLYPH * scale;
     for y in row_y..row_y + GLYPH * scale {
-        for x in 0..(TITLE.len() as u32 + 2) * GLYPH * scale {
+        for x in 0..(title.len() as u32 + 2) * GLYPH * scale {
             let c = fb.get(x, y);
             if testpattern::close(c, FG) {
                 text += 1;

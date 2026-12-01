@@ -15,21 +15,24 @@ extern "C" fn _start() -> ! {
 }
 
 extern "C" fn kmain() -> ! {
+    let t_init = kernel::time::now_ns();
     kernel::late_init();
     kprintln!("VICEBOOT kernel {} starting", env!("CARGO_PKG_VERSION"));
+    kprintln!("boot.time: init done at {} ms, late_init done at {} ms", t_init / 1_000_000, kernel::time::now_ns() / 1_000_000);
 
     if let Err(e) = boot::report() {
         exit::fail(format_args!("{e}"));
     }
+    kprintln!("boot.report: done at {} ms", kernel::time::now_ns() / 1_000_000);
 
     if boot::cmdline_has("video-test") {
         video_test();
     }
 
-    if kernel::console::enabled() {
-        kprintln!("debug mode: on-screen log active, test pattern skipped");
-    } else {
+    if boot::cmdline_has("test-pattern") {
+        // The Phase 1 test pattern instead of VICE (checks a screen without VICE).
         draw_test_pattern_on_all_framebuffers();
+        exit::pass_and_hold();
     }
 
     if cfg!(feature = "selftest-fail") {
@@ -37,11 +40,15 @@ extern "C" fn kmain() -> ! {
     }
 
     if kernel::console::enabled() {
+        kprintln!("debug mode: on-screen log active, test pattern skipped");
         chime();
         exit::announce_pass_hold();
         input_echo()
     }
-    exit::pass_and_hold()
+    // Normal boot (Phase 9): straight into VICE, nothing else on screen. The
+    // test harness hears PASS once the READY screen is up.
+    kernel::user::dev::ANNOUNCE_READY.store(true, core::sync::atomic::Ordering::Relaxed);
+    kernel::vicerun::run_forever()
 }
 
 fn alloc_name(prefix: &str, name: &str) -> heapless_name::Name {
