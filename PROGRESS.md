@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 4 done (2026-12-01): ramdisk + VFS (4a), AHCI/NVMe/USB storage, GPT, FAT32 read/write, persistent `/config` `/disks` `/logs` (4b). `cargo xtask test all`: 95 passed, 0 failed. Next: Phase 5 (graphics).**
+**Phase 5 done (2026-12-01): graphics pipeline (ADR 0014). `cargo xtask test all`: 105 passed, 0 failed. Next: Phase 6 (audio, Intel HDA).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -170,7 +170,16 @@ Open / not yet verified:
 - LAPTOP-VEGA (2026-12-01): NVMe and USB stick work, but the stick had an **MBR** table → no boot volume. Fixed: MBR reader (primary + logical), boot partition by Limine's MBR disk ID + partition number, `boot-*-usb-mbr` cases and an MBR fixture disk; FAT labels were decoded as 8.3 names (fixed). Re-test on the laptop pending. `docs/usb-stick.md` now says which way of writing the stick allows saving.
 - Not tested yet: NVMe/SATA on the desktop-orion; UAS-only devices; FAT volumes not made by us (other sticks with disk images: Phase 10). A power cut in the last step of a replace can leak the old file's clusters (space only, ADR 0013).
 
-Phases 5–12: not started.
+## Phase 5: Graphics (ADR 0014)
+
+- [x] `shared/video`: layout (integer scaling, optional PAL/NTSC pixel aspect from VICE's values, VICE border modes from `vicii-timing.h`, small-screen fallback), scaler, optional scanlines; host tests with hand-computed layouts for 640×480 … 3840×2160.
+- [x] Kernel `gfx`: full-screen RAM back buffer, row copies of the picture rectangle into the write-combined framebuffer (per-pixel conversion for non-XRGB8888 formats), frame-time stats, 50.125 Hz pacing (sleep + spin, no catch-up rush, missed-frame count), EDID native mode + Limine mode list (framebuffer request revision 1) in the boot report.
+- [x] Tests: `ktest-video` (QEMU BIOS + UEFI, VirtualBox EFI): 16 layouts read back exactly; 100-frame timing; pacing; EDID parser. The final screen is compared with the expected screen in **every pixel** at 1280×800 (BIOS, UEFI), 1920×1080 (BIOS, UEFI), 800×600, 640×480 (scales 2, 3, 2, 1); a host test shows the comparison catches one wrong pixel. Boot tests require the `video.mode`/`video.native` lines.
+- Measured per frame: QEMU/KVM 1280×800 ≈ 0.2 ms, 1920×1080 ≈ 0.4 ms; VirtualBox 1024×768 ≈ 1.1 ms (max 3.2 ms). Pacing: 50 frames within 0.01 ms (QEMU) / 0.3 ms (VirtualBox) of 50 × 19.950 ms.
+- Deviation (ADR 0014): native (EDID) mode instead of "highest GOP mode"; a wrong mode is fixed with `resolution:` in `limine.conf` (settings UI in Phase 10). No vsync on GOP: tearing possible, documented.
+- Not tested yet: real hardware (LAPTOP-VEGA 1920×1080 should give scale 3); non-XRGB8888 framebuffers only by the per-pixel path's code review, no test machine has one.
+
+Phases 6–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
 
