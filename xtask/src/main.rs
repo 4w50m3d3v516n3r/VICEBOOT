@@ -474,7 +474,15 @@ fn persist_case(fw: Fw, img: &Path) -> R<CaseResult> {
 }
 
 /// NIC models the network test runs on (Phase 7): (firmware, QEMU device).
-const NET_MODELS: &[(Fw, &str)] = &[(Fw::Bios, "virtio-net-pci"), (Fw::Uefi, "virtio-net-pci")];
+const NET_MODELS: &[(Fw, &str)] = &[
+    (Fw::Bios, "virtio-net-pci"),
+    (Fw::Uefi, "virtio-net-pci"),
+    // Intel e1000 family (Phase 7b): 82540EM, 82574L, 82576.
+    (Fw::Bios, "e1000"),
+    (Fw::Uefi, "e1000"),
+    (Fw::Uefi, "e1000e"),
+    (Fw::Uefi, "igb"),
+];
 
 /// Storage fixture disks (Phase 4b): (tag, block size, QEMU arguments that
 /// attach `{file}`). Each must show up as `storage: fixture VBTEST-<tag> ok on <device>`.
@@ -1017,6 +1025,48 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
         let t = make_images(&exe, &dir, &format!("ktest-{test}"))?;
         let name = format!("ktest-{test}-efi");
         if !selected(&name) {
+            continue;
+        }
+        if test == "net" {
+            // Phase 7 on VirtualBox NAT: its Intel 82540EM and its virtio NIC. The
+            // guest reaches the host server via 10.0.2.2 (Windows localhost, forwarded
+            // into WSL); the echo client runs on Windows (nethost::Client::Windows).
+            for (nictype, tag) in [("82540EM", "e1000"), ("virtio", "virtio-net")] {
+                let name = format!("ktest-net-{tag}-efi");
+                if !selected(&name) {
+                    continue;
+                }
+                eprintln!("xtask: vbox {name} ...");
+                let host = nethost::start_with(Duration::from_secs(90), nethost::Client::Windows).map_err(|e| format!("net host side: {e}"))?;
+                let natpf = format!("echo,tcp,127.0.0.1,{},,7", host.echo_port);
+                // VirtualBox 7 blocks guest access to the host loopback unless asked.
+                let extra = ["--nic1", "nat", "--nictype1", nictype, "--natpf1", natpf.as_str(), "--nat-localhostreachable1", "on"];
+                let nonce = host.nonce.clone();
+                let o = vbox::run_case_full(&name, Fw::Uefi, Media::Img, &t.img, Duration::from_secs(90), &[], &extra);
+                let res = host.finish();
+                let r = match o {
+                    Ok(o) => {
+                        let mut problems = Vec::new();
+                        if let Err(e) = check_log(&o.log, Fw::Uefi, Expect::UnitTests) {
+                            problems.push(e);
+                        }
+                        if !o.log.contains(&format!("net: host replied: HOST {nonce}")) {
+                            problems.push(format!("guest did not get the host's nonce (host saw hello from {:?})", res.hello_from));
+                        }
+                        if res.echo.is_none() {
+                            problems.push(format!("echo through the port forward failed: {:?} after {} attempts", res.last_echo_error, res.echo_attempts));
+                        }
+                        let model = o.log.lines().find_map(|l| l.strip_prefix("net.dev: ")).unwrap_or("?").to_string();
+                        if problems.is_empty() {
+                            CaseResult { suite: "vbox", name, ok: true, detail: format!("{:.1} s; {model}; {}", o.elapsed.as_secs_f64(), res.echo.unwrap_or_default()) }
+                        } else {
+                            CaseResult { suite: "vbox", name, ok: false, detail: format!("{} (log: out/test/vbox-{test}…)", problems.join("; ")) }
+                        }
+                    }
+                    Err(e) => CaseResult { suite: "vbox", name, ok: false, detail: e },
+                };
+                results.push(r);
+            }
             continue;
         }
         // storage: its boot-partition tests run on VirtualBox's SATA controller too; the

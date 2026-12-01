@@ -65,10 +65,6 @@ pub struct KeyInjection {
     pub scancodes: Vec<&'static str>,
 }
 
-pub fn run_case_with(case: &str, fw: Fw, media: Media, image: &Path, timeout: Duration, keys: &[KeyInjection]) -> R<Outcome> {
-    run_case_full(case, fw, media, image, timeout, keys, &[])
-}
-
 /// `vm_extra`: additional `modifyvm` arguments (e.g. USB keyboard/tablet).
 pub fn run_case_full(case: &str, fw: Fw, media: Media, image: &Path, timeout: Duration, keys: &[KeyInjection], vm_extra: &[&str]) -> R<Outcome> {
     let vm = format!("viceboot-test-{case}");

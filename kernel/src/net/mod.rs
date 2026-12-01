@@ -5,6 +5,7 @@
 //! Everything is polled: drivers expose `send`/`recv`, and the stack is
 //! polled from the 1 kHz timer tick (and by any socket call).
 
+pub mod e1000;
 pub mod stack;
 pub mod tcp;
 pub mod virtio;
@@ -70,6 +71,7 @@ pub fn mac_text(m: [u8; 6]) -> alloc::string::String {
 /// link (DHCP in the background; nothing here waits for the network).
 pub fn init() {
     virtio::init();
+    e1000::init();
     stack::init();
 }
 
