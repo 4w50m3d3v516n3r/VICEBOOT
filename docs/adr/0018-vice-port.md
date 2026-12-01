@@ -93,21 +93,41 @@ have):
 - the clock is monotonic without stalls ≥ 50 ms; appending log lines to FAT32 costs < 2 ms.
 
 `ktest-testprogs-invtsc-uefi`: 66 of VICE's own test programs (see docs/resources.md) give exit
-0 on Linux and the same on VICEBOOT. xtask refuses a Linux reference that isn't all 0: the first
+0 on Linux and the same on VICEBOOT. They run with `-seed 1`: with VICE's time-based seed,
+`CPU/Acid800/cpu_timing.prg` failed about one run in four on Linux too. xtask refuses a Linux reference that isn't all 0: the first
 version of this test "passed" while VICE failed to start on both sides (the program path must be
 VICE's last argument).
+
+`vice-keyboard-monitor-{bios,uefi}` (QEMU): boot normally, type `PRINT 42` + RETURN through
+QEMU's PS/2 keyboard, read the C64 screen memory over VICE's binary monitor (TCP 6502, forwarded
+by QEMU): `PRINT 42` and ` 42` below it. First version lost keys: all queued events were applied
+in one frame, so a press and release between two KERNAL keyboard scans vanished; the overlay now
+changes each key at most once per frame.
+
+`ktest-vicemedia-{bios,uefi}`: a D64 made by xtask autostarts through the emulated 1541 (exit
+42), an 8K CRT runs at power-on (exit 43), a gamepad event (injected where the HID driver puts
+it) arrives on control port 2 (exit 17 = up + fire), and a SID tone program is recorded by QEMU
+from the HD Audio output: 440 Hz, about 4.9 s, steady level.
 
 `ktest-vicerun` (BIOS + UEFI): a crashing program gets the error screen, `/logs/crash.txt` and a
 restart; a normal end restarts without the error screen.
 
-## Limitation: clock reads without a usable TSC
+## Clock reads without a usable TSC: the fast user clock
 
-VICE reads `CLOCK_MONOTONIC_RAW` once per raster line. Without an invariant TSC (QEMU's default
-CPU; VirtualBox on Hyper-V, whose TSC the kernel rejects as unstable) each read is an HPET or PM
-timer access, a VM exit costing 5–16 µs in nested virtualisation. Real time is unaffected
-(measured), but warp mode tops out at about 4× real time instead of about 7×, and the testprogs
-run takes 9 minutes instead of 2. Real PCs from the last 15 years have an invariant TSC. A
-vDSO with a coarse clock would remove the cost; not worth it now.
+VICE reads `CLOCK_MONOTONIC_RAW` once per raster line (15,700 times per C64 second). Without a
+usable TSC (QEMU's default CPU; VirtualBox on Hyper-V, whose TSC the kernel rejects as unstable)
+each read was an HPET or PM-timer access, a VM exit: 5–16 µs in QEMU (warp only ~4×, testprogs 9
+minutes instead of 2) and **100 µs on VirtualBox, where VICE managed only 18–19 of 50 frames per
+second**. So user programs read a fast clock (`time::fast_now_ns`): with a trusted TSC the
+precise clock (a read costs nothing anyway); otherwise a value the boot CPU's 1 kHz timer tick
+keeps, re-anchored to the reference counter every 4 ticks and advanced one tick period in between
+(capped, so a fast timer can't build up a lead). Reads touch no device; resolution 1 ms; measured
+at most 1.2 ms from the precise clock, monotonic. `nanosleep`/`clock_nanosleep` also wait until
+the fast clock shows the target, so a program never measures its sleep as short. The kernel's
+own timing (`now_ns`) stays precise. Measured on VirtualBox EFI: `clock_gettime` 1.1 µs instead
+of 62–100 µs, VICE 50.10–50.20 frames/s instead of 18–19 (the per-syscall statistics had to move
+to TSC ticks as well: they read the precise clock twice per call). Alternative: a vDSO with the same data; more work for the
+same effect, since the syscall itself is cheap (the device read was the cost).
 
 ## Why
 

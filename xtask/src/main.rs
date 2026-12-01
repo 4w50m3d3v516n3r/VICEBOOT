@@ -11,16 +11,18 @@ mod screenshot;
 mod sockhost;
 mod testprogs;
 mod util;
+mod c64media;
 mod cxx;
 mod musl;
 mod nethost;
 mod userland;
 mod vbox;
+mod vicemon;
 mod vice;
 mod wav;
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use qemu::{Fw, Media};
 use util::{R, cache, out};
@@ -269,6 +271,49 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Phase 9c: type `PRINT 42` + RETURN on the booted C64 and read the result
+/// from screen memory through VICE's binary monitor.
+fn vice_keyboard_monitor_case(name: &str, fw: Fw, img: &Path, port: u16) -> CaseResult {
+    let log_path = qemu::log_path(name);
+    let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{port}-:6502");
+    let extra = ["-netdev", netdev.as_str(), "-device", "virtio-net-pci,netdev=n0"];
+    let t0 = Instant::now();
+    let run = qemu::run_session(fw, img, &log_path, Duration::from_secs(60), name, &extra, "VICEBOOT-HOLD", |q| {
+        for k in ["p", "r", "i", "n", "t", "spc", "4", "2", "ret"] {
+            q.execute("send-key", serde_json::json!({ "keys": [{"type": "qcode", "data": k}] }))?;
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        // The monitor may need a moment (DHCP, listen socket): retry for 10 s.
+        let addr = format!("127.0.0.1:{port}");
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut mon = loop {
+            match vicemon::Monitor::connect(&addr, Duration::from_secs(5)) {
+                Ok(m) => break m,
+                Err(e) if Instant::now() > until => return Err(e),
+                Err(_) => std::thread::sleep(Duration::from_millis(500)),
+            }
+        };
+        let mem = mon.read_memory(0x0400, 0x07E7)?;
+        mon.exit()?;
+        Ok(vicemon::screen_text(&mem))
+    });
+    let (ok, detail) = match run {
+        Err(e) => (false, e),
+        Ok((_, Err(e))) => (false, format!("{e} (log: {})", log_path.display())),
+        Ok((_, Ok(rows))) => {
+            let typed = rows.iter().position(|r| r == "PRINT 42");
+            match typed {
+                Some(i) if rows.get(i + 1).map(String::as_str) == Some(" 42") => {
+                    (true, format!("{:.1} s; typed `PRINT 42`, the monitor read ` 42` on row {} of the C64 screen", t0.elapsed().as_secs_f64(), i + 2))
+                }
+                _ => (false, format!("screen over the monitor doesn't show PRINT 42 / 42: {:?}", rows.iter().filter(|r| !r.is_empty()).collect::<Vec<_>>())),
+            }
+        }
+    };
+    CaseResult { suite: "qemu", name: name.to_string(), ok, detail }
 }
 
 /// VICE's start screen as x64sc renders it on Linux (Phase 9 boot checks).
@@ -693,6 +738,15 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             &["fs.boot-volume: usb0.s1.l0 #1 \"VICEBOOT\" found by MBR disk ID + partition number from Limine", "MBR type 0x0c", &want],
         )?);
     }
+    // 1d. Phase 9c: keyboard through the whole chain (PS/2 -> kernel -> c64keymap ->
+    //     /dev/vbinput -> VICE -> BASIC) and VICE's binary monitor on TCP 6502: type
+    //     `PRINT 42`, then read the C64's screen memory over the monitor.
+    for (fw, port) in [(Fw::Bios, 46502u16), (Fw::Uefi, 46503)] {
+        let name = format!("vice-keyboard-monitor-{}", fw_tag(fw));
+        if selected(&name) {
+            results.push(vice_keyboard_monitor_case(&name, fw, &imgs.img, port));
+        }
+    }
     let ref_png = qemu::png_path("boot-uefi-img");
     let ref_log = std::fs::read_to_string(qemu::log_path("boot-uefi-img")).unwrap_or_default();
     if ref_png.exists() && selected("harness-rejects-wrong-screenshot") {
@@ -845,6 +899,32 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         if test == "persist" {
             for fw in [Fw::Bios, Fw::Uefi] {
                 results.push(persist_case(fw, &t.img)?);
+            }
+            continue;
+        }
+        if test == "vicemedia" {
+            // Phase 9c: disk image + cartridge (exit codes, in the kernel test) and
+            // a SID tone through HD Audio, recorded by QEMU and checked here.
+            for fw in [Fw::Bios, Fw::Uefi] {
+                let name = format!("ktest-vicemedia-{}", fw_tag(fw));
+                if !selected(&name) {
+                    continue;
+                }
+                let wav = out().join("test").join(format!("qemu-{name}.wav"));
+                let _ = std::fs::remove_file(&wav);
+                let dev = format!("wav,id=snd0,path={},out.frequency=48000,out.channels=2,out.format=s16", wav.display());
+                let devs = ["-audiodev", dev.as_str(), "-device", "intel-hda,id=hda", "-device", "hda-output,audiodev=snd0,bus=hda.0,use-timer=false"];
+                let mut r = run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &devs, &["vicemedia: tone program done"], &[])?;
+                if r.ok {
+                    match wav::check_steady_tone(&wav, 440.0, 3000.0) {
+                        Ok(s) => r.detail = format!("{}; SID tone recorded: {s}", r.detail),
+                        Err(e) => {
+                            r.ok = false;
+                            r.detail = format!("SID tone recording ({}): {e}", wav.display());
+                        }
+                    }
+                }
+                results.push(r);
             }
             continue;
         }
@@ -1174,6 +1254,10 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
         // fixture disks are QEMU-only (and checked only there).
         if test == "usernet" {
             SKIPPED.lock().unwrap().push((name, "needs QEMU's user-mode NAT and the WSL host side; ktest-net covers VirtualBox's network"));
+            continue;
+        }
+        if test == "testprogs" {
+            SKIPPED.lock().unwrap().push((name, "emulation accuracy doesn't depend on the hypervisor; runs in QEMU (66 VICE starts exceed VirtualBox's 90 s)"));
             continue;
         }
         if test != "storage" && !qemu_devices_for(&test)?.is_empty() {

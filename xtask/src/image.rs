@@ -102,6 +102,12 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.dir("vice-test").map_err(wr)?;
         w.file("vice-test/args", crate::vice::REFERENCE_ARGS.join("\n").as_bytes()).map_err(wr)?;
         w.file("vice-test/last.frame", &frame).map_err(wr)?;
+        // Phase 9c (ktest-vicemedia): a disk image, a cartridge, a SID tone.
+        w.dir("vice-test/media").map_err(wr)?;
+        w.file("vice-test/media/test.d64", &crate::c64media::d64("VICEBOOT", "TEST", &crate::c64media::exit_prg(42))).map_err(wr)?;
+        w.file("vice-test/media/test.crt", &crate::c64media::crt_exit("VICEBOOT TEST", 43)).map_err(wr)?;
+        w.file("vice-test/media/tone.prg", &crate::c64media::tone_prg(440.0)).map_err(wr)?;
+        w.file("vice-test/media/joy.prg", &crate::c64media::joystick_prg()).map_err(wr)?;
         // The testprogs accuracy check (ktest-testprogs): the programs and, per
         // test, the Linux exit code and the arguments (tab-separated).
         let progs = crate::testprogs::fetch()?;

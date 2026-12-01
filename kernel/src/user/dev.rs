@@ -179,6 +179,10 @@ impl NullSink {
         let now = crate::time::now_ns();
         let played = (now.saturating_sub(self.at_ns)) * NULL_RATE / 1_000_000_000;
         if played > 0 {
+            if played > self.level && self.level > 0 {
+                // Ran empty: the writer was late, the time is lost (like a real device).
+                NULL_UNDERRUNS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            }
             self.level = self.level.saturating_sub(played);
             // Advance only by the time the played frames took (no drift from rounding).
             self.at_ns = if self.level == 0 { now } else { self.at_ns + played * 1_000_000_000 / NULL_RATE };
@@ -186,6 +190,9 @@ impl NullSink {
         self.level
     }
 }
+
+/// Times the null sink ran empty while something had been queued (tests).
+pub static NULL_UNDERRUNS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 fn null_space() -> u64 {
     let max = NULL_MAX.load(core::sync::atomic::Ordering::Relaxed);

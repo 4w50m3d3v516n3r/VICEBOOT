@@ -26,6 +26,7 @@
 #include "vice.h"
 
 #include <fcntl.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "joyport.h"
@@ -90,11 +91,54 @@ static void vb_key(int row, int col, int c)
     keyboard_set_keyarr_any(row, col, down);
 }
 
+/* Events read from the kernel but not applied yet. Per frame each key (and
+ * RESTORE, each joystick port) changes at most once: a key pressed and
+ * released between two frames would otherwise never be seen by the KERNAL's
+ * keyboard scan (every 1/60 s), and the key would be lost. */
+#define VB_QUEUE 512
+static struct vb_event vb_queue[VB_QUEUE];
+static unsigned int vb_q_head, vb_q_tail;
+
+/* Identifies what an event changes: matrix position, RESTORE, joy port. */
+static int vb_event_target(const struct vb_event *e)
+{
+    switch (e->type) {
+        case VB_EV_KEY:
+            return (e->a & 7) * 8 + (e->b & 7);
+        case VB_EV_RESTORE:
+            return 64;
+        case VB_EV_JOY:
+            return 65 + (e->a & 1);
+        default:
+            return -1;
+    }
+}
+
+static void vb_apply(const struct vb_event *e)
+{
+    switch (e->type) {
+        case VB_EV_KEY:
+            vb_key(e->a, e->b, e->c);
+            break;
+        case VB_EV_RESTORE:
+            machine_set_restore_key(e->c ? 1 : 0);
+            break;
+        case VB_EV_JOY:
+            if (e->a == 1 || e->a == 2) {
+                joystick_set_value_absolute(e->a == 1 ? JOYPORT_1 : JOYPORT_2, (uint16_t)e->value);
+            }
+            break;
+        default:
+            break; /* host keys: the settings UI (Phase 10) */
+    }
+}
+
 static void vb_poll_input(void)
 {
     struct vb_event ev[64];
     ssize_t n;
     int i;
+    uint8_t changed[67];
 
     if (vb_input_fd == -2) {
         vb_input_fd = open(VB_DEV_INPUT, O_RDONLY | O_NONBLOCK);
@@ -105,27 +149,28 @@ static void vb_poll_input(void)
     if (vb_input_fd < 0) {
         return;
     }
-    while ((n = read(vb_input_fd, ev, sizeof ev)) > 0) {
+    /* Fetch what the kernel has, as far as the queue takes it. */
+    while (vb_q_tail - vb_q_head <= VB_QUEUE - 64 && (n = read(vb_input_fd, ev, sizeof ev)) > 0) {
         for (i = 0; i < (int)(n / (ssize_t)sizeof ev[0]); i++) {
-            switch (ev[i].type) {
-                case VB_EV_KEY:
-                    vb_key(ev[i].a, ev[i].b, ev[i].c);
-                    break;
-                case VB_EV_RESTORE:
-                    machine_set_restore_key(ev[i].c ? 1 : 0);
-                    break;
-                case VB_EV_JOY:
-                    if (ev[i].a == 1 || ev[i].a == 2) {
-                        joystick_set_value_absolute(ev[i].a == 1 ? JOYPORT_1 : JOYPORT_2, (uint16_t)ev[i].value);
-                    }
-                    break;
-                default:
-                    break; /* host keys: the settings UI (Phase 10) */
-            }
+            vb_queue[vb_q_tail++ % VB_QUEUE] = ev[i];
         }
         if (n < (ssize_t)sizeof ev) {
             break;
         }
+    }
+    /* Apply in order, until something would change a second time this frame. */
+    memset(changed, 0, sizeof changed);
+    while (vb_q_head != vb_q_tail) {
+        const struct vb_event *e = &vb_queue[vb_q_head % VB_QUEUE];
+        int t = vb_event_target(e);
+        if (t >= 0) {
+            if (changed[t]) {
+                break;
+            }
+            changed[t] = 1;
+        }
+        vb_apply(e);
+        vb_q_head++;
     }
 }
 

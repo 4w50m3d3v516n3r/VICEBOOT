@@ -138,6 +138,8 @@ pub static STARTED_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::Atomi
 
 pub fn run(path: &str, args: &[&str], env: &[&str]) -> Result<Exit, String> {
     STARTED_NS.store(crate::time::now_ns(), core::sync::atomic::Ordering::Relaxed);
+    // Frame statistics (first frame, count) are per program.
+    dev::reset_frame_stats();
     let data = crate::fs::read(path).map_err(|e| alloc::format!("{path}: {e:?}"))?;
     if PROC.lock().is_some() {
         return Err("a process is already running".into());

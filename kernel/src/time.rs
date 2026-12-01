@@ -108,6 +108,47 @@ pub fn tick() {
     }
 }
 
+/// The fast clock for user programs (Phase 9, ADR 0018): `now_ns` when the TSC
+/// drives it (a read costs nothing); otherwise a value the boot CPU's timer
+/// tick maintains, so a read touches no timer device. Without a usable TSC,
+/// every `now_ns` reads the HPET or PM timer, a VM exit costing 5–100 µs
+/// (VirtualBox on Hyper-V: 100 µs), and VICE reads the clock once per raster
+/// line: on VirtualBox it managed 19 of 50 frames per second.
+///
+/// The tick re-anchors to `now_ns` every `FAST_RESYNC` ticks and advances by
+/// one tick period in between, at most up to the next re-anchor, so a timer
+/// running fast can't build up a lead. Monotonic; resolution one tick.
+static FAST_NS: AtomicU64 = AtomicU64::new(0);
+static FAST_ANCHOR: AtomicU64 = AtomicU64::new(0);
+const FAST_RESYNC: u64 = 4;
+
+pub fn fast_now_ns() -> u64 {
+    if tsc_trusted() {
+        return now_ns();
+    }
+    match FAST_NS.load(Ordering::Acquire) {
+        0 => now_ns(), // ticks not running yet
+        v => v,
+    }
+}
+
+/// Boot CPU, every timer tick (`tick_ns` apart).
+pub fn fast_tick(tick: u64, tick_ns: u64) {
+    if tsc_trusted() {
+        return;
+    }
+    let v = if tick % FAST_RESYNC == 0 || FAST_ANCHOR.load(Ordering::Relaxed) == 0 {
+        let n = now_ns();
+        FAST_ANCHOR.store(n, Ordering::Relaxed);
+        n
+    } else {
+        let anchor = FAST_ANCHOR.load(Ordering::Relaxed);
+        let cap = anchor + (FAST_RESYNC - 1) * tick_ns;
+        (FAST_NS.load(Ordering::Relaxed) + tick_ns).min(cap)
+    };
+    FAST_NS.fetch_max(v, Ordering::AcqRel);
+}
+
 pub fn ref_hz() -> u64 {
     match REF.get().expect("time::init not called") {
         Ref::Hpet { hz, .. } => *hz,

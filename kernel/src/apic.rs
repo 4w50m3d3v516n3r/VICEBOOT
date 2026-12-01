@@ -257,6 +257,8 @@ fn timer_tick(_v: u8) {
             if t % TIMER_HZ == 0 {
                 time::tick();
             }
+            // The cheap clock for user programs (time::fast_now_ns).
+            time::fast_tick(t, 1_000_000_000 / TIMER_HZ);
             // USB events (HID reports etc.): 1 ms latency is plenty for input.
             crate::usb::poll();
             // Log output queued for the UART.

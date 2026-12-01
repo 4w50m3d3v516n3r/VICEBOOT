@@ -563,12 +563,22 @@ fn epoch_at_boot() -> i64 {
     })
 }
 
+/// User clocks read the fast clock (`time::fast_now_ns`: no timer device
+/// access when the TSC isn't usable; ADR 0018).
 fn clock_ns(clk: u64) -> Result<u64, i64> {
-    let mono = time::now_ns();
+    let mono = time::fast_now_ns();
     match clk {
         0 | 5 | 8 | 11 => Ok((epoch_at_boot().max(0) as u64) * 1_000_000_000 + mono), // REALTIME (+ COARSE, ALARM, TAI)
         1 | 2 | 3 | 4 | 6 | 7 | 9 => Ok(mono),
         _ => Err(EINVAL),
+    }
+}
+
+/// After a sleep: also wait until the fast clock (what the program reads)
+/// shows `until`, so a program that measures its sleep never sees it short.
+fn fast_catch_up(until: u64) {
+    while time::fast_now_ns() < until {
+        crate::cpu::idle();
     }
 }
 
@@ -624,7 +634,13 @@ static CALL_NS: [core::sync::atomic::AtomicU64; NSTAT] = [const { core::sync::at
 /// (number, calls, total ns) for every system call used since the last reset, most time first.
 pub fn call_stats() -> alloc::vec::Vec<(usize, u64, u64)> {
     use core::sync::atomic::Ordering::Relaxed;
-    let mut v: alloc::vec::Vec<_> = (0..NSTAT).filter(|&i| CALLS[i].load(Relaxed) > 0).map(|i| (i, CALLS[i].load(Relaxed), CALL_NS[i].load(Relaxed))).collect();
+    // Counted in TSC ticks (a read costs nothing); converted here, roughly where
+    // the TSC isn't trusted (statistics only).
+    let hz = time::tsc_hz().max(1);
+    let mut v: alloc::vec::Vec<_> = (0..NSTAT)
+        .filter(|&i| CALLS[i].load(Relaxed) > 0)
+        .map(|i| (i, CALLS[i].load(Relaxed), (CALL_NS[i].load(Relaxed) as u128 * 1_000_000_000 / hz as u128) as u64))
+        .collect();
     v.sort_by(|a, b| b.2.cmp(&a.2));
     v
 }
@@ -644,11 +660,13 @@ pub fn reset_call_stats() {
 pub fn dispatch(f: &mut SyscallFrame) -> i64 {
     use core::sync::atomic::Ordering::Relaxed;
     let nr = f.nr as usize;
-    let t0 = time::now_ns();
+    // TSC, not `now_ns`: without a trusted TSC `now_ns` reads a timer device,
+    // which cost two PM-timer exits (~60 us) per system call on VirtualBox.
+    let t0 = time::rdtsc();
     let r = dispatch_inner(f);
     if nr < NSTAT {
         CALLS[nr].fetch_add(1, Relaxed);
-        CALL_NS[nr].fetch_add(time::now_ns() - t0, Relaxed);
+        CALL_NS[nr].fetch_add(time::rdtsc().wrapping_sub(t0), Relaxed);
     }
     r
 }
@@ -862,7 +880,9 @@ fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
         }
         35 => read_timespec(a0).map(|d| {
             SLEEP_ASKED_NS.fetch_add(d, core::sync::atomic::Ordering::Relaxed);
+            let start = time::fast_now_ns();
             sleep_until(time::now_ns() + d);
+            fast_catch_up(start + d);
             0
         }),
         230 => (|| {
@@ -870,6 +890,10 @@ fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
             let now = clock_ns(a0)?;
             let target = if a1 & 1 != 0 { d } else { now + d };
             sleep_until(time::now_ns() + target.saturating_sub(now));
+            // The program measures with the fast clock: it must show the target too.
+            while clock_ns(a0)? < target {
+                crate::cpu::idle();
+            }
             Ok(0)
         })(),
         24 => Ok(0),

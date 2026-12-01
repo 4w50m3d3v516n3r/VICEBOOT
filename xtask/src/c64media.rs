@@ -1,0 +1,207 @@
+//! Small C64 programs and media for the Phase 9 end-to-end tests (ADR 0018):
+//! a PRG with a BASIC stub, a D64 disk image holding it, an 8K CRT cartridge,
+//! and a SID tone program. Hand-assembled 6502 code, with the listings next
+//! to the bytes. They write to VICE's debug cartridge register ($D7FF) so the
+//! emulator exits with a known status: proof that the code ran.
+
+/// `10 SYS 2061` at $0801, machine code from $080D: (load address + bytes).
+pub fn prg_with_basic_stub(code: &[u8]) -> Vec<u8> {
+    let mut v = vec![0x01, 0x08]; // load address $0801
+    // $0801: next line at $080B, line 10, SYS "2061", end of line, end of program.
+    v.extend_from_slice(&[0x0B, 0x08, 0x0A, 0x00, 0x9E, b'2', b'0', b'6', b'1', 0x00, 0x00, 0x00]);
+    assert_eq!(v.len() - 2, 0x080D - 0x0801);
+    v.extend_from_slice(code);
+    v
+}
+
+/// Writes `status` to the debug cartridge, then loops (at `addr`):
+/// `LDA #status / STA $D7FF / JMP *`.
+pub fn exit_with(addr: u16, status: u8) -> Vec<u8> {
+    let jmp = addr + 5;
+    vec![0xA9, status, 0x8D, 0xFF, 0xD7, 0x4C, jmp as u8, (jmp >> 8) as u8]
+}
+
+/// A program that exits VICE with `status` (needs `-debugcart`).
+pub fn exit_prg(status: u8) -> Vec<u8> {
+    prg_with_basic_stub(&exit_with(0x080D, status))
+}
+
+/// A program that plays a steady tone on SID voice 1 (triangle, full
+/// sustain) at `hz` (PAL clock) and loops forever.
+pub fn tone_prg(hz: f64) -> Vec<u8> {
+    let f = (hz * 16_777_216.0 / 985_248.0).round() as u16;
+    let mut c = Vec::new();
+    let mut poke = |addr: u16, val: u8| c.extend_from_slice(&[0xA9, val, 0x8D, addr as u8, (addr >> 8) as u8]); // LDA #val / STA addr
+    poke(0xD418, 0x0F); // volume 15, no filter
+    poke(0xD400, f as u8); // voice 1 frequency low
+    poke(0xD401, (f >> 8) as u8); // high
+    poke(0xD405, 0x00); // attack 0, decay 0
+    poke(0xD406, 0xF0); // sustain 15, release 0
+    poke(0xD404, 0x11); // triangle + gate
+    let here = 0x080D + c.len() as u16;
+    c.extend_from_slice(&[0x4C, here as u8, (here >> 8) as u8]); // JMP *
+    prg_with_basic_stub(&c)
+}
+
+/// A program that reads control port 2 and exits VICE with the pressed
+/// directions/fire as bits (up 1, down 2, left 4, right 8, fire 16):
+/// `SEI / LDA #$FF / STA $DC00` (no keyboard column selected) `/ LDA $DC00 /
+/// EOR #$FF / AND #$1F / STA $D7FF / JMP *`.
+pub fn joystick_prg() -> Vec<u8> {
+    let mut c = vec![0x78, 0xA9, 0xFF, 0x8D, 0x00, 0xDC, 0xAD, 0x00, 0xDC, 0x49, 0xFF, 0x29, 0x1F, 0x8D, 0xFF, 0xD7];
+    let here = 0x080D + c.len() as u16;
+    c.extend_from_slice(&[0x4C, here as u8, (here >> 8) as u8]);
+    prg_with_basic_stub(&c)
+}
+
+/// Sectors per track on a 35-track 1541 disk.
+fn sectors(track: u8) -> u8 {
+    match track {
+        1..=17 => 21,
+        18..=24 => 19,
+        25..=30 => 18,
+        _ => 17,
+    }
+}
+
+fn offset(track: u8, sector: u8) -> usize {
+    let before: usize = (1..track).map(|t| sectors(t) as usize).sum();
+    (before + sector as usize) * 256
+}
+
+/// A 35-track D64 image named `disk` with one PRG file `name` holding `prg`
+/// (load address included), stored from track 17 sector 0 on.
+pub fn d64(disk: &str, name: &str, prg: &[u8]) -> Vec<u8> {
+    let mut img = vec![0u8; offset(36, 0)];
+    assert_eq!(img.len(), 174_848);
+    let mut used: Vec<(u8, u8)> = vec![(18, 0), (18, 1)];
+    // File data: 254 bytes per sector, chained.
+    let chunks: Vec<&[u8]> = prg.chunks(254).collect();
+    assert!(chunks.len() <= sectors(17) as usize, "test program too long");
+    for (i, ch) in chunks.iter().enumerate() {
+        let o = offset(17, i as u8);
+        if i + 1 < chunks.len() {
+            img[o] = 17;
+            img[o + 1] = i as u8 + 1;
+        } else {
+            img[o] = 0;
+            img[o + 1] = ch.len() as u8 + 1; // index of the last byte used
+        }
+        img[o + 2..o + 2 + ch.len()].copy_from_slice(ch);
+        used.push((17, i as u8));
+    }
+    // Directory (18/1): one entry.
+    let d = offset(18, 1);
+    img[d] = 0;
+    img[d + 1] = 0xFF;
+    img[d + 2] = 0x82; // PRG, closed
+    img[d + 3] = 17;
+    img[d + 4] = 0;
+    pad(&mut img[d + 5..d + 21], name);
+    img[d + 30] = chunks.len() as u8;
+    img[d + 31] = 0;
+    // BAM (18/0).
+    let b = offset(18, 0);
+    img[b] = 18;
+    img[b + 1] = 1;
+    img[b + 2] = 0x41; // DOS version 'A'
+    for t in 1..=35u8 {
+        let e = b + 4 * t as usize;
+        let mut map = [0u8; 3];
+        let mut free = 0;
+        for s in 0..sectors(t) {
+            if !used.contains(&(t, s)) {
+                map[s as usize / 8] |= 1 << (s % 8);
+                free += 1;
+            }
+        }
+        img[e] = free;
+        img[e + 1..e + 4].copy_from_slice(&map);
+    }
+    pad(&mut img[b + 0x90..b + 0xA0], disk);
+    img[b + 0xA0] = 0xA0;
+    img[b + 0xA1] = 0xA0;
+    img[b + 0xA2] = b'V';
+    img[b + 0xA3] = b'B';
+    img[b + 0xA4] = 0xA0;
+    img[b + 0xA5] = b'2';
+    img[b + 0xA6] = b'A';
+    for x in &mut img[b + 0xA7..b + 0xAB] {
+        *x = 0xA0;
+    }
+    img
+}
+
+/// PETSCII name (upper case ASCII is the same), padded with shifted spaces.
+fn pad(dst: &mut [u8], name: &str) {
+    for (i, d) in dst.iter_mut().enumerate() {
+        *d = name.as_bytes().get(i).copied().map(|c| c.to_ascii_uppercase()).unwrap_or(0xA0);
+    }
+}
+
+/// A generic 8K cartridge (.crt, type 0, EXROM low / GAME high) whose code
+/// runs at power-on (CBM80 signature) and exits VICE with `status`.
+pub fn crt_exit(name: &str, status: u8) -> Vec<u8> {
+    let mut rom = vec![0xFFu8; 0x2000];
+    // $8000: cold start, warm start vectors -> $8009; $8004: "CBM80".
+    rom[0..4].copy_from_slice(&[0x09, 0x80, 0x09, 0x80]);
+    rom[4..9].copy_from_slice(&[0xC3, 0xC2, 0xCD, 0x38, 0x30]);
+    // $8009: SEI, then the exit sequence.
+    rom[9] = 0x78;
+    let code = exit_with(0x800A, status);
+    rom[10..10 + code.len()].copy_from_slice(&code);
+    let mut v = Vec::new();
+    v.extend_from_slice(b"C64 CARTRIDGE   ");
+    v.extend_from_slice(&0x40u32.to_be_bytes()); // header length
+    v.extend_from_slice(&0x0100u16.to_be_bytes()); // version 1.0
+    v.extend_from_slice(&0u16.to_be_bytes()); // hardware type 0: normal cartridge
+    v.push(0); // EXROM line: active (low)
+    v.push(1); // GAME line: inactive (high) -> 8K at $8000
+    v.extend_from_slice(&[0; 6]);
+    let mut n = [0u8; 32];
+    n[..name.len().min(32)].copy_from_slice(&name.as_bytes()[..name.len().min(32)]);
+    v.extend_from_slice(&n);
+    assert_eq!(v.len(), 0x40);
+    v.extend_from_slice(b"CHIP");
+    v.extend_from_slice(&(0x10u32 + 0x2000).to_be_bytes());
+    v.extend_from_slice(&0u16.to_be_bytes()); // ROM
+    v.extend_from_slice(&0u16.to_be_bytes()); // bank 0
+    v.extend_from_slice(&0x8000u16.to_be_bytes());
+    v.extend_from_slice(&0x2000u16.to_be_bytes());
+    v.extend_from_slice(&rom);
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn d64_has_the_right_size_bam_and_directory() {
+        let prg = exit_prg(42);
+        let img = d64("VICEBOOT", "TEST", &prg);
+        assert_eq!(img.len(), 174_848);
+        let b = offset(18, 0);
+        assert_eq!(&img[b..b + 3], &[18, 1, 0x41]);
+        // Track 17: one sector used by the file; track 18: BAM + directory.
+        assert_eq!(img[b + 4 * 17], 20);
+        assert_eq!(img[b + 4 * 18], 17);
+        let d = offset(18, 1);
+        assert_eq!(&img[d + 2..d + 9], &[0x82, 17, 0, b'T', b'E', b'S', b'T']);
+        let f = offset(17, 0);
+        assert_eq!(img[f], 0);
+        assert_eq!(img[f + 1] as usize, prg.len() + 1);
+        assert_eq!(&img[f + 2..f + 2 + prg.len()], &prg[..]);
+    }
+
+    #[test]
+    fn programs_encode_as_listed() {
+        assert_eq!(exit_with(0x080D, 42), vec![0xA9, 42, 0x8D, 0xFF, 0xD7, 0x4C, 0x12, 0x08]);
+        let p = tone_prg(440.0);
+        // 440 Hz at 985248 Hz: 7493 = $1D45.
+        assert_eq!(&p[2 + 12 + 5..2 + 12 + 7], &[0xA9, 0x45]);
+        let crt = crt_exit("T", 43);
+        assert_eq!(crt.len(), 0x40 + 0x10 + 0x2000);
+        assert_eq!(&crt[0x50 + 4..0x50 + 9], b"\xC3\xC2\xCD80");
+    }
+}

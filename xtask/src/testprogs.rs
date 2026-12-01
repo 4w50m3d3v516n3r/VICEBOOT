@@ -98,8 +98,11 @@ pub const TESTS: &[T] = &[
 ];
 
 /// The options every test runs with (VICE's testbench `x64sc-hooks.sh`, minus
-/// what only matters for screenshots), plus no sound output.
-pub const BASE_ARGS: &[&str] = &["-default", "-model", "c64c", "-warp", "-debugcart", "-jamaction", "1", "-drive8extend", "0", "-sounddev", "dummy"];
+/// what only matters for screenshots), plus no sound output and a fixed random
+/// seed: VICE seeds its randomness (autostart delay, RAM pattern) from the
+/// time, and `CPU/Acid800/cpu_timing.prg` then failed about one run in four on
+/// Linux too (2026-12-01); with `-seed 1`, 8 of 8 passed.
+pub const BASE_ARGS: &[&str] = &["-default", "-seed", "1", "-model", "c64c", "-warp", "-debugcart", "-jamaction", "1", "-drive8extend", "0", "-sounddev", "dummy"];
 
 /// The testbench's option names as x64sc options.
 fn options(opts: &str) -> Vec<&'static str> {

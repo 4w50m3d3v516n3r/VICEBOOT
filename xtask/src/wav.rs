@@ -140,6 +140,55 @@ pub fn check_tone_sequence(path: &Path) -> R<String> {
     Ok(format!("{}; gap {gap_ms:.1} ms silent; no clicks", notes.join("; ")))
 }
 
+/// Phase 9: VICE played a SID tone at `freq` (a program autostarted on the
+/// emulated C64). The longest loud stretch must last at least `min_ms`, have
+/// that frequency (±1 %; reSID's output has a DC offset, so crossings of the
+/// mean are counted) and no dropout (10 ms RMS windows within ±10 %: the SID
+/// triangle isn't a pure sine, so the click test of the kernel tone doesn't apply).
+pub fn check_steady_tone(path: &Path, freq: f64, min_ms: f64) -> R<String> {
+    let w = read(path)?;
+    if w.channels != 2 || w.rate == 0 {
+        return Err(format!("recorded {} Hz {} channels, want stereo", w.rate, w.channels));
+    }
+    let rate = w.rate as f64;
+    let left: Vec<f64> = w.samples.iter().step_by(2).map(|&x| x as f64).collect();
+    let win = (rate / 100.0) as usize; // 10 ms
+    let rms = |c: &[f64]| {
+        let m = c.iter().sum::<f64>() / c.len() as f64;
+        (c.iter().map(|x| (x - m).powi(2)).sum::<f64>() / c.len() as f64).sqrt()
+    };
+    let loud: Vec<bool> = left.chunks(win).map(|c| c.len() == win && rms(c) > 300.0).collect();
+    // Longest run of loud windows.
+    let (mut best, mut cur_start, mut k) = ((0, 0), 0, 0);
+    while k <= loud.len() {
+        if k == loud.len() || !loud[k] {
+            if k - cur_start > best.1 - best.0 {
+                best = (cur_start, k);
+            }
+            cur_start = k + 1;
+        }
+        k += 1;
+    }
+    let dur_ms = (best.1 - best.0) as f64 * 10.0;
+    if dur_ms < min_ms {
+        return Err(format!("longest tone lasts {dur_ms:.0} ms, want at least {min_ms:.0} ms"));
+    }
+    // Skip 50 ms at both ends (envelope, start-up).
+    let x = &left[(best.0 + 5) * win..(best.1 - 5) * win];
+    let mean = x.iter().sum::<f64>() / x.len() as f64;
+    let crossings = x.windows(2).filter(|p| (p[0] < mean) != (p[1] < mean)).count();
+    let f = crossings as f64 / 2.0 / (x.len() as f64 / rate);
+    if (f - freq).abs() > freq * 0.01 {
+        return Err(format!("tone measured at {f:.1} Hz, want {freq} Hz"));
+    }
+    let levels: Vec<f64> = x.chunks(win).filter(|c| c.len() == win).map(rms).collect();
+    let avg = levels.iter().sum::<f64>() / levels.len() as f64;
+    if let Some((i, l)) = levels.iter().enumerate().find(|(_, l)| (**l - avg).abs() > avg * 0.1) {
+        return Err(format!("tone level {l:.0} RMS at {} ms into the tone, average {avg:.0}: dropout or glitch", (i + 5) * 10));
+    }
+    Ok(format!("{f:.1} Hz for {dur_ms:.0} ms, level {avg:.0} RMS steady"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

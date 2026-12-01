@@ -55,6 +55,7 @@ fn real_time_run(sounddev: &str) -> (u64, f64, String) {
     user::dev::reset_frame_stats();
     kernel::gfx::reset_stats();
     user::sys::reset_call_stats();
+    user::dev::NULL_UNDERRUNS.store(0, Ordering::Relaxed);
     // PAL: 985248 cycles per second; at the limit VICE exits with 1.
     let (e, log) = run_vice(&["-default", "+vbfastboot", "-limitcycles", "4926240", "-sounddev", sounddev], &[]);
     assert!(log.contains("cycle limit reached"), "x64sc did not run to the cycle limit (exit {})", e.code);
@@ -72,6 +73,7 @@ fn real_time_run(sounddev: &str) -> (u64, f64, String) {
         user::dev::MAX_GAP_NS.load(Ordering::Relaxed) / 1_000_000,
         user::dev::MAX_GAP_FRAME.load(Ordering::Relaxed)
     );
+    kprintln!("vice: -sounddev {sounddev}: null sink ran empty {} times", user::dev::NULL_UNDERRUNS.load(Ordering::Relaxed));
     for (nr, n, ns) in user::sys::call_stats().into_iter().take(8) {
         kprintln!("vice: syscall {nr:>3}: {n:>7} calls, {:>6} ms, {} ns each", ns / 1_000_000, ns / n);
     }
@@ -143,6 +145,22 @@ fn the_clock_is_monotonic_and_smooth() {
     // VICE paces itself with this clock: no step back, no long stall.
     assert_eq!(back, 0, "the clock went backwards");
     assert!(gap < 50_000_000, "the clock (or this CPU) stalled for {gap} ns");
+    // The fast clock user programs read (no timer device access without a
+    // usable TSC): monotonic and never far from the precise one.
+    let (mut last, mut worst, mut back) = (kernel::time::fast_now_ns(), 0i64, 0u64);
+    let end = kernel::time::now_ns() + 2_000_000_000;
+    let mut reads = 0u64;
+    while kernel::time::now_ns() < end {
+        let f = kernel::time::fast_now_ns();
+        let p = kernel::time::now_ns() as i64;
+        back = back.max(last.saturating_sub(f));
+        worst = worst.max((p - f as i64).abs());
+        last = f;
+        reads += 1;
+    }
+    kprintln!("vice: fast clock: {reads} comparisons, largest distance to the precise clock {} us, step back {back} ns", worst / 1000);
+    assert_eq!(back, 0, "the fast clock went backwards");
+    assert!(worst < 5_000_000, "the fast clock is {worst} ns away from the precise one");
 }
 
 #[test_case]

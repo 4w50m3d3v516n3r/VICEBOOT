@@ -225,6 +225,66 @@ pub fn run_headless(
     Ok(Outcome { exit_code, timed_out, log, elapsed, screenshot: shot, interactions_done: next_interaction, interaction_error })
 }
 
+/// A QEMU run for tests that talk to the running guest (Phase 9c): waits until
+/// `marker` is in the serial log, then calls `session` with the QMP connection,
+/// then quits QEMU. Returns the serial log and what `session` returned.
+pub fn run_session<T>(
+    fw: Fw,
+    image: &Path,
+    serial_log: &Path,
+    timeout: Duration,
+    tag: &str,
+    extra: &[&str],
+    marker: &str,
+    session: impl FnOnce(&mut Qmp) -> R<T>,
+) -> R<(String, R<T>)> {
+    if let Some(d) = serial_log.parent() {
+        mkdirs(d)?;
+    }
+    let live = cache().join("serial").join(format!("{tag}.log"));
+    mkdirs(live.parent().unwrap())?;
+    let _ = std::fs::remove_file(&live);
+    let sock = cache().join(format!("qmp-{tag}.sock"));
+    let _ = std::fs::remove_file(&sock);
+    let mut c = Command::new("qemu-system-x86_64");
+    base_args(&mut c, fw, Media::Img, image, tag, extra.contains(&"-accel"))?;
+    c.args(extra);
+    c.args(["-display", "none", "-monitor", "none"]);
+    c.arg("-serial").arg(format!("file:{}", live.display()));
+    c.arg("-qmp").arg(format!("unix:{},server=on,wait=off", sock.display()));
+    let stderr = std::fs::File::create(serial_log.with_extension("stderr")).map_err(|e| e.to_string())?;
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
+    let start = Instant::now();
+    let mut child = c.spawn().map_err(|e| format!("cannot start qemu: {e}"))?;
+    let result = loop {
+        if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
+            break Err(format!("QEMU ended (status {:?}) before `{marker}`", st.code()));
+        }
+        if start.elapsed() > timeout {
+            break Err(format!("no `{marker}` within {} s", timeout.as_secs()));
+        }
+        let log = std::fs::read_to_string(&live).unwrap_or_default();
+        if log.contains(marker) {
+            break Qmp::connect(&sock, Duration::from_secs(5)).and_then(|mut q| {
+                let r = session(&mut q);
+                let _ = q.quit();
+                Ok(r)
+            });
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.try_wait().map_err(|e| e.to_string())?.is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_file(&sock);
+    let log = std::fs::read_to_string(&live).unwrap_or_default();
+    std::fs::write(serial_log, &log).map_err(|e| format!("write {}: {e}", serial_log.display()))?;
+    Ok((log, result?))
+}
+
 /// Interactive run (window via WSLg, serial on the terminal).
 pub fn run_interactive(fw: Fw, media: Media, image: &Path) -> R<()> {
     let mut c = Command::new("qemu-system-x86_64");
