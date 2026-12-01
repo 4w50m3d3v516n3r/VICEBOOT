@@ -432,6 +432,9 @@ const STORAGE_FIXTURES: &[(&str, usize, &str, &str)] = &[
     ("SATA", 512, "ahci", "-drive if=none,id=fxsata,format=raw,snapshot=on,file={file} -device ide-hd,drive=fxsata,bus=ide.1"),
     // A separate AHCI controller (SPEC device profile `ahci`).
     ("AHCI2", 512, "ahci", "-device ahci,id=ahci2 -drive if=none,id=fxahci,format=raw,snapshot=on,file={file} -device ide-hd,drive=fxahci,bus=ahci2.0"),
+    // NVMe (SPEC device profile `nvme`), 512 B and 4 KiB logical blocks.
+    ("NVME", 512, "nvme", "-drive if=none,id=fxnvme,format=raw,snapshot=on,file={file} -device nvme,serial=vbnvme1,drive=fxnvme"),
+    ("NVME4K", 4096, "nvme", "-drive if=none,id=fxnvme4k,format=raw,snapshot=on,file={file} -device nvme,serial=vbnvme2,drive=fxnvme4k,logical_block_size=4096,physical_block_size=4096"),
 ];
 
 fn must_contain_for(test: &str) -> Vec<String> {

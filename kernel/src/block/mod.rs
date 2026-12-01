@@ -6,6 +6,7 @@
 //! or disk-image writes, never in a hot path.
 
 pub mod ahci;
+pub mod nvme;
 
 use alloc::format;
 use alloc::string::String;
@@ -117,6 +118,7 @@ pub fn partitions() -> Vec<PartitionInfo> {
 /// Finds all controllers and their drives.
 pub fn init() {
     ahci::init();
+    nvme::init();
 }
 
 fn size_text(bytes: u64) -> String {
