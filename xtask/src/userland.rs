@@ -31,7 +31,7 @@ fn sources_in(rel: &str) -> R<Vec<PathBuf>> {
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "c"))
+        .filter(|p| p.extension().is_some_and(|x| x == "c" || x == "cc"))
         .collect();
     v.sort();
     Ok(v)
@@ -110,7 +110,11 @@ pub fn build_tests() -> R<Vec<UserTest>> {
     for src in sources()? {
         let name = src.file_stem().unwrap().to_string_lossy().into_owned();
         let elf = out.join(&name);
-        musl::build_c(&[&src], &elf, &[])?;
+        if src.extension().is_some_and(|x| x == "cc") {
+            crate::cxx::build_cxx(&[&src], &elf, &[])?;
+        } else {
+            musl::build_c(&[&src], &elf, &[])?;
+        }
         let expected = run_on_linux(&elf)?;
         v.push(UserTest { name, elf: std::fs::read(&elf).map_err(|e| e.to_string())?, expected });
     }

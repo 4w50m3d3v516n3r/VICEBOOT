@@ -10,6 +10,7 @@ mod roms;
 mod screenshot;
 mod sockhost;
 mod util;
+mod cxx;
 mod musl;
 mod nethost;
 mod userland;

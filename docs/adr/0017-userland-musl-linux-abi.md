@@ -23,8 +23,10 @@ write and maintain our own POSIX layer and test it against nothing but itself.
 2. **libc = musl 1.2.5** (MIT), built by xtask from the release tarball (GPG-verified once, SHA-256
    pinned) with our clang into a sysroot in the cache. Programs are linked **static, non-PIE**
    (static PIE also loads) with musl's crt files, clang's crtbegin/crtend and compiler-rt builtins.
-3. **C++**: LLVM libc++/libc++abi built against musl (Phase 8 next step; same toolchain family as
-   clang, see ADR 0002).
+3. **C++**: LLVM libc++ + libc++abi + libunwind 18.1.3 (the version of our clang; source tarball
+   GPG-verified, SHA-256 pinned), built static against musl by xtask (`xtask/src/cxx.rs`), with
+   exceptions and RTTI. musl ships no Linux kernel headers; libc++ needs only the futex constants,
+   which come from our own 10-line `userland/include/linux/futex.h`.
 4. **Process model**: one process at a time (VICE is one process), ring 3 in the lower half of the
    kernel's address space, on the boot CPU. `SYSCALL`/`SYSRET`; the entry stub switches to the CPU's
    TSS RSP0 stack and re-enables interrupts (timer, USB, network keep running during long calls).
@@ -57,8 +59,17 @@ write and maintain our own POSIX layer and test it against nothing but itself.
 `ktest-user` (QEMU BIOS + UEFI): the programs in `userland/tests/` (stdio/args/env/exit code, file
 I/O on FAT32 incl. append/overwrite/truncate/rename/readdir/errno, malloc stress incl. a 64 MiB block
 and calloc zeroing, floating point + libm + printf/strtod, clocks and nanosleep, a deliberate
-segfault) give byte-identical results to Linux. Three crashes in a row leak no page frames, and a
-non-ELF file is refused.
+segfault, and C++: virtual calls, RTTI, exceptions through 20 frames, containers, iostream,
+fstream, static constructors/destructors) give byte-identical results to Linux. Three crashes in a
+row leak no page frames, and a non-ELF file is refused.
+
+`ktest-usernet` (QEMU BIOS + UEFI): `userland/nettests/sockets.c` (TCP client with 64 KiB echo,
+getsockname/getpeername, non-blocking connect + poll + SO_ERROR, UDP, connection refused, a server
+woken by select + accept) against xtask's host side (`sockhost`), byte-identical to its Linux run
+against the same host side on localhost; the host also checks the guest server's answer.
+
+Found by these tests: a self-deadlock in `fcntl(F_GETFL)` on sockets, and lingering connections
+being reset at process exit (a server's last reply could be lost). Both fixed.
 
 ## Alternatives
 
