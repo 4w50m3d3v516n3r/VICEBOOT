@@ -140,6 +140,11 @@ fn fatal(name: &str, frame: &InterruptStackFrame, error: Option<u64>) -> ! {
     }
 }
 
+/// A fault in ring 3 ends the user process (Phase 8) instead of the kernel.
+fn from_user(frame: &InterruptStackFrame) -> bool {
+    frame.code_segment.0 & 3 == 3
+}
+
 macro_rules! fatal_handler {
     ($fn:ident, $name:literal) => {
         extern "x86-interrupt" fn $fn(frame: InterruptStackFrame) {
@@ -151,21 +156,39 @@ macro_rules! fatal_handler {
             fatal($name, &frame, Some(error))
         }
     };
+    // Faults a user program can cause: end it with 128 + `$signal`.
+    ($fn:ident, $name:literal, user $signal:literal) => {
+        extern "x86-interrupt" fn $fn(mut frame: InterruptStackFrame) {
+            if from_user(&frame) {
+                return crate::user::kill_on_fault(&mut frame, $name, $signal);
+            }
+            fatal($name, &frame, None)
+        }
+    };
+    ($fn:ident, $name:literal, error user $signal:literal) => {
+        extern "x86-interrupt" fn $fn(mut frame: InterruptStackFrame, error: u64) {
+            if from_user(&frame) {
+                return crate::user::kill_on_fault(&mut frame, $name, $signal);
+            }
+            fatal($name, &frame, Some(error))
+        }
+    };
 }
 
-fatal_handler!(divide_error, "DIVIDE ERROR");
+// Signal numbers (Linux): SIGILL 4, SIGTRAP 5, SIGBUS 7, SIGFPE 8, SIGSEGV 11.
+fatal_handler!(divide_error, "DIVIDE ERROR", user 8);
 fatal_handler!(debug, "DEBUG");
-fatal_handler!(overflow, "OVERFLOW");
-fatal_handler!(bound_range, "BOUND RANGE EXCEEDED");
-fatal_handler!(invalid_opcode, "INVALID OPCODE");
-fatal_handler!(device_not_available, "DEVICE NOT AVAILABLE");
+fatal_handler!(overflow, "OVERFLOW", user 11);
+fatal_handler!(bound_range, "BOUND RANGE EXCEEDED", user 11);
+fatal_handler!(invalid_opcode, "INVALID OPCODE", user 4);
+fatal_handler!(device_not_available, "DEVICE NOT AVAILABLE", user 8);
 fatal_handler!(invalid_tss, "INVALID TSS", error);
-fatal_handler!(segment_not_present, "SEGMENT NOT PRESENT", error);
-fatal_handler!(stack_segment_fault, "STACK SEGMENT FAULT", error);
-fatal_handler!(general_protection, "GENERAL PROTECTION FAULT", error);
-fatal_handler!(x87_floating_point, "X87 FLOATING POINT");
-fatal_handler!(alignment_check, "ALIGNMENT CHECK", error);
-fatal_handler!(simd_floating_point, "SIMD FLOATING POINT");
+fatal_handler!(segment_not_present, "SEGMENT NOT PRESENT", error user 11);
+fatal_handler!(stack_segment_fault, "STACK SEGMENT FAULT", error user 11);
+fatal_handler!(general_protection, "GENERAL PROTECTION FAULT", error user 11);
+fatal_handler!(x87_floating_point, "X87 FLOATING POINT", user 8);
+fatal_handler!(alignment_check, "ALIGNMENT CHECK", error user 7);
+fatal_handler!(simd_floating_point, "SIMD FLOATING POINT", user 8);
 fatal_handler!(virtualization, "VIRTUALIZATION");
 fatal_handler!(control_protection, "CONTROL PROTECTION", error);
 fatal_handler!(hv_injection, "HYPERVISOR INJECTION");
@@ -184,8 +207,12 @@ extern "x86-interrupt" fn breakpoint(frame: InterruptStackFrame) {
     crate::kprintln!("#BP at {:#x}", frame.instruction_pointer.as_u64());
 }
 
-extern "x86-interrupt" fn page_fault(frame: InterruptStackFrame, error: PageFaultErrorCode) {
+extern "x86-interrupt" fn page_fault(mut frame: InterruptStackFrame, error: PageFaultErrorCode) {
     let addr = Cr2::read_raw();
+    if from_user(&frame) {
+        crate::kprintln!("user: page fault at {addr:#x} ({error:?})");
+        return crate::user::kill_on_fault(&mut frame, "PAGE FAULT", 11);
+    }
     panic!("CPU EXCEPTION: PAGE FAULT at {addr:#x} ({error:?})\n{}", Frame(&frame));
 }
 

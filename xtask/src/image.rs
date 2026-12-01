@@ -76,6 +76,13 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         let data: Vec<u8> = (0..len).map(|i| testpattern::ramdisk_fixture_byte(n, i)).collect();
         w.file(name, &data).map_err(wr)?;
     }
+    // Phase 8: user test programs and their expected results (xtask/src/userland.rs).
+    w.dir("bin").map_err(wr)?;
+    w.dir("bin/tests").map_err(wr)?;
+    for t in crate::userland::tests()? {
+        w.file(&format!("bin/tests/{}", t.name), &t.elf).map_err(wr)?;
+        w.file(&format!("bin/tests/{}.expected", t.name), t.expected.as_bytes()).map_err(wr)?;
+    }
     let mut roms = Vec::new();
     let dir = root().join("roms");
     if let Ok(rd) = std::fs::read_dir(&dir) {

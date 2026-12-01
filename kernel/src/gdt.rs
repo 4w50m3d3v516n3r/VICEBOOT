@@ -90,6 +90,9 @@ pub fn init_early() {
 
 // ---------------------------------------------------------------- stage 2
 
+/// Kernel stack for code that runs on behalf of a user process (64 KiB).
+const RSP0_PAGES: u64 = 16;
+
 /// A CPU's own GDT and TSS (leaked: CPUs live forever).
 pub struct CpuTables {
     pub gdt: &'static GlobalDescriptorTable,
@@ -102,6 +105,8 @@ pub fn new_cpu_tables() -> CpuTables {
     for slot in IST_SLOTS {
         tss.interrupt_stack_table[slot as usize] = VirtAddr::new(crate::memory::stack::alloc(IST_PAGES));
     }
+    // RSP0: the kernel stack for interrupts and system calls from ring 3 (Phase 8).
+    tss.privilege_stack_table[0] = VirtAddr::new(crate::memory::stack::alloc(RSP0_PAGES));
     let tss: &'static TaskStateSegment = Box::leak(Box::new(tss));
     let gdt: &'static GlobalDescriptorTable = Box::leak(Box::new(build(tss)));
     CpuTables { gdt, tss }

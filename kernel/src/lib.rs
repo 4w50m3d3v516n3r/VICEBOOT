@@ -38,6 +38,7 @@ pub mod smp;
 pub mod testing;
 pub mod time;
 pub mod usb;
+pub mod user;
 // Phase 5: picture pipeline (`gfx`, so it does not shadow the `video` crate).
 pub mod gfx;
 

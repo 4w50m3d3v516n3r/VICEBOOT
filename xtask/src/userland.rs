@@ -1,0 +1,80 @@
+//! User test programs (Phase 8): `userland/tests/*.c`, built static against
+//! musl, and their expected results, taken by running the *same binary* on
+//! Linux (WSL). The kernel test (`tests/user.rs`) runs them on VICEBOOT and
+//! must produce exactly the same exit status, stdout and stderr.
+//!
+//! Every program is run as `argv = [/bin/tests/NAME, SCRATCH]` with
+//! `VICEBOOT_TEST=1` as the whole environment; SCRATCH is a writable directory
+//! (a temporary directory here, `/disks` on VICEBOOT) that the program must
+//! not print.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::musl;
+use crate::util::{R, cache, mkdirs, root};
+
+pub struct UserTest {
+    pub name: String,
+    pub elf: Vec<u8>,
+    /// `exit N\n--- stdout\n...--- stderr\n...`
+    pub expected: String,
+}
+
+fn sources() -> R<Vec<PathBuf>> {
+    let dir = root().join("userland/tests");
+    let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "c"))
+        .collect();
+    v.sort();
+    Ok(v)
+}
+
+/// The expected result of a run, in the format the kernel test compares.
+pub fn format_result(code: i32, out: &[u8], err: &[u8]) -> String {
+    format!("exit {code}\n--- stdout\n{}--- stderr\n{}", String::from_utf8_lossy(out), String::from_utf8_lossy(err))
+}
+
+fn run_on_linux(elf: &Path) -> R<String> {
+    let scratch = cache().join(format!("utest-scratch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    mkdirs(&scratch)?;
+    let o = Command::new(elf)
+        .arg(&scratch)
+        .env_clear()
+        .env("VICEBOOT_TEST", "1")
+        .output()
+        .map_err(|e| format!("running {} on Linux: {e}", elf.display()))?;
+    let _ = std::fs::remove_dir_all(&scratch);
+    use std::os::unix::process::ExitStatusExt;
+    let code = o.status.code().unwrap_or_else(|| 128 + o.status.signal().unwrap_or(0));
+    Ok(format_result(code, &o.stdout, &o.stderr))
+}
+
+/// `build_tests`, once per xtask run (every image's ramdisk carries them).
+pub fn tests() -> R<&'static [UserTest]> {
+    static CACHE: std::sync::OnceLock<Vec<UserTest>> = std::sync::OnceLock::new();
+    if let Some(v) = CACHE.get() {
+        return Ok(v);
+    }
+    let v = build_tests()?;
+    Ok(CACHE.get_or_init(|| v))
+}
+
+/// Builds every test program and records its result on Linux.
+pub fn build_tests() -> R<Vec<UserTest>> {
+    let out = cache().join("utests");
+    mkdirs(&out)?;
+    let mut v = Vec::new();
+    for src in sources()? {
+        let name = src.file_stem().unwrap().to_string_lossy().into_owned();
+        let elf = out.join(&name);
+        musl::build_c(&[&src], &elf, &[])?;
+        let expected = run_on_linux(&elf)?;
+        v.push(UserTest { name, elf: std::fs::read(&elf).map_err(|e| e.to_string())?, expected });
+    }
+    Ok(v)
+}

@@ -214,3 +214,74 @@ pub fn translate(virt: u64) -> Option<(u64, F)> {
     })
 }
 
+
+// ---------------------------------------------------------------- user space (Phase 8)
+
+/// End of the user half (lower canonical half).
+pub const USER_TOP: u64 = 0x0000_8000_0000_0000;
+
+/// Maps fresh zeroed frames for user mode at [virt, virt + pages*4K).
+/// Fails (mapping nothing more) if out of memory or a page is already mapped;
+/// pages mapped before the failure stay mapped (the caller unmaps the region).
+pub fn map_user(virt: u64, pages: u64, writable: bool, exec: bool) -> Result<(), &'static str> {
+    assert!(virt.is_multiple_of(PAGE) && virt.checked_add(pages * PAGE).is_some_and(|e| e <= USER_TOP));
+    let mut flags = F::PRESENT | F::USER_ACCESSIBLE;
+    if writable {
+        flags |= F::WRITABLE;
+    }
+    if !exec {
+        flags |= F::NO_EXECUTE;
+    }
+    critical(|| {
+        let mut g = MAPPER.lock();
+        let m = g.as_mut().expect("paging not initialised");
+        for i in 0..pages {
+            let frame = phys::alloc().ok_or("out of physical memory")?;
+            // SAFETY: fresh frame, HHDM-mapped.
+            unsafe { core::ptr::write_bytes((frame + hhdm()) as *mut u8, 0, PAGE as usize) };
+            if try_map_4k(m, virt + i * PAGE, frame, flags).is_err() {
+                phys::free(frame);
+                return Err("page already mapped");
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Unmaps user pages in [virt, virt + pages*4K) and frees their frames
+/// (pages that aren't mapped are skipped).
+pub fn unmap_user(virt: u64, pages: u64) {
+    critical(|| {
+        let mut g = MAPPER.lock();
+        let m = g.as_mut().expect("paging not initialised");
+        for i in 0..pages {
+            let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(virt + i * PAGE));
+            if let Ok((frame, flush)) = m.unmap(page) {
+                flush.flush();
+                phys::free(frame.start_address().as_u64());
+            }
+        }
+    })
+}
+
+/// Changes the protection of mapped user pages (mprotect).
+pub fn protect_user(virt: u64, pages: u64, writable: bool, exec: bool) {
+    let mut flags = F::PRESENT | F::USER_ACCESSIBLE;
+    if writable {
+        flags |= F::WRITABLE;
+    }
+    if !exec {
+        flags |= F::NO_EXECUTE;
+    }
+    critical(|| {
+        let mut g = MAPPER.lock();
+        let m = g.as_mut().expect("paging not initialised");
+        for i in 0..pages {
+            let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(virt + i * PAGE));
+            // SAFETY: only user pages' flags change; the frames stay the same.
+            if let Ok(flush) = unsafe { m.update_flags(page, flags) } {
+                flush.flush();
+            }
+        }
+    })
+}

@@ -9,7 +9,9 @@ mod qmp;
 mod roms;
 mod screenshot;
 mod util;
+mod musl;
 mod nethost;
+mod userland;
 mod vbox;
 mod wav;
 
