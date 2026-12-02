@@ -234,8 +234,8 @@ Open / not yet verified:
 - [ ] Mouse and joystick navigation are implemented but not tested yet: the scripts feed keys, not mouse or pad events.
 - [ ] "Real-device bridge" entries (drives, cartridges, user port): Phase 11.
 - [ ] Optional 80-column mode: not built (ADR 0019).
-- [ ] Not tried on the real PC yet.
-- Results 2026-12-02: QEMU suite 115/115 (new: `vice-settings-menu-{bios,uefi}`, three menu tests in `ktest-vice`). VirtualBox not rerun for Phase 10 yet.
+- [x] Owner test on the real PC (2026-12-02): the menu works; feedback: no visible way to save the settings (they were only saved silently when the menu closed after a change). Added to the main menu: **Save settings** (confirmation with the file path; warns when /config is only in RAM), **Save settings on exit** (on by default), **Load saved settings**. Test: `ktest-vice` `settings_menu_save_item` (on-exit off → nothing saved; Save settings → saved and confirmed).
+- Results 2026-12-02: QEMU suite 115/115 (new: `vice-settings-menu-{bios,uefi}`, three menu tests in `ktest-vice`); after the save items 114/115 (`ktest-audio-bios` flake, see Known failures; passes on rerun). VirtualBox not rerun for Phase 10 yet.
 
 Phases 11–12: not started.
 
@@ -266,6 +266,7 @@ Toolchain gaps found while checking: `cc65` (ca65/ld65) is needed for the ROM so
 
 ## Known failures
 
+- (open, 2026-12-02) `ktest-audio-bios` failed once in a full QEMU run: "gap of 294.6 ms between the tones, want ~200 ms" in QEMU's HD Audio recording. The next two runs of the case passed (gaps 164.0 and 170.6 ms). No VICE or menu code is involved; suspected: host load during the full suite stretching QEMU's audio timing. Watching it.
 - (open, 2026-12-01) `ktest-storage-uefi` timed out once in a full QEMU run: the USB mass-storage fixtures (after AHCI and NVMe, which passed) didn't finish within 60 s. Not reproduced in the next 3 runs of the case (8.3–8.5 s each). Cause unknown; watching it. Log of the failed run: `out/test/qemu-ktest-storage-uefi.log` at the time (not kept).
 
 - (resolved 2026-11-30) WSL2 did not start. History:

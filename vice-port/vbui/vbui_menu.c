@@ -31,6 +31,7 @@
 
 #include "menu_common.h"
 #include "uimenu.h"
+#include "uimsgbox.h"
 
 #include "vbui.h"
 
@@ -462,8 +463,10 @@ static void vbui_trap(uint16_t addr, void *data)
     vbui_input_close();
     sdl_menu_state = 0;
     menu_open = 0;
-    if (changed) {
-        vbui_save_settings();
+    /* "Save settings on exit"; the explicit "Save settings" item saves
+     * at any time. A failed save is shown before the C64 comes back. */
+    if (changed && vbui_autosave && vbui_save_settings() < 0) {
+        message_box("Save settings", "Could not save the settings. See the VICE log (System info).", MESSAGE_OK);
     }
     if (!vsync_get_warp_mode()) {
         sound_resume();

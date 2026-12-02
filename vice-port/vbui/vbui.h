@@ -101,7 +101,8 @@ int vbui_is_open(void);
 void vbui_frame_hook(int ready_frame); /* every frame: script start */
 void vbui_mark_changed(void);
 void vbui_apply_kernel_settings(void);
-void vbui_save_settings(void);
+int vbui_save_settings(void);
+extern int vbui_autosave;  /* resource VicebootAutoSave */
 int vbui_resources_init(void);
 int vbui_cmdline_options_init(void);
 char *vhk_hotkey_label(uint32_t vice_keysym, uint32_t vice_modmask);

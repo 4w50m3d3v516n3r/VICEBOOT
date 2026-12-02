@@ -262,3 +262,29 @@ fn settings_menu_changes_persist() {
     assert!(row.trim_end_matches(['#', '|']).ends_with("On"), "Scanlines not On after restart: `{row}`");
     let _ = fs::remove(&rc);
 }
+
+/// "Save settings" saves at once and says where; with "Save settings on
+/// exit" off, closing the menu after a change saves nothing.
+#[test_case]
+fn settings_menu_save_item() {
+    let rc = format!("{HOME}/.config/vice/vicerc");
+    let _ = fs::remove(&rc);
+    // Main menu from the top: UP wraps to the last items (Default, Load, Save on exit, Save).
+    let video = "DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,RET";
+    let on_exit_off = "UP,UP,UP,RET";
+    // Save on exit off, Scanlines on, close: nothing saved.
+    let (_, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", &format!("{on_exit_off},HOME,{video},DOWN,RET,EXIT")], &[]);
+    assert!(!log.contains("VICEBOOT: settings saved"), "saved although Save settings on exit was off");
+    assert!(fs::metadata(&rc).is_err(), "vicerc written although Save settings on exit was off");
+    // The same, then "Save settings": saved, and the screen says where.
+    let (_, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", &format!("{on_exit_off},HOME,{video},DOWN,RET,STOP,HOME,UP,UP,UP,UP,RET")], &[]);
+    let rows: Vec<&str> = log.lines().filter(|r| r.starts_with("VBUI|")).collect();
+    for r in &rows {
+        kprintln!("{r}");
+    }
+    assert!(log.contains("VICEBOOT: settings saved"), "Save settings did not save");
+    assert!(rows.iter().any(|r| r.contains("Saved to")), "no confirmation on the screen");
+    let saved = String::from_utf8(fs::read(&rc).expect("vicerc written")).unwrap();
+    assert!(saved.contains("VicebootScanlines=1") && saved.contains("VicebootAutoSave=0"), "vicerc:\n{saved}");
+    let _ = fs::remove(&rc);
+}

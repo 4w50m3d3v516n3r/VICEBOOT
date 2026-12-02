@@ -57,6 +57,12 @@ VICEBOOT runs VICE with its headless UI (ADR 0018), not the SDL UI.
    VICEBOOT's own settings (keyboard mapping, layout, menu key, pad ports) are VICE resources
    registered by the overlay, so the same file holds them, and they are applied to the kernel by
    ioctl when they change.
+   *Revised after the owner's first test (2026-12-02): an invisible automatic save was not
+   discoverable ("I could not find a function that saves the settings").* The main menu now has
+   **Save settings** (saves at once and shows the file; says so when `/config` is in RAM because
+   there is no writable boot volume, e.g. ISO boot: the kernel logs `fs.mount: /config memfs`),
+   **Save settings on exit** (the automatic save, resource `VicebootAutoSave`, default on),
+   **Load saved settings**, and **Default settings**. A failed save is shown on screen.
 6. **System info** reads a 64 KiB kernel log history (`VB_IOC_KLOG`). The boot report lines there
    (`video.mode:`, `audio.out:`, `net.ip:`, `smp:`, …) say what was detected and which drivers run.
    The log viewer shows that log and `/logs/vice.log`.

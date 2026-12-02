@@ -66,6 +66,7 @@
 
 int vbui_menu_key_usage = 0x45;  /* F12 */
 static int vb_keymap, vb_layout, vb_padswap;
+int vbui_autosave = 1;
 
 void vbui_apply_kernel_settings(void)
 {
@@ -109,11 +110,18 @@ static int set_menukey(int v, void *param)
     return 0;
 }
 
+static int set_autosave(int v, void *param)
+{
+    vbui_autosave = v ? 1 : 0;
+    return 0;
+}
+
 static const resource_int_t resources_int[] = {
     { "VicebootKeymap", 0, RES_EVENT_NO, NULL, &vb_keymap, set_keymap, NULL },
     { "VicebootKeyLayout", 0, RES_EVENT_NO, NULL, &vb_layout, set_layout, NULL },
     { "VicebootPadSwap", 0, RES_EVENT_NO, NULL, &vb_padswap, set_padswap, NULL },
     { "VicebootMenuKey", 0x45, RES_EVENT_NO, NULL, &vbui_menu_key_usage, set_menukey, NULL },
+    { "VicebootAutoSave", 1, RES_EVENT_NO, NULL, &vbui_autosave, set_autosave, NULL },
     RESOURCE_INT_LIST_END
 };
 
@@ -143,13 +151,35 @@ int vbui_cmdline_options_init(void)
 /* Persistence: VICE's resource file, written to a temporary file and  */
 /* renamed over the old one (atomic on VICEBOOT's FAT32, ADR 0013).    */
 
-void vbui_save_settings(void)
+/* Where the settings go and whether that survives a power-off: on VICEBOOT
+ * /config is the boot volume's folder (fat32) or, without a writable boot
+ * volume (ISO, read-only stick), RAM (memfs); the kernel logs which. */
+static int config_in_ram(void)
+{
+    char *log, *p;
+    int n = vbui_klog(&log), ram = 0;
+
+    if (n < 0) {
+        return 0;
+    }
+    log[n < 64 * 1024 ? n : 64 * 1024 - 1] = 0;
+    p = strstr(log, "fs.mount: /config ");
+    if (p != NULL && strncmp(p + strlen("fs.mount: /config "), "memfs", 5) == 0) {
+        ram = 1;
+    }
+    lib_free(log);
+    return ram;
+}
+
+/* Returns 0 when saved; then "settings saved" is in the log. */
+int vbui_save_settings(void)
 {
     char *name = archdep_default_resource_file_name();
     char *tmp, *slash;
+    int r = -1;
 
     if (name == NULL) {
-        return;
+        return -1;
     }
     slash = strrchr(name, '/');
     if (slash != NULL) {
@@ -166,9 +196,46 @@ void vbui_save_settings(void)
         unlink(tmp);
     } else {
         log_message(LOG_DEFAULT, "VICEBOOT: settings saved to %s", name);
+        r = 0;
     }
     lib_free(tmp);
     lib_free(name);
+    return r;
+}
+
+static UI_MENU_CALLBACK(save_callback)
+{
+    if (activated) {
+        char *name = archdep_default_resource_file_name();
+        char *msg;
+
+        if (vbui_save_settings() == 0) {
+            msg = util_concat("Saved to ", name != NULL ? name : "?",
+                              config_in_ram() ? ". No writable boot drive: kept only until power-off." : ".", NULL);
+            message_box("Save settings", msg, MESSAGE_OK);
+        } else {
+            msg = util_concat("Could not save to ", name != NULL ? name : "?", ". See the VICE log (System info).", NULL);
+            message_box("Save settings", msg, MESSAGE_OK);
+        }
+        lib_free(msg);
+        lib_free(name);
+    }
+    return NULL;
+}
+
+static UI_MENU_CALLBACK(load_callback)
+{
+    if (activated) {
+        if (message_box("Load saved settings", "Replace the current settings with the saved ones?", MESSAGE_YESNO) == 0) {
+            int r = resources_load(NULL);
+            if (r < 0) {
+                message_box("Load saved settings",
+                            r == RESERR_FILE_NOT_FOUND ? "No saved settings yet." : "The settings file has errors. See the VICE log.",
+                            MESSAGE_OK);
+            }
+        }
+    }
+    return NULL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -397,6 +464,7 @@ UI_MENU_DEFINE_RADIO(VicebootPadSwap)
 UI_MENU_DEFINE_TOGGLE(VicebootAspect)
 UI_MENU_DEFINE_TOGGLE(VicebootScanlines)
 UI_MENU_DEFINE_TOGGLE(VicebootFastBoot)
+UI_MENU_DEFINE_TOGGLE(VicebootAutoSave)
 UI_MENU_DEFINE_RADIO(VICIIBorderMode)
 UI_MENU_DEFINE_RADIO(VICIIFilter)
 UI_MENU_DEFINE_TOGGLE(VICIIExternalPalette)
@@ -613,6 +681,9 @@ static ui_menu_entry_t vbui_main_menu[] = {
       .activated = MENU_EXIT_UI_STRING },
     SUBMENU("System info", sysinfo_menu),
     SDL_MENU_ITEM_SEPARATOR,
+    DIALOG("Save settings", save_callback),
+    TOGGLE("Save settings on exit", VicebootAutoSave),
+    DIALOG("Load saved settings", load_callback),
     DIALOG("Default settings", defaults_callback),
     SDL_MENU_LIST_END
 };
