@@ -43,13 +43,28 @@ extern "C" fn kmain() -> ! {
         kprintln!("debug mode: on-screen log active, test pattern skipped");
         chime();
         exit::announce_pass_hold();
-        input_echo()
+        if boot::cmdline_has("input-echo") {
+            input_echo()
+        }
+        // Debug image on a real PC: time to photograph the summary, then the C64.
+        for s in (1..=DEBUG_PAUSE_S).rev() {
+            kprintln!("starting VICE in {s} s (cmdline `input-echo` shows input events instead)");
+            let until = kernel::time::now_ns() + 1_000_000_000;
+            while kernel::time::now_ns() < until {
+                kernel::cpu::idle();
+            }
+        }
+        kernel::console::disable();
+        kernel::vicerun::run_forever()
     }
     // Normal boot (Phase 9): straight into VICE, nothing else on screen. The
     // test harness hears PASS once the READY screen is up.
     kernel::user::dev::ANNOUNCE_READY.store(true, core::sync::atomic::Ordering::Relaxed);
     kernel::vicerun::run_forever()
 }
+
+/// Debug mode: seconds the log stays on screen before VICE starts.
+const DEBUG_PAUSE_S: u32 = 10;
 
 fn alloc_name(prefix: &str, name: &str) -> heapless_name::Name {
     heapless_name::Name::new(prefix, name)

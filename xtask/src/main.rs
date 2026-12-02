@@ -764,6 +764,18 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         let devs = ["-audiodev", dev.as_str(), "-device", "intel-hda,id=hda", "-device", "hda-output,audiodev=snd0,bus=hda.0,use-timer=false"];
         results.push(run_qemu_case_full(name, fw, Media::Img, &d.img, Expect::DebugConsole, &devs, &["audio: chime played"], &[])?);
     }
+    // 1b''. The debug image ends in the C64 too (after a 10 s pause for a photo
+    //       of the log): VICE must reach READY.
+    if selected("debug-console-vice-uefi") {
+        let name = "debug-console-vice-uefi";
+        let t0 = Instant::now();
+        let r = qemu::run_session(Fw::Uefi, &d.img, &qemu::log_path(name), Duration::from_secs(60), name, &[], "vice.ready: READY", |_| Ok(()));
+        let (ok, detail) = match r {
+            Ok((log, Ok(()))) => (true, format!("{:.1} s; {}", t0.elapsed().as_secs_f64(), log.lines().find(|l| l.starts_with("vice.ready:")).unwrap_or(""))),
+            Ok((_, Err(e))) | Err(e) => (false, e),
+        };
+        results.push(CaseResult { suite: "qemu", name: name.into(), ok, detail });
+    }
 
     // 1c. `cmdline: video-test` (out/viceboot-video.img for real screens): keys 2
     //     (full borders) and S (scanlines) are typed through QMP; the screenshot

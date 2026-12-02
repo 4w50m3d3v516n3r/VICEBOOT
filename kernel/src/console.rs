@@ -133,6 +133,11 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
+/// Stop mirroring the log to the screen (debug mode, before VICE takes it over).
+pub fn disable() {
+    ENABLED.store(false, Ordering::SeqCst);
+}
+
 /// Called by the kernel log. `try_lock`: a panic inside console code must not deadlock.
 pub fn write_fmt(args: fmt::Arguments) {
     if !enabled() {
