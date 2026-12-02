@@ -40,6 +40,7 @@ WSL2, which has no direct access to USB drives.)
 |---|---|
 | `out/viceboot.img` | **The C64** (Phase 9): VICE starts straight away, `READY.` with a blinking cursor after about 2 s |
 | `out/viceboot-debug.img` | The kernel log (ending with `VICEBOOT-RESULT: PASS` / `VICEBOOT-HOLD`), a 10 s countdown, then the C64. With `cmdline: debug input-echo`: an input echo (keys, mouse, gamepads) instead of the C64 |
+| `out/viceboot-input.img` | The kernel log, then every key, mouse and gamepad event as a line on screen (input hardware check without VICE) |
 | `out/viceboot-video.img` | The Phase 5 **C64 test picture** through the real picture pipeline at 50 Hz |
 
 All three are the same kernel; only `cmdline:` in `limine.conf` differs (none, `debug`,

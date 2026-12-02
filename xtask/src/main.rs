@@ -139,6 +139,10 @@ fn cmd_build(release: bool) -> R<Images> {
     // `cmdline: video-test`: the Phase 5 C64 test picture with key controls, for real screens.
     let vid = make_images_with(&k, &out(), "viceboot-video", Some("video-test"))?;
     eprintln!("xtask: built {} (video test picture)", vid.img.display());
+    // `cmdline: debug input-echo`: kernel log, then every key, mouse and gamepad
+    // event on screen (checks input hardware on a real PC without VICE).
+    let inp = make_images_with(&k, &out(), "viceboot-input", Some("debug input-echo"))?;
+    eprintln!("xtask: built {} (input echo)", inp.img.display());
     Ok(imgs)
 }
 
