@@ -48,9 +48,12 @@ fn a_normal_end_restarts_without_the_error_screen() {
 }
 
 #[test_case]
-fn vice_options_put_the_monitor_on_all_interfaces() {
+fn vice_options_leave_the_monitor_to_the_settings() {
+    // The monitor on 0.0.0.0:6502 is VICE's default on VICEBOOT (overlay
+    // ui.c); a forced option would override "off" from the menu (ADR 0019).
+    // vice-keyboard-monitor checks that it listens.
     let a = vicerun::args().join(" ");
-    assert!(a.contains("-binarymonitor -binarymonitoraddress ip4://0.0.0.0:6502"), "{a}");
+    assert!(!a.contains("binarymonitor"), "{a}");
     assert!(a.contains("-sounddev viceboot"), "{a}");
     assert!(a.ends_with("-directory /vice"), "-directory must come last: {a}");
 }

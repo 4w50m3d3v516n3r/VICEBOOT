@@ -243,3 +243,22 @@ fn settings_menu_system_info_shows_the_kernel_log() {
     assert!(rows.iter().any(|r| r.contains("System info")), "not the system info screen");
     assert!(!rows.iter().any(|r| r.contains("not running on VICEBOOT")), "kernel log not read");
 }
+
+/// Settings changed in the menu are saved when it closes and loaded by the
+/// next start of VICE (vicerc under $HOME, which is /config on a normal boot).
+#[test_case]
+fn settings_menu_changes_persist() {
+    let rc = format!("{HOME}/.config/vice/vicerc");
+    let _ = fs::remove(&rc);
+    // Video > Scanlines (2nd item) on, then F12 closes the menu (saves); the end of the script ends VICE.
+    let video = "DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,RET";
+    let (e, log) = run_vice(&["-default", "-sounddev", "dummy", "-limitcycles", "8000000", "-vbuiscript", &format!("{video},DOWN,RET,EXIT")], &[]);
+    assert!(log.contains("VICEBOOT: settings saved"), "first run did not save the settings (exit {})", e.code);
+    let saved = String::from_utf8(fs::read(&rc).expect("vicerc written")).unwrap();
+    assert!(saved.contains("VicebootScanlines=1"), "vicerc without VicebootScanlines=1:\n{saved}");
+    let (_, log) = run_vice(&["-sounddev", "dummy", "-vbuiscript", video], &[]);
+    let row = log.lines().find(|r| r.starts_with("VBUI|") && r.contains("Scanlines")).unwrap_or("");
+    kprintln!("vice: after restart: {row}");
+    assert!(row.trim_end_matches(['#', '|']).ends_with("On"), "Scanlines not On after restart: `{row}`");
+    let _ = fs::remove(&rc);
+}

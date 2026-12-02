@@ -374,6 +374,14 @@ fn ino(path: &str) -> u64 {
     path.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) | 1
 }
 
+/// access/faccessat: a path exists if a file has it or it is one of our devices.
+fn access(path: &str) -> R {
+    if super::dev::open(path).is_some() {
+        return Ok(0);
+    }
+    fs::metadata(path).map(|_| 0).map_err(errno)
+}
+
 fn stat_of(kind: Option<fs::Kind>, size: u64, path: &str) -> Stat {
     let mode = match kind {
         Some(fs::Kind::Dir) => 0o040755,
@@ -709,8 +717,8 @@ fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
         6 => fstatat(AT_FDCWD, a0, a1, 0),
         262 => fstatat(a0 as i64, a1, a2, a3),
         217 => getdents64(a0, a1, a2),
-        21 => ustr(a0).and_then(|p| resolve(AT_FDCWD, &p)).and_then(|p| fs::metadata(&p).map(|_| 0).map_err(errno)),
-        269 => ustr(a1).and_then(|p| resolve(a0 as i64, &p)).and_then(|p| fs::metadata(&p).map(|_| 0).map_err(errno)),
+        21 => ustr(a0).and_then(|p| resolve(AT_FDCWD, &p)).and_then(|p| access(&p)),
+        269 => ustr(a1).and_then(|p| resolve(a0 as i64, &p)).and_then(|p| access(&p)),
         83 => ustr(a0).and_then(|p| resolve(AT_FDCWD, &p)).and_then(|p| fs::create_dir(&p).map(|_| 0).map_err(errno)),
         258 => ustr(a1).and_then(|p| resolve(a0 as i64, &p)).and_then(|p| fs::create_dir(&p).map(|_| 0).map_err(errno)),
         84 | 87 => ustr(a0).and_then(|p| resolve(AT_FDCWD, &p)).and_then(|p| {

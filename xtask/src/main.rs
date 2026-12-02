@@ -320,6 +320,56 @@ fn vice_keyboard_monitor_case(name: &str, fw: Fw, img: &Path, port: u16) -> Case
     CaseResult { suite: "qemu", name: name.to_string(), ok, detail }
 }
 
+/// Phase 10 (ADR 0019): the settings menu end to end. F12 over QMP (PS/2)
+/// opens it: the screen must be the main menu exactly as x64sc draws it on
+/// Linux; STOP (Esc) closes it and VICE's start screen comes back.
+fn vice_settings_menu_case(name: &str, fw: Fw, img: &Path) -> CaseResult {
+    let log_path = qemu::log_path(name);
+    let live = cache().join("serial").join(format!("{name}.log"));
+    let (menu_png, back_png) = (qemu::png_path(&format!("{name}-menu")), qemu::png_path(&format!("{name}-back")));
+    let refs = vice::x64sc().and_then(|x| vice::ui_reference_frames(&x));
+    let main = match refs.map(|r| r.into_iter().find(|(n, _, _)| n == "main").map(|(_, _, f)| f)) {
+        Ok(Some(f)) => f,
+        Ok(None) => return CaseResult { suite: "qemu", name: name.to_string(), ok: false, detail: "no `main` menu reference".into() },
+        Err(e) => return CaseResult { suite: "qemu", name: name.to_string(), ok: false, detail: e },
+    };
+    let start = match vice_reference() {
+        Ok(f) => f,
+        Err(e) => return CaseResult { suite: "qemu", name: name.to_string(), ok: false, detail: e },
+    };
+    let t0 = Instant::now();
+    let key = |q: &mut qmp::Qmp, k: &str| q.execute("send-key", serde_json::json!({ "keys": [{"type": "qcode", "data": k}] })).map(|_| ());
+    // Retries a screenshot check for up to `secs` seconds (frames arrive at 50 Hz,
+    // the guest may be busy).
+    let settle = |q: &mut qmp::Qmp, png: &Path, secs: u64, check: &dyn Fn(&Path, &str) -> R<String>| -> R<String> {
+        let until = Instant::now() + Duration::from_secs(secs);
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            q.screendump_png(png)?;
+            let log = std::fs::read_to_string(&live).unwrap_or_default();
+            match check(png, &log) {
+                Ok(s) => return Ok(s),
+                Err(e) if Instant::now() > until => return Err(e),
+                Err(_) => {}
+            }
+        }
+    };
+    let run = qemu::run_session(fw, img, &log_path, Duration::from_secs(60), name, &[], "VICEBOOT-HOLD", |q| {
+        settle(q, &back_png, 20, &|p, l| screenshot::check_vice_screen(p, l, &start)).map_err(|e| format!("before F12: {e}"))?;
+        key(q, "f12")?;
+        let n = settle(q, &menu_png, 10, &|p, l| screenshot::check_vice_frame(p, l, &main, false).map(|n| n.to_string())).map_err(|e| format!("after F12: {e}"))?;
+        key(q, "esc")?;
+        settle(q, &back_png, 10, &|p, l| screenshot::check_vice_screen(p, l, &start)).map_err(|e| format!("after STOP: {e}"))?;
+        Ok(n)
+    });
+    let (ok, detail) = match run {
+        Err(e) => (false, e),
+        Ok((_, Err(e))) => (false, format!("{e} (screens: {}, {})", menu_png.display(), back_png.display())),
+        Ok((_, Ok(n))) => (true, format!("{:.1} s; F12: main menu as on Linux ({n} pixels); STOP: start screen back", t0.elapsed().as_secs_f64())),
+    };
+    CaseResult { suite: "qemu", name: name.to_string(), ok, detail }
+}
+
 /// VICE's start screen as x64sc renders it on Linux (Phase 9 boot checks).
 fn vice_reference() -> R<Vec<u8>> {
     static REF: std::sync::OnceLock<Result<Vec<u8>, String>> = std::sync::OnceLock::new();
@@ -749,6 +799,13 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         let name = format!("vice-keyboard-monitor-{}", fw_tag(fw));
         if selected(&name) {
             results.push(vice_keyboard_monitor_case(&name, fw, &imgs.img, port));
+        }
+    }
+    // 1e. Phase 10: the settings menu (F12) end to end.
+    for fw in [Fw::Bios, Fw::Uefi] {
+        let name = format!("vice-settings-menu-{}", fw_tag(fw));
+        if selected(&name) {
+            results.push(vice_settings_menu_case(&name, fw, &imgs.img));
         }
     }
     let ref_png = qemu::png_path("boot-uefi-img");

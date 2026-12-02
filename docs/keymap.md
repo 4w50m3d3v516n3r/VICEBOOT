@@ -1,6 +1,6 @@
 # VICEBOOT keyboard mapping
 
-Two mappings, selectable later in the C64-style menu (Phase 10). Source of truth:
+Two mappings, selectable in the settings menu (F12 > Keyboard). Source of truth:
 `shared/c64keymap/src/lib.rs`. Its tests check the C64 matrix and every symbolic character
 against the KERNAL's own keyboard decode tables (`c64-rom-src/kernal/editor.3.s`).
 
@@ -44,7 +44,7 @@ mapping C64 software (games, demos, editors) expects. The layout of your PC keyb
 | F2 F4 F6 F8 | F2 F4 F6 F8 (the C64 types SHIFT + F1/F3/F5/F7) |
 
 Not used by the C64: right Ctrl, Alt, AltGr, Windows keys, Menu, F9–F12, Page Down, Delete, the
-keypad except Enter, and the ISO `<>` key. F12 will open the menu (Phase 10).
+keypad except Enter, and the ISO `<>` key. F12 opens the settings menu (Phase 10; the key is configurable in Keyboard > Menu key). In the menu: cursor keys, RETURN = select, Esc (RUN/STOP) = back, F12 = close, PgUp/PgDn/Home/End, a letter jumps to the next item starting with it; joystick up/down/fire and the mouse work as well.
 
 ## Symbolic
 

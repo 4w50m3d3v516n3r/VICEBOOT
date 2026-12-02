@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 9 done (2026-12-02): VICEBOOT boots straight into VICE x64sc (READY 0.7–1.9 s after the kernel starts; screen pixel-identical to the same binary on Linux), real time on QEMU and VirtualBox, 66/66 VICE testprogs as on Linux, keyboard + binary monitor + disk + cartridge + joystick + SID tested end to end (ADR 0018). On a real PC (2026-12-02, owner): boots into VICE, keyboard and gamepad (port 2) work through VICE. Open in Step 1: Phase 6b (USB Audio Class), 7f (hardware-only network drivers). Next: Phase 10 (C64-style settings UI).**
+**Phase 9 done (2026-12-02): VICEBOOT boots straight into VICE x64sc (READY 0.7–1.9 s after the kernel starts; screen pixel-identical to the same binary on Linux), real time on QEMU and VirtualBox, 66/66 VICE testprogs as on Linux, keyboard + binary monitor + disk + cartridge + joystick + SID tested end to end (ADR 0018). On a real PC (2026-12-02, owner): boots into VICE, keyboard and gamepad (port 2) work through VICE. Open in Step 1: Phase 6b (USB Audio Class), 7f (hardware-only network drivers). Phase 10 (C64-style settings menu, F12) in progress: see below.**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
@@ -222,7 +222,22 @@ Open / not yet verified:
 - Testprogs now run with `-seed 1`: with VICE's time-based seed, `CPU/Acid800/cpu_timing.prg` failed about 1 run in 4 on Linux as well (caught by the reference check).
 - Found and fixed on the way: serial output blocked callers for the transmit time (now a ring fed by the timer tick); user stdout mirrored to the serial port cost VICE a second (now kept per process); **QEMU's serial log on /mnt/f cost ~230 µs per byte** (9P write per byte; the 6 KB boot report took 1.1 s), now written on the Linux filesystem and copied at the end: 7 µs per byte, every QEMU case got faster; VICE's `-default` resets `-directory`; warp mode drops frames by wall clock (no warp for frame comparisons); VICE 3.10 has no `WarpMode` resource and applies its start-up warp setting after the first frame; a stub `readlink`.
 
-Phases 10–12: not started.
+## Phase 10: C64-style settings UI (ADR 0019), in progress
+
+- [x] **10a** Engine `libvbui.a` in the VICE overlay (`vice-port/vbui/`): a 40×25 screen of screen codes + colours drawn with the glyphs of the CHARGEN ROM VICE loaded (lower-case set) into VICE's draw buffer, so VICE's palette and render path apply; PETSCII frame with caption, reverse selection bar, title and help line. It implements the API of VICE's SDL UI (`uimenu.h`, dialogs, file requester, message boxes), and **VICE's own SDL menu definitions are compiled unchanged** from the pristine tree (`vice-port/vbui/sdl-files.txt`: drives, cartridges, datasette, user port, joyports, SID, sound, C64 model, reset, speed, JAM, snapshots + their actions). Opens with F12 (resource `VicebootMenuKey`, F1–F12 and a few others); emulation pauses (the menu runs in a CPU trap like the SDL UI), sound is suspended.
+- [x] Input: the kernel has a **UI input mode** (ioctl): every key as a host key with modifiers and character, mouse motion/buttons/wheel; joystick also navigates. Keyboard mapping (symbolic/positional), layout (US/German) and pad swap are VICEBOOT resources passed to the kernel by ioctl.
+- [x] Sections: Disk drives, Cartridges, Datasette, User port, Joysticks and gamepads, Keyboard, Video (aspect, scanlines, borders, picture, palette: 13 VICE palettes now in the image), Audio, Machine (model incl. PAL/NTSC, reset, speed/warp, JAM, fast boot), Network (IP, binary monitor on/off + address), Snapshots (slots in /config), File browser (from `/disks`, C64-style directory with blocks/"name"/type, image contents for autostart), System info (hardware lines from the kernel log, kernel log viewer, VICE log viewer), Default settings.
+- Found and fixed: `access()` did not know the device paths (`/dev/vbvideo`), so the overlay's VICEBOOT check failed and the monitor stayed off once the forced flag was gone (caught by `vice-keyboard-monitor`).
+- [x] Persistence: saved to `vicerc` in VICE's home (`/config/vice`) with temp file + rename when the menu closes after a change. The binary monitor is now a resource default on VICEBOOT instead of a forced command-line flag, so "off" survives a restart.
+- [x] Tests: `ktest-vice` runs the menu by key script (`-vbuiscript`) and requires **13 screens (all top-level sections with machine-independent content + main menu + SID and model submenus) byte-identical to the same x64sc on Linux**; system info reads the kernel log; a changed setting is saved and shown after a VICE restart. `vice-settings-menu-{bios,uefi}`: QEMU presses F12 over QMP → screenshot equals the Linux main-menu frame pixel for pixel; Esc → VICE's start screen is back.
+- [ ] Network: DHCP/static is still only set in `limine.conf` (the menu shows that); a kernel-read `/config/network.conf` written by the menu is open.
+- [ ] Mouse and joystick navigation are implemented but not tested yet: the scripts feed keys, not mouse or pad events.
+- [ ] "Real-device bridge" entries (drives, cartridges, user port): Phase 11.
+- [ ] Optional 80-column mode: not built (ADR 0019).
+- [ ] Not tried on the real PC yet.
+- Results 2026-12-02: QEMU suite 115/115 (new: `vice-settings-menu-{bios,uefi}`, three menu tests in `ktest-vice`). VirtualBox not rerun for Phase 10 yet.
+
+Phases 11–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)
 
