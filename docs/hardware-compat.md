@@ -14,6 +14,7 @@ Results on real PCs. One row per machine and test; newest first. Probe reports p
 
 | Date | Machine | Image | Firmware | Result | Notes |
 |---|---|---|---|---|---|
+| 2026-12-02 | not stated (owner's PC; LAPTOP-VEGA likely, to confirm) | Phase 9, `viceboot.img` (and `viceboot-debug.img`) | not stated | **PASS** | Boots into VICE; BASIC program typed on the PC keyboard (`10 PRINT PEEK(56320)AND31 / 20 GOTO 10`); **gamepad moves the values on control port 2**. Owner: "It works in vice with the little program". First end-to-end test of keyboard + gamepad through VICE on real hardware. |
 | 2026-12-01 | LAPTOP-VEGA | Phase 4b storage re-test, `viceboot-debug.img` (Rufus DD) | UEFI | **PASS** | Stick GPT read, boot partition found by Limine GUID on `usb0.s5.l0`, `/config` `/disks` `/logs` mounted, 119 MiB free. Owner photos. |
 | 2026-12-01 | LAPTOP-VEGA | Phase 4b storage, `viceboot-debug` on a USB stick | UEFI | **PARTIAL** | NVMe (WD SN7100S, 953 GiB) and the USB stick (116 GiB, BOT/SCSI) detected, NVMe GPT read (5 partitions). The stick had an **MBR** table, which 4b did not handle yet → no boot volume. Fixed the same day (MBR support, `boot-*-usb-mbr` tests); to be re-tested. Owner photo. |
 | 2026-11-30 | LAPTOP-VEGA | Phase 2 + SMP/reclaim, `viceboot-debug.img` | UEFI | **PASS** | 28/28 CPUs online (x2APIC, non-contiguous APIC IDs 0…94), TSC 2304 MHz trusted (matches CPUID 0x15), HPET 19.2 MHz, 32 GB, 171 MiB bootloader memory reclaimed, 21 PCI functions via ECAM (incl. behind bridges), 1920×1080×32. No panic. Owner photo. |

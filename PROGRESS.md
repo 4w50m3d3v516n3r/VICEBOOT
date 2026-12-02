@@ -2,7 +2,7 @@
 
 Legend: `[x]` done and tested · `[~]` in progress · `[ ]` not started · `[!]` failing/blocked
 
-**Phase 9 done (2026-12-02): VICEBOOT boots straight into VICE x64sc (READY 0.7–1.9 s after the kernel starts; screen pixel-identical to the same binary on Linux), real time on QEMU and VirtualBox, 66/66 VICE testprogs as on Linux, keyboard + binary monitor + disk + cartridge + joystick + SID tested end to end (ADR 0018). Not yet tried on a real PC. Open in Step 1: Phase 6b (USB Audio Class), 7f (hardware-only network drivers). Next: Phase 10 (C64-style settings UI).**
+**Phase 9 done (2026-12-02): VICEBOOT boots straight into VICE x64sc (READY 0.7–1.9 s after the kernel starts; screen pixel-identical to the same binary on Linux), real time on QEMU and VirtualBox, 66/66 VICE testprogs as on Linux, keyboard + binary monitor + disk + cartridge + joystick + SID tested end to end (ADR 0018). On a real PC (2026-12-02, owner): boots into VICE, keyboard and gamepad (port 2) work through VICE. Open in Step 1: Phase 6b (USB Audio Class), 7f (hardware-only network drivers). Next: Phase 10 (C64-style settings UI).**
 
 ## Phase 0: Repo, toolchain, pipeline skeleton
 
