@@ -234,14 +234,18 @@ fn settings_menu_screens_are_the_same_as_on_linux() {
 /// The system info screen shows what the kernel logged (text dump).
 #[test_case]
 fn settings_menu_system_info_shows_the_kernel_log() {
-    let (e, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", "UP,UP,RET,RET"], &[]);
+    // System info is the 13th main menu item; its first entry is "Hardware and drivers".
+    let (e, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", &format!("{}RET,RET", "DOWN,".repeat(12))], &[]);
     assert!(log.contains("VICEBOOT: UI script done"), "script did not finish (exit {})", e.code);
     let rows: Vec<&str> = log.lines().filter(|r| r.starts_with("VBUI|")).collect();
     for r in &rows {
         kprintln!("{r}");
     }
-    assert!(rows.iter().any(|r| r.contains("System info")), "not the system info screen");
+    // The caption is in the frame's top line ("## System info ###...").
+    assert!(rows.iter().any(|r| r.starts_with("VBUI|## System info ")), "not the system info screen");
     assert!(!rows.iter().any(|r| r.contains("not running on VICEBOOT")), "kernel log not read");
+    assert!(rows.iter().any(|r| r.contains("boot.firmware:")), "no boot.firmware line from the kernel log");
+    assert!(rows.iter().any(|r| r.contains("fs.boot-volume:")), "where the settings are stored is not shown");
 }
 
 /// Settings changed in the menu are saved when it closes and loaded by the
@@ -287,4 +291,22 @@ fn settings_menu_save_item() {
     let saved = String::from_utf8(fs::read(&rc).expect("vicerc written")).unwrap();
     assert!(saved.contains("VicebootScanlines=1") && saved.contains("VicebootAutoSave=0"), "vicerc:\n{saved}");
     let _ = fs::remove(&rc);
+}
+
+/// The settings menu's system info reads the boot report from the kernel log
+/// history: it must survive any amount of later output (it once did not:
+/// late in a test run the 64 KiB ring had dropped it).
+#[test_case]
+fn the_log_history_keeps_the_boot_report() {
+    let line = "log filler 0123456789012345678901234567890123456789012345678901234567890123\n";
+    for _ in 0..(kernel::serial::HISTORY_MAX / line.len() + 10) {
+        kernel::kprint!("{line}");
+    }
+    kprintln!("log: newest line");
+    let h = String::from_utf8_lossy(&kernel::serial::history()).into_owned();
+    assert!(h.len() <= kernel::serial::HISTORY_MAX, "history is {} bytes", h.len());
+    assert!(h.contains("\nboot.firmware:"), "boot report dropped from the log history");
+    assert!(h.contains("[... older kernel log lines dropped ...]"), "no marker where text was dropped");
+    assert!(h.ends_with("log: newest line\n"), "newest line missing");
+    kprintln!("vice: log history {} bytes, boot report kept", h.len());
 }

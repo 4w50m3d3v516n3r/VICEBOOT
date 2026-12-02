@@ -162,7 +162,7 @@ static int config_in_ram(void)
     if (n < 0) {
         return 0;
     }
-    log[n < 64 * 1024 ? n : 64 * 1024 - 1] = 0;
+    log[n] = 0;
     p = strstr(log, "fs.mount: /config ");
     if (p != NULL && strncmp(p + strlen("fs.mount: /config "), "memfs", 5) == 0) {
         ram = 1;
@@ -342,9 +342,9 @@ int vbui_klog(char **text)
     if (fd < 0) {
         return -1;
     }
-    *text = lib_malloc(64 * 1024);
+    *text = lib_malloc(VBUI_KLOG_MAX);
     b.buf = (uint64_t)(uintptr_t)*text;
-    b.len = 64 * 1024;
+    b.len = VBUI_KLOG_MAX - 1;  /* room for the terminating 0 */
     n = ioctl(fd, VB_IOC_KLOG, &b);
     close(fd);
     if (n < 0) {
@@ -356,7 +356,7 @@ int vbui_klog(char **text)
 
 static const char *const sysinfo_keys[] = {
     "boot.firmware:", "cpus:", "memory:", "clock:", "screen:", "video.native:", "ps2:", "usb:",
-    "usb.dev:", "hid:", "block.dev:", "fs.mount: /disks", "audio.out:", "audio.codec:", "net.dev:",
+    "usb.dev:", "hid:", "block.dev:", "fs.boot-volume:", "fs.mount: /config", "fs.mount: /disks", "audio.out:", "audio.codec:", "net.dev:",
     "net.ip:", "net:", NULL
 };
 
@@ -371,7 +371,7 @@ static void add_sysinfo(textbuf_t *t)
         tb_add_text(t, "(not running on VICEBOOT)", strlen("(not running on VICEBOOT)"));
         return;
     }
-    log[n < 64 * 1024 ? n : 64 * 1024 - 1] = 0;
+    log[n] = 0;
     for (line = log; line != NULL && *line; line = next) {
         next = strchr(line, '\n');
         if (next != NULL) {
@@ -610,7 +610,7 @@ static UI_MENU_CALLBACK(ip_callback)
     if (n < 0) {
         return "-";
     }
-    log[n < 64 * 1024 ? n : 64 * 1024 - 1] = 0;
+    log[n] = 0;
     /* the newest "net: dhcp lease <ip>/<len> ..." or "net.ip: <dev> <ip>..." line */
     for (p = log; (p = strstr(p, "\nnet")) != NULL; p++) {
         if (strncmp(p, "\nnet: dhcp lease ", 17) == 0 || strncmp(p, "\nnet.ip: ", 9) == 0) {

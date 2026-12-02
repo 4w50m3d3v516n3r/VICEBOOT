@@ -60,15 +60,26 @@ struct Ring {
     /// Next byte to send / next free slot (head == tail: empty).
     head: usize,
     tail: usize,
-    /// The newest kernel log text, kept with or without a UART, for the
-    /// settings UI's system info and log viewer (ADR 0019).
+    /// The kernel log text, kept with or without a UART, for the settings
+    /// UI's system info and log viewer (ADR 0019): the first `BOOT` bytes
+    /// (the boot report, which system info reads) for good, then the newest
+    /// `HIST` bytes.
+    boot: [u8; BOOT],
+    boot_len: usize,
     hist: [u8; HIST],
     hist_pos: usize,
     hist_full: bool,
 }
 
-/// Size of the kernel log history.
+/// Size of the kernel log history: the kept start, the ring of newest text.
+const BOOT: usize = 32 * 1024;
 const HIST: usize = 64 * 1024;
+/// Between the kept start and the ring once text was dropped.
+const DROPPED: &[u8] = b"
+[... older kernel log lines dropped ...]
+";
+/// The most `history()` returns.
+pub const HISTORY_MAX: usize = BOOT + DROPPED.len() + HIST;
 
 struct History<'a>(&'a mut Ring);
 
@@ -76,6 +87,11 @@ impl fmt::Write for History<'_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         let r = &mut *self.0;
         for b in s.bytes() {
+            if r.boot_len < BOOT {
+                r.boot[r.boot_len] = b;
+                r.boot_len += 1;
+                continue;
+            }
             r.hist[r.hist_pos] = b;
             r.hist_pos += 1;
             if r.hist_pos == HIST {
@@ -87,14 +103,16 @@ impl fmt::Write for History<'_> {
     }
 }
 
-/// The kernel log so far (the newest 64 KiB).
+/// The kernel log so far: its first 32 KiB (the boot report) and the newest
+/// 64 KiB, with a marker between them where text was dropped.
 pub fn history() -> alloc::vec::Vec<u8> {
     crate::memory::critical(|| {
         let r = LOCK.lock();
+        let start = &r.boot[..r.boot_len];
         if r.hist_full {
-            [&r.hist[r.hist_pos..], &r.hist[..r.hist_pos]].concat()
+            [start, DROPPED, &r.hist[r.hist_pos..], &r.hist[..r.hist_pos]].concat()
         } else {
-            r.hist[..r.hist_pos].to_vec()
+            [start, &r.hist[..r.hist_pos]].concat()
         }
     })
 }
@@ -182,7 +200,7 @@ impl fmt::Write for Serial<'_> {
 
 /// Serialises log output across CPUs (a whole `kprint!` call is atomic) and
 /// guards the transmit ring.
-static LOCK: spin::Mutex<Ring> = spin::Mutex::new(Ring { buf: [0; RING], head: 0, tail: 0, hist: [0; HIST], hist_pos: 0, hist_full: false });
+static LOCK: spin::Mutex<Ring> = spin::Mutex::new(Ring { buf: [0; RING], head: 0, tail: 0, boot: [0; BOOT], boot_len: 0, hist: [0; HIST], hist_pos: 0, hist_full: false });
 /// Set on the panic path: every print is on the wire before it returns.
 static SYNC: AtomicBool = AtomicBool::new(false);
 

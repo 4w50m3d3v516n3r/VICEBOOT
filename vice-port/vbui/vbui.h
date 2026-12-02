@@ -108,7 +108,10 @@ int vbui_cmdline_options_init(void);
 char *vhk_hotkey_label(uint32_t vice_keysym, uint32_t vice_modmask);
 
 /* Kernel interface helpers (vbui_main.c) */
-int vbui_klog(char **text);  /* malloc'd copy of the kernel log; length or -1 */
+/* malloc'd, 0-terminated copy of the kernel log (its start and the newest
+ * part, kernel serial.rs HISTORY_MAX = 96 KiB + marker); length or -1. */
+#define VBUI_KLOG_MAX (128 * 1024)
+int vbui_klog(char **text);
 
 /* vsyncarch.c / video.c of the overlay */
 void vb_input_flush(void);

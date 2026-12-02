@@ -5,8 +5,13 @@
 
 ## What to write
 
-Use `out/viceboot.img` (raw GPT disk image, boots BIOS and UEFI). `out/viceboot.iso` also works
-when written raw (it's a hybrid ISO), but the `.img` is the one we test as a disk.
+Use `out/viceboot.img` (raw GPT disk image, boots BIOS and UEFI). `out/viceboot.iso` also boots
+when written raw (it's a hybrid ISO), **but then nothing is saved**: the ISO filesystem is
+read-only, so settings (F12 > Save settings), snapshots and logs live in RAM and are gone at
+power-off. The menu's *Save settings* says so, and *System info* shows where `/config` is
+(`fs.mount: /config fat32` = on the stick, `memfs` = RAM only). The ISO is for trying VICEBOOT
+out; write the `.img` to keep settings. (Exception: if another connected drive has a partition
+named `VICEBOOT`, e.g. a stick written from the `.img`, an ISO boot saves there.)
 
 Writing the image **erases the whole stick**.
 
@@ -77,7 +82,7 @@ depends on how the stick was written:
 |---|---|---|
 | `viceboot.img` with Rufus in **DD image mode**, balenaEtcher, or `dd` | GPT | works (partition found by its GPT GUID) |
 | Rufus with the ISO in **ISO image mode**, or files copied onto a FAT32 stick formatted by Windows | usually MBR + FAT32 | works (found by the MBR disk ID + partition number, since 2026-12-01) |
-| `viceboot.iso` written raw (DD) | ISO 9660 (hybrid) | **no**: the ISO filesystem is read-only (not tried on a real stick yet; the boot log says why) |
+| `viceboot.iso` written raw (DD) | ISO 9660 (hybrid) | **no**: the ISO filesystem is read-only; settings are kept in RAM only (confirmed on a real PC 2026-12-02; the menu's Save settings says so) |
 | exFAT or NTFS stick | any | **no** (FAT32 only, ADR 0013) |
 
 In the debug log, the line `fs.boot-volume:` tells you: either the partition and how it was
