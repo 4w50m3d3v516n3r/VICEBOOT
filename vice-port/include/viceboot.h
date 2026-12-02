@@ -11,7 +11,14 @@
  *                 ioctl VB_IOC_AUDIO_SPACE: free space in frames;
  *                 ioctl VB_IOC_AUDIO_RATE: sample rate in Hz;
  *                 ioctl VB_IOC_AUDIO_LATENCY(arg = frames): the queue limit.
+ *                 ioctl VB_IOC_KLOG(struct vb_buf *): the newest kernel log
+ *                 text (system info, log viewer); returns its length.
  *   /dev/vbinput  read(): struct vb_event records, non-blocking (0 = none).
+ *                 ioctl VB_IOC_INPUT_MODE(0 = C64, 1 = settings UI): in UI
+ *                 mode every key arrives as VB_EV_HOSTKEY with its character,
+ *                 and the mouse is reported (ADR 0019).
+ *                 ioctl VB_IOC_KEYMAP(VB_KEYMAP_* | layout << 8).
+ *                 ioctl VB_IOC_JOYMAP(1 = first pad on control port 1).
  */
 #ifndef VICEBOOT_DEVICES_H
 #define VICEBOOT_DEVICES_H
@@ -28,6 +35,20 @@
 #define VB_IOC_AUDIO_SPACE    0x56420010u
 #define VB_IOC_AUDIO_RATE     0x56420011u
 #define VB_IOC_AUDIO_LATENCY  0x56420012u
+#define VB_IOC_INPUT_MODE     0x56420020u
+#define VB_IOC_KEYMAP         0x56420021u
+#define VB_IOC_JOYMAP         0x56420022u
+#define VB_IOC_KLOG           0x56420030u
+
+#define VB_KEYMAP_POSITIONAL  0u
+#define VB_KEYMAP_SYMBOLIC    1u
+#define VB_LAYOUT_US          0u
+#define VB_LAYOUT_GERMAN      1u
+
+struct vb_buf {
+    uint64_t buf;  /* user address */
+    uint64_t len;  /* bytes */
+};
 
 /* VB_IOC_PRESENT flags */
 #define VB_PRESENT_ASPECT     0x1u  /* correct the pixel aspect */
@@ -51,7 +72,17 @@ struct vb_screen_info {
 #define VB_EV_KEY      1  /* C64 matrix key: a = row, b = column, c = VB_KEY_* */
 #define VB_EV_RESTORE  2  /* c = 1 down, 0 up */
 #define VB_EV_JOY      3  /* a = control port (1 or 2), value = VB_JOY_* bits */
-#define VB_EV_HOSTKEY  4  /* a host key without a C64 meaning: a = HID usage, c = 1 down */
+#define VB_EV_HOSTKEY  4  /* a host key without a C64 meaning (UI mode: every key):
+                            a = HID usage, b = VB_MOD_*, c = 1 down,
+                            value = the character it types (Latin-1), 0 = none */
+#define VB_EV_MOUSE    5  /* UI mode: value = dx (low 16 bits) | dy << 16, signed */
+#define VB_EV_MOUSEBUTTON 6 /* UI mode: a = button (0 left, 1 right, 2 middle), c = 1 down */
+#define VB_EV_WHEEL    7  /* UI mode: value = detents, + = up (signed) */
+
+#define VB_MOD_SHIFT   0x01
+#define VB_MOD_CTRL    0x02
+#define VB_MOD_ALT     0x04
+#define VB_MOD_ALTGR   0x08
 
 #define VB_KEY_DOWN       0x01
 #define VB_KEY_SHIFT_ON   0x10  /* press SHIFT with it (e.g. CRSR UP = SHIFT + CRSR DOWN) */

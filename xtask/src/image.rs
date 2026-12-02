@@ -102,6 +102,17 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.dir("vice-test").map_err(wr)?;
         w.file("vice-test/args", crate::vice::REFERENCE_ARGS.join("\n").as_bytes()).map_err(wr)?;
         w.file("vice-test/last.frame", &frame).map_err(wr)?;
+        // Phase 10 (ktest-vice): the settings menu screens as on Linux; `list`
+        // has one `name<TAB>key script` per line, the arguments come first.
+        w.dir("vice-test/ui").map_err(wr)?;
+        let mut list = format!("{}
+", crate::vice::UI_ARGS.join("	"));
+        for (name, script, f) in crate::vice::ui_reference_frames(&x64sc)? {
+            w.file(&format!("vice-test/ui/{name}.frame"), &f).map_err(wr)?;
+            list += &format!("{name}	{script}
+");
+        }
+        w.file("vice-test/ui/list", list.as_bytes()).map_err(wr)?;
         // Phase 9c (ktest-vicemedia): a disk image, a cartridge, a SID tone.
         w.dir("vice-test/media").map_err(wr)?;
         w.file("vice-test/media/test.d64", &crate::c64media::d64("VICEBOOT", "TEST", &crate::c64media::exit_prg(42))).map_err(wr)?;

@@ -70,6 +70,9 @@
 #include "ui.h"
 #include "sound.h"
 #include "viceboot.h"
+#include "vbui/uimsgbox.h"
+#include "vbui/vbui.h"
+
 
 #include <fcntl.h>
 #include <stdint.h>
@@ -109,7 +112,10 @@ int ui_cmdline_options_init(void)
 {
     /* printf("%s\n", __func__); */
 
-    return cmdline_register_options(cmdline_options_common);
+    if (cmdline_register_options(cmdline_options_common) < 0) {
+        return -1;
+    }
+    return vbui_cmdline_options_init();
 }
 
 
@@ -146,6 +152,17 @@ char *ui_get_file(const char *format, ...)
 void ui_init_with_args(int *argc, char **argv)
 {
     log_verbose(LOG_DEFAULT, "Initialising headless ui with args");
+    /* On VICEBOOT the binary monitor listens on all interfaces by default
+     * (SPEC §5: development tools reach it on TCP 6502). As a default, not a
+     * command-line option, so that turning it off in the settings menu is
+     * saved and kept (ADR 0019). Called after the defaults are set and
+     * before the settings file is read. */
+    if (access(VB_DEV_VIDEO, F_OK) == 0) {
+        resources_set_default_string("BinaryMonitorServerAddress", (char *)"ip4://0.0.0.0:6502");
+        resources_set_default_int("BinaryMonitorServer", 1);
+        resources_set_string("BinaryMonitorServerAddress", "ip4://0.0.0.0:6502");
+        resources_set_int("BinaryMonitorServer", 1);
+    }
 }
 
 
@@ -271,7 +288,7 @@ int ui_init(void)
 int ui_init_finalize(void)
 {
     /* log_verbose(LOG_DEFAULT, "%s", __func__); */
-
+    vbui_init();
     return 0;
 }
 
@@ -329,7 +346,7 @@ int ui_resources_init(void)
         return -1;
     }
 
-    return 0;
+    return vbui_resources_init();
 }
 
 
@@ -389,6 +406,9 @@ void ui_error(const char *format, ...)
     va_end(ap);
 
     log_error(LOG_DEFAULT, "VICE Error: %s", buffer);
+    if (vbui_is_open()) {
+        message_box("Error", buffer, MESSAGE_OK);
+    }
     lib_free(buffer);
 }
 
@@ -409,6 +429,9 @@ void ui_message(const char *format, ...)
     va_end(ap);
 
     log_message(LOG_DEFAULT, "VICE Message: %s", buffer);
+    if (vbui_is_open()) {
+        message_box("VICE", buffer, MESSAGE_OK);
+    }
     lib_free(buffer);
 }
 
@@ -477,6 +500,16 @@ void ui_pause_disable(void)
     }
 }
 
+/* VICEBOOT: the pause action of VICE's menus (Phase 10). */
+void ui_pause_toggle(void)
+{
+    if (ui_pause_active()) {
+        ui_pause_disable();
+    } else {
+        ui_pause_enable();
+    }
+}
+
 
 /** \brief  Send current light pen state to the emulator core for all windows
  */
@@ -489,26 +522,11 @@ void arch_ui_activate(void)
 {
 }
 
-/* Temporary stubs for the UI action system, due to the joystick code being
- * built with the headless UI
- */
-
-const char *ui_action_get_name(int action)
-{
-    return "";
-}
-
-int ui_action_get_id(const char *name)
-{
-    return 0;
-}
-
-void ui_action_trigger(int action)
-{
-}
+/* The UI action system (ui_action_trigger and friends) comes from
+ * src/arch/shared/uiactions.c, built into libvbui.a (ADR 0019). */
 
 /* FIXME: should there be a standard function with this name? */
 video_canvas_t *ui_get_active_canvas(void)
 {
-    return NULL;
+    return vb_active_canvas();
 }

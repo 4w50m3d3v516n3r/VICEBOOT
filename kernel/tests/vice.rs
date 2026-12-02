@@ -197,3 +197,49 @@ fn x64sc_draws_the_same_frame_as_on_linux() {
     assert!(diff == 0, "{diff} bytes of the frame differ from the Linux run");
     kprintln!("vice: frame after {:?} identical to Linux ({} bytes)", args, got.len());
 }
+
+/// Phase 10 (ADR 0019): every settings menu screen, opened by a key script,
+/// must be the frame x64sc drew for the same script on Linux.
+#[test_case]
+fn settings_menu_screens_are_the_same_as_on_linux() {
+    let list = String::from_utf8(fs::read("/vice-test/ui/list").expect("/vice-test/ui/list")).unwrap();
+    let mut lines = list.lines();
+    let base: Vec<&str> = lines.next().expect("argument line").split('\t').collect();
+    let out = "/disks/vice-ui.frame";
+    let env = format!("VICEBOOT_LASTFRAME={out}");
+    let mut n = 0;
+    for l in lines.filter(|l| !l.is_empty()) {
+        let (name, script) = l.split_once('\t').expect("name<TAB>script");
+        let want = fs::read(&format!("/vice-test/ui/{name}.frame")).expect("reference frame");
+        let _ = fs::remove(out);
+        let mut args = base.clone();
+        args.extend_from_slice(&["-vbuiscript", script]);
+        let (e, log) = run_vice(&args, &[&env]);
+        assert!(log.contains("VICEBOOT: UI script done"), "menu `{name}`: script did not finish (exit {})", e.code);
+        let got = fs::read(out).expect("frame dump");
+        assert_eq!(got.len(), want.len(), "menu `{name}`: frame size differs from Linux");
+        let diff = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+        if diff != 0 {
+            for r in log.lines().filter(|r| r.starts_with("VBUI|")) {
+                kprintln!("{r}");
+            }
+        }
+        assert!(diff == 0, "menu `{name}`: {diff} bytes differ from the Linux frame");
+        n += 1;
+    }
+    assert!(n >= 10, "only {n} menu screens listed");
+    kprintln!("vice: {n} settings menu screens identical to Linux");
+}
+
+/// The system info screen shows what the kernel logged (text dump).
+#[test_case]
+fn settings_menu_system_info_shows_the_kernel_log() {
+    let (e, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", "UP,UP,RET,RET"], &[]);
+    assert!(log.contains("VICEBOOT: UI script done"), "script did not finish (exit {})", e.code);
+    let rows: Vec<&str> = log.lines().filter(|r| r.starts_with("VBUI|")).collect();
+    for r in &rows {
+        kprintln!("{r}");
+    }
+    assert!(rows.iter().any(|r| r.contains("System info")), "not the system info screen");
+    assert!(!rows.iter().any(|r| r.contains("not running on VICEBOOT")), "kernel log not read");
+}

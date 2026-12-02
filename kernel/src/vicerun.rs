@@ -73,10 +73,9 @@ pub fn args() -> Vec<&'static str> {
         "viceboot",
         "-logfile",
         LOG,
-        // Binary monitor for development tools (SPEC §5: TCP port 6502).
-        "-binarymonitor",
-        "-binarymonitoraddress",
-        "ip4://0.0.0.0:6502",
+        // The binary monitor for development tools (SPEC §5: TCP port 6502) is
+        // on by default on VICEBOOT (overlay ui.c), not forced here: the
+        // settings menu can turn it off and that is saved (ADR 0019).
         "-directory",
         "/vice",
     ]

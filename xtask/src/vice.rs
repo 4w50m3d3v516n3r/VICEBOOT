@@ -11,6 +11,12 @@
 //!   GPG signature (key 5ED4 6A67 21D3 6558 7791 E2AA 783F CD8E 58BC AFBA,
 //!   Mark Adler) on 2026-12-01.
 //!
+//! - The settings menu (Phase 10, ADR 0019) is `libvbui.a`: our engine
+//!   (`vice-port/vbui/`) plus VICE's own SDL menu definitions, copied
+//!   unchanged from the pristine tree (`vice-port/vbui/sdl-files.txt`) into
+//!   `src/arch/headless/vbui/`, built with the headless library's flags and
+//!   linked into x64sc.
+//!
 //! The same binary runs on Linux (WSL) and on VICEBOOT; tests compare both.
 
 use std::path::{Path, PathBuf};
@@ -47,7 +53,25 @@ const REGENERATED: &[&str] = &["src/debug.h", "src/version.h"];
 
 /// Files of VICE's `data/C64` the emulator loads at start (palettes, symbols,
 /// default keyboard is not needed: input arrives as C64 matrix positions).
-const DATA_C64: &[&str] = &["pepto-pal.vpl", "pepto-ntsc.vpl", "pepto-ntsc-sony.vpl", "colodore.vpl", "default.vrs", "c64mem.sym"];
+/// The palettes are the ones the settings menu offers (vice-port/vbui/vbui_main.c).
+const DATA_C64: &[&str] = &[
+    "pepto-pal.vpl",
+    "pepto-palold.vpl",
+    "pepto-ntsc.vpl",
+    "pepto-ntsc-sony.vpl",
+    "colodore.vpl",
+    "community-colors.vpl",
+    "vice.vpl",
+    "ccs64.vpl",
+    "frodo.vpl",
+    "godot.vpl",
+    "pc64.vpl",
+    "palette_6569R5_v1r.vpl",
+    "palette_C64_amber.vpl",
+    "palette_C64_green.vpl",
+    "default.vrs",
+    "c64mem.sym",
+];
 
 fn clang_res() -> R<PathBuf> {
     Ok(PathBuf::from(output(Command::new("clang").arg("-print-resource-dir"))?.trim()))
@@ -165,6 +189,31 @@ fn overlay() -> Vec<(PathBuf, PathBuf)> {
     v
 }
 
+/// Settings UI files (ADR 0019): (source, path under the VICE tree). Our
+/// engine from `vice-port/vbui/`, and the pristine VICE files listed in
+/// `vice-port/vbui/sdl-files.txt`, all into `src/arch/headless/vbui/`.
+fn vbui_files() -> R<Vec<(PathBuf, PathBuf)>> {
+    let dir = root().join("vice-port/vbui");
+    let to = PathBuf::from("src/arch/headless/vbui");
+    let mut v = Vec::new();
+    let mut names: Vec<_> = std::fs::read_dir(&dir).map_err(|e| format!("read {}: {e}", dir.display()))?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    for n in names {
+        if n.ends_with(".c") || n.ends_with(".h") || n.ends_with(".mk") {
+            v.push((dir.join(&n), to.join(&n)));
+        }
+    }
+    let list = std::fs::read_to_string(dir.join("sdl-files.txt")).map_err(|e| e.to_string())?;
+    for l in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let name = Path::new(l).file_name().ok_or_else(|| format!("sdl-files.txt: bad line {l}"))?;
+        if v.iter().any(|(_, t): &(PathBuf, PathBuf)| t.file_name() == Some(name)) {
+            return Err(format!("sdl-files.txt: {l} clashes with a file of the same name"));
+        }
+        v.push((root().join("vice/src").join(l), to.join(name)));
+    }
+    Ok(v)
+}
+
 /// Builds x64sc (incremental) and returns the stripped binary.
 pub fn x64sc() -> R<PathBuf> {
     crate::util::require_linux()?;
@@ -192,9 +241,25 @@ pub fn x64sc() -> R<PathBuf> {
     }
     // Only transferred files count (">f..."), not directory timestamps the build changed.
     let mut changed = changes.lines().any(|l| l.starts_with(">f"));
-    for (from, to) in overlay() {
+    let vbui = vbui_files()?;
+    mkdirs(&tree.join("src/arch/headless/vbui"))?;
+    for (from, to) in overlay().into_iter().chain(vbui.iter().cloned()) {
         let data = std::fs::read(&from).map_err(|e| format!("read {}: {e}", from.display()))?;
         changed |= write_if_changed(&tree.join(&to), &data)?;
+    }
+    // A file dropped from the list must not stay in the library.
+    if let Ok(rd) = std::fs::read_dir(tree.join("src/arch/headless/vbui")) {
+        for e in rd.filter_map(|e| e.ok()) {
+            let n = e.file_name();
+            let s = n.to_string_lossy();
+            let source = s.ends_with(".c") || s.ends_with(".h") || s.ends_with(".mk");
+            if source && !vbui.iter().any(|(_, t)| t.file_name() == Some(n.as_os_str())) {
+                let _ = std::fs::remove_file(e.path());
+                let _ = std::fs::remove_file(e.path().with_extension("o"));
+                let _ = std::fs::remove_file(e.path().with_extension("d"));
+                changed = true;
+            }
+        }
     }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     let conf_line = format!("{CONFIGURE_ARGS:?} CFLAGS={CFLAGS}");
@@ -233,8 +298,29 @@ pub fn x64sc() -> R<PathBuf> {
             let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { continue };
             run(Command::new("make").current_dir(dir).env("PATH", &path).arg(&j).arg("-s").arg(name))?;
         }
+        // The settings UI library, with the headless library's compile command.
+        let headless = src.join("arch/headless");
+        let compile = output(Command::new("make").current_dir(&headless).env("PATH", &path).args(["-s", "--no-print-directory", "--eval=vb-print-compile: ; @echo $(COMPILE)", "vb-print-compile"]))?;
+        run(Command::new("make")
+            .current_dir(&headless)
+            .env("PATH", &path)
+            .arg(&j)
+            .arg("-s")
+            .args(["-f", "vbui/vbui.mk", "AR=llvm-ar", "RANLIB=llvm-ranlib"])
+            .arg(format!("VBCOMPILE={}", compile.trim()))
+            .arg("vbui/libvbui.a"))?;
+        let libs = output(Command::new("make").current_dir(&src).env("PATH", &path).args(["-s", "--no-print-directory", "--eval=vb-print-libs2: ; @echo $(LIBS)", "vb-print-libs2"]))?;
         let _ = std::fs::remove_file(&exe); // relink against the fresh libraries
-        run(Command::new("make").current_dir(&tree).env("PATH", &path).arg(&j).arg("-s").arg("-C").arg("src").arg("x64sc"))?;
+        run(Command::new("make")
+            .current_dir(&tree)
+            .env("PATH", &path)
+            .arg(&j)
+            .arg("-s")
+            .arg("-C")
+            .arg("src")
+            // lld resolves archive members in any order.
+            .arg(format!("LIBS={} {}", libs.trim(), headless.join("vbui/libvbui.a").display()))
+            .arg("x64sc"))?;
         run(Command::new("llvm-strip").arg("-o").arg(&stripped).arg(&exe))?;
     }
     Ok(stripped)
@@ -332,4 +418,86 @@ pub fn reference_frame(x64sc: &Path) -> R<Option<Vec<u8>>> {
     std::fs::write(&kept, &f).map_err(|e| e.to_string())?;
     std::fs::write(&kept_key, &key).map_err(|e| e.to_string())?;
     Ok(Some(f))
+}
+
+/// Settings menu screens (Phase 10, ADR 0019) compared byte for byte between
+/// Linux and VICEBOOT: (name, key script for `-vbuiscript`). Every top-level
+/// section whose content doesn't depend on the machine: network (IP,
+/// monitor default), the file browser (directory contents) and system info
+/// are checked by their text on VICEBOOT instead (ktest-vice).
+pub fn ui_screens() -> Vec<(&'static str, String)> {
+    let section = |n: usize| format!("{}RET", "DOWN,".repeat(n));
+    vec![
+        ("main", "DOWN,UP".to_string()),
+        ("drives", section(0)),
+        ("cartridges", section(1)),
+        ("datasette", section(2)),
+        ("userport", section(3)),
+        ("joysticks", section(4)),
+        ("keyboard", section(5)),
+        ("video", section(6)),
+        ("audio", section(7)),
+        ("machine", section(8)),
+        ("snapshots", section(10)),
+        // one level deeper: VICE's own SID and model menus
+        ("audio-sid", format!("{},DOWN,DOWN,RET", section(7))),
+        ("machine-model", format!("{},RET", section(8))),
+    ]
+}
+
+/// Arguments of the settings menu runs, before `-vbuiscript <keys>`.
+pub const UI_ARGS: &[&str] = &["-default", "-seed", "1", "-sounddev", "dummy"];
+
+/// Runs every `ui_screens()` script with x64sc on Linux; returns (name,
+/// script, frame). Kept until binary, data or scripts change.
+pub fn ui_reference_frames(x64sc: &Path) -> R<Vec<(String, String, Vec<u8>)>> {
+    use std::hash::{Hash, Hasher};
+    let files = data_files()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::fs::read(x64sc).map_err(|e| format!("read {}: {e}", x64sc.display()))?.hash(&mut h);
+    files.hash(&mut h);
+    UI_ARGS.hash(&mut h);
+    let screens = ui_screens();
+    screens.hash(&mut h);
+    let key = format!("{:016x}", h.finish());
+    let base = cache().join("vice-ref").join("ui");
+    mkdirs(&base)?;
+    let kept_key = base.join("kept.key");
+    let mut out = Vec::new();
+    if std::fs::read_to_string(&kept_key).ok().as_deref() == Some(key.as_str()) {
+        for (name, script) in &screens {
+            match std::fs::read(base.join(format!("{name}.frame"))) {
+                Ok(f) => out.push((name.to_string(), script.clone(), f)),
+                Err(_) => break,
+            }
+        }
+        if out.len() == screens.len() {
+            return Ok(out);
+        }
+        out.clear();
+    }
+    let (sys, home) = stage_linux()?;
+    for (name, script) in &screens {
+        let frame = base.join(format!("{name}.frame"));
+        let _ = std::fs::remove_file(&frame);
+        let run = Command::new(x64sc)
+            .env_clear()
+            .env("HOME", &home)
+            .env("VICEBOOT_LASTFRAME", &frame)
+            .args(UI_ARGS)
+            .arg("-vbuiscript")
+            .arg(script)
+            .arg("-directory")
+            .arg(&sys)
+            .output()
+            .map_err(|e| format!("run {}: {e}", x64sc.display()))?;
+        let log = String::from_utf8_lossy(&run.stdout).into_owned() + &String::from_utf8_lossy(&run.stderr);
+        if !log.contains("VICEBOOT: UI script done") {
+            return Err(format!("settings menu run `{name}` on Linux did not finish its script (status {:?}):\n{log}", run.status.code()));
+        }
+        let f = std::fs::read(&frame).map_err(|e| format!("settings menu run `{name}` wrote no frame ({e})"))?;
+        out.push((name.to_string(), script.clone(), f));
+    }
+    std::fs::write(&kept_key, &key).map_err(|e| e.to_string())?;
+    Ok(out)
 }

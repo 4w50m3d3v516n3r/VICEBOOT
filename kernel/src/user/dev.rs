@@ -2,15 +2,17 @@
 //! `/dev/vbinput`, plus `/dev/null` and `/dev/zero`. The C side of the
 //! interface is `vice-port/include/viceboot.h`; keep both in sync.
 //!
-//! Input is translated here, in Rust, with the tested `c64keymap` (positional
-//! layout, ADR 0011): VICE receives C64 matrix presses, RESTORE and joystick
-//! bits, not PC key codes.
+//! Input is translated here, in Rust, with the tested `c64keymap` (ADR 0011):
+//! VICE receives C64 matrix presses, RESTORE and joystick bits, not PC key
+//! codes. While VICE's settings menu is open (ADR 0019) the device is in UI
+//! mode instead: keys arrive as host keys with the character they type, plus
+//! mouse events.
 
 use alloc::collections::VecDeque;
 
 use spin::Mutex;
 
-use super::sys::{EINVAL, ENOTTY, R, get, put, ubuf};
+use super::sys::{EINVAL, ENOTTY, R, get, put, ubuf, ubuf_mut};
 use crate::gfx::{self, Frame, Options, Rect, Standard};
 use crate::input::{self, Event};
 
@@ -28,11 +30,27 @@ pub const VB_IOC_SCREEN_INFO: u64 = 0x5642_0002;
 pub const VB_IOC_AUDIO_SPACE: u64 = 0x5642_0010;
 pub const VB_IOC_AUDIO_RATE: u64 = 0x5642_0011;
 pub const VB_IOC_AUDIO_LATENCY: u64 = 0x5642_0012;
+/// /dev/vbinput: 0 = C64 mode, 1 = UI mode (settings menu).
+pub const VB_IOC_INPUT_MODE: u64 = 0x5642_0020;
+/// /dev/vbinput: bit 0 = symbolic mapping (else positional), bits 8..15 = layout (0 US, 1 German).
+pub const VB_IOC_KEYMAP: u64 = 0x5642_0021;
+/// /dev/vbinput: bit 0 = swap gamepads (first pad on control port 1).
+pub const VB_IOC_JOYMAP: u64 = 0x5642_0022;
+/// /dev/vbvideo: arg = &struct { u64 buf; u64 len }: copies the newest kernel log text, returns its length.
+pub const VB_IOC_KLOG: u64 = 0x5642_0030;
 
 const VB_EV_KEY: u8 = 1;
 const VB_EV_RESTORE: u8 = 2;
 const VB_EV_JOY: u8 = 3;
 const VB_EV_HOSTKEY: u8 = 4;
+const VB_EV_MOUSE: u8 = 5;
+const VB_EV_MOUSEBUTTON: u8 = 6;
+const VB_EV_WHEEL: u8 = 7;
+/// VB_EV_HOSTKEY modifier bits (field b).
+const VB_MOD_SHIFT: u8 = 0x01;
+const VB_MOD_CTRL: u8 = 0x02;
+const VB_MOD_ALT: u8 = 0x04;
+const VB_MOD_ALTGR: u8 = 0x08;
 const VB_KEY_DOWN: u8 = 0x01;
 const VB_KEY_SHIFT_ON: u8 = 0x10;
 const VB_KEY_SHIFT_OFF: u8 = 0x20;
@@ -62,9 +80,33 @@ struct Translator {
     pending: VecDeque<VbEvent>,
     shift_lock: bool,
     joy: [u8; 2],
+    /// Settings menu open: keys as host keys (ADR 0019).
+    ui: bool,
+    symbolic: bool,
+    layout: c64keymap::Layout,
+    swap_pads: bool,
+    /// Modifier keys held (VB_MOD_*), tracked in both modes.
+    mods: u8,
+    left_shift: bool,
+    right_shift: bool,
+    /// What each held key was mapped to when pressed: its release must undo
+    /// exactly that, even if shift changed in between (symbolic mapping).
+    held: [Option<c64keymap::Mapping>; 256],
 }
 
-static XLATE: Mutex<Translator> = Mutex::new(Translator { pending: VecDeque::new(), shift_lock: false, joy: [0; 2] });
+static XLATE: Mutex<Translator> = Mutex::new(Translator {
+    pending: VecDeque::new(),
+    shift_lock: false,
+    joy: [0; 2],
+    ui: false,
+    symbolic: false,
+    layout: c64keymap::Layout::Us,
+    swap_pads: false,
+    mods: 0,
+    left_shift: false,
+    right_shift: false,
+    held: [None; 256],
+});
 
 /// Gamepad state → C64 joystick bits (stick or D-pad, any of the first four
 /// buttons is fire).
@@ -101,40 +143,122 @@ pub fn pad_bits(s: &input::PadState) -> u8 {
 }
 
 impl Translator {
+    fn track_mods(&mut self, usage: u8, down: bool) {
+        match usage {
+            0xE1 => self.left_shift = down,
+            0xE5 => self.right_shift = down,
+            _ => {}
+        }
+        let bit = match usage {
+            0xE0 | 0xE4 => VB_MOD_CTRL,
+            0xE2 => VB_MOD_ALT,
+            0xE6 => VB_MOD_ALTGR,
+            _ => 0,
+        };
+        if down {
+            self.mods |= bit;
+        } else {
+            self.mods &= !bit;
+        }
+        if self.left_shift || self.right_shift {
+            self.mods |= VB_MOD_SHIFT;
+        } else {
+            self.mods &= !VB_MOD_SHIFT;
+        }
+    }
+
+    /// The C64 mapping of a key press in the current mode.
+    fn map(&self, usage: u8) -> Option<c64keymap::Mapping> {
+        if self.symbolic {
+            c64keymap::symbolic(self.layout, usage, self.mods & VB_MOD_SHIFT != 0, self.mods & VB_MOD_ALTGR != 0)
+        } else {
+            c64keymap::positional(usage)
+        }
+    }
+
+    fn key(&mut self, usage: u8, down: bool) {
+        self.track_mods(usage, down);
+        if self.ui {
+            let ch = if down {
+                c64keymap::pc_char(self.layout, usage, self.mods & VB_MOD_SHIFT != 0, self.mods & VB_MOD_ALTGR != 0).map_or(0, |c| c as u32)
+            } else {
+                0
+            };
+            self.pending.push_back(VbEvent { ty: VB_EV_HOSTKEY, a: usage, b: self.mods, c: down as u8, value: ch });
+            return;
+        }
+        // The release undoes what the press did, even if the shift state
+        // (symbolic mapping) changed in between.
+        let m = if down {
+            let m = self.map(usage);
+            self.held[usage as usize] = m;
+            m
+        } else {
+            self.held[usage as usize].take()
+        };
+        match m {
+            Some(m) => match m.target {
+                c64keymap::Target::Matrix(k) => {
+                    let mut c = if down { VB_KEY_DOWN } else { 0 };
+                    c |= match m.shift {
+                        c64keymap::Shift::On => VB_KEY_SHIFT_ON,
+                        c64keymap::Shift::Off => VB_KEY_SHIFT_OFF,
+                        c64keymap::Shift::AsIs => 0,
+                    };
+                    self.pending.push_back(VbEvent { ty: VB_EV_KEY, a: k.row, b: k.col, c, value: 0 });
+                }
+                c64keymap::Target::Restore => self.pending.push_back(VbEvent { ty: VB_EV_RESTORE, a: 0, b: 0, c: down as u8, value: 0 }),
+                c64keymap::Target::ShiftLock => {
+                    if down {
+                        // A latching left SHIFT (row 1, column 7).
+                        self.shift_lock = !self.shift_lock;
+                        self.pending.push_back(VbEvent { ty: VB_EV_KEY, a: 1, b: 7, c: self.shift_lock as u8, value: 0 });
+                    }
+                }
+            },
+            // A key the C64 doesn't have (VICE uses one as the menu key). Releases
+            // of keys pressed in the other mode also end up here.
+            None => self.pending.push_back(VbEvent { ty: VB_EV_HOSTKEY, a: usage, b: self.mods, c: down as u8, value: 0 }),
+        }
+    }
+
     fn translate(&mut self, e: Event) {
         match e {
-            Event::Key { usage, down, .. } => match c64keymap::positional(usage) {
-                Some(m) => match m.target {
-                    c64keymap::Target::Matrix(k) => {
-                        let mut c = if down { VB_KEY_DOWN } else { 0 };
-                        c |= match m.shift {
-                            c64keymap::Shift::On => VB_KEY_SHIFT_ON,
-                            c64keymap::Shift::Off => VB_KEY_SHIFT_OFF,
-                            c64keymap::Shift::AsIs => 0,
-                        };
-                        self.pending.push_back(VbEvent { ty: VB_EV_KEY, a: k.row, b: k.col, c, value: 0 });
-                    }
-                    c64keymap::Target::Restore => self.pending.push_back(VbEvent { ty: VB_EV_RESTORE, a: 0, b: 0, c: down as u8, value: 0 }),
-                    c64keymap::Target::ShiftLock => {
-                        if down {
-                            // A latching left SHIFT (row 1, column 7).
-                            self.shift_lock = !self.shift_lock;
-                            self.pending.push_back(VbEvent { ty: VB_EV_KEY, a: 1, b: 7, c: self.shift_lock as u8, value: 0 });
-                        }
-                    }
-                },
-                None => self.pending.push_back(VbEvent { ty: VB_EV_HOSTKEY, a: usage, b: 0, c: down as u8, value: 0 }),
-            },
+            Event::Key { usage, down, .. } => self.key(usage, down),
             Event::Gamepad { pad, state, .. } => {
-                // First pad: control port 2 (where most games read), second: port 1.
-                let port = if pad == 0 { 2 } else if pad == 1 { 1 } else { return };
+                // First pad: control port 2 (where most games read), second: port 1;
+                // swapped on request.
+                let first = if self.swap_pads { 1 } else { 2 };
+                let port = if pad == 0 { first } else if pad == 1 { 3 - first } else { return };
                 let bits = pad_bits(&state);
                 if self.joy[port as usize - 1] != bits {
                     self.joy[port as usize - 1] = bits;
                     self.pending.push_back(VbEvent { ty: VB_EV_JOY, a: port, b: 0, c: 0, value: bits as u32 });
                 }
             }
+            Event::MouseMove { dx, dy, .. } if self.ui => {
+                let v = (dx.clamp(-32768, 32767) as u16 as u32) | ((dy.clamp(-32768, 32767) as u16 as u32) << 16);
+                self.pending.push_back(VbEvent { ty: VB_EV_MOUSE, a: 0, b: 0, c: 0, value: v });
+            }
+            Event::MouseButton { button, down, .. } if self.ui => {
+                self.pending.push_back(VbEvent { ty: VB_EV_MOUSEBUTTON, a: button, b: 0, c: down as u8, value: 0 });
+            }
+            Event::MouseWheel { delta, .. } if self.ui => {
+                self.pending.push_back(VbEvent { ty: VB_EV_WHEEL, a: 0, b: 0, c: 0, value: delta as u32 });
+            }
             _ => {}
+        }
+    }
+
+    /// Switches between C64 and UI mode. Events of the old mode still queued
+    /// are dropped; the reader clears its own state (C64 matrix) itself.
+    fn set_ui(&mut self, ui: bool) {
+        if self.ui != ui {
+            self.ui = ui;
+            self.pending.clear();
+            self.held = [None; 256];
+            // The pads' state is sent again in the new mode (0xFF never matches).
+            self.joy = [0xFF; 2];
         }
     }
 }
@@ -400,6 +524,27 @@ pub fn ioctl(d: Dev, req: u64, arg: u64) -> R {
             r
         }
         (Dev::Video, VB_IOC_READY) => ready(arg),
+        (Dev::Video, VB_IOC_KLOG) => {
+            let [buf, len] = get::<[u64; 2]>(arg)?;
+            let text = crate::serial::history();
+            let n = text.len().min(len as usize);
+            ubuf_mut(buf, n as u64)?.copy_from_slice(&text[text.len() - n..]);
+            Ok(n as i64)
+        }
+        (Dev::Input, VB_IOC_INPUT_MODE) => {
+            XLATE.lock().set_ui(arg != 0);
+            Ok(0)
+        }
+        (Dev::Input, VB_IOC_KEYMAP) => {
+            let mut x = XLATE.lock();
+            x.symbolic = arg & 1 != 0;
+            x.layout = if (arg >> 8) & 0xFF == 1 { c64keymap::Layout::German } else { c64keymap::Layout::Us };
+            Ok(0)
+        }
+        (Dev::Input, VB_IOC_JOYMAP) => {
+            XLATE.lock().swap_pads = arg & 1 != 0;
+            Ok(0)
+        }
         (Dev::Video, VB_IOC_SCREEN_INFO) => {
             let (w, h) = crate::fb::FB.get().map_or((0, 0), |f| (f.width, f.height));
             put(arg, [w, h])?;

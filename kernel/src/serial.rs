@@ -60,6 +60,43 @@ struct Ring {
     /// Next byte to send / next free slot (head == tail: empty).
     head: usize,
     tail: usize,
+    /// The newest kernel log text, kept with or without a UART, for the
+    /// settings UI's system info and log viewer (ADR 0019).
+    hist: [u8; HIST],
+    hist_pos: usize,
+    hist_full: bool,
+}
+
+/// Size of the kernel log history.
+const HIST: usize = 64 * 1024;
+
+struct History<'a>(&'a mut Ring);
+
+impl fmt::Write for History<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let r = &mut *self.0;
+        for b in s.bytes() {
+            r.hist[r.hist_pos] = b;
+            r.hist_pos += 1;
+            if r.hist_pos == HIST {
+                r.hist_pos = 0;
+                r.hist_full = true;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The kernel log so far (the newest 64 KiB).
+pub fn history() -> alloc::vec::Vec<u8> {
+    crate::memory::critical(|| {
+        let r = LOCK.lock();
+        if r.hist_full {
+            [&r.hist[r.hist_pos..], &r.hist[..r.hist_pos]].concat()
+        } else {
+            r.hist[..r.hist_pos].to_vec()
+        }
+    })
 }
 
 impl Ring {
@@ -145,7 +182,7 @@ impl fmt::Write for Serial<'_> {
 
 /// Serialises log output across CPUs (a whole `kprint!` call is atomic) and
 /// guards the transmit ring.
-static LOCK: spin::Mutex<Ring> = spin::Mutex::new(Ring { buf: [0; RING], head: 0, tail: 0 });
+static LOCK: spin::Mutex<Ring> = spin::Mutex::new(Ring { buf: [0; RING], head: 0, tail: 0, hist: [0; HIST], hist_pos: 0, hist_full: false });
 /// Set on the panic path: every print is on the wire before it returns.
 static SYNC: AtomicBool = AtomicBool::new(false);
 
@@ -154,6 +191,7 @@ pub fn _print(args: fmt::Arguments) {
     use fmt::Write;
     crate::memory::critical(|| {
         let mut ring = LOCK.lock();
+        let _ = History(&mut ring).write_fmt(args);
         if PRESENT.load(Ordering::Relaxed) {
             let _ = Serial(&mut ring).write_fmt(args);
             if SYNC.load(Ordering::Relaxed) {

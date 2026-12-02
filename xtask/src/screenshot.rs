@@ -180,6 +180,13 @@ pub fn check_test_pattern(png: &Path, log: &str) -> R<String> {
 /// `vice: screen WxH frame FWxFH out X,Y WxH scale S` line). The cursor cell
 /// (below READY.) is left out: its blink phase depends on timing.
 pub fn check_vice_screen(png: &Path, log: &str, reference: &[u8]) -> R<String> {
+    check_vice_frame(png, log, reference, true).map(|n| format!("VICE start screen as on Linux ({n} pixels, cursor cell left out)"))
+}
+
+/// The screenshot must show `reference` (a `VBFRAME1` dump of x64sc on Linux)
+/// as the kernel scales it; with `skip_cursor` the C64 cursor cell below
+/// READY. is left out. Returns the number of pixels compared.
+pub fn check_vice_frame(png: &Path, log: &str, reference: &[u8], skip_cursor: bool) -> R<usize> {
     let line = log.lines().filter_map(|l| l.split_once("vice: screen ").map(|(_, r)| r)).last().ok_or("no `vice: screen` line (READY not reached?)")?;
     let w: Vec<&str> = line.split_whitespace().collect();
     let pair = |s: &str, sep: char| -> R<(u32, u32)> {
@@ -215,7 +222,7 @@ pub fn check_vice_screen(png: &Path, log: &str, reference: &[u8]) -> R<String> {
     for y in 0..sh {
         for x in 0..sw {
             let inside = x >= l.out.x && x < l.out.x + l.out.w && y >= l.out.y && y < l.out.y + l.out.h;
-            if inside && cursor(l.xmap[(x - l.out.x) as usize], (y - l.out.y) / l.sy) {
+            if skip_cursor && inside && cursor(l.xmap[(x - l.out.x) as usize], (y - l.out.y) / l.sy) {
                 continue;
             }
             compared += 1;
@@ -228,7 +235,7 @@ pub fn check_vice_screen(png: &Path, log: &str, reference: &[u8]) -> R<String> {
         }
     }
     match first {
-        None => Ok(format!("VICE start screen as on Linux ({compared} pixels, cursor cell left out)")),
+        None => Ok(compared),
         Some((x, y, got, wantc)) => Err(format!("{bad} pixels differ from VICE's Linux frame; first at ({x},{y}): got {got:?}, want {wantc:?}")),
     }
 }

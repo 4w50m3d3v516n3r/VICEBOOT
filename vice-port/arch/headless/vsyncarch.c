@@ -4,9 +4,10 @@
  *
  * Once per frame, before the emulator syncs: read the C64 input events the
  * kernel translated (/dev/vbinput, ADR 0018) and apply them: keyboard matrix,
- * RESTORE, joysticks.
+ * RESTORE, joysticks. The settings menu key opens the menu (Phase 10,
+ * ADR 0019).
  *
- * Based on the headless UI's vsyncarch.c. VICEBOOT changes: Phase 9.
+ * Based on the headless UI's vsyncarch.c. VICEBOOT changes: Phase 9, 10.
  */
 
 /* This file is part of VICE, the Versatile Commodore Emulator.
@@ -40,9 +41,11 @@
 #include "videoarch.h"
 #include "vsyncapi.h"
 #include "viceboot.h"
+#include "vbui/vbui.h"
 
 static int pause_pending = 0;
-static int vb_input_fd = -2;
+static int vb_input_fd_ = -2;
+extern int vbui_menu_key_usage; /* vbui_main.c */
 /* How many keys currently ask for SHIFT to be held / released. */
 static int vb_force_shift, vb_suppress_shift;
 static int vb_user_lshift, vb_user_rshift;
@@ -114,6 +117,30 @@ static int vb_event_target(const struct vb_event *e)
     }
 }
 
+/* The input device, opened on first use (-1: not on VICEBOOT). */
+int vb_input_fd(void)
+{
+    if (vb_input_fd_ == -2) {
+        vb_input_fd_ = open(VB_DEV_INPUT, O_RDONLY | O_NONBLOCK);
+        if (vb_input_fd_ < 0) {
+            log_warning(LOG_DEFAULT, "VICEBOOT: %s not available: no input", VB_DEV_INPUT);
+        }
+    }
+    return vb_input_fd_;
+}
+
+/* Drops queued C64 events and releases every key, RESTORE and the joystick
+ * ports: around the settings menu nothing may stay pressed. */
+void vb_input_flush(void)
+{
+    vb_q_head = vb_q_tail;
+    keyboard_key_clear();
+    vb_force_shift = vb_suppress_shift = vb_user_lshift = vb_user_rshift = 0;
+    machine_set_restore_key(0);
+    joystick_set_value_absolute(JOYPORT_1, 0);
+    joystick_set_value_absolute(JOYPORT_2, 0);
+}
+
 static void vb_apply(const struct vb_event *e)
 {
     switch (e->type) {
@@ -128,8 +155,13 @@ static void vb_apply(const struct vb_event *e)
                 joystick_set_value_absolute(e->a == 1 ? JOYPORT_1 : JOYPORT_2, (uint16_t)e->value);
             }
             break;
+        case VB_EV_HOSTKEY:
+            if (e->c && e->a == vbui_menu_key_usage) {
+                vbui_open_menu();
+            }
+            break;
         default:
-            break; /* host keys: the settings UI (Phase 10) */
+            break;
     }
 }
 
@@ -140,17 +172,13 @@ static void vb_poll_input(void)
     int i;
     uint8_t changed[67];
 
-    if (vb_input_fd == -2) {
-        vb_input_fd = open(VB_DEV_INPUT, O_RDONLY | O_NONBLOCK);
-        if (vb_input_fd < 0) {
-            log_warning(LOG_DEFAULT, "VICEBOOT: %s not available: no input", VB_DEV_INPUT);
-        }
-    }
-    if (vb_input_fd < 0) {
+    int fd = vb_input_fd();
+
+    if (fd < 0) {
         return;
     }
     /* Fetch what the kernel has, as far as the queue takes it. */
-    while (vb_q_tail - vb_q_head <= VB_QUEUE - 64 && (n = read(vb_input_fd, ev, sizeof ev)) > 0) {
+    while (vb_q_tail - vb_q_head <= VB_QUEUE - 64 && (n = read(fd, ev, sizeof ev)) > 0) {
         for (i = 0; i < (int)(n / (ssize_t)sizeof ev[0]); i++) {
             vb_queue[vb_q_tail++ % VB_QUEUE] = ev[i];
         }
@@ -185,6 +213,7 @@ void vsyncarch_presync(void)
         vb_fastboot_start();
     }
     vb_poll_input();
+    vbui_frame_hook((int)(vb_frames_since_ready() > 1000 ? 1000 : vb_frames_since_ready()));
     ui_update_lightpen();
     joystick();
 }

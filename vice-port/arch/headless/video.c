@@ -47,6 +47,7 @@
 #include "vsync.h"
 #include "videoarch.h"
 #include "viceboot.h"
+#include "vbui/vbui.h"
 
 static int vb_video_fd = -1;
 static uint32_t *vb_frame;
@@ -89,6 +90,20 @@ static void vb_dump_last_frame(void)
 /* READY detection (boot time, boot tests): BASIC's prompt in the default
  * screen memory at $0400, as screen codes, at the start of a row. */
 static int vb_ready_seen;
+static unsigned long vb_ready_at;
+static video_canvas_t *vb_canvas;
+
+/* The canvas VICE draws the C64 screen into (the settings menu draws there too). */
+video_canvas_t *vb_active_canvas(void)
+{
+    return vb_canvas;
+}
+
+/* Frames shown since READY appeared (0 before). */
+unsigned long vb_frames_since_ready(void)
+{
+    return vb_ready_seen ? vb_frames - vb_ready_at : 0;
+}
 
 static int vb_screen_shows_ready(void)
 {
@@ -232,6 +247,7 @@ video_canvas_t *video_canvas_create(video_canvas_t *canvas,
         }
     }
     canvas->created = 1;
+    vb_canvas = canvas;
     vb_frame_fit(canvas);
     return canvas;
 }
@@ -287,6 +303,7 @@ void video_canvas_refresh(struct video_canvas_s *canvas,
     }
     if (!vb_ready_seen && vb_screen_shows_ready()) {
         vb_ready_seen = 1;
+        vb_ready_at = vb_frames;
         vb_fastboot_end("READY");
         log_message(LOG_DEFAULT, "VICEBOOT: READY on screen at frame %lu", vb_frames);
         if (vb_video_fd >= 0) {

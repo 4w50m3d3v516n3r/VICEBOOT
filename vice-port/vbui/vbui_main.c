@@ -1,0 +1,713 @@
+/*
+ * vbui_main.c - VICEBOOT settings UI: the top-level menu, VICEBOOT's own
+ * sections, settings persistence and the kernel interface (Phase 10,
+ * ADR 0019).
+ *
+ * The top level follows SPEC §5 Phase 10. Each section opens VICE's own SDL
+ * menu definitions where VICE has them (drives, cartridges, user port, SID,
+ * sound output, machine model, reset, speed, snapshots); keyboard mapping,
+ * gamepad ports, display, network, system info and the log viewers are
+ * VICEBOOT's, written as the same ui_menu_entry_t tables.
+ *
+ * This file is part of VICEBOOT's port of VICE (GPL-2.0-or-later).
+ */
+
+#include "vice.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "archdep.h"
+#include "c64iec.h"
+#include "cmdline.h"
+#include "lib.h"
+#include "log.h"
+#include "machine.h"
+#include "resources.h"
+#include "tapeport.h"
+#include "uiactions.h"
+#include "util.h"
+
+#include "menu_c64cart.h"
+#include "menu_c64model.h"
+#include "menu_common.h"
+#include "menu_drive.h"
+#include "menu_jam.h"
+#include "menu_joyport.h"
+#include "menu_reset.h"
+#include "menu_sid.h"
+#include "menu_snapshot.h"
+#include "menu_sound.h"
+#include "menu_speed.h"
+#include "menu_tape.h"
+#include "menu_userport.h"
+#include "uifilereq.h"
+#include "uimenu.h"
+#include "uimsgbox.h"
+
+#include "actions-cartridge.h"
+#include "actions-drive.h"
+#include "actions-machine.h"
+#include "actions-snapshot.h"
+#include "actions-speed.h"
+#include "actions-tape.h"
+
+#include "viceboot.h"
+#include "vbui.h"
+
+/* ------------------------------------------------------------------ */
+/* VICEBOOT resources                                                  */
+
+int vbui_menu_key_usage = 0x45;  /* F12 */
+static int vb_keymap, vb_layout, vb_padswap;
+
+void vbui_apply_kernel_settings(void)
+{
+    int fd = vb_input_fd();
+
+    if (fd < 0) {
+        return;
+    }
+    ioctl(fd, VB_IOC_KEYMAP, (unsigned long)(vb_keymap | (vb_layout << 8)));
+    ioctl(fd, VB_IOC_JOYMAP, (unsigned long)vb_padswap);
+}
+
+static int set_keymap(int v, void *param)
+{
+    vb_keymap = v ? VB_KEYMAP_SYMBOLIC : VB_KEYMAP_POSITIONAL;
+    vbui_apply_kernel_settings();
+    return 0;
+}
+
+static int set_layout(int v, void *param)
+{
+    vb_layout = v == VB_LAYOUT_GERMAN ? VB_LAYOUT_GERMAN : VB_LAYOUT_US;
+    vbui_apply_kernel_settings();
+    return 0;
+}
+
+static int set_padswap(int v, void *param)
+{
+    vb_padswap = v ? 1 : 0;
+    vbui_apply_kernel_settings();
+    return 0;
+}
+
+static int set_menukey(int v, void *param)
+{
+    /* F1..F12, PrintScreen, ScrollLock, Pause, the Menu key */
+    if (!((v >= 0x3a && v <= 0x45) || (v >= 0x46 && v <= 0x48) || v == 0x65)) {
+        return -1;
+    }
+    vbui_menu_key_usage = v;
+    return 0;
+}
+
+static const resource_int_t resources_int[] = {
+    { "VicebootKeymap", 0, RES_EVENT_NO, NULL, &vb_keymap, set_keymap, NULL },
+    { "VicebootKeyLayout", 0, RES_EVENT_NO, NULL, &vb_layout, set_layout, NULL },
+    { "VicebootPadSwap", 0, RES_EVENT_NO, NULL, &vb_padswap, set_padswap, NULL },
+    { "VicebootMenuKey", 0x45, RES_EVENT_NO, NULL, &vbui_menu_key_usage, set_menukey, NULL },
+    RESOURCE_INT_LIST_END
+};
+
+static int set_script(const char *value, void *extra_param)
+{
+    vbui_script_set(value);
+    return 0;
+}
+
+static const cmdline_option_t cmdline_options[] = {
+    { "-vbuiscript", CALL_FUNCTION, CMDLINE_ATTRIB_NEED_ARGS, set_script, NULL, NULL, NULL,
+      "<keys>", "Tests: open the settings menu after READY and replay keys (ADR 0019)" },
+    CMDLINE_LIST_END
+};
+
+int vbui_resources_init(void)
+{
+    return resources_register_int(resources_int);
+}
+
+int vbui_cmdline_options_init(void)
+{
+    return cmdline_register_options(cmdline_options);
+}
+
+/* ------------------------------------------------------------------ */
+/* Persistence: VICE's resource file, written to a temporary file and  */
+/* renamed over the old one (atomic on VICEBOOT's FAT32, ADR 0013).    */
+
+void vbui_save_settings(void)
+{
+    char *name = archdep_default_resource_file_name();
+    char *tmp, *slash;
+
+    if (name == NULL) {
+        return;
+    }
+    slash = strrchr(name, '/');
+    if (slash != NULL) {
+        *slash = 0;
+        archdep_mkdir(name, 0755);  /* may exist already */
+        *slash = '/';
+    }
+    tmp = util_concat(name, ".tmp", NULL);
+    if (resources_save(tmp) < 0) {
+        log_error(LOG_DEFAULT, "VICEBOOT: saving the settings to %s failed", tmp);
+        unlink(tmp);
+    } else if (rename(tmp, name) != 0) {
+        log_error(LOG_DEFAULT, "VICEBOOT: rename %s -> %s failed: %s", tmp, name, strerror(errno));
+        unlink(tmp);
+    } else {
+        log_message(LOG_DEFAULT, "VICEBOOT: settings saved to %s", name);
+    }
+    lib_free(tmp);
+    lib_free(name);
+}
+
+/* ------------------------------------------------------------------ */
+/* Text viewer (system info, logs)                                     */
+
+typedef struct {
+    char **lines;
+    int n, cap;
+} textbuf_t;
+
+static void tb_add(textbuf_t *t, const char *s, size_t len)
+{
+    const size_t w = VBUI_COLS - 2;
+
+    /* long lines are wrapped, continuation lines indented by one */
+    do {
+        size_t take = len > w ? w : len;
+        char *line;
+        if (t->n == t->cap) {
+            t->cap = t->cap ? t->cap * 2 : 256;
+            t->lines = lib_realloc(t->lines, sizeof(char *) * (size_t)t->cap);
+        }
+        line = lib_malloc(take + 1);
+        memcpy(line, s, take);
+        line[take] = 0;
+        t->lines[t->n++] = line;
+        s += take;
+        len -= take;
+    } while (len > 0);
+}
+
+static void tb_add_text(textbuf_t *t, const char *text, size_t size)
+{
+    size_t i = 0;
+
+    while (i < size) {
+        size_t j = i;
+        while (j < size && text[j] != '\n') {
+            j++;
+        }
+        tb_add(t, text + i, (j > i && text[j - 1] == '\r') ? j - i - 1 : j - i);
+        i = j + 1;
+    }
+}
+
+static void tb_free(textbuf_t *t)
+{
+    int i;
+
+    for (i = 0; i < t->n; i++) {
+        lib_free(t->lines[i]);
+    }
+    lib_free(t->lines);
+    t->lines = NULL;
+    t->n = t->cap = 0;
+}
+
+/* Shows the text; starts at the end if `at_end`. */
+static void text_view(const char *title, textbuf_t *t, int at_end)
+{
+    int top = 0, i;
+    const int rows = VBUI_ITEM_ROWS;
+
+    if (at_end && t->n > rows) {
+        top = t->n - rows;
+    }
+    for (;;) {
+        vbui_key_t k;
+
+        vbui_page(title, "CRSR/PAGE=Scroll  STOP=Back");
+        for (i = 0; i < rows && top + i < t->n; i++) {
+            vbui_print(1, VBUI_ITEM_Y + i, t->lines[top + i], VBUI_TEXT, VBUI_COLS - 2);
+        }
+        if (top > 0) {
+            vbui_put(VBUI_COLS - 1, VBUI_ITEM_Y, SC_UP, VBUI_TITLE);
+        }
+        if (top + rows < t->n) {
+            vbui_put(VBUI_COLS - 1, VBUI_ITEM_Y + rows - 1, 0x16, VBUI_TITLE);
+        }
+        vbui_present();
+        k = vbui_wait_key();
+        switch (k.kind) {
+            case VBK_UP: if (top > 0) { top--; } break;
+            case VBK_DOWN: if (top + rows < t->n) { top++; } break;
+            case VBK_PGUP: top = top > rows ? top - rows : 0; break;
+            case VBK_PGDN: top = top + 2 * rows < t->n ? top + rows : (t->n > rows ? t->n - rows : 0); break;
+            case VBK_HOME: top = 0; break;
+            case VBK_END: top = t->n > rows ? t->n - rows : 0; break;
+            case VBK_BACK: case VBK_LEFT: case VBK_DEL: case VBK_SELECT: case VBK_EXIT:
+                return;
+            default: break;
+        }
+    }
+}
+
+/* The kernel log (malloc'd), or -1 without the kernel device (Linux). */
+int vbui_klog(char **text)
+{
+    int fd = open(VB_DEV_VIDEO, O_RDWR);
+    struct vb_buf b;
+    int n;
+
+    *text = NULL;
+    if (fd < 0) {
+        return -1;
+    }
+    *text = lib_malloc(64 * 1024);
+    b.buf = (uint64_t)(uintptr_t)*text;
+    b.len = 64 * 1024;
+    n = ioctl(fd, VB_IOC_KLOG, &b);
+    close(fd);
+    if (n < 0) {
+        lib_free(*text);
+        *text = NULL;
+    }
+    return n;
+}
+
+static const char *const sysinfo_keys[] = {
+    "boot.firmware:", "cpus:", "memory:", "clock:", "screen:", "video.native:", "ps2:", "usb:",
+    "usb.dev:", "hid:", "block.dev:", "fs.mount: /disks", "audio.out:", "audio.codec:", "net.dev:",
+    "net.ip:", "net:", NULL
+};
+
+static void add_sysinfo(textbuf_t *t)
+{
+    char *log, *line, *next;
+    int n = vbui_klog(&log), i;
+
+    tb_add_text(t, "VICE " VERSION " x64sc on VICEBOOT", strlen("VICE " VERSION " x64sc on VICEBOOT"));
+    tb_add_text(t, "", 0);
+    if (n < 0) {
+        tb_add_text(t, "(not running on VICEBOOT)", strlen("(not running on VICEBOOT)"));
+        return;
+    }
+    log[n < 64 * 1024 ? n : 64 * 1024 - 1] = 0;
+    for (line = log; line != NULL && *line; line = next) {
+        next = strchr(line, '\n');
+        if (next != NULL) {
+            *next++ = 0;
+        }
+        for (i = 0; sysinfo_keys[i] != NULL; i++) {
+            if (strncmp(line, sysinfo_keys[i], strlen(sysinfo_keys[i])) == 0) {
+                tb_add_text(t, line, strlen(line));
+                break;
+            }
+        }
+    }
+    lib_free(log);
+}
+
+static UI_MENU_CALLBACK(sysinfo_callback)
+{
+    textbuf_t t = { NULL, 0, 0 };
+
+    if (activated) {
+        add_sysinfo(&t);
+        text_view("System info", &t, 0);
+        tb_free(&t);
+    }
+    return NULL;
+}
+
+static UI_MENU_CALLBACK(kernel_log_callback)
+{
+    textbuf_t t = { NULL, 0, 0 };
+    char *log;
+    int n;
+
+    if (activated) {
+        n = vbui_klog(&log);
+        if (n < 0) {
+            tb_add_text(&t, "(not running on VICEBOOT)", strlen("(not running on VICEBOOT)"));
+        } else {
+            tb_add_text(&t, log, (size_t)n);
+            lib_free(log);
+        }
+        text_view("Kernel log", &t, 1);
+        tb_free(&t);
+    }
+    return NULL;
+}
+
+static UI_MENU_CALLBACK(vice_log_callback)
+{
+    textbuf_t t = { NULL, 0, 0 };
+    const char *path = NULL;
+    FILE *f;
+
+    if (activated) {
+        if (resources_get_string("LogFileName", &path) < 0 || path == NULL || path[0] == 0) {
+            path = "/logs/vice.log";
+        }
+        f = fopen(path, "rb");
+        if (f == NULL) {
+            tb_add_text(&t, "(no log file)", strlen("(no log file)"));
+        } else {
+            static char buf[64 * 1024];
+            long size;
+            size_t got;
+            /* the newest 64 KiB */
+            fseek(f, 0, SEEK_END);
+            size = ftell(f);
+            if (size > (long)sizeof buf) {
+                fseek(f, size - (long)sizeof buf, SEEK_SET);
+            } else {
+                fseek(f, 0, SEEK_SET);
+            }
+            got = fread(buf, 1, sizeof buf, f);
+            fclose(f);
+            tb_add_text(&t, buf, got);
+        }
+        text_view("VICE log", &t, 1);
+        tb_free(&t);
+    }
+    return NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* VICEBOOT sections                                                   */
+
+UI_MENU_DEFINE_RADIO(VicebootKeymap)
+UI_MENU_DEFINE_RADIO(VicebootKeyLayout)
+UI_MENU_DEFINE_RADIO(VicebootMenuKey)
+UI_MENU_DEFINE_RADIO(VicebootPadSwap)
+UI_MENU_DEFINE_TOGGLE(VicebootAspect)
+UI_MENU_DEFINE_TOGGLE(VicebootScanlines)
+UI_MENU_DEFINE_TOGGLE(VicebootFastBoot)
+UI_MENU_DEFINE_RADIO(VICIIBorderMode)
+UI_MENU_DEFINE_RADIO(VICIIFilter)
+UI_MENU_DEFINE_TOGGLE(VICIIExternalPalette)
+UI_MENU_DEFINE_RADIO(VICIIPaletteFile)
+UI_MENU_DEFINE_TOGGLE(BinaryMonitorServer)
+UI_MENU_DEFINE_STRING(BinaryMonitorServerAddress)
+UI_MENU_DEFINE_TOGGLE(Sound)
+UI_MENU_DEFINE_SLIDER(SoundVolume, 0, 100)
+
+#define RADIO(label, res, value) \
+    { .string = label, .type = MENU_ENTRY_RESOURCE_RADIO, .callback = radio_##res##_callback, \
+      .data = (ui_callback_data_t)(value) }
+#define TOGGLE(label, res) \
+    { .string = label, .type = MENU_ENTRY_RESOURCE_TOGGLE, .callback = toggle_##res##_callback }
+#define SUBMENU(label, menu) \
+    { .string = label, .type = MENU_ENTRY_SUBMENU, .callback = submenu_callback, \
+      .data = (ui_callback_data_t)(menu) }
+#define RADIOMENU(label, menu) \
+    { .string = label, .type = MENU_ENTRY_SUBMENU, .callback = submenu_radio_callback, \
+      .data = (ui_callback_data_t)(menu) }
+#define DIALOG(label, cb) \
+    { .string = label, .type = MENU_ENTRY_DIALOG, .callback = cb }
+
+static const ui_menu_entry_t keymap_menu[] = {
+    RADIO("Positional (keys where the C64 has them)", VicebootKeymap, VB_KEYMAP_POSITIONAL),
+    RADIO("Symbolic (type what the PC key shows)", VicebootKeymap, VB_KEYMAP_SYMBOLIC),
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t layout_menu[] = {
+    RADIO("US", VicebootKeyLayout, VB_LAYOUT_US),
+    RADIO("German", VicebootKeyLayout, VB_LAYOUT_GERMAN),
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t menukey_menu[] = {
+    RADIO("F9", VicebootMenuKey, 0x42),
+    RADIO("F10", VicebootMenuKey, 0x43),
+    RADIO("F11", VicebootMenuKey, 0x44),
+    RADIO("F12", VicebootMenuKey, 0x45),
+    RADIO("Scroll Lock", VicebootMenuKey, 0x47),
+    RADIO("Pause", VicebootMenuKey, 0x48),
+    RADIO("Menu key", VicebootMenuKey, 0x65),
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t keyboard_menu[] = {
+    RADIOMENU("Mapping", keymap_menu),
+    RADIOMENU("PC keyboard layout", layout_menu),
+    RADIOMENU("Settings menu key", menukey_menu),
+    SDL_MENU_ITEM_SEPARATOR,
+    { .string = "Positional: docs/keymap.md", .type = MENU_ENTRY_TEXT },
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t padport_menu[] = {
+    RADIO("Control port 2", VicebootPadSwap, 0),
+    RADIO("Control port 1", VicebootPadSwap, 1),
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t joystick_menu[] = {
+    RADIOMENU("First gamepad on", padport_menu),
+    { .string = "Second gamepad: the other port", .type = MENU_ENTRY_TEXT },
+    SDL_MENU_ITEM_SEPARATOR,
+    SUBMENU("Control port devices", joyport_menu),
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t border_menu[] = {
+    RADIO("Normal", VICIIBorderMode, 0),
+    RADIO("Full", VICIIBorderMode, 1),
+    RADIO("Debug", VICIIBorderMode, 2),
+    RADIO("None", VICIIBorderMode, 3),
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t filter_menu[] = {
+    RADIO("None", VICIIFilter, 0),
+    RADIO("CRT emulation", VICIIFilter, 1),
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t palette_menu[] = {
+    TOGGLE("Use a palette file", VICIIExternalPalette),
+    SDL_MENU_ITEM_SEPARATOR,
+    RADIO("Pepto PAL", VICIIPaletteFile, "pepto-pal"),
+    RADIO("Pepto PAL (old)", VICIIPaletteFile, "pepto-palold"),
+    RADIO("Pepto NTSC", VICIIPaletteFile, "pepto-ntsc"),
+    RADIO("Pepto NTSC (Sony)", VICIIPaletteFile, "pepto-ntsc-sony"),
+    RADIO("Colodore", VICIIPaletteFile, "colodore"),
+    RADIO("Community colors", VICIIPaletteFile, "community-colors"),
+    RADIO("VICE", VICIIPaletteFile, "vice"),
+    RADIO("CCS64", VICIIPaletteFile, "ccs64"),
+    RADIO("Frodo", VICIIPaletteFile, "frodo"),
+    RADIO("Godot", VICIIPaletteFile, "godot"),
+    RADIO("PC64", VICIIPaletteFile, "pc64"),
+    RADIO("6569R5 (measured)", VICIIPaletteFile, "palette_6569R5_v1r"),
+    RADIO("Amber monitor", VICIIPaletteFile, "palette_C64_amber"),
+    RADIO("Green monitor", VICIIPaletteFile, "palette_C64_green"),
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t video_menu[] = {
+    TOGGLE("Correct pixel aspect", VicebootAspect),
+    TOGGLE("Scanlines", VicebootScanlines),
+    RADIOMENU("Borders", border_menu),
+    RADIOMENU("Picture", filter_menu),
+    SUBMENU("Palette", palette_menu),
+    SDL_MENU_ITEM_SEPARATOR,
+    { .string = "Resolution: limine.conf", .type = MENU_ENTRY_TEXT },
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t audio_menu[] = {
+    TOGGLE("Sound", Sound),
+    { .string = "Volume", .type = MENU_ENTRY_RESOURCE_INT, .callback = slider_SoundVolume_callback,
+      .data = (ui_callback_data_t)"Volume (0-100)" },
+    SUBMENU("SID", sid_c64_menu),
+    SUBMENU("Sound output", sound_output_menu),
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t machine_menu[] = {
+    SUBMENU("Model", c64sc_model_menu),
+    SUBMENU("Reset", reset_menu),
+    SUBMENU("Speed and warp", speed_menu),
+    SUBMENU("On CPU JAM", jam_menu),
+    TOGGLE("Fast cold start", VicebootFastBoot),
+    SDL_MENU_LIST_END
+};
+
+static UI_MENU_CALLBACK(ip_callback)
+{
+    static char ip[40];
+    char *log, *p, *best = NULL;
+    int n;
+
+    if (activated) {
+        return NULL;
+    }
+    n = vbui_klog(&log);
+    if (n < 0) {
+        return "-";
+    }
+    log[n < 64 * 1024 ? n : 64 * 1024 - 1] = 0;
+    /* the newest "net: dhcp lease <ip>/<len> ..." or "net.ip: <dev> <ip>..." line */
+    for (p = log; (p = strstr(p, "\nnet")) != NULL; p++) {
+        if (strncmp(p, "\nnet: dhcp lease ", 17) == 0 || strncmp(p, "\nnet.ip: ", 9) == 0) {
+            best = p + 1;
+        }
+    }
+    strcpy(ip, "none");
+    if (best != NULL) {
+        const char *s = strncmp(best, "net: dhcp lease ", 16) == 0 ? best + 16 : strchr(best + 8, ' ');
+        size_t i = 0;
+        if (s != NULL) {
+            while (*s == ' ') {
+                s++;
+            }
+            while (s[i] && s[i] != ' ' && s[i] != '\n' && i < sizeof ip - 1) {
+                ip[i] = s[i];
+                i++;
+            }
+            ip[i] = 0;
+        }
+    }
+    lib_free(log);
+    return ip;
+}
+
+static const ui_menu_entry_t network_menu_vb[] = {
+    { .string = "IP address", .type = MENU_ENTRY_OTHER, .callback = ip_callback },
+    { .string = "DHCP or static: limine.conf", .type = MENU_ENTRY_TEXT },
+    SDL_MENU_ITEM_SEPARATOR,
+    SDL_MENU_ITEM_TITLE("Development"),
+    TOGGLE("Binary monitor", BinaryMonitorServer),
+    { .string = "Monitor address", .type = MENU_ENTRY_RESOURCE_STRING,
+      .callback = string_BinaryMonitorServerAddress_callback, .data = (ui_callback_data_t)"Binary monitor address" },
+    SDL_MENU_LIST_END
+};
+
+static const ui_menu_entry_t sysinfo_menu[] = {
+    DIALOG("Hardware and drivers", sysinfo_callback),
+    DIALOG("Kernel log", kernel_log_callback),
+    DIALOG("VICE log", vice_log_callback),
+    SDL_MENU_LIST_END
+};
+
+static UI_MENU_CALLBACK(defaults_callback)
+{
+    if (activated) {
+        if (message_box("Default settings", "Reset all settings to their defaults?", MESSAGE_YESNO) == 0) {
+            resources_set_defaults();
+            vbui_mark_changed();
+        }
+    }
+    return NULL;
+}
+
+static ui_menu_entry_t vbui_main_menu[] = {
+    SUBMENU("Disk drives", drive_menu),
+    SUBMENU("Cartridges", c64cart_menu),
+    SUBMENU("Datasette", tape_menu),
+    SUBMENU("User port", userport_menu),
+    SUBMENU("Joysticks and gamepads", joystick_menu),
+    SUBMENU("Keyboard", keyboard_menu),
+    SUBMENU("Video", video_menu),
+    SUBMENU("Audio", audio_menu),
+    SUBMENU("Machine", machine_menu),
+    SUBMENU("Network", network_menu_vb),
+    SUBMENU("Snapshots", snapshot_menu),
+    { .string = "File browser (autostart)", .type = MENU_ENTRY_DIALOG, .callback = autostart_callback,
+      .activated = MENU_EXIT_UI_STRING },
+    SUBMENU("System info", sysinfo_menu),
+    SDL_MENU_ITEM_SEPARATOR,
+    DIALOG("Default settings", defaults_callback),
+    SDL_MENU_LIST_END
+};
+
+/* ------------------------------------------------------------------ */
+/* Start-up                                                            */
+
+/* Items that run UI actions need the menu item (VICE's SDL UI does the
+ * same in hotkeys_iterate_menu()). */
+static void link_actions(ui_menu_entry_t *menu, int depth)
+{
+    for (; menu != NULL && menu->string != NULL; menu++) {
+        if (menu->type == MENU_ENTRY_SUBMENU && depth < 8) {
+            link_actions((ui_menu_entry_t *)menu->data, depth + 1);
+        } else if (menu->action > ACTION_NONE) {
+            ui_action_map_t *map = ui_action_map_get(menu->action);
+            if (map != NULL && map->menu_item[0] == NULL) {
+                map->menu_item[0] = menu;
+            }
+        }
+    }
+}
+
+void vbui_init(void)
+{
+    uijoyport_menu_create(1, 1, 1, 1, 1, 0);
+    uiuserport_menu_create(1);
+    uicart_menu_create();
+    uidrive_menu_create(c64iec_get_active_state());
+    uitape_menu_create(tapeport_get_active_state());
+    uisid_menu_create();
+    sdl_ui_set_main_menu(vbui_main_menu);
+
+    /* ui_actions_init() initialises only for the GTK3 and SDL UIs; the
+     * table is static (zeroed), so only the IDs need setting. */
+    {
+        int action;
+        for (action = ACTION_NONE + 1; action < ACTION_ID_COUNT; action++) {
+            ui_action_map_t *map = ui_action_map_get(action);
+            if (map != NULL) {
+                map->action = action;
+            }
+        }
+    }
+    actions_machine_register();
+    actions_cartridge_register();
+    actions_drive_register();
+    actions_speed_register();
+    actions_snapshot_register();
+    actions_tape_register();
+    link_actions(vbui_main_menu, 0);
+    vbui_apply_kernel_settings();
+}
+
+/* Every frame (from vsyncarch_presync): starts a test script once READY has
+ * been on screen for a moment. */
+void vbui_frame_hook(int frames_since_ready)
+{
+    if (vbui_script_active() && !vbui_is_open() && frames_since_ready >= 10) {
+        vbui_open_menu();
+    }
+}
+
+/* The "quit" action of VICE's menus. On VICEBOOT the kernel's supervisor
+ * starts VICE again (ADR 0018), so this is a restart of the emulator. */
+void ui_sdl_quit(void)
+{
+    archdep_vice_exit(0);
+}
+
+/* ------------------------------------------------------------------ */
+/* Functions VICE's SDL UI provides elsewhere                          */
+
+/* VICE's hotkeys are not used on VICEBOOT (the only host hotkey is the menu
+ * key), so there are no host key symbols to translate. */
+uint32_t ui_hotkeys_arch_keysym_from_arch(uint32_t arch_keysym)
+{
+    return 0;
+}
+
+uint32_t ui_hotkeys_arch_modmask_from_arch(uint32_t arch_modmask)
+{
+    return 0;
+}
+
+/* menu_c64model.c rebuilds the SDL UI's "Machine settings" menu after a
+ * model change. VICEBOOT's menu doesn't use that table (vbui_main_menu
+ * reaches the model, SID and drive menus directly), so there is nothing to
+ * rebuild. */
+void c64_create_machine_menu(void)
+{
+}
+
+/* Hotkey labels for menu items: none (see above). */
+char *vhk_hotkey_label(uint32_t vice_keysym, uint32_t vice_modmask)
+{
+    return NULL;
+}
