@@ -7,6 +7,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <stdio.h>
@@ -23,6 +24,29 @@ static struct sockaddr_in addr(const char *ip, int port) {
     a.sin_port = htons(port);
     inet_pton(AF_INET, ip, &a.sin_addr);
     return a;
+}
+
+/* getaddrinfo(name) for IPv4 TCP; prints the addresses sorted (DNS may
+ * answer in any order). */
+static void resolve(const char *name) {
+    struct addrinfo hints = { 0 }, *res, *i;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    int e = getaddrinfo(name, "80", &hints, &res);
+    if (e != 0) {
+        printf("resolve %s: %s\n", name, gai_strerror(e));
+        return;
+    }
+    char list[16][INET_ADDRSTRLEN];
+    int n = 0;
+    for (i = res; i && n < 16; i = i->ai_next) {
+        inet_ntop(AF_INET, &((struct sockaddr_in *)i->ai_addr)->sin_addr, list[n++], INET_ADDRSTRLEN);
+    }
+    freeaddrinfo(res);
+    qsort(list, n, INET_ADDRSTRLEN, (int (*)(const void *, const void *))strcmp);
+    printf("resolve %s:", name);
+    for (int k = 0; k < n; k++) printf(" %s", list[k]);
+    printf("\n");
 }
 
 static int fail(const char *what) {
@@ -124,7 +148,13 @@ int main(int argc, char **argv) {
     printf("connect to a closed port: %s\n", connect(s, (struct sockaddr *)&none, sizeof none) == 0 ? "connected?!" : strerror(errno));
     close(s);
 
-    /* 5. Server: select() until the host connects, accept, answer in capitals. */
+    /* 5. Names: localhost from /etc/hosts; a real name through the DNS
+     * server of the network configuration (/etc/resolv.conf; on VICEBOOT
+     * QEMU's forwarder 10.0.2.3, so the host needs working DNS). */
+    resolve("localhost");
+    resolve("www.wic64.net");
+
+    /* 6. Server: select() until the host connects, accept, answer in capitals. */
     int l = socket(AF_INET, SOCK_STREAM, 0);
     int one = 1;
     setsockopt(l, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);

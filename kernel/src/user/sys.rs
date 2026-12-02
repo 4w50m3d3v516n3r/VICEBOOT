@@ -924,8 +924,9 @@ fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
         288 => super::sock::accept(a0, a1, a2, a3),
         42 => super::sock::connect(a0, a1, a2),
         44 => super::sock::sendto(a0, a1, a2, a4, a5),
+        46 => super::sock::sendmsg(a0, a1),
+        47 => super::sock::recvmsg(a0, a1),
         45 => super::sock::recvfrom(a0, a1, a2, a4, a5),
-        46 | 47 => super::sock::unsupported(), // sendmsg/recvmsg
         48 => super::sock::shutdown(a0),
         51 => super::sock::sockname(a0, a1, a2, false),
         52 => super::sock::sockname(a0, a1, a2, true),

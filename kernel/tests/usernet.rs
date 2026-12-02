@@ -48,3 +48,24 @@ fn socket_programs_behave_as_on_linux() {
         kprintln!("user: {name}: same as on Linux ({} ms)", (time::now_ns() - t0) / 1_000_000);
     }
 }
+
+/// /etc/resolv.conf comes from the network configuration (DHCP here: QEMU's
+/// DNS forwarder 10.0.2.3); /etc/hosts has localhost. Static configurations
+/// may name DNS servers (`net=static:ADDR/P,GW,DNS…`).
+#[test_case]
+fn etc_resolv_conf_follows_the_network_configuration() {
+    let end = time::now_ns() + 10_000_000_000;
+    while net::stack::config().is_none_or(|c| c.address.is_none()) {
+        assert!(time::now_ns() < end, "no network address");
+        kernel::cpu::idle();
+    }
+    let r = String::from_utf8(fs::read("/etc/resolv.conf").expect("/etc/resolv.conf")).unwrap();
+    assert!(r.lines().any(|l| l == "nameserver 10.0.2.3"), "resolv.conf:\n{r}");
+    let h = String::from_utf8(fs::read("/etc/hosts").expect("/etc/hosts")).unwrap();
+    assert!(h.contains("127.0.0.1\tlocalhost"), "hosts:\n{h}");
+    let (a, gw, dns) = net::stack::parse_static("192.168.1.20/24,192.168.1.1,1.1.1.1,9.9.9.9").expect("parse");
+    assert_eq!((format!("{a}"), gw.map(|g| format!("{g}"))), ("192.168.1.20/24".into(), Some("192.168.1.1".into())));
+    assert_eq!(dns.iter().map(|d| format!("{d}")).collect::<Vec<_>>(), ["1.1.1.1", "9.9.9.9"]);
+    assert!(net::stack::parse_static("192.168.1.20/24,192.168.1.1,nonsense").is_none());
+    kprintln!("user: /etc/resolv.conf from DHCP, static DNS servers parsed");
+}

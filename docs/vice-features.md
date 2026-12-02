@@ -1,0 +1,114 @@
+# VICE features on VICEBOOT: what works, what is missing, what it takes
+
+Goal (owner, 2026-12-02): make as many of VICE's original x64sc features work on VICEBOOT as
+possible, WiC64 on the user port first. This is the audit and the work list; status is kept up
+to date as items land (PROGRESS.md has the test results).
+
+How the list was made: VICE 3.10's `configure` options and the resulting `config.h` of our build
+(`xtask/src/vice.rs`, `CONFIGURE_ARGS`), the SDL UI's menus (`vice/src/arch/sdl/menu_*.c`, 49
+files; we compile 15 of them), VICE's device lists (`userport.h`, cartridges, joyport), and what
+the VICEBOOT kernel offers a process (ADR 0017/0018).
+
+Legend: **works** (in the build, reachable from the menu) · **menu** (in the build, menu missing)
+· **build** (switched off at build time) · **kernel** (needs kernel work) · **hw** (needs
+hardware we don't drive) · **owner** (needs an owner decision)
+
+## 1. Shared foundations (several features depend on them)
+
+| # | Item | Why | Work |
+|---|---|---|---|
+| F1 | **DNS** — **done 2026-12-02** | Every host name: WiC64 (`http://www.wic64.net/...`), RS232-over-TCP to `bbs.example.org:23`, the binary monitor isn't affected. musl's resolver reads `/etc/resolv.conf`, which VICEBOOT doesn't have, so it asks 127.0.0.1 and fails. | Done: the kernel mounts a generated `/etc` (`kernel/src/fs/etcfs.rs`: `resolv.conf` from the DHCP lease or `net=static:ADDR/P,GW,DNS…`, the gateway if a static config names no DNS; `hosts` with localhost). `sendmsg`/`recvmsg` implemented (musl's resolver reads answers with `recvmsg`; they were stubbed). Test: `userland/nettests/sockets.c` resolves `localhost` and `www.wic64.net` exactly as on Linux (through QEMU's DNS forwarder, so **the build host needs working DNS**); `ktest-usernet` checks the generated file and the static parsing. |
+| F2 | **libcurl** (static, musl) | WiC64 is compiled only `#ifdef HAVE_LIBCURL`; HTTP GET/POST and TCP all go through curl. | xtask builds curl (pinned, GPG-verified like zlib) with `--disable-threaded-resolver` (no threads on VICEBOOT), no other optional deps; VICE `--with-libcurl`. Licence: curl licence (MIT-style), fine with GPL. |
+| F3 | **TLS** for HTTPS | Many WiC64 programs and the portal use `https://`. VICE sets `CURLOPT_SSL_VERIFYPEER 0` (no certificate check), so no CA bundle is needed for WiC64 itself. | mbedTLS 3.6 LTS (dual Apache-2.0 / **GPL-2.0-or-later**, so no licence question with VICE) as curl's TLS backend. Needs `getrandom` (we have it). ADR. |
+| F4 | **Local time** | WiC64 "get local time", user-port RTCs (DS1307, 58321a), VICE's cartridge RTCs. The kernel reads the CMOS RTC as UTC; Windows PCs keep the RTC in local time. | Menu setting "RTC holds UTC / local time" + time zone; check `localtime` on VICEBOOT. |
+| F5 | **Host mouse in C64 mode** | 1351 mouse, NEOS, Amiga/Atari ST mice, Koala pad, light pen/gun, paddles via mouse. The kernel sends mouse events only while the menu is open. | Kernel: mouse events also in C64 mode (when VICE's `Mouse` resource is on); overlay: feed `mouse_move`/`mouse_button`. |
+| F6 | **Raw Ethernet frames** | Ethernet cartridges (RR-Net, TFE, ETFE, ETH64): C64 programs (Contiki, ip65, IRC/web clients, Singular Browser) speak to the LAN themselves. VICE needs `rawnet` (pcap/tun on Linux). | Kernel device `/dev/vbnet`: frames to/from the NIC under a second MAC address (NIC filter / promiscuous mode in e1000, r8169, rtl8139, virtio). The C64 gets its own DHCP lease like a real RR-Net. Overlay: a `rawnetarch` for VICEBOOT; VICE `--enable-ethernet`. ADR. |
+| F7 | **Audio input** | User-port samplers, cartridge samplers (VICE `sampler` device). | Kernel: HDA capture to a device (the duplex path exists, `ktest-audio-ich9-duplex`); overlay: a sampler driver. |
+
+## 2. User port (Settings > User port)
+
+| Device | Status | What it needs |
+|---|---|---|
+| **WiC64** | **build** (no libcurl) | F1, F2, F3, F4; then `menu_wic64.c` into the menu (VICE's own, 1 file). Emulated: version, IP/MAC (VICEBOOT's NIC), "Wi-Fi" (VICE fakes the SSID/RSSI; VICEBOOT uses Ethernet), HTTP GET/POST, TCP open/read/write/close, time + time zone, server URL. Firmware update/reboot: no-ops as in VICE. Test: a WiC64 test program (hand-made, like `c64media.rs`) against an HTTP + TCP server on the host side in QEMU. |
+| RS232 modem (user port, SwiftLink/Turbo232 carts too) | in the build (`HAVE_RS232NET`); **menu** missing (`menu_rs232.c`); host names need F1 | Telnet BBSs: VICE connects the RS232 device to `host:port` over TCP (our sockets work, tested in 8b). |
+| Printer (user port), IEC printers 4–6 | in the build; **menu** missing (`menu_printer.c`) | Output to text files in `/disks` (works without libraries); graphics output as BMP; PNG needs libpng (`--without-png` now). |
+| Joystick adapters (CGA, PET, Hummer, OEM, HIT, Kingsoft, Starbyte, Synergy, WOJ, SPT, SNES pad, SuperPad64) | **works** (device list) | More than 2 pads: the kernel maps pad 1→port 2, pad 2→port 1 only; extra pads to adapter ports is kernel + overlay work. |
+| DAC, DigiMAX | **works** (audio out) | – |
+| 4-bit sampler, 8BSS | in the build, no input | F7 |
+| RTC 58321a, DS1307 | **works** | F4 for the right time |
+| Parallel drive cable (SpeedDOS/Dolphin/Prologic) | **works** | needs parallel-cable drive ROMs, see §6 |
+| Diagnostic harness, I/O simulation, diag pin | **works** | – |
+| PS/2 mouse on user port | in the build | F5 |
+| FunMP3 | **build** (`USE_MPG123` off) | mpg123 (LGPL-2.1) static; low priority |
+| Spaceballs | **works** | – |
+
+## 3. Cartridges (Settings > Cartridges)
+
+All of VICE's cartridge types are in the build (CRT attach works, `ktest-vicemedia`). Gaps:
+
+| Item | Status | What it needs |
+|---|---|---|
+| Ethernet carts (RR-Net, TFE, ETFE, ETH64) | **build** (`--disable-ethernet`) | F6 |
+| SwiftLink / Turbo232 / ACIA | in the build, **menu** (`menu_rs232.c`) | F1 for host names |
+| MIDI carts (Passport, Datel, Sequential, Namesoft, Maplin) | **build** (no MIDI driver) | USB-MIDI class driver in the kernel + VICE midi driver; **hw**; low priority |
+| Samplers (cartridge) | in the build, no input | F7 |
+| GMod2/3, EasyFlash, MMC64/MMC Replay/RR SD images | **works** (files in /disks) | – |
+| IDE64 + its RTC | **works**; F4 | – |
+| Real cartridges over USB | Phase 11 | – |
+
+## 4. Control ports, keyboard, mouse
+
+| Item | Status | What it needs |
+|---|---|---|
+| Joysticks (2 pads) | **works** | – |
+| 1351 / NEOS / Amiga / Atari ST mouse, Koala pad, Micromys | in the build (`HAVE_MOUSE`) | F5 |
+| Light pen / light gun (`HAVE_LIGHTPEN`) | in the build | F5 + screen-to-C64 coordinates (overlay knows the scaling) |
+| Paddles | in the build | F5 (mouse) or gamepad analog axes (kernel HID: axes → events) |
+| Keyboard: positional/symbolic, US/German | **works** | more layouts: `shared/c64keymap` |
+
+## 5. Video, audio, media
+
+| Item | Status | What it needs |
+|---|---|---|
+| Palettes, borders, CRT emulation, aspect, scanlines | **works** | – |
+| Full VICE video menu (`menu_video.c`: colour, saturation, contrast, tint, CRT blur/scanline shade, render filter) | **menu** missing | compile `menu_video.c`; check which items the headless renderer honours |
+| Screenshots (`menu_screenshot.c`): BMP, IFF, PCX, PPM, Koala/Artstudio/Godot/Minipaint (C64 formats) | in the build, **menu** missing | menu; PNG/GIF need libpng/giflib (both permissive licences) |
+| Sound recording (WAV/AIFF/VOC/IFF), `menu_media.c` | in the build, **menu** missing | menu (writes to /disks) |
+| Video recording (FFmpeg) | **build** | not planned (size, licences) |
+| reSID 6581/8580, filters, stereo SIDs | **works** | FastSID: `HAVE_FASTSID` off by VICE default, not needed |
+| Hardware SIDs (HardSID, ParSID, SidBlaster USB, SSI2001) | **build/hw** | SidBlaster/USBSID-Pico are USB devices: kernel driver + VICE `sid` engine; later, with Phase 11 USB work |
+
+## 6. Drives and datasette
+
+| Item | Status | What it needs |
+|---|---|---|
+| 1541, 1541-II with D64/G64/P64 | **works** | – |
+| 1540, 1570, 1571, 1581, 2031, 2040/3040/4040, 1001/8x50, D9090/60 | **works** once tested: ROMs copied to `roms/` 2026-12-02 (owner approval; never committed) | test: attach a D71/D81 to a 1571/1581 in `ktest-vicemedia` |
+| CMD FD-2000/4000, CMD HD | in the build; **ROMs missing** (VICE ships none) | **owner**: own copies into `roms/` |
+| Parallel-cable / RAM expansions / drive ROM selection (`menu_drive_rom.c`) | **works** (compiled) | parallel DOS ROMs (SpeedDOS etc.) are **owner** ROMs |
+| Virtual file-system drive (host directory as drive 8–11) | in the build | check it with `/disks` and make it a menu default option |
+| Drive sound emulation | in the build | needs `vice/data/DRIVES/*.wav`-style samples? check; menu item |
+| Datasette (TAP), tape port devices | **works** | – |
+| Real drives over USB (xum1541) | Phase 11 (`--disable-realdevice` until then) | – |
+
+## 7. Machine, memory, debugging
+
+| Item | Status | What it needs |
+|---|---|---|
+| Model, CIA, VIC-II, glue logic, KERNAL revision, reset, warp, speed, JAM | **works** | – |
+| RAM pattern, ROM sets (`menu_ram.c`, `menu_rom.c`: custom KERNAL/BASIC/CHARGEN, e.g. JiffyDOS) | **menu** missing | compile menus; custom ROMs are **owner** files in /disks or /roms |
+| Memory Expansion Hacks (C64 256K, +60K, +256K), Burst mode mod | in the build, **menu** missing | menu (from `menu_c64hw.c`) |
+| REU, GeoRAM, RamCart, and their image save | **works** | – |
+| Monitor (text) | partly: binary monitor on TCP 6502 works | the text monitor over TCP (`-remotemonitor`, port 6510) costs nothing: add to Network next to the binary monitor |
+| Snapshots, event history (record/playback) | snapshots **work**; history **menu** missing | `menu_snapshot.c` has it; check it's reachable |
+| Cheats / debug features (`menu_debug.c`) | **menu** missing | low priority |
+
+## Suggested order
+
+1. **F1 DNS** (small, kernel) – unblocks WiC64 and RS232 BBSs.
+2. **F2 + F3 curl + mbedTLS, WiC64 in the menu**, with a WiC64 test in QEMU (HTTP, HTTPS, TCP, time). *(the owner's request)*
+3. Menus that cost little because the features are already in the binary: RS232/modem, printer, screenshots, sound recording, full video menu, RAM/ROM/expansion hacks, text monitor.
+4. **F5 host mouse** in C64 mode: 1351 & co., light pen, paddles.
+5. Drive ROMs for 1571/1581/… (**owner** copies them) and the virtual file-system drive.
+6. **F6 Ethernet carts** (RR-Net etc.): kernel raw-frame device – the biggest item here.
+7. **F4 time zone / RTC mode**, F7 sampler input, FunMP3, MIDI, hardware SIDs: later.

@@ -1,6 +1,7 @@
 //! The IP stack: smoltcp (0BSD) on one Ethernet device (Phase 7, ADR 0016).
 //!
-//! - Address: DHCP by default; `net=static:A.B.C.D/P,G.G.G.G` on the kernel
+//! - Address: DHCP by default; `net=static:A.B.C.D/P,G.G.G.G[,D.D.D.D[,…]]`
+//!   (address/prefix, gateway, DNS servers) on the kernel
 //!   command line sets a static address (the settings UI writes it in Phase 10).
 //! - Polled from the 1 kHz timer tick (`try_lock`, never waits) and by every
 //!   socket call, so traffic moves even while a program busy-waits.
@@ -97,18 +98,26 @@ pub fn now() -> Instant {
     Instant::from_millis((time::now_ns() / 1_000_000) as i64)
 }
 
-/// `net=static:A.B.C.D/P,G.G.G.G` from the kernel command line.
-fn static_from_cmdline() -> Option<(Ipv4Cidr, Option<Ipv4Address>)> {
-    let arg = crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("net=static:"))?;
-    let (cidr, gw) = arg.split_once(',').map_or((arg, None), |(a, g)| (a, Some(g)));
-    let (ip, prefix) = cidr.split_once('/')?;
+/// `net=static:A.B.C.D/P,G.G.G.G[,D.D.D.D…]` from the kernel command line:
+/// address/prefix, gateway, DNS servers (None if malformed).
+fn static_from_cmdline() -> Option<(Ipv4Cidr, Option<Ipv4Address>, Vec<Ipv4Address>)> {
+    parse_static(crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("net=static:"))?)
+}
+
+pub fn parse_static(arg: &str) -> Option<(Ipv4Cidr, Option<Ipv4Address>, Vec<Ipv4Address>)> {
+    let mut parts = arg.split(',');
+    let (ip, prefix) = parts.next()?.split_once('/')?;
     let ip: Ipv4Address = ip.parse().ok()?;
     let prefix: u8 = prefix.parse().ok().filter(|&p| p <= 32)?;
-    let gw = match gw {
+    let gw = match parts.next() {
         Some(g) => Some(g.parse().ok()?),
         None => None,
     };
-    Some((Ipv4Cidr::new(ip, prefix), gw))
+    let mut dns = Vec::new();
+    for d in parts {
+        dns.push(d.parse().ok()?);
+    }
+    Some((Ipv4Cidr::new(ip, prefix), gw, dns))
 }
 
 impl Stack {
@@ -171,7 +180,7 @@ pub fn init() {
         config: NetConfig { device: dev.name().into(), ..Default::default() },
     };
     match static_from_cmdline() {
-        Some((addr, gw)) => {
+        Some((addr, gw, dns)) => {
             st.iface.update_ip_addrs(|a| {
                 let _ = a.push(IpCidr::Ipv4(addr));
             });
@@ -180,6 +189,7 @@ pub fn init() {
             }
             st.config.address = Some(addr);
             st.config.gateway = gw;
+            st.config.dns = dns;
             st.config.source = "static";
             st.config.configured_ms = Some(time::now_ns() / 1_000_000);
         }

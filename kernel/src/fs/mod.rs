@@ -8,6 +8,7 @@
 //! Filesystems see paths relative to their mount point, normalized: no leading or
 //! trailing `/`, no `.`/`..`, `""` = the filesystem's root.
 
+pub mod etcfs;
 pub mod fat;
 pub mod memfs;
 pub mod ramfs;
@@ -418,6 +419,8 @@ pub fn init_storage() {
         // /tmp, and the data directories the boot partition couldn't provide
         // (ISO boot), live in RAM: VICE needs somewhere to write (Phase 9).
         let _ = mount("/tmp", Arc::new(memfs::MemFs::new(MEMFS_LIMIT)));
+        // /etc/resolv.conf, /etc/hosts, generated (DNS for user programs).
+        let _ = mount("/etc", Arc::new(etcfs::EtcFs));
         let have: Vec<String> = mounts().into_iter().map(|(at, _)| at).collect();
         for d in DATA_DIRS {
             let at = alloc::format!("/{d}");

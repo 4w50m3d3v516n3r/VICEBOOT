@@ -237,6 +237,13 @@ Open / not yet verified:
 - [x] Owner test on the real PC (2026-12-02): the menu works; feedback: no visible way to save the settings (they were only saved silently when the menu closed after a change). Added to the main menu: **Save settings** (confirmation with the file path; warns when /config is only in RAM), **Save settings on exit** (on by default), **Load saved settings**. Test: `ktest-vice` `settings_menu_save_item` (on-exit off → nothing saved; Save settings → saved and confirmed).
 - Results 2026-12-02: QEMU suite 115/115 (new: `vice-settings-menu-{bios,uefi}`, three menu tests in `ktest-vice`); after the save items 114/115 (`ktest-audio-bios` flake, see Known failures; passes on rerun). VirtualBox not rerun for Phase 10 yet.
 
+## VICE features (owner goal 2026-12-02: as many of VICE's original features as possible; WiC64 first)
+
+Audit and work list: `docs/vice-features.md` (order agreed with the owner).
+- [x] Drive ROMs for 1540/1570/1571/1581/2031/2040/3040/4040/1001/D9090 copied from `vice/data/DRIVES/` to `roms/` (owner approval; git-ignored). CMD drives: VICE ships no ROMs (owner's own copies needed). Not yet tested with D71/D81 images.
+- [x] **F1 DNS**: generated `/etc/resolv.conf` + `/etc/hosts`, DNS servers in the static config, `sendmsg`/`recvmsg`. `ktest-usernet`: `getaddrinfo("www.wic64.net")` on VICEBOOT gives what Linux gives. Note: this test needs working DNS on the build host.
+- [ ] F2/F3 libcurl + mbedTLS, WiC64 in the menu (next).
+
 Phases 11–12: not started.
 
 ## Input check against SPEC §1 (2026-11-30)

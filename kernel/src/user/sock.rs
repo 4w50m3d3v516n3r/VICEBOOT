@@ -549,3 +549,49 @@ pub fn select(nfds: u64, rd: u64, wr: u64, ex: u64, timeout_ms: Option<u64>) -> 
 pub fn unsupported() -> R {
     Err(EOPNOTSUPP)
 }
+
+/// `struct msghdr` (56 bytes): name, namelen (u32), iov, iovlen, control,
+/// controllen, flags (i32). musl's DNS resolver receives its answers with
+/// recvmsg (docs/vice-features.md F1); no control messages are supported.
+fn msghdr(msg: u64) -> Result<([u64; 7], Vec<[u64; 2]>), i64> {
+    let m: [u64; 7] = get(msg)?;
+    let iovs = (0..m[3].min(1024)).map(|i| get::<[u64; 2]>(m[2] + i * 16)).collect::<Result<Vec<_>, _>>()?;
+    Ok((m, iovs))
+}
+
+pub fn sendmsg(fd: u64, msg: u64) -> R {
+    let (m, iovs) = msghdr(msg)?;
+    let to = if m[0] != 0 { Some(sockaddr(m[0], m[1] & 0xFFFF_FFFF)?) } else { None };
+    let mut data = Vec::new();
+    for v in &iovs {
+        data.extend_from_slice(ubuf(v[0], v[1])?);
+    }
+    let f = fd_get(fd)?;
+    send(&f, &data, to)
+}
+
+pub fn recvmsg(fd: u64, msg: u64) -> R {
+    let (m, iovs) = msghdr(msg)?;
+    let total: u64 = iovs.iter().map(|v| v[1]).sum();
+    let mut buf = alloc::vec![0u8; total.min(1 << 20) as usize];
+    let f = fd_get(fd)?;
+    let (n, from) = recv(&f, &mut buf)?;
+    let mut off = 0usize;
+    for v in &iovs {
+        if off >= n as usize {
+            break;
+        }
+        let k = (v[1] as usize).min(n as usize - off);
+        ubuf_mut(v[0], k as u64)?.copy_from_slice(&buf[off..off + k]);
+        off += k;
+    }
+    if m[0] != 0 {
+        match from {
+            Some((a, p)) => put_sockaddr(m[0], msg + 8, a, p)?,
+            None => put(msg + 8, 0u32)?,
+        }
+    }
+    put(msg + 40, 0u64)?; // msg_controllen: no control messages
+    put(msg + 48, 0u32)?; // msg_flags
+    Ok(n)
+}

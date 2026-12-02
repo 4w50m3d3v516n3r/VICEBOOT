@@ -12,6 +12,20 @@ Expected files (names as used by VICE 3.10):
 | `chargen-901225-01.bin` | C64 character generator | `vice/data/C64/` |
 | `dos1541-325302-01+901229-05.bin` | 1541 DOS (VICE default) | `vice/data/DRIVES/` |
 | `dos1541ii-251968-03.bin` | 1541-II DOS | `vice/data/DRIVES/` or assembled from `1541-rom-src/` |
+| `dos1540-325302+3-01.bin` | 1540 DOS | `vice/data/DRIVES/` |
+| `dos1570-315090-01.bin` | 1570 DOS | `vice/data/DRIVES/` |
+| `dos1571-310654-05.bin` | 1571 DOS | `vice/data/DRIVES/` |
+| `dos1581-318045-02.bin` | 1581 DOS | `vice/data/DRIVES/` |
+| `dos2031-901484-03+05.bin` | 2031 (IEEE-488) | `vice/data/DRIVES/` |
+| `dos2040-901468-06+07.bin`, `dos3040-901468-11-13.bin`, `dos4040-901468-14-16.bin` | 2040/3040/4040 | `vice/data/DRIVES/` |
+| `dos1001-901887+8-01.bin` | 1001/8050/8250 | `vice/data/DRIVES/` |
+| `dos9000-300516+7-revC.bin` | D9090/9060 | `vice/data/DRIVES/` |
+
+The drive ROMs after the 1541-II were added on 2026-12-02 (owner approval) so that every
+drive type VICE emulates for the C64 can be selected. Not shipped by VICE, so not available:
+CMD FD-2000/FD-4000 and CMD HD (`dos2000`, `dos4000`, `dosCMDHD`), the parallel-cable DOS
+variants (SpeedDOS, Dolphin DOS, ProfDOS…), JiffyDOS. They work once their files are put
+here (owner's own copies). 1551 (Plus/4) and 1571CR (C128) are not needed by x64sc.
 
 The build checks every file against the known checksums of the original Commodore
 revisions (the list goes into `docs/resources.md` in Phase 0).
