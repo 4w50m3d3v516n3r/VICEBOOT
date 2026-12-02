@@ -242,7 +242,8 @@ Open / not yet verified:
 Audit and work list: `docs/vice-features.md` (order agreed with the owner).
 - [x] Drive ROMs for 1540/1570/1571/1581/2031/2040/3040/4040/1001/D9090 copied from `vice/data/DRIVES/` to `roms/` (owner approval; git-ignored). CMD drives: VICE ships no ROMs (owner's own copies needed). Not yet tested with D71/D81 images.
 - [x] **F1 DNS**: generated `/etc/resolv.conf` + `/etc/hosts`, DNS servers in the static config, `sendmsg`/`recvmsg`. `ktest-usernet`: `getaddrinfo("www.wic64.net")` on VICEBOOT gives what Linux gives. Note: this test needs working DNS on the build host.
-- [ ] F2/F3 libcurl + mbedTLS, WiC64 in the menu (next).
+- [x] **F2/F3 libcurl 8.23.0 + Mbed TLS 3.6.8, WiC64** (ADR 0020): VICE `--with-libcurl`; WiC64 selectable under User port devices, VICE's WiC64 settings menu included. Kernel: `eventfd`/`eventfd2` (curl needed it; without it the WiC64 reported a random 192.168.x.x IP). curl built with `curl_disallow_alarm=yes` (no SIGALRM on VICEBOOT). `ktest-wic64-{bios,uefi}` pass: a C64 program on the emulated user port gets the version, IP 10.0.2.15, HTTP GET, HTTPS GET, TCP open/write/read/close (echo) and the local time from the host side. Not yet tried against the real internet (`x.wic64.net` portal) or on real hardware.
+- [ ] Next: menu-only features (RS232/modem, printer, screenshots, sound recording, video menu, RAM/ROM/expansion hacks, text monitor).
 
 Phases 11–12: not started.
 

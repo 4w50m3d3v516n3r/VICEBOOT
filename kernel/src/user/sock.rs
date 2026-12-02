@@ -417,6 +417,7 @@ pub fn set_nonblock(f: &FdRef, on: bool) {
     match &mut *f.lock() {
         Fd::Tcp(t) => t.nonblock = on,
         Fd::Udp(u) => u.nonblock = on,
+        Fd::Event { nonblock, .. } => *nonblock = on,
         _ => {}
     }
 }
@@ -425,6 +426,7 @@ pub fn is_nonblock(f: &FdRef) -> bool {
     match &*f.lock() {
         Fd::Tcp(t) => t.nonblock,
         Fd::Udp(u) => u.nonblock,
+        Fd::Event { nonblock, .. } => *nonblock,
         _ => false,
     }
 }
@@ -441,6 +443,7 @@ pub fn readiness(f: &FdRef) -> (bool, bool, bool) {
             TcpState::Fresh(_) => (false, false, true),
         },
         Fd::Udp(u) => (u.sock.as_ref().is_some_and(|s| s.can_recv()), true, false),
+        Fd::Event { count, .. } => (*count > 0, *count < u64::MAX - 1, false),
         Fd::Dev(d) => {
             let (r, w) = super::dev::readiness(*d);
             (r, w, false)

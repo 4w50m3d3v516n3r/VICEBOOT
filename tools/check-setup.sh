@@ -53,6 +53,7 @@ need "pkg-config" pkg-config --version
 need "flex" flex --version
 need "bison" bison --version
 need "meson" meson --version
+need "openssl (WiC64 HTTPS test server)" openssl version
 need "ninja" ninja --version
 need "cmake" cmake --version
 need "xa (xa65)" xa --version

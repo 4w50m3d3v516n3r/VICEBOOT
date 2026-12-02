@@ -27,6 +27,19 @@ use crate::util::{R, cache, mkdirs, output, root, run};
 
 const ZLIB_VERSION: &str = "1.3.1";
 const ZLIB_SHA256: &str = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23";
+/// TLS for curl (WiC64 HTTPS). 3.6 is the LTS line; dual Apache-2.0 OR
+/// GPL-2.0-or-later. SHA-256 from the release's checksum file (docs/resources.md).
+const MBEDTLS_VERSION: &str = "3.6.8";
+const MBEDTLS_SHA256: &str = "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b";
+/// libcurl for VICE's WiC64 emulation. GPG signature checked once
+/// (Daniel Stenberg, 27ED EAF2 2F3A BCEB 50DB 9A12 5CC9 08FD B71E 12C2),
+/// pinned by SHA-256 (docs/resources.md).
+const CURL_VERSION: &str = "8.23.0";
+/// curl configure overrides. No alarm(): without the threaded resolver curl
+/// would bound name lookups with SIGALRM (setitimer), which VICEBOOT doesn't
+/// deliver; musl's resolver timeout bounds them instead (ADR 0020).
+const CURL_CACHE_VARS: &[&str] = &["curl_disallow_alarm=yes"];
+const CURL_SHA256: &str = "e3de77cfa6367083c776a26647fc9f633b538c06c3baa73d931a252ac8f72b49";
 
 /// configure options. Everything VICEBOOT has no use for, or that needs
 /// libraries we don't build, is off. Sound goes through our own device
@@ -37,7 +50,8 @@ const CONFIGURE_ARGS: &[&str] = &[
     "--without-pulse",
     "--without-png",
     "--without-gif",
-    "--without-libcurl",
+    // WiC64 (docs/vice-features.md F2/F3): curl + mbedTLS built below.
+    "--with-libcurl",
     "--disable-html-docs",
     "--disable-pdf-docs",
     "--disable-realdevice",
@@ -118,6 +132,118 @@ pub fn zlib() -> R<PathBuf> {
     run(Command::new("make").current_dir(&src).arg(format!("-j{jobs}")).arg("libz.a"))?;
     run(Command::new("make").current_dir(&src).arg("install"))?;
     std::fs::write(&stamp, ZLIB_SHA256).map_err(|e| e.to_string())?;
+    Ok(prefix)
+}
+
+/// Downloads `url` into `cache/<dl>/` once and checks its SHA-256.
+fn fetch_pinned(dl: &str, url: &str, sha256: &str) -> R<PathBuf> {
+    let dir = cache().join(dl);
+    mkdirs(&dir)?;
+    let name = url.rsplit('/').next().ok_or("bad url")?;
+    let file = dir.join(name);
+    if !file.exists() {
+        run(Command::new("curl").args(["-sSfL", "-o"]).arg(&file).arg(url))?;
+    }
+    let sum = output(Command::new("sha256sum").arg(&file))?;
+    let got = sum.split_whitespace().next().unwrap_or("");
+    if got != sha256 {
+        let _ = std::fs::remove_file(&file);
+        return Err(format!("{name}: SHA-256 mismatch: expected {sha256}, got {got}. Not using it."));
+    }
+    Ok(file)
+}
+
+/// mbedTLS for musl (static libraries + headers); returns the install prefix.
+pub fn mbedtls() -> R<PathBuf> {
+    let base = cache().join(format!("mbedtls-{MBEDTLS_VERSION}"));
+    let prefix = base.join("install");
+    let stamp = base.join(".built");
+    if std::fs::read_to_string(&stamp).ok().as_deref() == Some(MBEDTLS_SHA256) && prefix.join("lib/libmbedtls.a").exists() {
+        return Ok(prefix);
+    }
+    let bin = wrappers()?;
+    let tarball = fetch_pinned(
+        "mbedtls-dl",
+        &format!("https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-{MBEDTLS_VERSION}/mbedtls-{MBEDTLS_VERSION}.tar.bz2"),
+        MBEDTLS_SHA256,
+    )?;
+    eprintln!("xtask: building mbedTLS {MBEDTLS_VERSION} for musl (once)");
+    let _ = std::fs::remove_dir_all(&base);
+    mkdirs(&base)?;
+    run(Command::new("tar").arg("-xjf").arg(&tarball).arg("-C").arg(&base))?;
+    let src = base.join(format!("mbedtls-{MBEDTLS_VERSION}"));
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    run(Command::new("make")
+        .current_dir(src.join("library"))
+        .env("PATH", &path)
+        .arg(format!("-j{}", jobs()))
+        .args(["CC=vb-cc", "AR=llvm-ar", "CFLAGS=-O2 -g"])
+        .args(["libmbedcrypto.a", "libmbedx509.a", "libmbedtls.a"]))?;
+    mkdirs(&prefix.join("lib"))?;
+    for l in ["libmbedcrypto.a", "libmbedx509.a", "libmbedtls.a"] {
+        std::fs::copy(src.join("library").join(l), prefix.join("lib").join(l)).map_err(|e| format!("copy {l}: {e}"))?;
+    }
+    run(Command::new("cp").arg("-r").arg(src.join("include")).arg(&prefix))?;
+    std::fs::write(&stamp, MBEDTLS_SHA256).map_err(|e| e.to_string())?;
+    Ok(prefix)
+}
+
+/// libcurl for musl with mbedTLS and zlib, no threads (the threaded resolver
+/// needs them; VICEBOOT has none), IPv4 only; returns the install prefix.
+pub fn curl() -> R<PathBuf> {
+    let base = cache().join(format!("curl-{CURL_VERSION}"));
+    let prefix = base.join("install");
+    let stamp = base.join(".built");
+    let tls = mbedtls()?;
+    let want = format!("{CURL_SHA256} {MBEDTLS_SHA256} {CURL_CACHE_VARS:?}");
+    if std::fs::read_to_string(&stamp).ok().as_deref() == Some(want.as_str()) && prefix.join("lib/libcurl.a").exists() {
+        return Ok(prefix);
+    }
+    let bin = wrappers()?;
+    let z = zlib()?;
+    let tarball = fetch_pinned("curl-dl", &format!("https://curl.se/download/curl-{CURL_VERSION}.tar.gz"), CURL_SHA256)?;
+    eprintln!("xtask: building curl {CURL_VERSION} for musl (once)");
+    let _ = std::fs::remove_dir_all(&base);
+    mkdirs(&base)?;
+    run(Command::new("tar").arg("-xzf").arg(&tarball).arg("-C").arg(&base))?;
+    let src = base.join(format!("curl-{CURL_VERSION}"));
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    run(Command::new("./configure")
+        .current_dir(&src)
+        .env("PATH", &path)
+        .env("PKG_CONFIG_LIBDIR", "/nonexistent")
+        .env("PKG_CONFIG_PATH", "")
+        .arg(format!("--host={TARGET}"))
+        .args(["CC=vb-cc", "AR=llvm-ar", "RANLIB=llvm-ranlib", "CFLAGS=-O2 -g"])
+        .args(CURL_CACHE_VARS)
+        .arg(format!("--prefix={}", prefix.display()))
+        .arg(format!("--with-mbedtls={}", tls.display()))
+        .arg(format!("--with-zlib={}", z.display()))
+        .args([
+            "--disable-shared",
+            "--enable-static",
+            "--disable-threaded-resolver",
+            "--disable-ipv6",
+            "--disable-ldap",
+            "--disable-ldaps",
+            "--disable-docs",
+            "--disable-manual",
+            "--without-ca-bundle",
+            "--without-ca-path",
+            "--without-libpsl",
+            "--without-brotli",
+            "--without-zstd",
+            "--without-libidn2",
+            "--without-nghttp2",
+            "--without-nghttp3",
+            "--without-ngtcp2",
+            "--without-libssh2",
+            "--without-librtmp",
+        ]))?;
+    run(Command::new("make").current_dir(src.join("lib")).env("PATH", &path).arg(format!("-j{}", jobs())).arg("libcurl.la"))?;
+    run(Command::new("make").current_dir(src.join("lib")).env("PATH", &path).arg("install"))?;
+    run(Command::new("make").current_dir(src.join("include")).env("PATH", &path).arg("install"))?;
+    std::fs::write(&stamp, &want).map_err(|e| e.to_string())?;
     Ok(prefix)
 }
 
@@ -262,7 +388,19 @@ pub fn x64sc() -> R<PathBuf> {
         }
     }
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let conf_line = format!("{CONFIGURE_ARGS:?} CFLAGS={CFLAGS}");
+    // libcurl for WiC64: given to configure directly (no pkg-config for the
+    // target), static, with what it links against.
+    let (curl, tls, z) = (curl()?, mbedtls()?, zlib()?);
+    let curl_cflags = format!("-I{} -DCURL_STATICLIB", curl.join("include").display());
+    let curl_libs = format!(
+        "{} {} {} {} {}",
+        curl.join("lib/libcurl.a").display(),
+        tls.join("lib/libmbedtls.a").display(),
+        tls.join("lib/libmbedx509.a").display(),
+        tls.join("lib/libmbedcrypto.a").display(),
+        z.join("lib/libz.a").display()
+    );
+    let conf_line = format!("{CONFIGURE_ARGS:?} CFLAGS={CFLAGS} curl={CURL_VERSION} {CURL_CACHE_VARS:?} mbedtls={MBEDTLS_VERSION}");
     let conf_stamp = base.join(".configured");
     if std::fs::read_to_string(&conf_stamp).ok().as_deref() != Some(conf_line.as_str()) || !tree.join("config.status").exists() {
         eprintln!("xtask: configuring VICE (a minute)");
@@ -272,6 +410,8 @@ pub fn x64sc() -> R<PathBuf> {
             // Never pick up the host's libraries.
             .env("PKG_CONFIG_LIBDIR", "/nonexistent")
             .env("PKG_CONFIG_PATH", "")
+            .env("libcurl_CFLAGS", &curl_cflags)
+            .env("libcurl_LIBS", &curl_libs)
             .arg(format!("--host={TARGET}"))
             .args(["CC=vb-cc", "CXX=vb-c++", "AR=llvm-ar", "RANLIB=llvm-ranlib"])
             .arg(format!("CFLAGS={CFLAGS}"))

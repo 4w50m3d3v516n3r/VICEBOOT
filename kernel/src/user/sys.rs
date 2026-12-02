@@ -69,6 +69,8 @@ pub enum Fd {
     Udp(Box<super::sock::UdpFd>),
     /// /dev/vbvideo, /dev/vbaudio, /dev/vbinput, /dev/null, /dev/zero (Phase 9).
     Dev(super::dev::Dev),
+    /// eventfd: a counter (libcurl's wake-up channel, docs/vice-features.md F2).
+    Event { count: u64, nonblock: bool, semaphore: bool },
 }
 
 impl Drop for super::sock::TcpFd {
@@ -245,6 +247,23 @@ fn do_read(fd: u64, buf: &mut [u8], at: Option<u64>) -> R {
     }
     let mut g = f.lock();
     match &mut *g {
+        Fd::Event { count, semaphore, .. } => {
+            if at.is_some() {
+                return Err(ESPIPE);
+            }
+            if buf.len() < 8 {
+                return Err(EINVAL);
+            }
+            // One thread per process: nobody could ever write while a
+            // blocking read waits, so an empty counter is EAGAIN either way.
+            if *count == 0 {
+                return Err(EAGAIN);
+            }
+            let v = if *semaphore { 1 } else { *count };
+            *count -= v;
+            buf[..8].copy_from_slice(&v.to_le_bytes());
+            Ok(8)
+        }
         Fd::Console(_) => Ok(0), // stdin: end of file (keyboard input comes with VICE)
         Fd::Dir { .. } => Err(EISDIR),
         Fd::Tcp(_) | Fd::Udp(_) | Fd::Dev(_) => Err(ESPIPE),
@@ -270,6 +289,24 @@ fn do_write(fd: u64, buf: &[u8], at: Option<u64>) -> R {
     }
     let mut g = f.lock();
     match &mut *g {
+        Fd::Event { count, .. } => {
+            if at.is_some() {
+                return Err(ESPIPE);
+            }
+            if buf.len() < 8 {
+                return Err(EINVAL);
+            }
+            let v = u64::from_le_bytes(buf[..8].try_into().unwrap());
+            if v == u64::MAX {
+                return Err(EINVAL);
+            }
+            // The counter's maximum is 2^64 - 2; more would block (EAGAIN here).
+            match count.checked_add(v).filter(|&c| c < u64::MAX) {
+                Some(c) => *count = c,
+                None => return Err(EAGAIN),
+            }
+            Ok(8)
+        }
         Fd::Console(s) => {
             let s = *s;
             drop(g);
@@ -399,6 +436,8 @@ fn fstat(fd: u64, out: u64) -> R {
         Fd::File { f, path, .. } => stat_of(Some(fs::Kind::File), f.size(), path),
         Fd::Tcp(_) | Fd::Udp(_) => Stat { mode: 0o140777, nlink: 1, blksize: 4096, ..Default::default() },
         Fd::Dev(_) => stat_of(None, 0, "/dev"),
+        // anon_inode:[eventfd] on Linux: a regular-looking file of size 0, mode 0600.
+        Fd::Event { .. } => Stat { mode: 0o000600, nlink: 1, blksize: 4096, ..Default::default() },
     };
     put(out, st)?;
     Ok(0)
@@ -712,6 +751,16 @@ fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
             _ => Err(EBADF),
         }),
         8 => lseek(a0, a1 as i64, a2),
+        // eventfd / eventfd2(initval, flags): EFD_SEMAPHORE 1, EFD_NONBLOCK 0x800 (EFD_CLOEXEC ignored).
+        284 | 290 => {
+            let flags = if f.nr == 290 { a1 } else { 0 };
+            if flags & !(1 | 0x800 | 0x80000) != 0 {
+                Err(EINVAL)
+            } else {
+                let fd = Arc::new(Mutex::new(Fd::Event { count: a0 & 0xFFFF_FFFF, nonblock: flags & 0x800 != 0, semaphore: flags & 1 != 0 }));
+                with_proc(|p| fd_alloc(p, fd, 0))
+            }
+        }
         5 => fstat(a0, a1),
         4 => fstatat(AT_FDCWD, a0, a1, 0),
         6 => fstatat(AT_FDCWD, a0, a1, 0),

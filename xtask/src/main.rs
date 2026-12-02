@@ -20,6 +20,8 @@ mod vbox;
 mod vicemon;
 mod vice;
 mod wav;
+mod asm6502;
+mod wic64test;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -972,6 +974,25 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         if test == "persist" {
             for fw in [Fw::Bios, Fw::Uefi] {
                 results.push(persist_case(fw, &t.img)?);
+            }
+            continue;
+        }
+        if test == "wic64" {
+            // WiC64 (docs/vice-features.md §2): the C64 program against the host side.
+            for fw in [Fw::Bios, Fw::Uefi] {
+                let name = format!("ktest-wic64-{}", fw_tag(fw));
+                if !selected(&name) {
+                    continue;
+                }
+                let host = wic64test::Wic64Host::start().map_err(|e| format!("WiC64 host side: {e}"))?;
+                let mut r = run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &[], &[], &[])?;
+                let served = host.finish();
+                let log = std::fs::read_to_string(qemu::log_path(&r.name)).unwrap_or_default();
+                if let Some(code) = log.lines().find_map(|l| l.strip_prefix("wic64: exit ")).and_then(|r| r.split_whitespace().next()).and_then(|c| c.parse::<i64>().ok()) {
+                    r.detail = format!("{}; {}", r.detail, wic64test::explain(code));
+                }
+                r.detail = format!("{}; host side: {served}", r.detail);
+                results.push(r);
             }
             continue;
         }

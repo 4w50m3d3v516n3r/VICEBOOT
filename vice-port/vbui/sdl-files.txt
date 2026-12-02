@@ -51,3 +51,5 @@ arch/sdl/vkbd.h
 arch/sdl/menu_c64_common_expansions.h
 arch/sdl/menu_ethernetcart.h
 arch/sdl/menu_c64_common_expansions.c
+arch/sdl/menu_wic64.c
+arch/sdl/menu_wic64.h
