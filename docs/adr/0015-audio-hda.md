@@ -8,7 +8,7 @@ Status: accepted, 2026-12-01 (Phase 6)
    `hda-output`, a Realtek-ALC897-shaped desktop codec, loops and selector conflicts). It handles
    verb encoding, connection lists (with ranges; the list length counts entries, not NIDs), output
    path planning, the setup verbs, stream formats, and the test tone. The kernel driver
-   (`kernel/src/audio/hda.rs`) only talks to hardware.
+   (`kernel/src/audio/hda/`, split up by ADR 0023) only talks to hardware.
 2. **Every analog output plays the same stream.** All pins that can output and are configured as
    line out, speaker or headphones (configuration default not "nothing attached") get a path to an
    analog DAC, found by depth-first search through mixers and selectors (direct DAC links preferred,
