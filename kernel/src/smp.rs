@@ -160,6 +160,16 @@ pub fn run_on<R: Send + 'static>(index: usize, f: impl FnOnce() -> R + Send + 's
     r
 }
 
+/// Start `f` on CPU `index` (not the current one) and return at once. For
+/// tests that need something to happen while this CPU is busy (e.g. input
+/// events while VICE runs); `f` must end by itself.
+pub fn spawn_on(index: usize, f: impl FnOnce() + Send + 'static) {
+    assert_ne!(index, percpu::current().index, "spawn_on: the current CPU would deadlock");
+    let target = percpu::cpu(index).unwrap_or_else(|| panic!("no CPU {index}"));
+    assert!(target.online.load(Ordering::SeqCst), "CPU {index} is not online");
+    submit(target, Box::new(f));
+}
+
 /// Run `f(cpu_index)` on every online CPU at the same time (the boot CPU too) and
 /// return the results in CPU order. Panics if a CPU doesn't finish within 30 s.
 pub fn parallel<R: Send + 'static>(f: impl Fn(usize) -> R + Send + Sync + 'static) -> alloc::vec::Vec<R> {

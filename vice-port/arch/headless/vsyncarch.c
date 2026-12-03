@@ -37,6 +37,8 @@
 #include "log.h"
 #include "machine.h"
 #include "mainlock.h"
+#include "mouse.h"
+#include "mousedrv.h"
 #include "ui.h"
 #include "videoarch.h"
 #include "vsyncapi.h"
@@ -139,10 +141,15 @@ void vb_input_flush(void)
     machine_set_restore_key(0);
     joystick_set_value_absolute(JOYPORT_1, 0);
     joystick_set_value_absolute(JOYPORT_2, 0);
+    mouse_button(0, 0);
+    mouse_button(1, 0);
+    mouse_button(2, 0);
 }
 
 static void vb_apply(const struct vb_event *e)
 {
+    int32_t wheel;
+
     switch (e->type) {
         case VB_EV_KEY:
             vb_key(e->a, e->b, e->c);
@@ -158,6 +165,23 @@ static void vb_apply(const struct vb_event *e)
         case VB_EV_HOSTKEY:
             if (e->c && e->a == vbui_menu_key_usage) {
                 vbui_open_menu();
+            }
+            break;
+        /* Mouse (only sent while VICE's "Mouse" is on, mousedrv.c): +y is
+         * down, as VICE's mouse_move() expects from a UI. */
+        case VB_EV_MOUSE:
+            mouse_move((float)(int16_t)(e->value & 0xFFFF), (float)(int16_t)(e->value >> 16));
+            break;
+        case VB_EV_MOUSEBUTTON:
+            mouse_button(e->a, e->c ? 1 : 0);
+            break;
+        case VB_EV_WHEEL:
+            /* One click of the wheel button per detent (Micromys). */
+            wheel = (int32_t)e->value;
+            wheel = wheel > 16 ? 16 : wheel < -16 ? -16 : wheel;
+            for (; wheel != 0; wheel += wheel > 0 ? -1 : 1) {
+                mouse_button(wheel > 0 ? 3 : 4, 1);
+                mouse_button(wheel > 0 ? 3 : 4, 0);
             }
             break;
         default:

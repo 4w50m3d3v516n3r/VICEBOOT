@@ -67,6 +67,43 @@ fn a_gamepad_drives_control_port_2() {
     input::push(Event::Gamepad { pad: 0, state: PadState::default(), source: Source::Usb(1) });
 }
 
+/// F5: the PC mouse drives VICE's 1351 emulation on control port 1. The
+/// events enter the kernel's input queue (as the PS/2 or USB driver would put
+/// them) from another CPU while VICE runs here, so they arrive while the C64
+/// program is waiting: moves to the right, from 2 s on with the left button
+/// held. mouse.prg exits with 51 once POTX changed and the button is down.
+#[test_case]
+fn a_pc_mouse_drives_a_1351_on_control_port_1() {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use kernel::input::{self, Event, Source};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    DONE.store(false, Ordering::SeqCst);
+    input::clear();
+    kernel::smp::spawn_on(1, || {
+        let t0 = kernel::time::now_ns();
+        let mut pressed = false;
+        while !DONE.load(Ordering::SeqCst) && kernel::time::now_ns() - t0 < 120_000_000_000 {
+            kernel::time::busy_wait_us(50_000);
+            input::push(Event::MouseMove { dx: 4, dy: 0, source: Source::Ps2 });
+            if !pressed && kernel::time::now_ns() - t0 > 2_000_000_000 {
+                input::push(Event::MouseButton { button: 0, down: true, source: Source::Ps2 });
+                pressed = true;
+            }
+        }
+        input::push(Event::MouseButton { button: 0, down: false, source: Source::Ps2 });
+    });
+    // 1351 = control port device 3 (VICE's JOYPORT_ID_MOUSE_1351).
+    let e = run_vice(
+        &["-default", "-debugcart", "-warp", "-sounddev", "dummy", "-mouse", "-controlport1device", "3", "-limitcycles", "197049600"],
+        Some("/vice-test/media/mouse.prg"),
+    );
+    DONE.store(true, Ordering::SeqCst);
+    // Let the other CPU finish and release the button before the next test.
+    kernel::time::busy_wait_us(200_000);
+    input::clear();
+    assert_eq!(e.code, 51, "the 1351 on port 1 did not move or press (exit 1 = cycle limit reached)");
+}
+
 #[test_case]
 fn a_sid_tone_reaches_the_sound_device() {
     // Autostart (warp while loading), then real time: 10 C64 seconds in all.

@@ -518,6 +518,7 @@ UI_MENU_DEFINE_RADIO(VicebootKeymap)
 UI_MENU_DEFINE_RADIO(VicebootKeyLayout)
 UI_MENU_DEFINE_RADIO(VicebootMenuKey)
 UI_MENU_DEFINE_RADIO(VicebootPadSwap)
+UI_MENU_DEFINE_TOGGLE(Mouse)
 UI_MENU_DEFINE_TOGGLE(VicebootAspect)
 UI_MENU_DEFINE_TOGGLE(VicebootScanlines)
 UI_MENU_DEFINE_TOGGLE(VicebootFastBoot)
@@ -593,6 +594,8 @@ static const ui_menu_entry_t joystick_menu[] = {
     { .string = "Second gamepad: the other port", .type = MENU_ENTRY_TEXT },
     SDL_MENU_ITEM_SEPARATOR,
     SUBMENU("Control port devices", joyport_menu),
+    TOGGLE("PC mouse as C64 mouse", Mouse),
+    { .string = "(pick the mouse type above)", .type = MENU_ENTRY_TEXT },
     SDL_MENU_LIST_END
 };
 

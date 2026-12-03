@@ -119,6 +119,7 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.file("vice-test/media/test.crt", &crate::c64media::crt_exit("VICEBOOT TEST", 43)).map_err(wr)?;
         w.file("vice-test/media/tone.prg", &crate::c64media::tone_prg(440.0)).map_err(wr)?;
         w.file("vice-test/media/joy.prg", &crate::c64media::joystick_prg()).map_err(wr)?;
+        w.file("vice-test/media/mouse.prg", &crate::c64media::mouse_prg()).map_err(wr)?;
         w.file("vice-test/media/wic64.prg", &crate::wic64test::program()).map_err(wr)?;
         w.file("vice-test/media/printer.prg", &crate::c64media::printer_prg()).map_err(wr)?;
         w.file("vice-test/media/rs232.prg", &crate::c64media::rs232_prg()).map_err(wr)?;

@@ -308,7 +308,7 @@ fn wrappers() -> R<PathBuf> {
 fn overlay() -> Vec<(PathBuf, PathBuf)> {
     let p = root().join("vice-port");
     let mut v = Vec::new();
-    for f in ["archdep.h", "video.c", "vsyncarch.c", "ui.c", "videoarch.h"] {
+    for f in ["archdep.h", "video.c", "vsyncarch.c", "ui.c", "videoarch.h", "mousedrv.c"] {
         v.push((p.join("arch/headless").join(f), PathBuf::from("src/arch/headless").join(f)));
     }
     v.push((p.join("include/viceboot.h"), PathBuf::from("src/arch/headless/viceboot.h")));

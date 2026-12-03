@@ -21,7 +21,7 @@ hardware we don't drive) · **owner** (needs an owner decision)
 | F2 | **libcurl** (static, musl) — **done 2026-12-02** (ADR 0020) | WiC64 is compiled only `#ifdef HAVE_LIBCURL`; HTTP GET/POST and TCP all go through curl. | xtask builds curl (pinned, GPG-verified like zlib) with `--disable-threaded-resolver` (no threads on VICEBOOT), no other optional deps; VICE `--with-libcurl`. Licence: curl licence (MIT-style), fine with GPL. |
 | F3 | **TLS** for HTTPS — **done 2026-12-02** (ADR 0020) | Many WiC64 programs and the portal use `https://`. VICE sets `CURLOPT_SSL_VERIFYPEER 0` (no certificate check), so no CA bundle is needed for WiC64 itself. | mbedTLS 3.6 LTS (dual Apache-2.0 / **GPL-2.0-or-later**, so no licence question with VICE) as curl's TLS backend. Needs `getrandom` (we have it). ADR. |
 | F4 | **Local time** | WiC64 "get local time", user-port RTCs (DS1307, 58321a), VICE's cartridge RTCs. The kernel reads the CMOS RTC as UTC; Windows PCs keep the RTC in local time. | Menu setting "RTC holds UTC / local time" + time zone; check `localtime` on VICEBOOT. |
-| F5 | **Host mouse in C64 mode** | 1351 mouse, NEOS, Amiga/Atari ST mice, Koala pad, light pen/gun, paddles via mouse. The kernel sends mouse events only while the menu is open. | Kernel: mouse events also in C64 mode (when VICE's `Mouse` resource is on); overlay: feed `mouse_move`/`mouse_button`. |
+| F5 | **Host mouse in C64 mode** — **mice and paddles done 2026-12-03; light pen open** | 1351 mouse, NEOS, Amiga/Atari ST mice, Koala pad, light pen/gun, paddles via mouse. The kernel sends mouse events only while the menu is open. | Done: kernel ioctl `VB_IOC_MOUSE` (the translator also reports the mouse in C64 mode), overlay `mousedrv.c` switches it with VICE's `Mouse` resource and passes buttons/wheel; `vsyncarch.c` feeds `mouse_move`. Menu: Joysticks and gamepads → *PC mouse as C64 mouse* (+ the port device). Test `ktest-vicemedia`: a 1351 on port 1 moved and clicked from a second CPU while a C64 program waits for POTX and fire (exit 51; with `+mouse` it fails). Open: light pen/gun (needs absolute screen → C64 coordinates). |
 | F6 | **Raw Ethernet frames** | Ethernet cartridges (RR-Net, TFE, ETFE, ETH64): C64 programs (Contiki, ip65, IRC/web clients, Singular Browser) speak to the LAN themselves. VICE needs `rawnet` (pcap/tun on Linux). | Kernel device `/dev/vbnet`: frames to/from the NIC under a second MAC address (NIC filter / promiscuous mode in e1000, r8169, rtl8139, virtio). The C64 gets its own DHCP lease like a real RR-Net. Overlay: a `rawnetarch` for VICEBOOT; VICE `--enable-ethernet`. ADR. |
 | F7 | **Audio input** | User-port samplers, cartridge samplers (VICE `sampler` device). | Kernel: HDA capture to a device (the duplex path exists, `ktest-audio-ich9-duplex`); overlay: a sampler driver. |
 
@@ -61,9 +61,9 @@ All of VICE's cartridge types are in the build (CRT attach works, `ktest-vicemed
 | Item | Status | What it needs |
 |---|---|---|
 | Joysticks (2 pads) | **works** | – |
-| 1351 / NEOS / Amiga / Atari ST mouse, Koala pad, Micromys | in the build (`HAVE_MOUSE`) | F5 |
+| 1351 / NEOS / Amiga / Atari ST mouse, Koala pad, Micromys | **1351 works** (F5, tested); the others use the same path, untested | – |
 | Light pen / light gun (`HAVE_LIGHTPEN`) | in the build | F5 + screen-to-C64 coordinates (overlay knows the scaling) |
-| Paddles | in the build | F5 (mouse) or gamepad analog axes (kernel HID: axes → events) |
+| Paddles | **mouse works** (F5, untested) | gamepad analog axes: kernel HID axes → events |
 | Keyboard: positional/symbolic, US/German | **works** | more layouts: `shared/c64keymap` |
 
 ## 5. Video, audio, media

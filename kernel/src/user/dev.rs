@@ -44,6 +44,8 @@ pub const VB_IOC_INPUT_MODE: u64 = 0x5642_0020;
 pub const VB_IOC_KEYMAP: u64 = 0x5642_0021;
 /// /dev/vbinput: bit 0 = swap gamepads (first pad on control port 1).
 pub const VB_IOC_JOYMAP: u64 = 0x5642_0022;
+/// /dev/vbinput: 1 = report the mouse in C64 mode too (VICE's `Mouse` resource: 1351, paddles, ...).
+pub const VB_IOC_MOUSE: u64 = 0x5642_0023;
 /// /dev/vbvideo: arg = &struct { u64 buf; u64 len }: copies the newest kernel log text, returns its length.
 pub const VB_IOC_KLOG: u64 = 0x5642_0030;
 
@@ -93,6 +95,8 @@ struct Translator {
     symbolic: bool,
     layout: c64keymap::Layout,
     swap_pads: bool,
+    /// Mouse events in C64 mode too (VICE emulates a C64 mouse), F5.
+    c64_mouse: bool,
     /// Modifier keys held (VB_MOD_*), tracked in both modes.
     mods: u8,
     left_shift: bool,
@@ -110,6 +114,7 @@ static XLATE: Mutex<Translator> = Mutex::new(Translator {
     symbolic: false,
     layout: c64keymap::Layout::Us,
     swap_pads: false,
+    c64_mouse: false,
     mods: 0,
     left_shift: false,
     right_shift: false,
@@ -244,14 +249,14 @@ impl Translator {
                     self.pending.push_back(VbEvent { ty: VB_EV_JOY, a: port, b: 0, c: 0, value: bits as u32 });
                 }
             }
-            Event::MouseMove { dx, dy, .. } if self.ui => {
+            Event::MouseMove { dx, dy, .. } if self.ui || self.c64_mouse => {
                 let v = (dx.clamp(-32768, 32767) as u16 as u32) | ((dy.clamp(-32768, 32767) as u16 as u32) << 16);
                 self.pending.push_back(VbEvent { ty: VB_EV_MOUSE, a: 0, b: 0, c: 0, value: v });
             }
-            Event::MouseButton { button, down, .. } if self.ui => {
+            Event::MouseButton { button, down, .. } if self.ui || self.c64_mouse => {
                 self.pending.push_back(VbEvent { ty: VB_EV_MOUSEBUTTON, a: button, b: 0, c: down as u8, value: 0 });
             }
-            Event::MouseWheel { delta, .. } if self.ui => {
+            Event::MouseWheel { delta, .. } if self.ui || self.c64_mouse => {
                 self.pending.push_back(VbEvent { ty: VB_EV_WHEEL, a: 0, b: 0, c: 0, value: delta as u32 });
             }
             _ => {}
@@ -551,6 +556,10 @@ pub fn ioctl(d: Dev, req: u64, arg: u64) -> R {
         }
         (Dev::Input, VB_IOC_JOYMAP) => {
             XLATE.lock().swap_pads = arg & 1 != 0;
+            Ok(0)
+        }
+        (Dev::Input, VB_IOC_MOUSE) => {
+            XLATE.lock().c64_mouse = arg & 1 != 0;
             Ok(0)
         }
         (Dev::Video, VB_IOC_SCREEN_INFO) => {

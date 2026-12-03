@@ -54,6 +54,40 @@ pub fn joystick_prg() -> Vec<u8> {
     prg_with_basic_stub(&c)
 }
 
+/// F5: a program that waits for a 1351 mouse on control port 1 to move and
+/// its left button (port 1 fire) to be pressed, then exits VICE with 51.
+/// ```text
+///         SEI
+///         LDA #$40      ; CIA1 PA6: SID's POT lines read control port 1
+///         STA $DC00
+///         LDY #0        ; two 256 x 5 cycle delays: POTX is sampled
+/// w1      DEY           ; every 512 cycles
+///         BNE w1
+///         LDY #0
+/// w2      DEY
+///         BNE w2
+///         LDA $D419     ; POTX: the 1351's X position (bits 6..1)
+///         STA $FB
+/// loop    LDA $DC01     ; port 1, active low
+///         AND #$10      ; fire = left mouse button
+///         BNE loop
+///         LDA $D419
+///         CMP $FB
+///         BEQ loop      ; not moved yet
+///         LDA #51 / STA $D7FF / JMP *
+/// ```
+pub fn mouse_prg() -> Vec<u8> {
+    let mut c = vec![0x78, 0xA9, 0x40, 0x8D, 0x00, 0xDC];
+    c.extend_from_slice(&[0xA0, 0x00, 0x88, 0xD0, 0xFD]); // LDY #0 / w1: DEY / BNE w1
+    c.extend_from_slice(&[0xA0, 0x00, 0x88, 0xD0, 0xFD]); // LDY #0 / w2: DEY / BNE w2
+    c.extend_from_slice(&[0xAD, 0x19, 0xD4, 0x85, 0xFB]); // LDA $D419 / STA $FB
+    c.extend_from_slice(&[0xAD, 0x01, 0xDC, 0x29, 0x10, 0xD0, 0xF9]); // loop: LDA $DC01 / AND #$10 / BNE loop
+    c.extend_from_slice(&[0xAD, 0x19, 0xD4, 0xC5, 0xFB, 0xF0, 0xF2]); // LDA $D419 / CMP $FB / BEQ loop
+    let here = 0x080D + c.len() as u16;
+    c.extend_from_slice(&exit_with(here, 51));
+    prg_with_basic_stub(&c)
+}
+
 /// Sectors per track on a 35-track 1541 disk.
 fn sectors(track: u8) -> u8 {
     match track {
@@ -192,6 +226,23 @@ mod tests {
         assert_eq!(img[f], 0);
         assert_eq!(img[f + 1] as usize, prg.len() + 1);
         assert_eq!(&img[f + 2..f + 2 + prg.len()], &prg[..]);
+    }
+
+    /// The mouse program's branches land where the listing says.
+    #[test]
+    fn mouse_program_branches() {
+        let p = mouse_prg();
+        let code = &p[2 + 12..]; // after the load address and the BASIC stub
+        let target = |at: usize| (at as isize + 2 + code[at + 1] as i8 as isize) as usize;
+        let find = |pat: &[u8]| code.windows(pat.len()).position(|w| w == pat).unwrap();
+        let w1 = find(&[0x88, 0xD0]);
+        assert_eq!(target(w1 + 1), w1); // BNE w1 -> DEY
+        let lp = find(&[0xAD, 0x01, 0xDC]);
+        assert_eq!(target(lp + 5), lp); // BNE loop
+        assert_eq!(target(lp + 12), lp); // BEQ loop
+        assert_eq!(&code[lp + 14..lp + 19], &[0xA9, 51, 0x8D, 0xFF, 0xD7]);
+        let jmp = 0x080D + lp + 19;
+        assert_eq!(&code[lp + 19..], &[0x4C, jmp as u8, (jmp >> 8) as u8]);
     }
 
     #[test]

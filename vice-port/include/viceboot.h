@@ -23,6 +23,8 @@
  *                 and the mouse is reported (ADR 0019).
  *                 ioctl VB_IOC_KEYMAP(VB_KEYMAP_* | layout << 8).
  *                 ioctl VB_IOC_JOYMAP(1 = first pad on control port 1).
+ *                 ioctl VB_IOC_MOUSE(1 = mouse events in C64 mode too, for
+ *                 VICE's mouse emulation: 1351, NEOS, paddles, ...).
  */
 #ifndef VICEBOOT_DEVICES_H
 #define VICEBOOT_DEVICES_H
@@ -46,6 +48,7 @@
 #define VB_IOC_INPUT_MODE     0x56420020u
 #define VB_IOC_KEYMAP         0x56420021u
 #define VB_IOC_JOYMAP         0x56420022u
+#define VB_IOC_MOUSE          0x56420023u  /* 1 = mouse events in C64 mode too (VICE "Mouse") */
 #define VB_IOC_KLOG           0x56420030u
 
 #define VB_KEYMAP_POSITIONAL  0u
@@ -83,8 +86,8 @@ struct vb_screen_info {
 #define VB_EV_HOSTKEY  4  /* a host key without a C64 meaning (UI mode: every key):
                             a = HID usage, b = VB_MOD_*, c = 1 down,
                             value = the character it types (Latin-1), 0 = none */
-#define VB_EV_MOUSE    5  /* UI mode: value = dx (low 16 bits) | dy << 16, signed */
-#define VB_EV_MOUSEBUTTON 6 /* UI mode: a = button (0 left, 1 right, 2 middle), c = 1 down */
+#define VB_EV_MOUSE    5  /* UI mode, or C64 mode with VB_IOC_MOUSE: value = dx (low 16 bits) | dy << 16, signed */
+#define VB_EV_MOUSEBUTTON 6 /* (same) a = button (0 left, 1 right, 2 middle), c = 1 down */
 #define VB_EV_WHEEL    7  /* UI mode: value = detents, + = up (signed) */
 
 #define VB_MOD_SHIFT   0x01
