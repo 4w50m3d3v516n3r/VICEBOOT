@@ -108,6 +108,7 @@ pub fn supervise(path: &str, args: &[&str], env: &[&str], runs: Option<u32>, err
     while runs.is_none_or(|n| run < n) {
         run += 1;
         kprintln!("vice: start {run}: {}", args.join(" "));
+        crate::logsave::save("VICE starts");
         let t0 = crate::time::now_ns();
         let e = match user::run(path, args, env) {
             Ok(e) => e,
@@ -123,6 +124,8 @@ pub fn supervise(path: &str, args: &[&str], env: &[&str], runs: Option<u32>, err
             }
         };
         let secs = (crate::time::now_ns() - t0) / 1_000_000_000;
+        kprintln!("vice: ended after {secs} s: exit {}, fault {:?}", e.code, e.fault);
+        crate::logsave::save("VICE ended");
         if e.code == 0 && e.fault.is_none() {
             kprintln!("vice: ended normally after {secs} s; starting it again");
             ended.push(Ended { exit: e, secs });
@@ -179,6 +182,8 @@ pub fn run_forever() -> ! {
     prepare();
     kprintln!("vice: home and log directories ready at {} ms ({} ms)", crate::time::now_ns() / 1_000_000, (crate::time::now_ns() - t0) / 1_000_000);
     let home = format!("HOME={HOME}");
+    // The kernel log goes to /logs/kernel.log from now on (ADR 0025).
+    crate::logsave::enable();
     supervise("/bin/x64sc", &args(), &[&home], None, ERROR_SCREEN_MS);
     unreachable!("supervise without a run limit returned")
 }

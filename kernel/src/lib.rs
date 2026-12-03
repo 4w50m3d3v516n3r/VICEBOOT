@@ -24,6 +24,7 @@ pub mod gdt;
 pub mod input;
 pub mod interrupts;
 pub mod klog;
+pub mod logsave;
 pub mod memory;
 pub mod net;
 pub mod panic_screen;

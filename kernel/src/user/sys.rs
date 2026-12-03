@@ -710,6 +710,8 @@ pub fn dispatch(f: &mut SyscallFrame) -> i64 {
     // TSC, not `now_ns`: without a trusted TSC `now_ns` reads a timer device,
     // which cost two PM-timer exits (~60 us) per system call on VirtualBox.
     let t0 = time::rdtsc();
+    // The kernel log onto the stick when due (process context, no lock held).
+    crate::logsave::poll();
     let r = dispatch_inner(f);
     if nr < NSTAT {
         CALLS[nr].fetch_add(1, Relaxed);

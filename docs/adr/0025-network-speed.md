@@ -73,3 +73,28 @@ protection fault in VICE).
 
 The RTL8168 changes need LAPTOP-VEGA (no emulator models these chips). QEMU covers DHCP, the socket
 changes, the stack and the WiC64 patch.
+
+## Addendum 2026-12-04: out-of-band mode, kernel log on the stick
+
+Owner test of the first round on LAPTOP-VEGA: still no DHCP address (the WiC64 showed its own
+fallback addresses; "?load error" in wic-launcher is the missing network).
+
+- **r8169, firmware hand-over** (Linux `rtl_hw_initialize` → `rtl_hw_init_8168g` /
+  `rtl_hw_init_8125`, read verbatim 2026-12-04): before the reset, close the receive gate, stop
+  RX/TX, clear `NOW_IS_OOB` (`MCU` 0xD3 bit 7: the chip belongs to its own firmware, e.g. for
+  Wake-on-LAN after Windows, and received frames go there), and let the shared FIFO come up (MAC
+  OCP 0xE8DE bit 14 off / bit 15 on, wait for `LINK_LIST_RDY`, `MCU` bit 1; the 8125 writes
+  0xC0AA/0xC0A6/0xC01E instead of bit 15). Chips: XIDs of Linux VER_40..52 (0x4c0, 0x509, 0x5c8,
+  0x541, 0x6c0, 0x502, 0x54b, 0x54a; mask 0x7cf as Linux) and the 8125/8126. The packet filter is
+  reset at start (`rtl_reset_packet_filter`, ERI 0xDC bit 0). Not done: `rtl8168ep_stop_cmac` for
+  the 8168EP/FP (registers not read), the per-revision ePHY/PHY tables.
+- **Diagnostics:** the boot report and every save show `net.diag:` (r8169: frames received, bad,
+  sent, ring full, unsent descriptors; PHYstatus, ChipCmd, RxConfig, MCU, MISC) and
+  `net.stack:` (frames in/out at the stack, send errors, link). The chip line says whether the
+  chip was out-of-band and whether the receive gate was closed.
+- **`/logs/kernel.log`** (`kernel/src/logsave.rs`): the kernel log is written to the boot
+  partition when VICE starts and ends, 15/30/60/120 s after boot and every 10 minutes, and 2 s
+  after network events (link, lease). Never from an interrupt: at the start of VICE's system
+  calls on its CPU (a write to a USB stick from another CPU would race the USB polling). Test:
+  `boot-kernel-log-uefi` boots the normal MBR image (writable copy, virtio NIC) for 35 s and reads
+  the file back with mtools.

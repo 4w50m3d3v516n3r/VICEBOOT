@@ -16,6 +16,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 
+use core::sync::atomic::{AtomicU64, Ordering};
+
 use spin::Mutex;
 
 use super::{MTU_FRAME, NetDevice, NetError};
@@ -115,6 +117,77 @@ fn chip_name(xid: u32) -> &'static str {
     }
 }
 
+// 8168G and later (Linux r8169_main.c, ADR 0025).
+/// Embedded microcontroller state: bit 7 = the chip is in out-of-band mode
+/// (owned by its firmware, e.g. for Wake-on-LAN), bit 1 = link list ready.
+const MCU: u64 = 0xD3;
+const NOW_IS_OOB: u8 = 1 << 7;
+const LINK_LIST_RDY: u8 = 1 << 1;
+/// MAC OCP window: flag | register << 15 | data.
+const OCPDR: u64 = 0xB0;
+/// Extended registers (ERI): data, then address/command.
+const ERIDR: u64 = 0x70;
+const ERIAR: u64 = 0x74;
+const ERIAR_FLAG: u32 = 1 << 31;
+const ERIAR_MASK_1111: u32 = 0xF << 12;
+
+impl Regs {
+    fn mac_ocp_read(&self, reg: u32) -> u16 {
+        self.w32(OCPDR, reg << 15);
+        self.r32(OCPDR) as u16
+    }
+    fn mac_ocp_write(&self, reg: u32, data: u16) {
+        self.w32(OCPDR, 1 << 31 | reg << 15 | data as u32);
+    }
+    fn mac_ocp_modify(&self, reg: u32, clear: u16, set: u16) {
+        let v = self.mac_ocp_read(reg);
+        self.mac_ocp_write(reg, (v & !clear) | set);
+    }
+    fn eri_read(&self, addr: u32) -> Option<u32> {
+        self.w32(ERIAR, ERIAR_MASK_1111 | addr);
+        wait(10, || self.r32(ERIAR) & ERIAR_FLAG != 0).then(|| self.r32(ERIDR))
+    }
+    fn eri_write(&self, addr: u32, val: u32) {
+        self.w32(ERIDR, val);
+        self.w32(ERIAR, ERIAR_FLAG | ERIAR_MASK_1111 | addr);
+        wait(10, || self.r32(ERIAR) & ERIAR_FLAG == 0);
+    }
+    /// Linux `r8168g_wait_ll_share_fifo_ready`: up to 42 x 100 us.
+    fn wait_link_list_ready(&self) -> bool {
+        for _ in 0..42 {
+            if self.r8(MCU) & LINK_LIST_RDY != 0 {
+                return true;
+            }
+            time::busy_wait_us(100);
+        }
+        false
+    }
+}
+
+/// Linux `rtl_hw_initialize` for the 8168G family (and later) and the 8125:
+/// take the chip from its firmware (out-of-band mode, e.g. left by Windows for
+/// Wake-on-LAN: then the firmware, not the driver, gets the received frames)
+/// and let the shared FIFO come up. Returns what was found, for the log.
+fn take_from_firmware(r: Regs, is_8125: bool) -> String {
+    let mcu = r.r8(MCU);
+    r.w32(MISC, r.r32(MISC) | RXDV_GATED_EN);
+    time::busy_wait_us(2000);
+    r.w8(CHIP_CMD, r.r8(CHIP_CMD) & !(CMD_TX | CMD_RX));
+    time::busy_wait_us(1000);
+    r.w8(MCU, r.r8(MCU) & !NOW_IS_OOB);
+    r.mac_ocp_modify(0xE8DE, 1 << 14, 0);
+    let a = r.wait_link_list_ready();
+    if is_8125 {
+        r.mac_ocp_write(0xC0AA, 0x07D0);
+        r.mac_ocp_write(0xC0A6, 0x0150);
+        r.mac_ocp_write(0xC01E, 0x5555);
+    } else {
+        r.mac_ocp_modify(0xE8DE, 0, 1 << 15);
+    }
+    let b = r.wait_link_list_ready();
+    format!("MCU {mcu:#04x}{}{}", if mcu & NOW_IS_OOB != 0 { " (was out-of-band)" } else { "" }, if a && b { "" } else { ", FIFO not ready" })
+}
+
 struct Rings {
     rx: DmaBuf,
     rx_bufs: DmaBuf,
@@ -131,6 +204,11 @@ pub struct R8169 {
     is_8125: bool,
     mac: [u8; 6],
     rings: Mutex<Rings>,
+    /// Frames received (good / dropped as bad), sent, refused (ring full).
+    rx_ok: AtomicU64,
+    rx_bad: AtomicU64,
+    tx_ok: AtomicU64,
+    tx_busy: AtomicU64,
 }
 
 impl R8169 {
@@ -178,6 +256,7 @@ impl NetDevice for R8169 {
         let i = r.tx_next;
         let d = i * 16;
         if r.tx.read_u32(d) & OWN != 0 {
+            self.tx_busy.fetch_add(1, Ordering::Relaxed);
             return Err(NetError::Busy);
         }
         let len = frame.len().max(60);
@@ -198,6 +277,7 @@ impl NetDevice for R8169 {
         } else {
             self.regs.w8(TX_POLL, 0x40); // normal-priority queue
         }
+        self.tx_ok.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
     fn recv(&self, buf: &mut [u8]) -> Option<usize> {
@@ -220,9 +300,31 @@ impl NetDevice for R8169 {
             r.rx.write_u32(d, OWN | if i == N - 1 { EOR } else { 0 } | BUF as u32);
             r.rx_next = (i + 1) % N;
             if good {
+                self.rx_ok.fetch_add(1, Ordering::Relaxed);
                 return Some(n);
             }
+            self.rx_bad.fetch_add(1, Ordering::Relaxed);
         }
+    }
+    fn diag(&self) -> String {
+        let r = self.regs;
+        // Transmit descriptors the chip still owns: frames not sent (yet).
+        let unsent = {
+            let g = self.rings.lock();
+            (0..N).filter(|&i| g.tx.read_u32(i * 16) & OWN != 0).count()
+        };
+        format!(
+            "frames rx {} (bad {}) tx {} (ring full {}, unsent {unsent}); PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} MCU {:#04x} MISC {:#010x}",
+            self.rx_ok.load(Ordering::Relaxed),
+            self.rx_bad.load(Ordering::Relaxed),
+            self.tx_ok.load(Ordering::Relaxed),
+            self.tx_busy.load(Ordering::Relaxed),
+            r.r8(PHY_STATUS),
+            r.r8(CHIP_CMD),
+            r.r32(RX_CONFIG),
+            r.r8(MCU),
+            r.r32(MISC),
+        )
     }
 }
 
@@ -232,7 +334,8 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     };
     dev.write32(0x04, dev.read32(0x04) | 0x6);
     let r = Regs(map_mmio(addr, 0x1000));
-    let xid = (r.r32(TX_CONFIG) >> 20) & 0xFCF;
+    // Linux: (TxConfig >> 20) & 0x7cf, matched against its chip table.
+    let xid = (r.r32(TX_CONFIG) >> 20) & 0x7CF;
     let is_8125 = matches!(xid, 0x609 | 0x641 | 0x688 | 0x689 | 0x649 | 0x64a);
     let ocp_phy = xid >= 0x4c0;
     // Interrupts off.
@@ -243,6 +346,12 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         r.w16(INTR_MASK, 0);
         r.w16(INTR_STATUS, 0xFFFF);
     }
+    // 8168G/GU/H/M, 8411B, 8168EP/FP (Linux VER_40..52) and the 8125/8126.
+    // (8168EP/FP: Linux first stops the management controller, rtl8168ep_stop_cmac;
+    // its registers are not implemented here.)
+    let g_family = matches!(xid, 0x4c0 | 0x509 | 0x5c8 | 0x541 | 0x6c0 | 0x502 | 0x54b | 0x54a);
+    let gated = (g_family || is_8125) && r.r32(MISC) & RXDV_GATED_EN != 0;
+    let fw = if g_family || is_8125 { take_from_firmware(r, is_8125) } else { String::new() };
     r.w8(CHIP_CMD, CMD_RESET);
     if !wait(100, || r.r8(CHIP_CMD) & CMD_RESET == 0) {
         return Err("reset does not complete".into());
@@ -273,8 +382,14 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     // Linux closes the gate at probe and before every reset, and opens it in
     // rtl_hw_start_8168g/_8168h_1/_8168ep/_8125_common. Firmware or the OS
     // that ran before may leave it closed: then nothing is ever received
-    // (no DHCP answer), which is what LAPTOP-VEGA (RTL8168) showed (ADR 0025).
-    let gated = xid >= 0x4c0 && r.r32(MISC) & RXDV_GATED_EN != 0;
+    // (no DHCP answer): a suspect for LAPTOP-VEGA (RTL8168, ADR 0025).
+    if g_family {
+        // Linux rtl_reset_packet_filter (rtl_hw_start_8168g/_8168h_1).
+        if let Some(v) = r.eri_read(0xDC) {
+            r.eri_write(0xDC, v & !1);
+            r.eri_write(0xDC, v | 1);
+        }
+    }
     if xid >= 0x4c0 {
         r.w32(MISC, r.r32(MISC) & !RXDV_GATED_EN);
     }
@@ -301,11 +416,21 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     r.w8(CFG9346, 0x00);
     let d = R8169 {
         name: format!("r8169-{n}"),
-        model: format!("Realtek {} (XID {xid:03x}, {:04x}{})", chip_name(xid), dev.device, if gated { ", receive gate was closed" } else { "" }),
+        model: format!(
+            "Realtek {} (XID {xid:03x}, {:04x}{}{})",
+            chip_name(xid),
+            dev.device,
+            if fw.is_empty() { String::new() } else { format!(", {fw}") },
+            if gated { ", receive gate was closed" } else { "" }
+        ),
         regs: r,
         is_8125,
         mac,
         rings: Mutex::new(Rings { rx, rx_bufs, rx_next: 0, tx, tx_bufs, tx_next: 0 }),
+        rx_ok: AtomicU64::new(0),
+        rx_bad: AtomicU64::new(0),
+        tx_ok: AtomicU64::new(0),
+        tx_busy: AtomicU64::new(0),
     };
     // The PHY keeps the firmware's setup across the MAC reset, but may be
     // powered down (no network boot): then power it up and restart

@@ -30,12 +30,15 @@ struct Phy {
     dev: Arc<dyn NetDevice>,
     rx: Vec<u8>,
     tx_errors: u64,
+    rx_frames: u64,
+    tx_frames: u64,
 }
 
 struct Rx<'a>(&'a [u8]);
 struct Tx<'a> {
     dev: &'a Arc<dyn NetDevice>,
     errors: &'a mut u64,
+    sent: &'a mut u64,
 }
 
 impl phy::RxToken for Rx<'_> {
@@ -48,6 +51,7 @@ impl phy::TxToken for Tx<'_> {
     fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
         let mut buf = [0u8; MTU_FRAME];
         let r = f(&mut buf[..len]);
+        *self.sent += 1;
         if self.dev.send(&buf[..len]).is_err() {
             *self.errors += 1;
         }
@@ -61,11 +65,12 @@ impl Device for Phy {
 
     fn receive(&mut self, _t: Instant) -> Option<(Rx<'_>, Tx<'_>)> {
         let n = self.dev.recv(&mut self.rx)?;
-        Some((Rx(&self.rx[..n]), Tx { dev: &self.dev, errors: &mut self.tx_errors }))
+        self.rx_frames += 1;
+        Some((Rx(&self.rx[..n]), Tx { dev: &self.dev, errors: &mut self.tx_errors, sent: &mut self.tx_frames }))
     }
 
     fn transmit(&mut self, _t: Instant) -> Option<Tx<'_>> {
-        Some(Tx { dev: &self.dev, errors: &mut self.tx_errors })
+        Some(Tx { dev: &self.dev, errors: &mut self.tx_errors, sent: &mut self.tx_frames })
     }
 
     fn capabilities(&self) -> DeviceCapabilities {
@@ -175,6 +180,7 @@ impl Stack {
         if up != self.link {
             self.link = up;
             kprintln!("net: {} link {} at {ms} ms", self.phy.dev.name(), if up { "up" } else { "down" });
+            crate::logsave::request();
             if up
                 && self.config.address.is_none()
                 && let Some(h) = self.dhcp
@@ -210,6 +216,7 @@ impl Stack {
                 self.config.dns = dns;
                 self.config.configured_ms = Some(time::now_ns() / 1_000_000);
                 kprintln!("net: dhcp lease {addr} gateway {router:?} dns {:?} at {} ms", self.config.dns, now_ms());
+                crate::logsave::request();
             }
             Some(dhcpv4::Event::Deconfigured) => {
                 // smoltcp also reports this once at start, before any lease.
@@ -221,7 +228,8 @@ impl Stack {
                 self.config.address = None;
                 self.config.gateway = None;
                 self.config.configured_ms = None;
-                kprintln!("net: dhcp lease lost");
+                kprintln!("net: dhcp lease lost at {} ms", now_ms());
+                crate::logsave::request();
             }
             None => {}
         }
@@ -232,7 +240,7 @@ pub fn init() {
     let devs = super::devices();
     let Some(dev) = devs.iter().find(|d| d.link_up()).or(devs.first()).cloned() else { return };
     let mac = dev.mac();
-    let mut phy = Phy { dev: dev.clone(), rx: vec![0u8; 2048], tx_errors: 0 };
+    let mut phy = Phy { dev: dev.clone(), rx: vec![0u8; 2048], tx_errors: 0, rx_frames: 0, tx_frames: 0 };
     let mut cfg = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
     cfg.random_seed = time::rdtsc() ^ u64::from_le_bytes([mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0x56, 0x42]);
     let iface = Interface::new(cfg, &mut phy, now());
@@ -310,5 +318,8 @@ pub fn report() {
             Some(a) => kprintln!("net.ip: {} {a} via {:?} ({})", c.device, c.gateway, c.source),
             None => kprintln!("net.ip: {} waiting for DHCP", c.device),
         },
+    }
+    if let Some((rx, tx, err, link)) = peek(|s| (s.phy.rx_frames, s.phy.tx_frames, s.phy.tx_errors, s.link)) {
+        kprintln!("net.stack: frames in {rx} out {tx} (send errors {err}), link {} at {} ms", if link { "up" } else { "down" }, now_ms());
     }
 }

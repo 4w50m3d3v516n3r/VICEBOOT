@@ -737,6 +737,53 @@ fn persist_case(fw: Fw, img: &Path, mbr: bool) -> R<CaseResult> {
     })
 }
 
+/// ADR 0025: the normal image saves the kernel log to `/logs/kernel.log` on its
+/// boot partition (so the owner can send it like `vice.log`). Boot a writable
+/// copy of the MBR image with a network card for 35 s, then read the file
+/// with mtools: it must hold the network report (DHCP lease, frame counters)
+/// and the save lines; fsck.fat must find the FAT clean.
+fn kernel_log_case(fw: Fw, mbr_img: &Path) -> R<CaseResult> {
+    let name = format!("boot-kernel-log-{}", fw_tag(fw));
+    if !selected(&name) {
+        return Ok(skipped(name));
+    }
+    let disk = out().join("test").join(format!("{name}-rw.img"));
+    util::copy(mbr_img, &disk)?;
+    let extra = ["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"];
+    let log_path = qemu::log_path(&name);
+    let o = qemu::run_headless(fw, Media::ImgWritable, &disk, &log_path, Duration::from_secs(35), &name, None, &extra, &[])?;
+    let part = format!("{}@@{}", disk.display(), 2048 * 512);
+    let read = std::process::Command::new("mtype").env("MTOOLS_SKIP_CHECK", "1").args(["-i", &part, "::/logs/kernel.log"]).output().map_err(|e| e.to_string())?;
+    let mut problems = Vec::new();
+    if !o.timed_out {
+        problems.push(format!("the normal image stopped by itself (exit {:?})", o.exit_code));
+    }
+    let text = String::from_utf8_lossy(&read.stdout).into_owned();
+    if !read.status.success() {
+        problems.push(format!("no /logs/kernel.log on the disk: {}", String::from_utf8_lossy(&read.stderr).trim()));
+    }
+    for want in ["vice: start 1", "net: dhcp lease 10.0.2.15/24", "net.stack: frames in ", "klog: saving to /logs/kernel.log", "(VICE starts)", "(network event)", "(scheduled)"] {
+        if read.status.success() && !text.contains(want) {
+            problems.push(format!("kernel.log lacks {want:?}"));
+        }
+    }
+    let vol = cache().join(format!("{name}.fat"));
+    let data = std::fs::read(&disk).map_err(|e| e.to_string())?;
+    std::fs::write(&vol, &data[2048 * 512..]).map_err(|e| e.to_string())?;
+    let f = std::process::Command::new("fsck.fat").arg("-n").arg(&vol).output().map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&vol);
+    if !f.status.success() {
+        problems.push(format!("fsck.fat: {}", String::from_utf8_lossy(&f.stdout).lines().take(6).collect::<Vec<_>>().join(" / ")));
+    }
+    let _ = std::fs::remove_file(&disk);
+    let saves = text.matches("klog: saving to").count();
+    Ok(if problems.is_empty() {
+        CaseResult { suite: "qemu", name, ok: true, detail: format!("/logs/kernel.log: {} bytes, {saves} saves, lease and frame counters in it; fsck clean", text.len()) }
+    } else {
+        CaseResult { suite: "qemu", name, ok: false, detail: problems.join("; ") }
+    })
+}
+
 /// NIC models the network test runs on (Phase 7): (firmware, QEMU device).
 /// `ktest-net-static-uefi` (virtio with `net=static:` instead of DHCP) is extra.
 const NET_MODELS: &[(Fw, &str)] = &[
@@ -944,6 +991,11 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             &[],
             &["fs.boot-volume: usb0.s1.l0 #1 \"VICEBOOT\" found by MBR disk ID + partition number from Limine", "MBR type 0x0c", &want],
         )?);
+    }
+    // 1c. ADR 0025: the kernel log is saved onto the boot partition.
+    {
+        let mbr = imgs.img_mbr.as_ref().ok_or("no MBR image built")?;
+        results.push(kernel_log_case(Fw::Uefi, mbr)?);
     }
     // 1d. Phase 9c: keyboard through the whole chain (PS/2 -> kernel -> c64keymap ->
     //     /dev/vbinput -> VICE -> BASIC) and VICE's binary monitor on TCP 6502: type

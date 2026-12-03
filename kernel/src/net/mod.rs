@@ -51,6 +51,10 @@ pub trait NetDevice: Send + Sync {
     fn send(&self, frame: &[u8]) -> Result<(), NetError>;
     /// One received frame into `buf` (at least 1514 bytes), if there is one.
     fn recv(&self, buf: &mut [u8]) -> Option<usize>;
+    /// Driver state for the log (counters, registers); empty if none.
+    fn diag(&self) -> alloc::string::String {
+        alloc::string::String::new()
+    }
 }
 
 /// Largest frame we send or accept (no jumbo frames).
@@ -93,6 +97,10 @@ pub fn report() {
     }
     for d in &devs {
         kprintln!("net.dev: {} \"{}\" mac {} link {}", d.name(), d.model(), mac_text(d.mac()), if d.link_up() { "up" } else { "down" });
+        let diag = d.diag();
+        if !diag.is_empty() {
+            kprintln!("net.diag: {}: {diag}", d.name());
+        }
     }
     stack::report();
 }
