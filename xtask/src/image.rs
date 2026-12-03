@@ -295,6 +295,39 @@ pub fn storage_fixture(out: &Path, tag: &str, bs: usize) -> R<()> {
     storage_fixture_as(out, tag, bs, false)
 }
 
+/// The owner's stick (2026-12-03): `viceboot-mbr.img` written over a larger
+/// disk that had a GPT, whose backup table (ESP + a Windows "MYDISK"
+/// partition) survives at the disk's end. A sparse copy of `mbr` grown to
+/// `mib` MiB, then the backup header and entries of such a GPT at the end.
+pub fn stale_gpt_stick(mbr: &Path, out: &Path, mib: u64) -> R<()> {
+    let bs = 512usize;
+    let blocks = mib * 1024 * 1024 / bs as u64;
+    crate::util::copy(mbr, out)?;
+    let f = std::fs::OpenOptions::new().write(true).open(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    f.set_len(blocks * bs as u64).map_err(|e| e.to_string())?;
+    let part = |index: u32, type_guid: gpt::Guid, first_lba: u64, last_lba: u64, name: &str| gpt::Partition {
+        index,
+        type_guid,
+        unique_guid: gpt::Guid([0x40 + index as u8; 16]),
+        first_lba,
+        last_lba,
+        attributes: 0,
+        name: name.into(),
+    };
+    let parts = [part(1, gpt::TYPE_ESP, 2048, 262_143, "VICEBOOT"), part(2, gpt::TYPE_BASIC_DATA, 262_144, blocks - 2048, "MYDISK")];
+    use std::io::{Seek, SeekFrom, Write};
+    let mut f = f;
+    // Only the backup copy (entries + header at the end): the image's own
+    // MBR and filesystem stay as written.
+    for (lba, bytes) in gpt::build(bs, blocks, gpt::Guid([0xD2; 16]), &parts) {
+        if lba >= blocks - 33 {
+            f.seek(SeekFrom::Start(lba * bs as u64)).map_err(|e| e.to_string())?;
+            f.write_all(&bytes).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// The same on an MBR disk (partition type 0x0C). MBR partitions have no
 /// names, so the tag goes into the FAT volume label (`VBTEST-<tag>`, at most
 /// 11 characters).

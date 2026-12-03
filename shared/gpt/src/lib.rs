@@ -306,6 +306,54 @@ pub fn crc32(data: &[u8]) -> u32 {
     !c
 }
 
+/// A disk's partition table: GPT or MBR.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Table {
+    Gpt(Gpt),
+    Mbr(mbr::Mbr),
+}
+
+/// Why [`read_table`] found no partition table: the GPT result and, if the
+/// MBR was looked at, why it wasn't usable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableError<E> {
+    pub gpt: Error<E>,
+    pub mbr: Option<mbr::MbrError<E>>,
+}
+
+/// Reads a disk's partition table. A valid primary GPT wins. Without a
+/// primary GPT ("EFI PART" missing at LBA 1), a real MBR (not the protective
+/// 0xEE kind) wins over a backup GPT at the end of the disk: the UEFI spec
+/// uses the backup only for disks with a protective MBR. Such a stale backup
+/// header is what a stick keeps when a small MBR image is written over a disk
+/// that had a GPT (Windows moves the backup header to the disk's real end):
+/// owner's stick, 2026-12-03.
+pub fn read_table<E: Clone>(block_size: usize, blocks: u64, mut read: impl FnMut(u64, &mut [u8]) -> Result<(), E>) -> Result<Table, TableError<E>> {
+    if !(512..=65536).contains(&block_size) || !block_size.is_power_of_two() || blocks < 3 {
+        return Err(TableError { gpt: Error::BadBlockSize, mbr: None });
+    }
+    let primary = match try_table(block_size, blocks, 1, &mut read) {
+        Ok(Ok(g)) => return Ok(Table::Gpt(g)),
+        Ok(Err(p)) => p,
+        Err(e) => return Err(TableError { gpt: e, mbr: None }),
+    };
+    let mut mbr_err = None;
+    if primary == Problem::NoSignature {
+        match mbr::read(block_size, blocks, &mut read) {
+            Ok(m) => return Ok(Table::Mbr(m)),
+            Err(e) => mbr_err = Some(e),
+        }
+    }
+    match try_table(block_size, blocks, blocks - 1, &mut read) {
+        Ok(Ok(mut g)) => {
+            g.used_backup = true;
+            Ok(Table::Gpt(g))
+        }
+        Ok(Err(backup)) => Err(TableError { gpt: Error::Invalid { primary, backup }, mbr: mbr_err }),
+        Err(e) => Err(TableError { gpt: e, mbr: mbr_err }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -383,6 +431,67 @@ mod tests {
         let g = read(512, d.len() as u64 / 512, reader(&d)).unwrap();
         assert!(g.used_backup);
         assert_eq!(g.partitions, good.partitions);
+    }
+
+    /// An MBR disk (one FAT32 partition, like viceboot-mbr.img) of `mib` MiB.
+    fn mbr_disk(mib: u64) -> std::vec::Vec<u8> {
+        let mut d = vec![0u8; (mib << 20) as usize];
+        d[440..444].copy_from_slice(&0x5649_4345u32.to_le_bytes());
+        let e = &mut d[446..462];
+        e[0] = 0x80;
+        e[4] = 0x0C;
+        e[8..12].copy_from_slice(&2048u32.to_le_bytes());
+        e[12..16].copy_from_slice(&8192u32.to_le_bytes());
+        d[510] = 0x55;
+        d[511] = 0xAA;
+        d
+    }
+
+    #[test]
+    fn mbr_wins_over_a_stale_backup_gpt() {
+        // The owner's stick: a GPT disk (backup table at its end), then an MBR
+        // image written over the beginning only.
+        let g = sgdisk_disk(16);
+        let mut d = mbr_disk(16);
+        let n = d.len();
+        d[n - 33 * 512..].copy_from_slice(&g[n - 33 * 512..]);
+        // Before: the backup GPT was taken (its partitions don't carry the MBR disk ID).
+        assert!(read(512, n as u64 / 512, reader(&d)).unwrap().used_backup);
+        match read_table(512, n as u64 / 512, reader(&d)) {
+            Ok(Table::Mbr(m)) => assert_eq!((m.disk_id, m.partitions.len(), m.partitions[0].first_lba), (0x5649_4345, 1, 2048)),
+            other => panic!("{other:?}"),
+        }
+        // A damaged stale backup: still the MBR (before: no table at all).
+        d[n - 512 + 40] ^= 1;
+        assert!(read(512, n as u64 / 512, reader(&d)).is_err());
+        assert!(matches!(read_table(512, n as u64 / 512, reader(&d)), Ok(Table::Mbr(_))));
+        // The last blocks can't be read (some sticks): still the MBR.
+        assert!(matches!(read_table(512, n as u64 / 512, reader(&d[..n - 512])), Ok(Table::Mbr(_))));
+    }
+
+    #[test]
+    fn read_table_keeps_gpt_rules() {
+        // Valid primary: GPT, even if the MBR were a real one.
+        let d = sgdisk_disk(16);
+        let n = d.len() as u64 / 512;
+        assert!(matches!(read_table(512, n, reader(&d)), Ok(Table::Gpt(g)) if !g.used_backup));
+        // Damaged primary with a protective MBR: the backup GPT.
+        let mut d = sgdisk_disk(16);
+        d[512 + 40] ^= 1;
+        assert!(matches!(read_table(512, n, reader(&d)), Ok(Table::Gpt(g)) if g.used_backup));
+        // Primary signature gone, protective MBR: the backup GPT.
+        let mut d = sgdisk_disk(16);
+        d[512..520].fill(0);
+        assert!(matches!(read_table(512, n, reader(&d)), Ok(Table::Gpt(g)) if g.used_backup));
+        // Nothing at all: both reasons.
+        let d = vec![0u8; 1 << 20];
+        assert_eq!(
+            read_table(512, 2048, reader(&d)),
+            Err(TableError { gpt: Error::Invalid { primary: Problem::NoSignature, backup: Problem::NoSignature }, mbr: Some(mbr::MbrError::NotMbr) })
+        );
+        // Plain MBR disk: the MBR.
+        let d = mbr_disk(16);
+        assert!(matches!(read_table(512, d.len() as u64 / 512, reader(&d)), Ok(Table::Mbr(_))));
     }
 
     #[test]

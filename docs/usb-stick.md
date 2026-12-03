@@ -102,7 +102,14 @@ depends on how the stick was written:
 | exFAT or NTFS stick | any | **no** (FAT32 only, ADR 0013) |
 
 In the debug log, the line `fs.boot-volume:` tells you: either the partition and how it was
-found, or `none (...)` with the reason. `boot.media:` shows what Limine reported.
+found, or `none (...)` with the reason. `boot.media:` shows what Limine reported. The same lines are
+in F12 > *System info*, with `block.part:` (every partition found) and `block.gpt:` (why a drive
+has no usable partition table). `fs.mount: /disks fat32` means the stick's folder is used; `memfs`
+means RAM only (nothing saved, files copied in Windows not visible).
+
+Sticks that had a GPT before (e.g. `viceboot.img`, or a partition added in Windows) keep an old
+backup GPT in their last sector when `viceboot-mbr.img` is written over them. Builds before
+2026-12-03 then found no boot partition; fixed since (the MBR wins).
 
 ## Your own C64 files (disk images, PRGs)
 

@@ -874,6 +874,23 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             &["fs.boot-volume: usb0.s1.l0 #1 \"VICEBOOT\" found by MBR disk ID + partition number from Limine", "MBR type 0x0c", &want],
         )?);
     }
+    // 1b. The owner's stick (2026-12-03): the MBR image on a disk that keeps a
+    //     stale backup GPT at its end. The MBR must win (gpt::read_table).
+    {
+        let mbr = imgs.img_mbr.as_ref().ok_or("no MBR image built")?;
+        let stick = mbr.with_file_name("ktest-stale-gpt-stick.img");
+        image::stale_gpt_stick(mbr, &stick, 1024)?;
+        let want = format!("disk id {:08x}", image::MBR_DISK_ID);
+        results.push(run_qemu_case_with(
+            "boot-uefi-usb-mbr-stale-gpt".to_string(),
+            Fw::Uefi,
+            Media::UsbStick,
+            &stick,
+            Expect::Boot,
+            &[],
+            &["fs.boot-volume: usb0.s1.l0 #1 \"VICEBOOT\" found by MBR disk ID + partition number from Limine", "MBR type 0x0c", &want],
+        )?);
+    }
     // 1d. Phase 9c: keyboard through the whole chain (PS/2 -> kernel -> c64keymap ->
     //     /dev/vbinput -> VICE -> BASIC) and VICE's binary monitor on TCP 6502: type
     //     `PRINT 42`, then read the C64's screen memory over the monitor.

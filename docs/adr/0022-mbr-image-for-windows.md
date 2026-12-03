@@ -37,3 +37,13 @@ Limine reports, since 2026-12-01: LAPTOP-VEGA with a Rufus stick).
   VICEBOOT doesn't guess which one it booted from and saves nothing (logged). Windows may give
   one of them a new signature; VICEBOOT reads the signature from the disk, so that still works.
 - An MBR disk has at most four primary partitions: enough for VICEBOOT plus the owner's own.
+- **Found on the owner's stick (2026-12-03):** the image is 128 MB, so writing it leaves the rest
+  of the stick as it was. A stick that had a GPT before (the GPT image, plus a partition added in
+  Windows, which moves the backup GPT to the disk's real end) keeps a backup GPT header in its last
+  sector. VICEBOOT read the MBR only if *neither* GPT header existed, so it saw the stale backup
+  (or failed on it) and found no partition with the MBR disk ID: `/disks` and `/config` were RAM
+  only, the files copied in Windows invisible. Fixed with `gpt::read_table`: without a primary GPT,
+  a real (non-protective) MBR wins over a backup GPT, as the UEFI spec intends (the backup is for
+  disks with a protective MBR). Tests: `host-gpt` (stale, damaged and unreadable backup) and
+  `boot-uefi-usb-mbr-stale-gpt` (such a stick in QEMU). System info now shows `block.part:` and
+  `block.gpt:` lines (the partitions found, or why a disk has none).

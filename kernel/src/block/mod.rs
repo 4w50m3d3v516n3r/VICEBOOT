@@ -108,9 +108,10 @@ static NO_GPT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Adds a device and reads its partition table.
 pub fn register(dev: Arc<dyn BlockDevice>) {
     let bs = dev.block_size();
-    let r = gpt::read(bs, dev.blocks(), |lba, buf| dev.read(lba, buf));
-    match r {
-        Ok(g) => {
+    // GPT, or MBR (USB sticks); without a primary GPT a real MBR wins over a
+    // backup GPT (gpt::read_table).
+    match gpt::read_table(bs, dev.blocks(), |lba, buf| dev.read(lba, buf)) {
+        Ok(gpt::Table::Gpt(g)) => {
             if g.used_backup {
                 kprintln!("block: {}: primary GPT damaged, using the backup table", dev.name());
             }
@@ -126,27 +127,23 @@ pub fn register(dev: Arc<dyn BlockDevice>) {
                 });
             }
         }
-        // No GPT: many USB sticks have an MBR (DOS) partition table.
-        Err(gpt::Error::Invalid { primary: gpt::Problem::NoSignature, backup: gpt::Problem::NoSignature }) => {
-            match gpt::mbr::read(bs, dev.blocks(), |lba, buf| dev.read(lba, buf)) {
-                Ok(m) => {
-                    let mut p = PARTITIONS.lock();
-                    for part in m.partitions {
-                        p.push(PartitionInfo {
-                            dev: dev.clone(),
-                            index: part.index,
-                            first_lba: part.first_lba,
-                            last_lba: part.first_lba + part.blocks - 1,
-                            name: String::new(),
-                            scheme: Scheme::Mbr { kind: part.kind, disk_id: m.disk_id },
-                        });
-                    }
-                }
-                Err(gpt::mbr::MbrError::NotMbr) => NO_GPT.lock().push(format!("{}: no partition table", dev.name())),
-                Err(e) => NO_GPT.lock().push(format!("{}: no GPT, MBR unusable: {e:?}", dev.name())),
+        Ok(gpt::Table::Mbr(m)) => {
+            let mut p = PARTITIONS.lock();
+            for part in m.partitions {
+                p.push(PartitionInfo {
+                    dev: dev.clone(),
+                    index: part.index,
+                    first_lba: part.first_lba,
+                    last_lba: part.first_lba + part.blocks - 1,
+                    name: String::new(),
+                    scheme: Scheme::Mbr { kind: part.kind, disk_id: m.disk_id },
+                });
             }
         }
-        Err(e) => NO_GPT.lock().push(format!("{}: GPT unusable: {e:?}", dev.name())),
+        Err(gpt::TableError { gpt: gpt::Error::Invalid { primary: gpt::Problem::NoSignature, backup: gpt::Problem::NoSignature }, mbr: Some(gpt::mbr::MbrError::NotMbr) }) => {
+            NO_GPT.lock().push(format!("{}: no partition table", dev.name()))
+        }
+        Err(e) => NO_GPT.lock().push(format!("{}: no usable partition table: GPT {:?}, MBR {:?}", dev.name(), e.gpt, e.mbr)),
     }
     DEVICES.lock().push(dev);
 }
