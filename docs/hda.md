@@ -62,6 +62,25 @@ runs silently. Nothing panics or hangs.
 
 These are VICE resources, saved with the other settings ("Save settings", or on exit).
 
+## Laptops with Intel's audio DSP (ADR 0024)
+
+Many Intel laptops show their audio as PCI class 04.01 ("audio DSP", Windows: *Intel Smart Sound
+Technology*). Often, as on LAPTOP-VEGA (Realtek ALC257), the codec on it is still plain HD Audio.
+Windows lists it as `INTELAUDIO\FUNC_01&VEN_10EC&DEV_xxxx`. The driver takes such Intel devices
+when BAR 0 holds HDA registers, and does what Linux does for them:
+- D0;
+- TCSEL;
+- DMA snooping on;
+- clock gating off during reset;
+- link 0 powered with a proper clock.
+
+The DSP itself is not used. Limits:
+- Codecs on **SoundWire** (Windows: `SWD\...SoundWire` devices, no `INTELAUDIO\FUNC_01`) are not
+  reached: `codecs at 0x0000`.
+- Internal speakers driven by **smart amplifiers** on I2C (many gaming laptops) stay silent; the
+  headphone jack works. Test with headphones too.
+- Realtek per-model fixups (Linux `patch_realtek.c`) are not applied.
+
 ## Testing
 
 ### VirtualBox
@@ -119,8 +138,11 @@ audio.out: hda0 48000 Hz 16-bit stereo, ring 32 KiB, FIFO 257 B, latency limit 4
 
 - `audio.hdaN`: the PCI function and vendor:device, HDA version, stream counts from GCAP, whether
   DMA can go above 4 GiB (GCAP.64OK), and STATESTS after reset (bit n = codec address n).
-  `codecs at 0x0000` means no codec answered: no analog codec on this controller (DSP laptops,
+  `codecs at 0x0000` means no codec answered: no HDA codec on this controller (SoundWire-only laptops,
   ADR 0010).
+- `audio.intel`: what was done for an Intel controller: `power state D3 -> D0`, `multi-link
+  capability at 0x...` (Skylake and later), `DMA snooping switched on`, `link 0: clock select ...,
+  power on`. Missing on QEMU/VirtualBox (their ICH6 controllers have no such capability).
 - `audio.cmd`: `CORB/RIRB`, or `immediate command interface (<why>)` after a fallback.
 - `audio.codec`: address, vendor/device ID (`10ec0897` = Realtek ALC897, `83847680` = SigmaTel
   STAC9221 in VirtualBox, `1af4xxxx` = QEMU), audio function group node, widget count.
@@ -139,8 +161,9 @@ audio.out: hda0 48000 Hz 16-bit stereo, ring 32 KiB, FIFO 257 B, latency limit 4
 
 - Interrupts (IOC per BDL entry + MSI); everything is polled from the 1 kHz tick.
 - HDMI/DisplayPort audio (ELD, infoframes); digital pins are skipped.
-- Intel PCH quirks: TCSEL (PCI config 0x44) to TC0, snoop settings. Look here first if a real
-  machine crackles or plays garbage.
+- Snoop controls of AMD/ATI and NVIDIA controllers (Intel's are set, ADR 0024). Look here first if
+  such a machine crackles or plays garbage.
+- Smart amplifier drivers (I2C) and Realtek per-model fixups.
 - Jack sense (unsolicited responses); all outputs play instead.
 - Real hardware: only emulators are tested. The first real HDA machine is the desktop-orion
   (Realtek ALC897).

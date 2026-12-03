@@ -131,12 +131,64 @@ pub const BDL_ENTRY: usize = 16;
 /// BDL and CORB/RIRB/position buffer base alignment.
 pub const DMA_ALIGN: u64 = 128;
 
+// ---------------------------------------------------------------- Intel capability list (Skylake and later)
+//
+// Not in the HDA 1.0a spec: Intel's audio DSP controllers (cAVS/ACE) chain
+// extra capabilities from LLCH. Values from Linux include/sound/hda_register.h
+// and sound/hda/controllers/intel.c (ADR 0024).
+
+/// Offset of the first capability header (16-bit); 0 = none.
+pub const LLCH: u64 = 0x14;
+/// Capability header: ID in bits 27:16, next pointer in bits 15:0.
+pub const CAP_HDR_ID_SHIFT: u32 = 16;
+pub const CAP_HDR_ID_MASK: u32 = 0xFFF;
+pub const CAP_HDR_NEXT_MASK: u32 = 0xFFFF;
+/// Linux stops after this many capabilities.
+pub const MAX_CAPS: usize = 10;
+/// Multi-link capability ID; its links start at +0x40, 0x40 apart.
+pub const ML_CAP_ID: u32 = 0x2;
+pub const ML_BASE: u64 = 0x40;
+/// Link capabilities (32-bit): bit n = clock n supported (0 = 6 MHz, 1 = 12,
+/// 2 = 24, 3 = 48, 4 = 96, 5 = 192 MHz).
+pub const ML_LCAP: u64 = 0x00;
+/// Link control (32-bit): SCF (clock select, bits 3:0), SPA (set power
+/// active, bit 16), CPA (current power active, bit 23).
+pub const ML_LCTL: u64 = 0x04;
+pub const ML_LCTL_SCF: u32 = 0xF;
+pub const ML_LCTL_SPA: u32 = 1 << 16;
+pub const ML_LCTL_CPA: u32 = 1 << 23;
+/// Clock choice in Linux's order of preference (24, 48, 12, 96, 192 MHz).
+pub const ML_SCF_PREFERRED: [u32; 5] = [2, 3, 1, 4, 5];
+
 // ---------------------------------------------------------------- PCI config space
 
 /// PCI command register (16-bit); the status register (RW1C) is the upper half.
 pub const PCI_COMMAND: u16 = 0x04;
 pub const PCI_COMMAND_MEMORY: u32 = 1 << 1;
 pub const PCI_COMMAND_MASTER: u32 = 1 << 2;
+/// Power management capability: PMCSR at +4, power state in bits 1:0 (0 = D0).
+pub const PCI_CAP_PM: u8 = 0x01;
+pub const PCI_PMCSR: u16 = 4;
+pub const PCI_PMCSR_STATE: u32 = 0x3;
+/// PMCSR bit 15, PME status (RW1C): written as 0.
+pub const PCI_PMCSR_PME_STATUS: u32 = 1 << 15;
+/// Intel: traffic class select (8-bit); Linux clears bits 2:0 (TC0).
+pub const INTEL_TCSEL: u16 = 0x44;
+pub const INTEL_TCSEL_MASK: u32 = 0x07;
+/// Intel Skylake+: clock gating control (32-bit); MISCBDCGE is cleared while
+/// the controller resets (Linux `hda_intel_init_chip`).
+pub const INTEL_CGCTL: u16 = 0x48;
+pub const INTEL_CGCTL_MISCBDCGE: u32 = 1 << 6;
+/// Intel PCH: device control (16-bit); NOSNOOP set makes DMA skip the CPU
+/// caches: our buffers are cached memory, so it must be clear.
+pub const INTEL_DEVC: u16 = 0x78;
+pub const INTEL_DEVC_NOSNOOP: u32 = 1 << 11;
+pub const PCI_VENDOR_INTEL: u16 = 0x8086;
+/// PCI classes: 04.03 = HD Audio controller, 04.01 = audio device (Intel's
+/// audio DSP with an HDA link, when the firmware has the DSP enabled).
+pub const PCI_CLASS_MULTIMEDIA: u8 = 0x04;
+pub const PCI_SUBCLASS_AUDIO: u8 = 0x01;
+pub const PCI_SUBCLASS_HDA: u8 = 0x03;
 
 /// The controller's register window (BAR 0, mapped uncached).
 #[derive(Clone, Copy)]

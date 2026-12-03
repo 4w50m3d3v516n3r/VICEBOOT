@@ -52,10 +52,16 @@ Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'PCI\*' } | ForE
 ""
 "## HD Audio codecs"
 ""
-Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'HDAUDIO\*' } | ForEach-Object {
+# HDAUDIO\: codecs on a plain HDA controller. INTELAUDIO\FUNC_01: HDA codecs on the
+# link of Intel's audio DSP (VICEBOOT drives them too, ADR 0024). INTELAUDIO\ without
+# FUNC_ (e.g. SoundWire/DMIC endpoints) is listed separately: those are not HDA.
+Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'HDAUDIO\*' -or $_.InstanceId -like 'INTELAUDIO\FUNC_*' } | ForEach-Object {
     $codec = if ($_.InstanceId -match 'VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})') { "$($Matches[1].ToLower()):$($Matches[2].ToLower())" } else { '-' }
-    "- $($_.FriendlyName) (codec $codec)"
+    $via = if ($_.InstanceId -like 'INTELAUDIO\*') { ', on the Intel audio DSP' } else { '' }
+    "- $($_.FriendlyName) (codec $codec$via)"
 }
+$other = Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'INTELAUDIO\*' -and $_.InstanceId -notlike 'INTELAUDIO\FUNC_*' }
+foreach ($d in $other) { "- (not HDA) $($d.FriendlyName): $($d.InstanceId)" }
 
 ""
 "## USB game controllers / HID"

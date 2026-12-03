@@ -299,6 +299,9 @@ pub fn report() {
             if c.addr64 { 64 } else { 32 },
             c.codec_mask
         );
+        for note in &c.intel_notes {
+            kprintln!("audio.intel: hda{n} {note}");
+        }
         match (&c.cmd_path, &c.cmd_note) {
             (hda::CmdPath::Rings, _) => kprintln!("audio.cmd: hda{n} CORB/RIRB"),
             (hda::CmdPath::Immediate, note) => kprintln!("audio.cmd: hda{n} immediate command interface ({})", note.as_deref().unwrap_or("")),

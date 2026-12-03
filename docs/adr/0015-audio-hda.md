@@ -32,7 +32,7 @@ Status: accepted, 2026-12-01 (Phase 6)
      episode is counted.
 5. **USB Audio Class 1/2 is a Step 1 requirement (ADR 0010) but not part of this ADR**: it is open
    as Phase 6b (isochronous USB transfers first). HDMI audio and Intel's audio DSP (SST/SOF, where laptops put
-   their speakers, e.g. LAPTOP-VEGA's `8086:7a50` class 04.01) are not in Phase 6. A machine without an
+   their speakers, e.g. LAPTOP-VEGA's `8086:7a50` class 04.01) are not in Phase 6 (corrected by ADR 0024: LAPTOP-VEGA's codec is HDA on the DSP's link, now driven as plain HDA). A machine without an
    HDA codec reports `audio.out: none (...)` and VICE runs silent.
 
 ## Testing

@@ -25,7 +25,7 @@ in the System-info screen (Phase 10) and in `docs/hardware-compat.md`.
 ## Changes to the SPEC plan
 
 - Phase 6 (audio): USB Audio Class moves from "later" into Step 1. It is the only sound path on laptops
-  like LAPTOP-VEGA (no Intel HDA codec; speakers behind the DSP).
+  like LAPTOP-VEGA (no Intel HDA codec; speakers behind the DSP). **Corrected by ADR 0024 (2026-12-03):** LAPTOP-VEGA has a Realtek ALC257 HDA codec on the DSP's HDA link; the HDA driver now drives Intel DSP-class devices as plain HDA.
 - Phase 7 (network): Intel igb/igc and Realtek RTL8125/8126 become Step 1 drivers (SPEC listed I21x/I22x
   as "ADR on scope", RTL8125 was QUESTIONS.md Q3). USB Ethernet (CDC-ECM/NCM, RTL8152/8153, AX88179)
   is no longer optional.

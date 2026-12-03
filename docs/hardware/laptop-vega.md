@@ -36,9 +36,14 @@ Pasted by the owner on 2026-11-30 (output of `tools/hwprobe.ps1`, header trimmed
 
 ## Notes (from comparing with the VICEBOOT boot log, 2026-11-30)
 
-- The Intel audio controller `8086:7a50` (PCI class 04.01) does not appear in this list, and Windows
-  sees **no Intel HDA codec**: the internal speakers/headphone jack run through Intel's audio DSP
-  (Smart Sound Technology / SoundWire), not classic HD Audio. Only the NVIDIA HDMI audio function is HDA.
+- ~~The Intel audio controller `8086:7a50` (PCI class 04.01) does not appear in this list, and Windows
+  sees **no Intel HDA codec**~~ **Wrong (corrected 2026-12-03, ADR 0024).** Windows' sound device
+  list (owner, 2026-12-03) shows `Realtek High Definition Audio(SST)`,
+  `INTELAUDIO\FUNC_01&VEN_10EC&DEV_0257&SUBSYS_17AA3DCC`: a **Realtek ALC257 HDA codec** on the
+  HDA link of the Intel audio DSP `8086:7a50` (class 04.01). The probe missed it because it lists
+  only `HDAUDIO\` codecs. VICEBOOT now drives that device as plain HDA. The other sound devices are
+  the NVIDIA HDMI codec (`10de:00ad`) and software devices (Nahimic, NVIDIA virtual audio).
+  Windows calls this machine POWERHORSE.
 - The RTX 5070 was powered down at VICEBOOT's boot (bridge `00:01.0` had nothing behind it). Not
   needed: VICEBOOT uses the firmware framebuffer (GOP).
 - `hwprobe.ps1` doesn't list the Intel DSP audio device because its Windows device class isn't one the

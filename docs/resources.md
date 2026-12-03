@@ -64,3 +64,15 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | https://github.com/bboxy/bitfire | 200 | Step 2 |
 | https://linusakesson.net/software/spindle/ | 200 (→ v3.php) | Step 2 |
 | https://csdb.dk | 200 | Step 2 |
+
+## HD Audio reference (ADR 0023, 0024), checked 2026-12-03
+
+Read for register values and the order of Intel-specific steps only; no code copied (Linux is
+GPL-2.0, compatible with our GPL-2.0 VICE port anyway).
+
+| URL | Status | Used for |
+|---|---|---|
+| https://raw.githubusercontent.com/torvalds/linux/master/sound/hda/controllers/intel.c | 200 | Intel PCI table (RPL-S/ADL-S as `AZX_DRIVER_SKL`), TCSEL, NOSNOOP (0x78 bit 11), CGCTL (0x48 bit 6), `intel_init_lctl`, `intel_ml_lctl_set_power`, `intel_get_lctl_scf` |
+| https://github.com/torvalds/linux/blob/master/include/sound/hda_register.h | 200 | LLCH 0x14, capability header fields, multi-link IDs and offsets, LCTL SCF/SPA/CPA |
+| https://github.com/torvalds/linux/blob/master/sound/hda/core/controller.c | 200 | `snd_hdac_bus_parse_capabilities` (capability list walk) |
+| `/usr/share/misc/pci.ids` (Ubuntu 24.04 `pci.ids` package) | local | `8086:7a50` = Raptor Lake High Definition Audio Controller |
