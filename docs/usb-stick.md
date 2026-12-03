@@ -75,7 +75,7 @@ Power off to end. A photo of the screen with the status line readable is the bes
 
 ## Saving settings and disk images (Phase 4)
 
-VICEBOOT writes `/config`, `/disks` and `/logs` to the stick it booted from. Whether that works
+VICEBOOT writes `/config`, `/disks`, `/logs` and `/output` (printer output) to the stick it booted from. Whether that works
 depends on how the stick was written:
 
 | How the stick was written | Partition table | Saving |

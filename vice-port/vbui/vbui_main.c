@@ -30,6 +30,7 @@
 #include "log.h"
 #include "machine.h"
 #include "resources.h"
+#include "sound.h"
 #include "tapeport.h"
 #include "uiactions.h"
 #include "util.h"
@@ -40,7 +41,10 @@
 #include "menu_drive.h"
 #include "menu_jam.h"
 #include "menu_joyport.h"
+#include "menu_printer.h"
 #include "menu_reset.h"
+#include "menu_rs232.h"
+#include "menu_screenshot.h"
 #include "menu_sid.h"
 #include "menu_snapshot.h"
 #include "menu_sound.h"
@@ -665,6 +669,108 @@ static UI_MENU_CALLBACK(defaults_callback)
     return NULL;
 }
 
+/* ------------------------------------------------------------------ */
+/* Screenshots and sound recording                                     */
+
+/* VICE's own sound recording menu is static in menu_media.c, next to the
+ * video recording, which needs ffmpeg (not on VICEBOOT). This is the same
+ * for sound only, with a save dialog (a new file name) and a Stop item. */
+#define VB_RECORD_MAX 16
+static ui_menu_entry_t record_menu[VB_RECORD_MAX + 3];
+
+static UI_MENU_CALLBACK(record_start_callback)
+{
+    const char *dev = (const char *)param;
+    const char *now = NULL;
+
+    if (activated) {
+        char title[48];
+        char *name;
+
+        snprintf(title, sizeof title, "Record %s to", dev);
+        name = sdl_ui_file_selection_dialog(title, FILEREQ_MODE_SAVE_FILE);
+        if (name != NULL) {
+            resources_set_string("SoundRecordDeviceName", "");
+            util_add_extension(&name, dev);
+            resources_set_string("SoundRecordDeviceArg", name);
+            resources_set_string("SoundRecordDeviceName", dev);
+            log_message(LOG_DEFAULT, "VICEBOOT: recording %s to %s", dev, name);
+            lib_free(name);
+            return sdl_menu_text_exit_ui;
+        }
+        return NULL;
+    }
+    resources_get_string("SoundRecordDeviceName", &now);
+    return (now != NULL && strcmp(now, dev) == 0) ? "Recording" : NULL;
+}
+
+static UI_MENU_CALLBACK(record_stop_callback)
+{
+    const char *now = NULL;
+
+    resources_get_string("SoundRecordDeviceName", &now);
+    if (activated) {
+        if (now != NULL && *now) {
+            resources_set_string("SoundRecordDeviceName", "");
+            log_message(LOG_DEFAULT, "VICEBOOT: recording stopped");
+        }
+        return NULL;
+    }
+    return (now != NULL && *now) ? NULL : "Not recording";
+}
+
+static void record_menu_create(void)
+{
+    sound_desc_t *devices = sound_get_valid_devices(SOUND_RECORD_DEVICE, 1);
+    int i, n = 0;
+
+    for (i = 0; devices != NULL && devices[i].name != NULL && n < VB_RECORD_MAX; i++) {
+        record_menu[n].action = ACTION_NONE;
+        record_menu[n].string = util_concat(devices[i].description, NULL);
+        record_menu[n].type = MENU_ENTRY_DIALOG;
+        record_menu[n].callback = record_start_callback;
+        record_menu[n].data = (ui_callback_data_t)lib_strdup(devices[i].name);
+        n++;
+    }
+    lib_free(devices);
+    record_menu[n].string = lib_strdup("Stop recording");
+    record_menu[n].type = MENU_ENTRY_DIALOG;
+    record_menu[n].callback = record_stop_callback;
+    n++;
+    record_menu[n].string = NULL;
+}
+
+/* VICE's RS232 menu with a note on top: on VICEBOOT a host device is a
+ * TCP address (host:port); there are no serial ports and no pipes. */
+static ui_menu_entry_t *rs232_menu_vb;
+
+static void rs232_menu_create(void)
+{
+    static const ui_menu_entry_t note[] = {
+        { .string = "Host devices here: host:port (TCP)", .type = MENU_ENTRY_TEXT },
+        { .string = "e.g. bbs.example.org:23", .type = MENU_ENTRY_TEXT },
+        { .string = "(no serial ports, no pipes)", .type = MENU_ENTRY_TEXT },
+        SDL_MENU_ITEM_SEPARATOR,
+    };
+    size_t n = 0, k = sizeof note / sizeof note[0];
+
+    while (rs232_c64_menu[n].string != NULL) {
+        n++;
+    }
+    rs232_menu_vb = lib_calloc(k + n + 1, sizeof *rs232_menu_vb);
+    memcpy(rs232_menu_vb, note, sizeof note);
+    memcpy(rs232_menu_vb + k, rs232_c64_menu, n * sizeof *rs232_menu_vb);
+}
+
+static ui_menu_entry_t media_menu_vb[] = {
+    SUBMENU("Save a screenshot", NULL),     /* set by vbui_init() */
+    SUBMENU("Sound recording", record_menu),
+    SDL_MENU_ITEM_SEPARATOR,
+    { .string = "Files go where you pick them;", .type = MENU_ENTRY_TEXT },
+    { .string = "printer output goes to /output", .type = MENU_ENTRY_TEXT },
+    SDL_MENU_LIST_END
+};
+
 static ui_menu_entry_t vbui_main_menu[] = {
     SUBMENU("Disk drives", drive_menu),
     SUBMENU("Cartridges", c64cart_menu),
@@ -677,6 +783,9 @@ static ui_menu_entry_t vbui_main_menu[] = {
     SUBMENU("Machine", machine_menu),
     SUBMENU("Network", network_menu_vb),
     SUBMENU("Snapshots", snapshot_menu),
+    SUBMENU("Printers", printer_iec_menu),
+    SUBMENU("RS232 (over TCP/IP)", NULL),    /* set by vbui_init() */
+    SUBMENU("Screenshots and recording", media_menu_vb),
     { .string = "File browser (autostart)", .type = MENU_ENTRY_DIALOG, .callback = autostart_callback,
       .activated = MENU_EXIT_UI_STRING },
     SUBMENU("System info", sysinfo_menu),
@@ -709,12 +818,23 @@ static void link_actions(ui_menu_entry_t *menu, int depth)
 
 void vbui_init(void)
 {
+    int i;
+
     uijoyport_menu_create(1, 1, 1, 1, 1, 0);
     uiuserport_menu_create(1);
     uicart_menu_create();
     uidrive_menu_create(c64iec_get_active_state());
     uitape_menu_create(tapeport_get_active_state());
     uisid_menu_create();
+    uiscreenshot_menu_create();
+    media_menu_vb[0].data = (ui_callback_data_t)screenshot_vic_vicii_vdc_menu;
+    record_menu_create();
+    rs232_menu_create();
+    for (i = 0; vbui_main_menu[i].string != NULL; i++) {
+        if (strcmp(vbui_main_menu[i].string, "RS232 (over TCP/IP)") == 0) {
+            vbui_main_menu[i].data = (ui_callback_data_t)rs232_menu_vb;
+        }
+    }
     sdl_ui_set_main_menu(vbui_main_menu);
 
     /* ui_actions_init() initialises only for the GTK3 and SDL UIs; the

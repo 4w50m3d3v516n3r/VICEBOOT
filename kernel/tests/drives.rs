@@ -93,7 +93,7 @@ fn the_file_browser_starts_a_program_from_the_user_partition() {
     let home = format!("HOME={HOME}");
     // The owner's path: F12, File browser (autostart), MYDISK, TEST.PRG.
     // Rows in /disks: "..", "MYDISK"; in MYDISK: "..", "C64", "TEST.PRG".
-    let script = format!("{}RET,DUMP,DOWN,RET,DUMP,DOWN,DOWN,RET,RUN", "DOWN,".repeat(11));
+    let script = format!("{}RET,DUMP,DOWN,RET,DUMP,DOWN,DOWN,RET,RUN", "DOWN,".repeat(14));
     let args = ["x64sc", "-default", "-debugcart", "-sounddev", "dummy", "-limitcycles", "19704960", "-vbuiscript", script.as_str(), "-directory", "/vice"];
     let e = user::run("/bin/x64sc", &args, &[&home]).expect("start x64sc");
     let log = format!("{}{}", e.output, e.errout);

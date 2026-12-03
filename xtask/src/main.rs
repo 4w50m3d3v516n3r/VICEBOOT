@@ -1013,6 +1013,62 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             }
             continue;
         }
+        if test == "vicedevices" {
+            // Printer, RS232, screenshot, sound recording (docs/vice-features.md).
+            // Host side for RS232: a TCP server that answers 'P' once the C64's
+            // text has arrived.
+            for fw in [Fw::Bios, Fw::Uefi] {
+                let name = format!("ktest-vicedevices-{}", fw_tag(fw));
+                if !selected(&name) {
+                    continue;
+                }
+                let l = std::net::TcpListener::bind(("127.0.0.1", 47034)).map_err(|e| format!("bind 47034: {e}"))?;
+                l.set_nonblocking(true).map_err(|e| e.to_string())?;
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let stop2 = stop.clone();
+                let server = std::thread::spawn(move || -> String {
+                    use std::io::{Read, Write};
+                    let mut got = Vec::new();
+                    while !stop2.load(std::sync::atomic::Ordering::SeqCst) {
+                        let Ok((mut c, _)) = l.accept() else {
+                            std::thread::sleep(Duration::from_millis(20));
+                            continue;
+                        };
+                        c.set_nonblocking(false).ok();
+                        c.set_read_timeout(Some(Duration::from_millis(200))).ok();
+                        let mut b = [0u8; 256];
+                        // Like a remote system: answer a moment after the text, and
+                        // again every 300 ms (the KERNAL may miss a byte that arrives
+                        // while it still sends), until the C64 hangs up.
+                        let mut next_reply: Option<std::time::Instant> = None;
+                        while !stop2.load(std::sync::atomic::Ordering::SeqCst) {
+                            match c.read(&mut b) {
+                                Ok(0) => break,
+                                Ok(n) => got.extend_from_slice(&b[..n]),
+                                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                                Err(_) => break,
+                            }
+                            if next_reply.is_none() && got.windows(c64media::RS232_TEXT.len()).any(|w| w == c64media::RS232_TEXT.as_bytes()) {
+                                next_reply = Some(std::time::Instant::now() + Duration::from_millis(300));
+                            }
+                            if let Some(t) = next_reply.filter(|t| std::time::Instant::now() >= *t) {
+                                if c.write_all(&[c64media::RS232_REPLY]).is_err() {
+                                    break;
+                                }
+                                next_reply = Some(t + Duration::from_millis(300));
+                            }
+                        }
+                    }
+                    String::from_utf8_lossy(&got).into_owned()
+                });
+                let mut r = run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &[], &[], &[])?;
+                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                let got = server.join().unwrap_or_default();
+                r.detail = format!("{}; RS232 host got {:?}", r.detail, got);
+                results.push(r);
+            }
+            continue;
+        }
         if test == "wic64" {
             // WiC64 (docs/vice-features.md §2): the C64 program against the host side.
             for fw in [Fw::Bios, Fw::Uefi] {

@@ -53,3 +53,10 @@ arch/sdl/menu_ethernetcart.h
 arch/sdl/menu_c64_common_expansions.c
 arch/sdl/menu_wic64.c
 arch/sdl/menu_wic64.h
+arch/sdl/menu_printer.c
+arch/sdl/menu_printer.h
+arch/sdl/menu_rs232.c
+arch/sdl/menu_rs232.h
+arch/sdl/menu_screenshot.c
+arch/sdl/menu_screenshot.h
+arch/sdl/menu_ffmpeg.h

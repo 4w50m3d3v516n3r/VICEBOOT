@@ -120,6 +120,8 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.file("vice-test/media/tone.prg", &crate::c64media::tone_prg(440.0)).map_err(wr)?;
         w.file("vice-test/media/joy.prg", &crate::c64media::joystick_prg()).map_err(wr)?;
         w.file("vice-test/media/wic64.prg", &crate::wic64test::program()).map_err(wr)?;
+        w.file("vice-test/media/printer.prg", &crate::c64media::printer_prg()).map_err(wr)?;
+        w.file("vice-test/media/rs232.prg", &crate::c64media::rs232_prg()).map_err(wr)?;
         // The testprogs accuracy check (ktest-testprogs): the programs and, per
         // test, the Linux exit code and the arguments (tab-separated).
         let progs = crate::testprogs::fetch()?;
@@ -232,7 +234,7 @@ fn build_img_as(p: &Payload, out: &Path, mbr: bool) -> R<()> {
         cmd
     };
     run(mt("mformat").args(["-i", &fs, "-F", "-v", "VICEBOOT", "-T", &part_sectors.to_string(), "::"]))?;
-    run(mt("mmd").args(["-i", &fs, "::/EFI", "::/EFI/BOOT", "::/boot", "::/boot/limine", "::/config", "::/disks", "::/logs"]))?;
+    run(mt("mmd").args(["-i", &fs, "::/EFI", "::/EFI/BOOT", "::/boot", "::/boot/limine", "::/config", "::/disks", "::/logs", "::/output"]))?;
     let put = |src: &Path, dst: &str| run(mt("mcopy").args(["-i", &fs]).arg(src).arg(dst));
     put(p.kernel, "::/boot/kernel")?;
     put(p.selftest, "::/boot/selftest.bin")?;

@@ -305,7 +305,7 @@ pub fn ramdisk_info() -> RamdiskInfo {
 // ---------------------------------------------------------------- boot volume
 
 /// Directories of the boot partition that get their own mount point.
-pub const DATA_DIRS: [&str; 3] = ["config", "disks", "logs"];
+pub const DATA_DIRS: [&str; 4] = ["config", "disks", "logs", "output"];
 /// Where the whole boot partition is mounted.
 pub const BOOT_VOLUME: &str = "/vol/boot";
 

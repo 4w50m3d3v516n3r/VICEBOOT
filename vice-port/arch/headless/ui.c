@@ -162,6 +162,12 @@ void ui_init_with_args(int *argc, char **argv)
         resources_set_default_int("BinaryMonitorServer", 1);
         resources_set_string("BinaryMonitorServerAddress", "ip4://0.0.0.0:6502");
         resources_set_int("BinaryMonitorServer", 1);
+        /* VICE writes printer output (print.dump, prngfx000.bmp) and other
+         * relative paths to its working directory; "/" is the read-only
+         * ramdisk. /output is on the boot partition (RAM after an ISO boot). */
+        if (chdir("/output") != 0) {
+            log_warning(LOG_DEFAULT, "VICEBOOT: no /output folder: printer output can't be saved");
+        }
     }
 }
 

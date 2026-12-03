@@ -579,6 +579,9 @@ pub fn ui_screens() -> Vec<(&'static str, String)> {
         ("audio", section(7)),
         ("machine", section(8)),
         ("snapshots", section(10)),
+        ("printers", section(11)),
+        ("rs232", section(12)),
+        ("media", section(13)),
         // one level deeper: VICE's own SID and model menus
         ("audio-sid", format!("{},DOWN,DOWN,RET", section(7))),
         ("machine-model", format!("{},RET", section(8))),

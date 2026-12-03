@@ -205,3 +205,98 @@ mod tests {
         assert_eq!(&crt[0x50 + 4..0x50 + 9], b"\xC3\xC2\xCD80");
     }
 }
+
+/// C64 BASIC V2 keywords, in token order ($80..$CB), then `GO` ($CB).
+const BASIC_KEYWORDS: [&str; 76] = [
+    "END", "FOR", "NEXT", "DATA", "INPUT#", "INPUT", "DIM", "READ", "LET", "GOTO", "RUN", "IF", "RESTORE", "GOSUB", "RETURN", "REM", "STOP", "ON",
+    "WAIT", "LOAD", "SAVE", "VERIFY", "DEF", "POKE", "PRINT#", "PRINT", "CONT", "LIST", "CLR", "CMD", "SYS", "OPEN", "CLOSE", "GET", "NEW", "TAB(",
+    "TO", "FN", "SPC(", "THEN", "NOT", "STEP", "+", "-", "*", "/", "^", "AND", "OR", ">", "=", "<", "SGN", "INT", "ABS", "USR", "FRE", "POS", "SQR",
+    "RND", "LOG", "EXP", "COS", "SIN", "TAN", "ATN", "PEEK", "LEN", "STR$", "VAL", "ASC", "CHR$", "LEFT$", "RIGHT$", "MID$", "GO",
+];
+
+/// Tokenizes one BASIC line like the C64's editor: keywords outside strings
+/// (and outside REM/DATA text) become tokens, the first match in token order
+/// wins at each position (as in the ROM's crunch routine).
+fn crunch(text: &str) -> Vec<u8> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let (mut i, mut quoted, mut literal) = (0, false, false);
+    while i < b.len() {
+        let c = b[i];
+        if c == b'"' {
+            quoted = !quoted;
+        }
+        if !quoted && !literal {
+            if let Some((t, k)) = BASIC_KEYWORDS.iter().enumerate().find(|(_, k)| b[i..].starts_with(k.as_bytes())) {
+                out.push(0x80 + t as u8);
+                i += k.len();
+                // REM and DATA: the rest is text.
+                literal = *k == "REM" || *k == "DATA";
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// A BASIC program at $0801 (load address + lines).
+pub fn basic_prg(lines: &[(u16, &str)]) -> Vec<u8> {
+    let mut v = vec![0x01, 0x08];
+    let mut addr: u16 = 0x0801;
+    for &(n, text) in lines {
+        let body = crunch(text);
+        let next = addr + 2 + 2 + body.len() as u16 + 1;
+        v.extend_from_slice(&next.to_le_bytes());
+        v.extend_from_slice(&n.to_le_bytes());
+        v.extend_from_slice(&body);
+        v.push(0);
+        addr = next;
+    }
+    v.extend_from_slice(&[0, 0]);
+    v
+}
+
+/// Prints "HELLO PRINTER" on device 4, then exits VICE with 42.
+pub fn printer_prg() -> Vec<u8> {
+    basic_prg(&[(10, "OPEN4,4:PRINT#4,\"HELLO PRINTER\":CLOSE4"), (20, "POKE55295,42")])
+}
+
+/// Text the RS232 program sends, and the reply it waits for.
+pub const RS232_TEXT: &str = "HELLO RS232";
+pub const RS232_REPLY: u8 = b'P';
+
+/// Opens the user port RS232 at 1200 baud 8N1, sends "HELLO RS232" + CR,
+/// waits for a 'P' from the other side: exit 42, or 1 after about 20 s.
+pub fn rs232_prg() -> Vec<u8> {
+    basic_prg(&[
+        (10, "OPEN2,2,0,CHR$(8):PRINT#2,\"HELLO RS232\""),
+        (20, "FORI=1TO3000:GET#2,A$:IFA$=\"P\"THEN50"),
+        (30, "NEXT"),
+        (40, "CLOSE2:POKE55295,1"),
+        (50, "CLOSE2:POKE55295,42"),
+    ])
+}
+
+#[cfg(test)]
+mod basic_tests {
+    use super::*;
+
+    #[test]
+    fn crunches_like_the_rom() {
+        // 10 PRINT "HI":GOTO10  ->  99 22 48 49 22 3A 89 31 30
+        assert_eq!(crunch("PRINT\"HI\":GOTO10"), [0x99, 0x22, b'H', b'I', 0x22, b':', 0x89, b'1', b'0']);
+        assert_eq!(crunch("PRINT#4,\"TO\""), [0x98, b'4', b',', 0x22, b'T', b'O', 0x22]);
+        assert_eq!(crunch("FORI=1TO3"), [0x81, b'I', 0xB2, b'1', 0xA4, b'3']);
+        assert_eq!(crunch("A$=CHR$(8)"), [b'A', b'$', 0xB2, 0xC7, b'(', b'8', b')']);
+        assert_eq!(crunch("REM PRINT"), [0x8F, b' ', b'P', b'R', b'I', b'N', b'T']);
+    }
+
+    #[test]
+    fn line_links() {
+        let p = basic_prg(&[(10, "END")]);
+        // 01 08 | 07 08 0A 00 80 00 | 00 00
+        assert_eq!(p, [0x01, 0x08, 0x07, 0x08, 0x0A, 0x00, 0x80, 0x00, 0x00, 0x00]);
+    }
+}

@@ -30,8 +30,8 @@ hardware we don't drive) · **owner** (needs an owner decision)
 | Device | Status | What it needs |
 |---|---|---|
 | **WiC64** | **done 2026-12-02** (`ktest-wic64`; time zone see F4) | F1, F2, F3, F4; then `menu_wic64.c` into the menu (VICE's own, 1 file). Emulated: version, IP/MAC (VICEBOOT's NIC), "Wi-Fi" (VICE fakes the SSID/RSSI; VICEBOOT uses Ethernet), HTTP GET/POST, TCP open/read/write/close, time + time zone, server URL. Firmware update/reboot: no-ops as in VICE. Test: a WiC64 test program (hand-made, like `c64media.rs`) against an HTTP + TCP server on the host side in QEMU. |
-| RS232 modem (user port, SwiftLink/Turbo232 carts too) | in the build (`HAVE_RS232NET`); **menu** missing (`menu_rs232.c`); host names need F1 | Telnet BBSs: VICE connects the RS232 device to `host:port` over TCP (our sockets work, tested in 8b). |
-| Printer (user port), IEC printers 4–6 | in the build; **menu** missing (`menu_printer.c`) | Output to text files in `/disks` (works without libraries); graphics output as BMP; PNG needs libpng (`--without-png` now). |
+| RS232 (user port, SwiftLink/Turbo232 carts too) | **done 2026-12-03**: menu *RS232 (over TCP/IP)* (`menu_rs232.c` + a note) | VICE has no Hayes modem emulation: the RS232 device is a TCP connection to `host:port` ("null modem" to a telnet BBS). Serial ports and `\|pipes` don't exist on VICEBOOT. `ktest-vicedevices`: a BASIC program sends over the user port at 1200 baud and gets a reply from a host TCP server. |
+| Printer (user port), IEC printers 4–6 | **done 2026-12-03**: menu *Printers* (`menu_printer.c`) | Output goes to `/output` on the stick (VICE's working directory on VICEBOOT): text to `print.dump`, graphics as `prngfx000.bmp`…; PNG needs libpng (`--without-png` now). `ktest-vicedevices`: BASIC prints to device 4, `/output/print.dump` holds the text. |
 | Joystick adapters (CGA, PET, Hummer, OEM, HIT, Kingsoft, Starbyte, Synergy, WOJ, SPT, SNES pad, SuperPad64) | **works** (device list) | More than 2 pads: the kernel maps pad 1→port 2, pad 2→port 1 only; extra pads to adapter ports is kernel + overlay work. |
 | DAC, DigiMAX | **works** (audio out) | – |
 | 4-bit sampler, 8BSS | in the build, no input | F7 |
@@ -72,8 +72,8 @@ All of VICE's cartridge types are in the build (CRT attach works, `ktest-vicemed
 |---|---|---|
 | Palettes, borders, CRT emulation, aspect, scanlines | **works** | – |
 | Full VICE video menu (`menu_video.c`: colour, saturation, contrast, tint, CRT blur/scanline shade, render filter) | **menu** missing | compile `menu_video.c`; check which items the headless renderer honours |
-| Screenshots (`menu_screenshot.c`): BMP, IFF, PCX, PPM, Koala/Artstudio/Godot/Minipaint (C64 formats) | in the build, **menu** missing | menu; PNG/GIF need libpng/giflib (both permissive licences) |
-| Sound recording (WAV/AIFF/VOC/IFF), `menu_media.c` | in the build, **menu** missing | menu (writes to /disks) |
+| Screenshots (`menu_screenshot.c`): BMP, IFF, PCX, PPM, Koala/Artstudio/Godot/Minipaint (C64 formats) | **done 2026-12-03**: *Screenshots and recording > Save a screenshot* | PNG/GIF need libpng/giflib (both permissive licences): not yet. `ktest-vicedevices`: BMP through the menu, 384×272. |
+| Sound recording (WAV/AIFF/VOC/IFF) | **done 2026-12-03**: *Screenshots and recording > Sound recording* (own menu: VICE's is static in `menu_media.c` next to the FFmpeg video recording) | Save dialog (new file name), *Stop recording*. `ktest-vicedevices`: a WAV of the 440 Hz tone program through the menu. Upstream VICE 3.10 bug found: with `-sounddev dummy` no samples are produced at all (`sound_open()` sets the channel count only for devices with an `init`), so nothing is recorded; VICEBOOT's own device is not affected. |
 | Video recording (FFmpeg) | **build** | not planned (size, licences) |
 | reSID 6581/8580, filters, stereo SIDs | **works** | FastSID: `HAVE_FASTSID` off by VICE default, not needed |
 | Hardware SIDs (HardSID, ParSID, SidBlaster USB, SSI2001) | **build/hw** | SidBlaster/USBSID-Pico are USB devices: kernel driver + VICE `sid` engine; later, with Phase 11 USB work |
