@@ -33,5 +33,5 @@ DESKTOP-ORION (desktop) has not booted VICEBOOT yet.
 | Intel audio DSP `8086:7a50`, **class 04.01** | LAPTOP-VEGA | 6 | **not HDA:** Windows sees no Intel HDA codec; speakers via DSP/SoundWire (SOF). Plain HDA won't drive them |
 | RTL8168 `10ec:8168` | LAPTOP-VEGA | 7 | planned (RTL8169/8111 family) |
 | RTL8125 `10ec:8125` | DESKTOP-ORION | 7 | not in SPEC list (QUESTIONS.md Q3) |
-| RTL8852BE Wi-Fi `10ec:b852` | LAPTOP-VEGA | — | out of scope (no Wi-Fi in SPEC) |
+| RTL8852BE Wi-Fi `10ec:b852` | LAPTOP-VEGA | — | out of scope (no Wi-Fi in SPEC); owner decision 2026-12-03: network stays Ethernet-only, no Wi-Fi or USB tethering |
 | Framebuffer (GOP) | both | 1 | works (1920×1080×32 on LAPTOP-VEGA) |
