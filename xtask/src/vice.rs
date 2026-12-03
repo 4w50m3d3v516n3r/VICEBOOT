@@ -607,7 +607,7 @@ pub fn ui_screens() -> Vec<(&'static str, String)> {
         ("rs232", section(12)),
         ("media", section(13)),
         // one level deeper: VICE's own SID and model menus
-        ("audio-sid", format!("{},DOWN,DOWN,RET", section(7))),
+        ("audio-sid", format!("{},DOWN,DOWN,DOWN,DOWN,RET", section(7))),
         ("machine-model", format!("{},RET", section(8))),
         // VICE's own video controls (Video rows 5, 6) and Machine's RAM, ROM
         // and memory-hack menus (rows 5-7)

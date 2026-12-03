@@ -123,3 +123,54 @@ fn tones_gap_and_underrun_handling() {
     assert!(s4.max_latency_frames <= 48 * 40, "latency limit above 40 ms");
     kprintln!("audio: tone sequence done");
 }
+
+/// ADR 0023: verbs through CORB/RIRB unless `hda=immediate` forces the
+/// Immediate Command interface; position from the DMA position buffer unless
+/// `hda=lpib`. Emulators support both, so there the defaults must be taken
+/// (a fallback means a bug); real hardware may legitimately fall back.
+#[test_case]
+fn command_and_position_paths() {
+    let c = audio::controllers().iter().find(|c| c.plans.iter().any(|p| !p.paths.is_empty())).unwrap();
+    let source = audio::position_source().unwrap();
+    kprintln!("audio: verbs via {:?} ({:?}), position from {:?}", c.cmd_path, c.cmd_note, source);
+    let emulated = kernel::cpu::hypervisor_name() != "none";
+    if kernel::boot::cmdline_has("hda=immediate") {
+        assert_eq!(c.cmd_path, audio::hda::CmdPath::Immediate);
+    } else if emulated {
+        assert_eq!(c.cmd_path, audio::hda::CmdPath::Rings, "fell back: {:?}", c.cmd_note);
+    }
+    if kernel::boot::cmdline_has("hda=lpib") {
+        assert_eq!(source, audio::hda::PositionSource::Lpib);
+    } else if emulated {
+        assert_eq!(source, audio::hda::PositionSource::Buffer);
+    }
+}
+
+/// ADR 0023: codec volume and mute. The recording (xtask) must show the
+/// 1000 Hz tone at 50 % clearly quieter, and the muted tone not at all.
+#[test_case]
+fn volume_and_mute() {
+    let outs = audio::outputs();
+    assert!(!outs.is_empty(), "no outputs to choose from");
+    kprintln!("audio: outputs {:?}", outs);
+    play(0, 100);
+    audio::set_output_settings(50, false, 0).unwrap();
+    kprintln!("audio: 1000 Hz 500 ms at 50 % volume");
+    play(1000, 500);
+    play(0, 100);
+    audio::set_output_settings(50, true, 0).unwrap();
+    kprintln!("audio: 1000 Hz 300 ms muted");
+    play(1000, 300);
+    play(0, 100);
+    // Output choice: one output, then a key no output has (saved on another
+    // PC: plays everywhere), then back to every output at full volume.
+    audio::set_output_settings(100, false, outs[0].key).unwrap();
+    assert_eq!(audio::settings().only, Some(((outs[0].key >> 8) as u8, outs[0].key as u16 & 0xFF)));
+    audio::set_output_settings(100, false, 0x0E7F).unwrap();
+    audio::set_output_settings(100, false, 0).unwrap();
+    assert_eq!(audio::settings(), hda::OutputSettings::default());
+    for c in audio::controllers() {
+        assert_eq!(*c.verb_timeouts.lock(), 0, "verbs without a response");
+    }
+    kprintln!("audio: volume and mute done");
+}

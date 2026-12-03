@@ -399,6 +399,60 @@ fn vice_text_monitor_case(name: &str, fw: Fw, img: &Path, port: u16) -> CaseResu
     CaseResult { suite: "qemu", name: name.to_string(), ok, detail }
 }
 
+/// ADR 0023: the sound card settings in the Audio menu reach the codec. QEMU
+/// gets two codecs on one controller (`hda-output` at address 0, `hda-micro`
+/// at 1), so there are two outputs and the "Output jack" item appears. Mute is
+/// toggled, then the second output chosen; the kernel logs each change.
+fn vice_audio_menu_case(name: &str, fw: Fw, img: &Path) -> CaseResult {
+    let log_path = qemu::log_path(name);
+    let extra = [
+        "-audiodev",
+        "none,id=snd0",
+        "-device",
+        "intel-hda,id=hda",
+        "-device",
+        "hda-output,audiodev=snd0,bus=hda.0,cad=0",
+        "-device",
+        "hda-micro,audiodev=snd0,bus=hda.0,cad=1",
+    ];
+    let t0 = Instant::now();
+    let run = qemu::run_session(fw, img, &log_path, Duration::from_secs(60), name, &extra, "VICEBOOT-HOLD", |q| {
+        let key = |q: &mut qmp::Qmp, k: &str| -> R<()> {
+            q.execute("send-key", serde_json::json!({ "keys": [{"type": "qcode", "data": k}] }))?;
+            std::thread::sleep(Duration::from_millis(150));
+            Ok(())
+        };
+        std::thread::sleep(Duration::from_secs(2));
+        key(q, "f12")?;
+        std::thread::sleep(Duration::from_secs(1));
+        // Main menu row 7 = Audio; row 3 = Mute sound card; row 4 = Output
+        // jack, whose row 2 is the second output; F12 closes the menu.
+        let keys = ["down"; 7].into_iter().chain(["ret", "down", "down", "down", "ret", "down", "ret", "down", "down", "ret", "f12"]);
+        for k in keys {
+            key(q, k)?;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        Ok(())
+    });
+    let (ok, detail) = match run {
+        Err(e) => (false, e),
+        Ok((_, Err(e))) => (false, format!("{e} (log: {})", log_path.display())),
+        Ok((log, Ok(()))) => {
+            let paths: Vec<&str> = log.lines().filter(|l| l.starts_with("audio.path: ")).collect();
+            let settings: Vec<&str> = log.lines().filter(|l| l.starts_with("audio.settings: ")).collect();
+            let want = ["audio.settings: volume 100 %, mute on, output all", "audio.settings: volume 100 %, mute on, output codec 1 pin "];
+            if paths.len() != 2 {
+                (false, format!("want 2 output paths (two codecs), got {paths:?}"))
+            } else if settings.len() != 2 || !settings.iter().zip(want).all(|(s, w)| s.starts_with(w)) {
+                (false, format!("menu changes reached the kernel as {settings:?}, want {want:?}"))
+            } else {
+                (true, format!("{:.1} s; {}; {}", t0.elapsed().as_secs_f64(), paths.join(", "), settings.join(", ")))
+            }
+        }
+    };
+    CaseResult { suite: "qemu", name: name.to_string(), ok, detail }
+}
+
 /// Phase 10 (ADR 0019): the settings menu end to end. F12 over QMP (PS/2)
 /// opens it: the screen must be the main menu exactly as x64sc draws it on
 /// Linux; STOP (Esc) closes it and VICE's start screen comes back.
@@ -904,6 +958,10 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     if selected("vice-text-monitor-bios") {
         results.push(vice_text_monitor_case("vice-text-monitor-bios", Fw::Bios, &imgs.img, 46510));
     }
+    // 1d''. The Audio menu's sound card settings reach the codecs (ADR 0023).
+    if selected("vice-audio-menu-bios") {
+        results.push(vice_audio_menu_case("vice-audio-menu-bios", Fw::Bios, &imgs.img));
+    }
     // 1e. Phase 10: the settings menu (F12) end to end.
     for fw in [Fw::Bios, Fw::Uefi] {
         let name = format!("vice-settings-menu-{}", fw_tag(fw));
@@ -1044,11 +1102,27 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         if test == "audio" {
             // Phase 6: QEMU records what the guest plays; the WAV is checked here.
             // ICH6 HDA + output-only codec (BIOS and UEFI), ICH9 HDA + duplex codec (UEFI).
-            for (fw, ctrl, codec) in [(Fw::Bios, "intel-hda", "hda-output"), (Fw::Uefi, "intel-hda", "hda-output"), (Fw::Uefi, "ich9-intel-hda", "hda-duplex")] {
-                let name = if ctrl == "intel-hda" { format!("ktest-audio-{}", fw_tag(fw)) } else { format!("ktest-audio-ich9-duplex-{}", fw_tag(fw)) };
+            // ADR 0023: the same with verbs through the Immediate Command interface
+            // (`hda=immediate`) and with the position from LPIB (`hda=lpib`).
+            let immediate = make_images_with(&exe, &dir, "ktest-audio-immediate", Some("hda=immediate"))?;
+            let lpib = make_images_with(&exe, &dir, "ktest-audio-lpib", Some("hda=lpib"))?;
+            for (fw, ctrl, codec, variant) in [
+                (Fw::Bios, "intel-hda", "hda-output", ""),
+                (Fw::Uefi, "intel-hda", "hda-output", ""),
+                (Fw::Uefi, "ich9-intel-hda", "hda-duplex", ""),
+                (Fw::Uefi, "intel-hda", "hda-output", "immediate"),
+                (Fw::Bios, "ich9-intel-hda", "hda-duplex", "lpib"),
+            ] {
+                let base = if ctrl == "intel-hda" { "ktest-audio".to_string() } else { "ktest-audio-ich9-duplex".to_string() };
+                let name = if variant.is_empty() { format!("{base}-{}", fw_tag(fw)) } else { format!("{base}-{variant}-{}", fw_tag(fw)) };
                 if !selected(&name) {
                     continue;
                 }
+                let img = match variant {
+                    "immediate" => &immediate.img,
+                    "lpib" => &lpib.img,
+                    _ => &t.img,
+                };
                 let wav = out().join("test").join(format!("qemu-{name}.wav"));
                 let _ = std::fs::remove_file(&wav);
                 let dev = format!("wav,id=snd0,path={},out.frequency=48000,out.channels=2,out.format=s16", wav.display());
@@ -1058,7 +1132,7 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 let codec_dev = format!("{codec},audiodev=snd0,bus=hda.0,use-timer=false");
                 let ctrl_dev = format!("{ctrl},id=hda");
                 let devs = ["-audiodev", dev.as_str(), "-device", ctrl_dev.as_str(), "-device", codec_dev.as_str()];
-                let mut r = run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &devs, &["audio: tone sequence done"], &[])?;
+                let mut r = run_qemu_case_full(name, fw, Media::Img, img, Expect::UnitTests, &devs, &["audio: tone sequence done", "audio: volume and mute done"], &[])?;
                 if r.ok {
                     match wav::check_tone_sequence(&wav) {
                         Ok(s) => r.detail = format!("{}; recorded: {s}", r.detail),

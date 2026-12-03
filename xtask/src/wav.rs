@@ -51,7 +51,10 @@ struct Segment {
     end: usize, // exclusive
 }
 
-/// Checks the tone sequence. Returns a one-line summary.
+/// Checks the tone sequence of `ktest-audio`: 1000 Hz 1.5 s and 2000 Hz 1 s at
+/// full level with a silent gap, then 1000 Hz 0.5 s at the codec's 50 % volume
+/// (quieter, ADR 0023), then a tone played muted (must not appear at all).
+/// Returns a one-line summary.
 pub fn check_tone_sequence(path: &Path) -> R<String> {
     let w = read(path)?;
     if w.rate != 48000 || w.channels != 2 {
@@ -90,12 +93,12 @@ pub fn check_tone_sequence(path: &Path) -> R<String> {
             k += 1;
         }
     }
-    if segs.len() != 2 {
+    if segs.len() != 3 {
         let list: Vec<String> = segs.iter().map(|s| format!("{:.3}-{:.3} s", s.start as f64 / rate, s.end as f64 / rate)).collect();
-        return Err(format!("{} tone segments, want 2 (a dropout splits a tone): {}", segs.len(), list.join(", ")));
+        return Err(format!("{} tone segments, want 3 (a dropout splits a tone; a 4th is the muted tone): {}", segs.len(), list.join(", ")));
     }
     let mut notes = Vec::new();
-    for (seg, (freq, ms)) in segs.iter().zip([(1000.0, 1500.0), (2000.0, 1000.0)]) {
+    for (seg, (freq, ms, full)) in segs.iter().zip([(1000.0, 1500.0, true), (2000.0, 1000.0, true), (1000.0, 500.0, false)]) {
         let x = &left[seg.start..seg.end];
         let dur_ms = x.len() as f64 * 1000.0 / rate;
         if (dur_ms - ms).abs() > 25.0 {
@@ -116,8 +119,13 @@ pub fn check_tone_sequence(path: &Path) -> R<String> {
             return Err(format!("{freq} Hz tone level varies {lo:.0}..{hi:.0} RMS (dropout or glitch)"));
         }
         let peak = inner.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0) as f64;
-        if (peak - 16384.0).abs() > 16384.0 * 0.05 {
+        if full && (peak - 16384.0).abs() > 16384.0 * 0.05 {
             return Err(format!("{freq} Hz tone peaks at {peak}, want 16384 (gain wrong?)"));
+        }
+        // 50 % volume: clearly quieter but there. How much quieter depends on
+        // the codec model (QEMU maps gain steps linearly, real codecs in dB).
+        if !full && !(16384.0 * 0.1..=16384.0 * 0.9).contains(&peak) {
+            return Err(format!("{freq} Hz tone at 50 % volume peaks at {peak}, want 10..90 % of 16384 (volume not applied?)"));
         }
         // Clicks: |x[n+1] - 2x[n] + x[n-1]| <= peak * (2πf/rate)^2 for a clean sine.
         let w = 2.0 * std::f64::consts::PI * freq / rate;
@@ -213,8 +221,8 @@ mod tests {
 
     fn sequence() -> Vec<i16> {
         let mut v = vec![0i16; 2 * 4800];
-        for (f, n) in [(1000u32, 72000), (0, 9600), (2000, 48000)] {
-            let mut s = hda::tone::Sine::new(f.max(1), 48000, 16384);
+        for (f, n, amp) in [(1000u32, 72000, 16384), (0, 9600, 0), (2000, 48000, 16384), (0, 14400, 0), (1000, 24000, 11000)] {
+            let mut s = hda::tone::Sine::new(f.max(1), 48000, amp);
             for _ in 0..n {
                 let x = if f == 0 { 0 } else { s.next_sample() };
                 v.push(x);
@@ -251,6 +259,28 @@ mod tests {
         bad[gap..gap + 2 * 4800].copy_from_slice(&src);
         write_wav(&p, &bad);
         assert!(check_tone_sequence(&p).is_err(), "stale gap");
+        // The muted tone was heard: a fourth segment.
+        let mut bad = good.clone();
+        let mut s = hda::tone::Sine::new(1000, 48000, 16384);
+        bad.extend(std::iter::repeat_n(0, 2 * 4800));
+        for _ in 0..14400 {
+            let x = s.next_sample();
+            bad.extend([x, x]);
+        }
+        bad.extend(std::iter::repeat_n(0, 2 * 4800));
+        write_wav(&p, &bad);
+        assert!(check_tone_sequence(&p).unwrap_err().contains("tone segments"), "mute ignored");
+        // The volume change was ignored: the third tone at full level.
+        let mut bad = good.clone();
+        let third = 2 * (4800 + 72000 + 9600 + 48000 + 14400);
+        let mut s = hda::tone::Sine::new(1000, 48000, 16384);
+        for i in 0..24000 {
+            let x = s.next_sample();
+            bad[third + 2 * i] = x;
+            bad[third + 2 * i + 1] = x;
+        }
+        write_wav(&p, &bad);
+        assert!(check_tone_sequence(&p).unwrap_err().contains("50 % volume"), "volume ignored");
         std::fs::remove_file(&p).unwrap();
     }
 }

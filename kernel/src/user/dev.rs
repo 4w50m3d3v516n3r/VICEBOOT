@@ -12,7 +12,7 @@ use alloc::collections::VecDeque;
 
 use spin::Mutex;
 
-use super::sys::{EINVAL, ENOTTY, R, get, put, ubuf, ubuf_mut};
+use super::sys::{EINVAL, EIO, ENOENT, ENOTTY, R, get, put, ubuf, ubuf_mut};
 use crate::gfx::{self, Frame, Options, Rect, Standard};
 use crate::input::{self, Event};
 
@@ -30,6 +30,14 @@ pub const VB_IOC_SCREEN_INFO: u64 = 0x5642_0002;
 pub const VB_IOC_AUDIO_SPACE: u64 = 0x5642_0010;
 pub const VB_IOC_AUDIO_RATE: u64 = 0x5642_0011;
 pub const VB_IOC_AUDIO_LATENCY: u64 = 0x5642_0012;
+/// Codec output volume 0..=100 % (settings menu, ADR 0023).
+pub const VB_IOC_AUDIO_VOLUME: u64 = 0x5642_0013;
+/// Codec mute: 0 / 1.
+pub const VB_IOC_AUDIO_MUTE: u64 = 0x5642_0014;
+/// Output choice: 0 = every output, else a key from VB_IOC_AUDIO_OUTPUT_INFO.
+pub const VB_IOC_AUDIO_OUTPUT: u64 = 0x5642_0015;
+/// arg = index: returns key | device << 16 (0 line out, 1 speaker, 2 headphones), ENOENT past the end.
+pub const VB_IOC_AUDIO_OUTPUT_INFO: u64 = 0x5642_0016;
 /// /dev/vbinput: 0 = C64 mode, 1 = UI mode (settings menu).
 pub const VB_IOC_INPUT_MODE: u64 = 0x5642_0020;
 /// /dev/vbinput: bit 0 = symbolic mapping (else positional), bits 8..15 = layout (0 US, 1 German).
@@ -561,6 +569,28 @@ pub fn ioctl(d: Dev, req: u64, arg: u64) -> R {
             crate::audio::set_max_latency_ms(ms as u32);
             NULL_MAX.store(NULL_RATE * ms / 1000, core::sync::atomic::Ordering::Relaxed);
             Ok(0)
+        }
+        (Dev::Audio, VB_IOC_AUDIO_VOLUME | VB_IOC_AUDIO_MUTE | VB_IOC_AUDIO_OUTPUT) => {
+            let s = crate::audio::settings();
+            let key = s.only.map_or(0, |(cad, pin)| (cad as u32) << 8 | pin as u32);
+            let (volume, mute, key) = match req {
+                VB_IOC_AUDIO_VOLUME if arg <= 100 => (arg as u8, s.mute, key),
+                VB_IOC_AUDIO_MUTE => (s.volume, arg != 0, key),
+                VB_IOC_AUDIO_OUTPUT if arg <= 0xFFFF => (s.volume, s.mute, arg as u32),
+                _ => return Err(EINVAL),
+            };
+            crate::audio::set_output_settings(volume, mute, key).map_err(|_| EIO)?;
+            Ok(0)
+        }
+        (Dev::Audio, VB_IOC_AUDIO_OUTPUT_INFO) => {
+            let outs = crate::audio::outputs();
+            let o = outs.get(arg as usize).ok_or(ENOENT)?;
+            let device = match o.device {
+                ::hda::Device::LineOut => 0,
+                ::hda::Device::Speaker => 1,
+                _ => 2,
+            };
+            Ok((o.key | device << 16) as i64)
         }
         _ => Err(ENOTTY),
     }

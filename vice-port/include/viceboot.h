@@ -11,6 +11,10 @@
  *                 ioctl VB_IOC_AUDIO_SPACE: free space in frames;
  *                 ioctl VB_IOC_AUDIO_RATE: sample rate in Hz;
  *                 ioctl VB_IOC_AUDIO_LATENCY(arg = frames): the queue limit.
+ *                 ioctl VB_IOC_AUDIO_VOLUME / _MUTE / _OUTPUT: sound card
+ *                 volume, mute and output jack (codec amps and pins, ADR 0023);
+ *                 ioctl VB_IOC_AUDIO_OUTPUT_INFO(index): key = codec << 8 | pin,
+ *                 device (0 line out, 1 speaker, 2 headphones) in bits 17:16.
  *                 ioctl VB_IOC_KLOG(struct vb_buf *): the newest kernel log
  *                 text (system info, log viewer); returns its length.
  *   /dev/vbinput  read(): struct vb_event records, non-blocking (0 = none).
@@ -35,6 +39,10 @@
 #define VB_IOC_AUDIO_SPACE    0x56420010u
 #define VB_IOC_AUDIO_RATE     0x56420011u
 #define VB_IOC_AUDIO_LATENCY  0x56420012u
+#define VB_IOC_AUDIO_VOLUME   0x56420013u  /* arg = 0..100: sound card volume */
+#define VB_IOC_AUDIO_MUTE     0x56420014u  /* arg = 0/1 */
+#define VB_IOC_AUDIO_OUTPUT   0x56420015u  /* arg = 0 (all) or a key from OUTPUT_INFO */
+#define VB_IOC_AUDIO_OUTPUT_INFO 0x56420016u /* arg = index: key | device << 16, -1 past the end */
 #define VB_IOC_INPUT_MODE     0x56420020u
 #define VB_IOC_KEYMAP         0x56420021u
 #define VB_IOC_JOYMAP         0x56420022u

@@ -124,12 +124,61 @@ static int set_autosave(int v, void *param)
     return 0;
 }
 
+/* Sound card settings (ADR 0023): codec output volume, mute and output jack,
+ * applied by the kernel's HD Audio driver on the codec's amplifiers and pins.
+ * Without a sound card the kernel ignores them. */
+static int vb_audio_volume = 100, vb_audio_mute, vb_audio_output;
+
+static int vb_audio_ctl(unsigned long req, unsigned long arg)
+{
+    int fd = open(VB_DEV_AUDIO, O_WRONLY), r;
+
+    if (fd < 0) {
+        return -1;
+    }
+    r = ioctl(fd, req, arg);
+    close(fd);
+    return r;
+}
+
+static int set_audio_volume(int v, void *param)
+{
+    if (v < 0 || v > 100) {
+        return -1;
+    }
+    vb_audio_volume = v;
+    vb_audio_ctl(VB_IOC_AUDIO_VOLUME, (unsigned long)v);
+    return 0;
+}
+
+static int set_audio_mute(int v, void *param)
+{
+    vb_audio_mute = v ? 1 : 0;
+    vb_audio_ctl(VB_IOC_AUDIO_MUTE, (unsigned long)vb_audio_mute);
+    return 0;
+}
+
+/* 0 = every output, else codec address << 8 | pin (VB_IOC_AUDIO_OUTPUT_INFO).
+ * A value saved on another PC is kept; the kernel then plays on every output. */
+static int set_audio_output(int v, void *param)
+{
+    if (v < 0 || v > 0xFFFF) {
+        return -1;
+    }
+    vb_audio_output = v;
+    vb_audio_ctl(VB_IOC_AUDIO_OUTPUT, (unsigned long)v);
+    return 0;
+}
+
 static const resource_int_t resources_int[] = {
     { "VicebootKeymap", 0, RES_EVENT_NO, NULL, &vb_keymap, set_keymap, NULL },
     { "VicebootKeyLayout", 0, RES_EVENT_NO, NULL, &vb_layout, set_layout, NULL },
     { "VicebootPadSwap", 0, RES_EVENT_NO, NULL, &vb_padswap, set_padswap, NULL },
     { "VicebootMenuKey", 0x45, RES_EVENT_NO, NULL, &vbui_menu_key_usage, set_menukey, NULL },
     { "VicebootAutoSave", 1, RES_EVENT_NO, NULL, &vbui_autosave, set_autosave, NULL },
+    { "VicebootAudioVolume", 100, RES_EVENT_NO, NULL, &vb_audio_volume, set_audio_volume, NULL },
+    { "VicebootAudioMute", 0, RES_EVENT_NO, NULL, &vb_audio_mute, set_audio_mute, NULL },
+    { "VicebootAudioOutput", 0, RES_EVENT_NO, NULL, &vb_audio_output, set_audio_output, NULL },
     RESOURCE_INT_LIST_END
 };
 
@@ -483,6 +532,9 @@ UI_MENU_DEFINE_TOGGLE(MonitorServer)
 UI_MENU_DEFINE_STRING(MonitorServerAddress)
 UI_MENU_DEFINE_TOGGLE(Sound)
 UI_MENU_DEFINE_SLIDER(SoundVolume, 0, 100)
+UI_MENU_DEFINE_SLIDER(VicebootAudioVolume, 0, 100)
+UI_MENU_DEFINE_TOGGLE(VicebootAudioMute)
+UI_MENU_DEFINE_RADIO(VicebootAudioOutput)
 
 #define RADIO(label, res, value) \
     { .string = label, .type = MENU_ENTRY_RESOURCE_RADIO, .callback = radio_##res##_callback, \
@@ -627,14 +679,51 @@ static void video_menu_create(void)
     memcpy(video_menu + n, tail, sizeof tail);
 }
 
-static const ui_menu_entry_t audio_menu[] = {
+/* Audio: VICE's sound settings plus the sound card's (ADR 0023). "Output
+ * jack" is listed only when the kernel drives more than one output. */
+static const ui_menu_entry_t audio_menu_head[] = {
     TOGGLE("Sound", Sound),
-    { .string = "Volume", .type = MENU_ENTRY_RESOURCE_INT, .callback = slider_SoundVolume_callback,
-      .data = (ui_callback_data_t)"Volume (0-100)" },
+    { .string = "Emulator volume", .type = MENU_ENTRY_RESOURCE_INT, .callback = slider_SoundVolume_callback,
+      .data = (ui_callback_data_t)"Emulator volume (0-100)" },
+    { .string = "Sound card volume", .type = MENU_ENTRY_RESOURCE_INT, .callback = slider_VicebootAudioVolume_callback,
+      .data = (ui_callback_data_t)"Sound card volume (0-100)" },
+    TOGGLE("Mute sound card", VicebootAudioMute),
+};
+
+static const ui_menu_entry_t audio_menu_tail[] = {
     SUBMENU("SID", sid_c64_menu),
     SUBMENU("Sound output", sound_output_menu),
     SDL_MENU_LIST_END
 };
+
+#define VB_MAX_OUTPUTS 16
+
+static ui_menu_entry_t *audio_menu;
+static ui_menu_entry_t audio_output_menu[VB_MAX_OUTPUTS + 2];
+
+static void audio_menu_create(void)
+{
+    static const char *const device[] = { "Line out", "Speaker", "Headphones" };
+    size_t head = sizeof audio_menu_head / sizeof audio_menu_head[0];
+    size_t tail = sizeof audio_menu_tail / sizeof audio_menu_tail[0];
+    int n = 0, info;
+
+    audio_output_menu[n++] = (ui_menu_entry_t)RADIO("All outputs", VicebootAudioOutput, 0);
+    while (n <= VB_MAX_OUTPUTS && (info = vb_audio_ctl(VB_IOC_AUDIO_OUTPUT_INFO, (unsigned long)(n - 1))) > 0) {
+        int key = info & 0xFFFF, dev = (info >> 16) & 3, cad = key >> 8, pin = key & 0xFF;
+        char *label = cad ? lib_msprintf("%s (codec %d, pin %02x)", device[dev > 2 ? 2 : dev], cad, pin)
+                          : lib_msprintf("%s (pin %02x)", device[dev > 2 ? 2 : dev], pin);
+        audio_output_menu[n++] = (ui_menu_entry_t)RADIO(label, VicebootAudioOutput, key);
+    }
+    audio_output_menu[n] = (ui_menu_entry_t)SDL_MENU_LIST_END;
+
+    audio_menu = lib_calloc(head + 1 + tail, sizeof *audio_menu);
+    memcpy(audio_menu, audio_menu_head, sizeof audio_menu_head);
+    if (n > 2) {    /* "All outputs" plus at least two outputs */
+        audio_menu[head++] = (ui_menu_entry_t)RADIOMENU("Output jack", audio_output_menu);
+    }
+    memcpy(audio_menu + head, audio_menu_tail, sizeof audio_menu_tail);
+}
 
 static const ui_menu_entry_t machine_menu[] = {
     SUBMENU("Model", c64sc_model_menu),
@@ -830,7 +919,7 @@ static ui_menu_entry_t vbui_main_menu[] = {
     SUBMENU("Joysticks and gamepads", joystick_menu),
     SUBMENU("Keyboard", keyboard_menu),
     SUBMENU("Video", NULL),     /* set by vbui_init() */
-    SUBMENU("Audio", audio_menu),
+    SUBMENU("Audio", NULL),     /* set by vbui_init() */
     SUBMENU("Machine", machine_menu),
     SUBMENU("Network", network_menu_vb),
     SUBMENU("Snapshots", snapshot_menu),
@@ -882,7 +971,11 @@ void vbui_init(void)
     record_menu_create();
     rs232_menu_create();
     video_menu_create();
+    audio_menu_create();
     for (i = 0; vbui_main_menu[i].string != NULL; i++) {
+        if (strcmp(vbui_main_menu[i].string, "Audio") == 0) {
+            vbui_main_menu[i].data = (ui_callback_data_t)audio_menu;
+        }
         if (strcmp(vbui_main_menu[i].string, "RS232 (over TCP/IP)") == 0) {
             vbui_main_menu[i].data = (ui_callback_data_t)rs232_menu_vb;
         }

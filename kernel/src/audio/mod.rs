@@ -26,6 +26,8 @@ use crate::kprintln;
 static CONTROLLERS: Once<Vec<hda::Controller>> = Once::new();
 static OUT: Mutex<Option<Output>> = Mutex::new(None);
 static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+/// Volume, mute and output choice (settings menu); applied to the codecs.
+static SETTINGS: Mutex<::hda::OutputSettings> = Mutex::new(::hda::OutputSettings { volume: 100, mute: false, only: None });
 
 struct Output {
     ctrl: usize,
@@ -42,6 +44,8 @@ struct Output {
     max_latency: u64,
     /// Bytes the DMA engine may already have fetched beyond LPIB, plus 1 ms.
     lead: u64,
+    /// The position source fell back to LPIB while running and that was logged.
+    fallback_logged: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -134,11 +138,14 @@ impl Output {
 /// (silent until something is written).
 pub fn init() {
     let ctrls = CONTROLLERS.call_once(hda::find_controllers);
+    // The first controller with an analog output path: HDMI-only controllers
+    // and codecs (graphics cards, digital pins) have none (ADR 0015).
     let Some(i) = ctrls.iter().position(|c| c.plans.iter().any(|p| !p.paths.is_empty())) else {
         *PROBLEM.lock() = Some(if ctrls.is_empty() { "no HD Audio controller".into() } else { "no codec with an analog output".into() });
         return;
     };
-    match ctrls[i].start_output(48000) {
+    let settings = *SETTINGS.lock();
+    match ctrls[i].start_output(48000, &settings) {
         Ok(stream) => {
             let rate = stream.rate as u64;
             let lead = (stream.fifo_bytes as u64 + rate * FRAME / 1000).next_multiple_of(FRAME);
@@ -154,6 +161,7 @@ pub fn init() {
                 max_latency: rate * FRAME * 40 / 1000,
                 lead,
                 stream,
+                fallback_logged: false,
             });
         }
         Err(e) => *PROBLEM.lock() = Some(format!("hda{i}: output stream: {e}")),
@@ -173,7 +181,17 @@ pub fn poll() {
 /// Queues interleaved stereo frames (L, R, L, R, ...). Returns how many frames
 /// were taken: never more than fit under the latency limit.
 pub fn write(frames: &[i16]) -> usize {
-    OUT.lock().as_mut().map_or(0, |o| o.push(frames))
+    let mut g = OUT.lock();
+    let Some(o) = g.as_mut() else { return 0 };
+    let n = o.push(frames);
+    // Logged here, not in the timer tick that may have noticed it.
+    if !o.fallback_logged && o.stream.mismatches >= 1 && o.stream.source == hda::PositionSource::Lpib {
+        o.fallback_logged = true;
+        let why = o.stream.source_note.clone().unwrap_or_default();
+        drop(g);
+        kprintln!("audio.position: switched to LPIB ({why})");
+    }
+    n
 }
 
 /// Frames queued ahead of the DMA engine right now.
@@ -207,46 +225,107 @@ pub fn active() -> bool {
     OUT.lock().is_some()
 }
 
-fn device_name(d: ::hda::Device) -> &'static str {
-    match d {
-        ::hda::Device::LineOut => "line-out",
-        ::hda::Device::Speaker => "speaker",
-        ::hda::Device::HeadphoneOut => "headphones",
-        _ => "other",
+/// Where the DMA position comes from right now (None without output).
+pub fn position_source() -> Option<hda::PositionSource> {
+    OUT.lock().as_ref().map(|o| o.stream.source)
+}
+
+// ---------------------------------------------------------------- settings (menu)
+
+/// One output the user can choose: `key` = codec address << 8 | pin NID
+/// (never 0; 0 means "every output").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputChoice {
+    pub key: u32,
+    pub device: ::hda::Device,
+}
+
+/// The outputs of the playing controller, in plan order (line out, speaker,
+/// headphones per codec).
+pub fn outputs() -> Vec<OutputChoice> {
+    let Some(ctrl) = OUT.lock().as_ref().map(|o| o.ctrl) else { return Vec::new() };
+    let c = &controllers()[ctrl];
+    c.codecs
+        .iter()
+        .zip(&c.plans)
+        .flat_map(|(codec, plan)| plan.paths.iter().map(move |p| OutputChoice { key: (codec.addr as u32) << 8 | p.pin as u32, device: p.device }))
+        .collect()
+}
+
+pub fn settings() -> ::hda::OutputSettings {
+    *SETTINGS.lock()
+}
+
+/// Changes volume (0..=100 %), mute and output choice (`key` from `outputs`,
+/// 0 = every output) and sends them to the codecs. A key no output has
+/// (a setting saved on another PC) is kept but plays on every output.
+pub fn set_output_settings(volume: u8, mute: bool, key: u32) -> Result<(), String> {
+    let only = if key == 0 { None } else { Some(((key >> 8) as u8, key as u16 & 0xFF)) };
+    let s = ::hda::OutputSettings { volume: volume.min(100), mute, only };
+    let old = core::mem::replace(&mut *SETTINGS.lock(), s);
+    let Some(ctrl) = OUT.lock().as_ref().map(|o| o.ctrl) else { return Ok(()) };
+    if old == s {
+        return Ok(());
     }
+    let c = &controllers()[ctrl];
+    let r = c.apply_output_settings(&s);
+    let effective = ::hda::resolve_only(only, c.codecs.iter().zip(&c.plans));
+    kprintln!(
+        "audio.settings: volume {} %, mute {}, output {}{}",
+        s.volume,
+        if s.mute { "on" } else { "off" },
+        match effective {
+            Some((cad, pin)) => format!("codec {cad} pin {pin:#04x}"),
+            None => "all".into(),
+        },
+        match &r {
+            Ok(()) => String::new(),
+            Err(e) => format!(" (failed: {e})"),
+        }
+    );
+    r
 }
 
 pub fn report() {
     for (n, c) in controllers().iter().enumerate() {
         kprintln!(
-            "audio.hda{n}: {} version {}.{}, {} out / {} in streams, {} codec(s)",
+            "audio.hda{n}: {} version {}.{}, streams {} out / {} in / {} bidi, {}-bit DMA, codecs at {:#06x}",
             c.pci,
             c.version.0,
             c.version.1,
             c.out_streams,
             c.in_streams,
-            c.codecs.len()
+            c.bidi_streams,
+            if c.addr64 { 64 } else { 32 },
+            c.codec_mask
         );
+        match (&c.cmd_path, &c.cmd_note) {
+            (hda::CmdPath::Rings, _) => kprintln!("audio.cmd: hda{n} CORB/RIRB"),
+            (hda::CmdPath::Immediate, note) => kprintln!("audio.cmd: hda{n} immediate command interface ({})", note.as_deref().unwrap_or("")),
+        }
         for (codec, plan) in c.codecs.iter().zip(&c.plans) {
             kprintln!("audio.codec: hda{n} address {} vendor {:08x}, AFG {:#x}, {} widgets", codec.addr, codec.vendor, codec.afg, codec.widgets.len());
             for p in &plan.paths {
-                let hops: Vec<String> = p.hops.iter().map(|(nid, _)| format!("{nid:#04x}")).collect();
-                kprintln!("audio.path: pin {:#04x} {} -> {} (DAC {:#04x})", p.pin, device_name(p.device), hops.join(" -> "), p.dac());
+                kprintln!("audio.path: codec {}: {}", codec.addr, p.describe(codec));
             }
             for (pin, why) in &plan.skipped {
-                kprintln!("audio.skip: pin {pin:#04x}: {why}");
+                kprintln!("audio.skip: codec {}: pin {pin:#04x}: {why}", codec.addr);
             }
         }
     }
     let problem = PROBLEM.lock().clone();
     match (OUT.lock().as_ref(), problem) {
         (Some(o), _) => kprintln!(
-            "audio.out: hda{} {} Hz 16-bit stereo, ring {} KiB, FIFO {} B, latency limit {} ms",
+            "audio.out: hda{} {} Hz 16-bit stereo, ring {} KiB, FIFO {} B, latency limit {} ms, position from {}",
             o.ctrl,
             o.stats.rate,
             hda::RING_BYTES / 1024,
             o.stream.fifo_bytes,
-            o.max_latency * 1000 / (o.stats.rate as u64 * FRAME)
+            o.max_latency * 1000 / (o.stats.rate as u64 * FRAME),
+            match (o.stream.source, &o.stream.source_note) {
+                (hda::PositionSource::Buffer, _) => String::from("DMA position buffer"),
+                (hda::PositionSource::Lpib, note) => format!("LPIB ({})", note.as_deref().unwrap_or("")),
+            }
         ),
         (None, Some(p)) => kprintln!("audio.out: none ({p})"),
         (None, None) => kprintln!("audio.out: none (not initialised)"),

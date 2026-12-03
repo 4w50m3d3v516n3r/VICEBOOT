@@ -183,3 +183,107 @@ fn tone_frequency_and_amplitude() {
     tone::Sine::new(440, 44100, 1000).fill_stereo(&mut st);
     assert!(st.chunks(2).all(|f| f[0] == f[1]));
 }
+
+#[test]
+fn path_descriptions() {
+    let c = alc_like();
+    let p = plan_outputs(&c);
+    assert_eq!(p.paths[0].describe(&c), "DAC 0x02 -> Mixer 0x0c -> Pin 0x14 (Line Out)");
+    assert_eq!(p.paths[1].describe(&c), "DAC 0x02 -> Mixer 0x0c -> Pin 0x1b (Headphone)");
+    let q = qemu_output();
+    assert_eq!(plan_outputs(&q).paths[0].describe(&q), "DAC 0x02 -> Pin 0x03 (Line Out)");
+}
+
+#[test]
+fn volume_gain_steps() {
+    // 1.5 dB steps, 0 dB at step 87: 48 dB = 32 steps.
+    assert_eq!(volume_gain(OUT_AMP_CAPS, 100), 87);
+    assert_eq!(volume_gain(OUT_AMP_CAPS, 50), 71);
+    assert_eq!(volume_gain(OUT_AMP_CAPS, 1), 55);
+    // QEMU's DAC amp: 1 dB steps, 74 steps, 0 dB at 74: 48 dB = 48 steps.
+    let qemu = AMPCAP_MUTE | (3 << 16) | (74 << 8) | 74;
+    assert_eq!(volume_gain(qemu, 100), 74);
+    assert_eq!(volume_gain(qemu, 50), 50);
+    // A range smaller than 48 dB: 1 % is the bottom step.
+    let small = (0x1F << 16) | (3 << 8) | 3; // 8 dB steps, 0 dB at 3
+    assert_eq!(volume_gain(small, 1), 0);
+    assert_eq!(volume_gain(small, 100), 3);
+}
+
+#[test]
+fn volume_amp_is_the_first_with_steps() {
+    let c = alc_like();
+    let p = plan_outputs(&c);
+    let amps = p.paths[0].amps(&c);
+    let order: Vec<(u16, bool)> = amps.iter().map(|a| (a.nid, a.output)).collect();
+    assert_eq!(order, [(0x02, true), (0x0c, false), (0x0c, true), (0x14, true)]);
+    assert_eq!(p.paths[0].volume_amp(&c).unwrap().nid, 0x02);
+    // A DAC without gain steps: the mixer's input amp takes over.
+    let mut c2 = alc_like();
+    c2.widgets[0].amp_out = AMPCAP_MUTE;
+    assert_eq!(plan_outputs(&c2).paths[0].volume_amp(&c2), Some(Amp { nid: 0x0c, output: false, index: 0, caps: IN_AMP_CAPS }));
+}
+
+#[test]
+fn output_settings_verbs() {
+    let c = alc_like();
+    let p = plan_outputs(&c);
+    // Defaults: everything at 0 dB, both pins on.
+    let v = output_verbs(&c, &p, &OutputSettings::default());
+    for want in [
+        verb4(0, 0x02, SET_AMP, 0xB057),
+        verb4(0, 0x0c, SET_AMP, 0x7017),
+        verb(0, 0x14, SET_PIN_CONTROL, PINCTL_OUT),
+        verb(0, 0x1b, SET_PIN_CONTROL, PINCTL_OUT | PINCTL_HP),
+    ] {
+        assert!(v.contains(&want), "missing {want:#010x} in {v:08x?}");
+    }
+    // Each amp/pin once.
+    let mut keys: Vec<u32> = v.iter().map(|x| x & 0xFFFF_FF00).collect();
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), v.len(), "{v:08x?}");
+    // Volume 50 %: only the DAC amp changes.
+    let v = output_verbs(&c, &p, &OutputSettings { volume: 50, ..Default::default() });
+    assert!(v.contains(&verb4(0, 0x02, SET_AMP, 0xB000 | 71)));
+    assert!(v.contains(&verb4(0, 0x0c, SET_AMP, 0x7017)));
+    // Mute: the DAC amp's mute bit, pins stay on.
+    let v = output_verbs(&c, &p, &OutputSettings { mute: true, ..Default::default() });
+    assert!(v.contains(&verb4(0, 0x02, SET_AMP, 0xB000 | AMP_MUTE | 0x57)));
+    assert!(v.contains(&verb(0, 0x14, SET_PIN_CONTROL, PINCTL_OUT)));
+    // Volume 0 is mute too.
+    let v0 = output_verbs(&c, &p, &OutputSettings { volume: 0, ..Default::default() });
+    assert!(v0.iter().any(|&x| x & 0xFFFF_FF00 == verb4(0, 0x02, SET_AMP, 0xB000) && x as u16 & AMP_MUTE != 0), "{v0:08x?}");
+    // Only the headphones.
+    let v = output_verbs(&c, &p, &OutputSettings { only: Some((0, 0x1b)), ..Default::default() });
+    assert!(v.contains(&verb(0, 0x14, SET_PIN_CONTROL, 0)));
+    assert!(v.contains(&verb(0, 0x1b, SET_PIN_CONTROL, PINCTL_OUT | PINCTL_HP)));
+}
+
+#[test]
+fn mute_without_mute_capable_amps() {
+    // No amp can mute: the pin's output is switched off instead.
+    let mut c = qemu_output();
+    for w in &mut c.widgets {
+        w.amp_out &= !AMPCAP_MUTE;
+    }
+    let p = plan_outputs(&c);
+    let v = output_verbs(&c, &p, &OutputSettings { mute: true, ..Default::default() });
+    assert!(v.contains(&verb(0, 3, SET_PIN_CONTROL, 0)), "{v:08x?}");
+    // The volume amp can't mute, but the pin's amp can: that one mutes.
+    let mut c = qemu_output();
+    c.widgets[0].amp_out &= !AMPCAP_MUTE;
+    let v = output_verbs(&c, &p, &OutputSettings { mute: true, ..Default::default() });
+    assert!(v.contains(&verb4(0, 3, SET_AMP, 0xB000 | AMP_MUTE | 0x57)), "{v:08x?}");
+    assert!(v.contains(&verb(0, 3, SET_PIN_CONTROL, PINCTL_OUT)));
+}
+
+#[test]
+fn saved_output_choice_from_another_pc() {
+    let c = alc_like();
+    let p = plan_outputs(&c);
+    assert_eq!(resolve_only(Some((0, 0x1b)), [(&c, &p)].into_iter()), Some((0, 0x1b)));
+    assert_eq!(resolve_only(Some((0, 0x15)), [(&c, &p)].into_iter()), None); // not a planned output
+    assert_eq!(resolve_only(Some((2, 0x1b)), [(&c, &p)].into_iter()), None); // no such codec
+    assert_eq!(resolve_only(None, [(&c, &p)].into_iter()), None);
+}

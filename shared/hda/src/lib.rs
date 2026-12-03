@@ -53,6 +53,9 @@ pub const PARAM_PIN_CAPS: u8 = 0x0C;
 pub const PARAM_AMP_IN: u8 = 0x0D;
 pub const PARAM_CONN_LEN: u8 = 0x0E;
 pub const PARAM_AMP_OUT: u8 = 0x12;
+/// Connection list length (parameter 0x0E): long form flag, entry count.
+pub const CONN_LEN_LONG: u32 = 1 << 7;
+pub const CONN_LEN_MASK: u32 = 0x7F;
 
 // ------------------------------------------------------------------ widgets
 
@@ -381,6 +384,194 @@ pub fn setup_verbs(c: &Codec, plan: &Plan, tag: u8, format: u16) -> Vec<u32> {
         }
     }
     v
+}
+
+// ------------------------------------------------------------------ path description
+
+impl Kind {
+    /// Name used in the boot log.
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Output => "DAC",
+            Kind::Input => "ADC",
+            Kind::Mixer => "Mixer",
+            Kind::Selector => "Selector",
+            Kind::Pin => "Pin",
+            Kind::Power => "Power",
+            Kind::VolumeKnob => "Knob",
+            Kind::Beep => "Beep",
+            Kind::Other(_) => "Widget",
+        }
+    }
+}
+
+impl Device {
+    pub fn label(self) -> &'static str {
+        match self {
+            Device::LineOut => "Line Out",
+            Device::Speaker => "Speaker",
+            Device::HeadphoneOut => "Headphone",
+            _ => "other",
+        }
+    }
+}
+
+impl Path {
+    /// The path from the converter to the jack, e.g.
+    /// `DAC 0x02 -> Mixer 0x0c -> Pin 0x14 (Line Out)`.
+    pub fn describe(&self, c: &Codec) -> alloc::string::String {
+        let hops: Vec<alloc::string::String> = self
+            .hops
+            .iter()
+            .rev()
+            .map(|&(nid, _)| alloc::format!("{} {nid:#04x}", c.widget(nid).map_or("?", |w| w.kind().label())))
+            .collect();
+        alloc::format!("{} ({})", hops.join(" -> "), self.device.label())
+    }
+}
+
+// ------------------------------------------------------------------ volume, mute, output choice
+
+/// Amplifier capabilities (parameters 0x0D/0x12, §7.3.4.10).
+pub const AMPCAP_MUTE: u32 = 1 << 31;
+pub fn amp_offset(caps: u32) -> u16 {
+    (caps & 0x7F) as u16
+}
+pub fn amp_steps(caps: u32) -> u16 {
+    ((caps >> 8) & 0x7F) as u16
+}
+/// Size of one gain step in 1/4 dB.
+pub fn amp_step_quarter_db(caps: u32) -> u32 {
+    ((caps >> 16) & 0x7F) + 1
+}
+
+/// Set Amplifier Gain/Mute payload bits (§7.3.3.7).
+pub const AMP_SET_OUTPUT: u16 = 1 << 15;
+pub const AMP_SET_INPUT: u16 = 1 << 14;
+pub const AMP_SET_LEFT: u16 = 1 << 13;
+pub const AMP_SET_RIGHT: u16 = 1 << 12;
+pub const AMP_SET_INDEX_SHIFT: u16 = 8;
+pub const AMP_MUTE: u16 = 1 << 7;
+
+/// The volume range the slider covers: 100 % is 0 dB, 1 % is this much
+/// lower (or the amplifier's whole range below 0 dB, if that is smaller).
+pub const VOLUME_RANGE_QUARTER_DB: u32 = 48 * 4;
+
+/// What the user chose (settings menu): codec volume in percent (0 = mute),
+/// mute, and which output plays (`only`: codec address and pin, resolved with
+/// `resolve_only`; `None` means every planned output).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputSettings {
+    pub volume: u8,
+    pub mute: bool,
+    pub only: Option<(u8, u16)>,
+}
+
+impl Default for OutputSettings {
+    fn default() -> Self {
+        OutputSettings { volume: 100, mute: false, only: None }
+    }
+}
+
+/// One amplifier on a path: widget, output (or input `index`) side, caps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Amp {
+    pub nid: u16,
+    pub output: bool,
+    pub index: u8,
+    pub caps: u32,
+}
+
+impl Amp {
+    fn payload(&self, gain: u16, mute: bool) -> u16 {
+        let side = if self.output { AMP_SET_OUTPUT } else { AMP_SET_INPUT | (self.index as u16) << AMP_SET_INDEX_SHIFT };
+        side | AMP_SET_LEFT | AMP_SET_RIGHT | if mute { AMP_MUTE } else { 0 } | gain.min(0x7F)
+    }
+}
+
+impl Path {
+    /// The amplifiers the signal passes, from the DAC to the pin: each
+    /// widget's input amp (mixers, on the connection used) then its output amp.
+    pub fn amps(&self, c: &Codec) -> Vec<Amp> {
+        let mut v = Vec::new();
+        // hops[i] takes its input from hops[i + 1] through connection hops[i].1.
+        for &(nid, idx) in self.hops.iter().rev() {
+            let Some(w) = c.widget(nid) else { continue };
+            if w.kind() == Kind::Mixer && w.caps & WCAP_IN_AMP != 0 {
+                v.push(Amp { nid, output: false, index: idx as u8, caps: w.amp_in });
+            }
+            if w.caps & WCAP_OUT_AMP != 0 {
+                v.push(Amp { nid, output: true, index: 0, caps: w.amp_out });
+            }
+        }
+        v
+    }
+
+    /// The amplifier that sets this path's volume: the first one after the DAC
+    /// that has gain steps.
+    pub fn volume_amp(&self, c: &Codec) -> Option<Amp> {
+        self.amps(c).into_iter().find(|a| amp_steps(a.caps) > 0)
+    }
+}
+
+/// Gain step for `volume` percent (1..=100): 100 % is 0 dB (the caps' offset),
+/// lower values go down linearly in dB over at most `VOLUME_RANGE_QUARTER_DB`.
+pub fn volume_gain(caps: u32, volume: u8) -> u16 {
+    let zero_db = amp_offset(caps).min(amp_steps(caps));
+    let range = (VOLUME_RANGE_QUARTER_DB / amp_step_quarter_db(caps)).min(zero_db as u32);
+    let down = (100 - volume.clamp(1, 100) as u32) * range;
+    zero_db - ((down + 50) / 100) as u16
+}
+
+/// The verbs that apply `s` to the outputs `setup_verbs` switched on:
+/// - output choice: pins of unchosen paths get output disabled (pin control 0);
+/// - volume: on each path's volume amp (the others stay at 0 dB);
+/// - mute (or volume 0): the volume amp's mute; if it has none, every amp on
+///   the path that has one; if no amp can mute, the pin's output is disabled.
+///
+/// Amps shared by several paths get the same value from each of them, except
+/// where one path's volume amp is another's plain amp: the volume setting is
+/// sent last and wins.
+pub fn output_verbs(c: &Codec, plan: &Plan, s: &OutputSettings) -> Vec<u32> {
+    let a = c.addr;
+    let chosen = |p: &Path| s.only.is_none_or(|(cad, pin)| cad == a && pin == p.pin);
+    let mute = s.mute || s.volume == 0;
+    let (mut plain, mut vol, mut pins) = (Vec::new(), Vec::new(), Vec::new());
+    for p in &plan.paths {
+        let amps = p.amps(c);
+        let va = p.volume_amp(c);
+        let va_mutes = va.is_some_and(|x| x.caps & AMPCAP_MUTE != 0);
+        let any_mutes = amps.iter().any(|x| x.caps & AMPCAP_MUTE != 0);
+        for x in &amps {
+            if Some(*x) == va {
+                let gain = volume_gain(x.caps, s.volume);
+                vol.push(verb4(a, x.nid, SET_AMP, x.payload(gain, mute && va_mutes)));
+            } else {
+                let m = mute && !va_mutes && x.caps & AMPCAP_MUTE != 0;
+                plain.push(verb4(a, x.nid, SET_AMP, x.payload(amp_0db(x.caps), m)));
+            }
+        }
+        let pin = c.widget(p.pin).unwrap();
+        let on = chosen(p) && !(mute && !any_mutes);
+        let hp = p.device == Device::HeadphoneOut && pin.pin_caps & PINCAP_HP_DRIVE != 0;
+        let ctl = if on { PINCTL_OUT | if hp { PINCTL_HP } else { 0 } } else { 0 };
+        pins.push(verb(a, p.pin, SET_PIN_CONTROL, ctl));
+    }
+    let mut v = Vec::new();
+    for x in plain.into_iter().chain(vol).chain(pins) {
+        // A later verb for the same amp (side, index, channels) or pin
+        // replaces an earlier one: they differ only in the low 8 bits.
+        v.retain(|&y: &u32| y & 0xFFFF_FF00 != x & 0xFFFF_FF00);
+        v.push(x);
+    }
+    v
+}
+
+/// `only` if some codec's plan drives that pin, else `None` (every output):
+/// a choice saved on another PC must not silence this one.
+pub fn resolve_only<'a>(only: Option<(u8, u16)>, mut plans: impl Iterator<Item = (&'a Codec, &'a Plan)>) -> Option<(u8, u16)> {
+    let (cad, pin) = only?;
+    plans.any(|(c, p)| c.addr == cad && p.paths.iter().any(|x| x.pin == pin)).then_some((cad, pin))
 }
 
 // ------------------------------------------------------------------ formats
