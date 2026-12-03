@@ -162,6 +162,10 @@ void ui_init_with_args(int *argc, char **argv)
         resources_set_default_int("BinaryMonitorServer", 1);
         resources_set_string("BinaryMonitorServerAddress", "ip4://0.0.0.0:6502");
         resources_set_int("BinaryMonitorServer", 1);
+        /* VICE's text monitor over telnet: off by default (no password, like
+         * the binary monitor); when switched on, reachable from the LAN. */
+        resources_set_default_string("MonitorServerAddress", (char *)"ip4://0.0.0.0:6510");
+        resources_set_string("MonitorServerAddress", "ip4://0.0.0.0:6510");
         /* VICE writes printer output (print.dump, prngfx000.bmp) and other
          * relative paths to its working directory; "/" is the read-only
          * ramdisk. /output is on the boot partition (RAM after an ISO boot). */

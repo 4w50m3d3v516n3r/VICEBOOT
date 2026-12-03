@@ -118,12 +118,15 @@ fn make_images_conf(kernel: &Path, dir: &Path, stem: &str, conf: PathBuf) -> R<I
     let iso = dir.join(format!("{stem}.iso"));
     image::build_img(&p, &img)?;
     image::build_iso(&p, &iso)?;
-    let img_mbr = if stem == "viceboot" {
-        let m = cache().join("viceboot-mbr.img");
-        image::build_img_mbr(&p, &m)?;
-        Some(m)
-    } else {
-        None
+    // The MBR image: delivered (Windows gives its partition a drive letter,
+    // ADR 0022), booted by the boot tests, and saved to by ktest-persist.
+    let img_mbr = match stem {
+        "viceboot" | "ktest-persist" => {
+            let m = dir.join(format!("{stem}-mbr.img"));
+            image::build_img_mbr(&p, &m)?;
+            Some(m)
+        }
+        _ => None,
     };
     Ok(Images { img, iso, img_mbr })
 }
@@ -133,6 +136,9 @@ fn cmd_build(release: bool) -> R<Images> {
     let k = kernel::build(release, &[])?;
     let imgs = make_images(&k, &out(), "viceboot")?;
     eprintln!("xtask: built {} and {}", imgs.img.display(), imgs.iso.display());
+    if let Some(m) = &imgs.img_mbr {
+        eprintln!("xtask: built {} (MBR: the stick's partition gets a drive letter in Windows)", m.display());
+    }
     // Same kernel with `cmdline: debug` (kernel log on screen) for real PCs: Windows
     // gives the stick's EFI system partition no drive letter, so limine.conf can't
     // simply be edited there.
@@ -316,6 +322,77 @@ fn vice_keyboard_monitor_case(name: &str, fw: Fw, img: &Path, port: u16) -> Case
                     (true, format!("{:.1} s; typed `PRINT 42`, the monitor read ` 42` on row {} of the C64 screen", t0.elapsed().as_secs_f64(), i + 2))
                 }
                 _ => (false, format!("screen over the monitor doesn't show PRINT 42 / 42: {:?}", rows.iter().filter(|r| !r.is_empty()).collect::<Vec<_>>())),
+            }
+        }
+    };
+    CaseResult { suite: "qemu", name: name.to_string(), ok, detail }
+}
+
+/// VICE's text monitor over telnet (TCP 6510): switched on in the settings
+/// menu as a user would (F12 > Network > Telnet monitor), then a memory dump
+/// of the C64 screen from the host.
+fn vice_text_monitor_case(name: &str, fw: Fw, img: &Path, port: u16) -> CaseResult {
+    use std::io::{Read, Write};
+    let log_path = qemu::log_path(name);
+    let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{port}-:6510");
+    let extra = ["-netdev", netdev.as_str(), "-device", "virtio-net-pci,netdev=n0"];
+    let t0 = Instant::now();
+    let run = qemu::run_session(fw, img, &log_path, Duration::from_secs(60), name, &extra, "VICEBOOT-HOLD", |q| {
+        let key = |q: &mut qmp::Qmp, k: &str| -> R<()> {
+            q.execute("send-key", serde_json::json!({ "keys": [{"type": "qcode", "data": k}] }))?;
+            std::thread::sleep(Duration::from_millis(150));
+            Ok(())
+        };
+        std::thread::sleep(Duration::from_secs(2));
+        key(q, "f12")?;
+        std::thread::sleep(Duration::from_secs(1));
+        // Main menu row 9 = Network; three rows down = Telnet monitor
+        // (text rows and titles are skipped); F12 closes the menu.
+        for k in ["down"; 9].into_iter().chain(["ret", "down", "down", "down", "ret", "f12"]) {
+            key(q, k)?;
+        }
+        let addr = format!("127.0.0.1:{port}");
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut out = Vec::new();
+        loop {
+            // QEMU's forwarding accepts the connection even when nothing
+            // listens in the guest (then it closes at once): retry until the
+            // monitor answers.
+            if let Ok(mut c) = std::net::TcpStream::connect(&addr) {
+                c.set_read_timeout(Some(Duration::from_secs(3))).map_err(|e| e.to_string())?;
+                if c.write_all(b"m 0400 0427\n").is_ok() {
+                    let mut buf = [0u8; 1024];
+                    while let Ok(n) = c.read(&mut buf) {
+                        if n == 0 {
+                            break;
+                        }
+                        out.extend_from_slice(&buf[..n]);
+                        if String::from_utf8_lossy(&out).contains(">C:0420") {
+                            break;
+                        }
+                    }
+                    let _ = c.write_all(b"x\n");
+                }
+                if !out.is_empty() {
+                    break;
+                }
+            }
+            if Instant::now() > until {
+                return Err("no answer from the telnet monitor on TCP 6510".to_string());
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    });
+    let (ok, detail) = match run {
+        Err(e) => (false, e),
+        Ok((_, Err(e))) => (false, format!("{e} (log: {})", log_path.display())),
+        Ok((_, Ok(text))) => {
+            let rows: Vec<&str> = text.lines().filter(|l| l.contains(">C:04")).collect();
+            if rows.len() >= 3 {
+                (true, format!("{:.1} s; menu switched it on, `m 0400 0427` over telnet: {:?}", t0.elapsed().as_secs_f64(), rows[0].trim()))
+            } else {
+                (false, format!("unexpected monitor answer: {text:?}"))
             }
         }
     };
@@ -540,8 +617,11 @@ fn screenshot_checker_rejects_wrong_image(good_png: &Path, log: &str) -> CaseRes
 /// Phase 4b: boot `tests/persist.rs` twice from one writable copy of its image.
 /// Boot 1 writes, boot 2 must find it; mtools and fsck.fat check the image after
 /// each boot (the host tools are the reference for "really on the disk").
-fn persist_case(fw: Fw, img: &Path) -> R<CaseResult> {
-    let name = format!("ktest-persist-{}", fw_tag(fw));
+fn persist_case(fw: Fw, img: &Path, mbr: bool) -> R<CaseResult> {
+    let name = format!("ktest-persist-{}{}", fw_tag(fw), if mbr { "-mbr" } else { "" });
+    // The FAT32 partition starts at sector 2048 on both; it ends before the
+    // backup GPT (33 sectors) on GPT, at the end of the disk on MBR.
+    let part_end: usize = if mbr { 262_144 } else { 262_111 };
     if !selected(&name) {
         return Ok(skipped(name));
     }
@@ -559,7 +639,7 @@ fn persist_case(fw: Fw, img: &Path) -> R<CaseResult> {
     let fsck = || -> R<()> {
         let vol = cache().join(format!("{name}.fat"));
         let data = std::fs::read(&disk).map_err(|e| e.to_string())?;
-        std::fs::write(&vol, &data[2048 * 512..(262_111) * 512]).map_err(|e| e.to_string())?;
+        std::fs::write(&vol, &data[2048 * 512..part_end * 512]).map_err(|e| e.to_string())?;
         let o = std::process::Command::new("fsck.fat").arg("-n").arg(&vol).output().map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&vol);
         if o.status.success() { Ok(()) } else { Err(format!("fsck.fat: {}", String::from_utf8_lossy(&o.stdout).lines().take(6).collect::<Vec<_>>().join(" / "))) }
@@ -803,6 +883,10 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             results.push(vice_keyboard_monitor_case(&name, fw, &imgs.img, port));
         }
     }
+    // 1d'. VICE's text monitor, switched on in the menu (one firmware is enough).
+    if selected("vice-text-monitor-bios") {
+        results.push(vice_text_monitor_case("vice-text-monitor-bios", Fw::Bios, &imgs.img, 46510));
+    }
     // 1e. Phase 10: the settings menu (F12) end to end.
     for fw in [Fw::Bios, Fw::Uefi] {
         let name = format!("vice-settings-menu-{}", fw_tag(fw));
@@ -973,7 +1057,9 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         }
         if test == "persist" {
             for fw in [Fw::Bios, Fw::Uefi] {
-                results.push(persist_case(fw, &t.img)?);
+                results.push(persist_case(fw, &t.img, false)?);
+                // The MBR image (ADR 0022): settings saved where Windows sees them.
+                results.push(persist_case(fw, t.img_mbr.as_ref().ok_or("no MBR test image")?, true)?);
             }
             continue;
         }

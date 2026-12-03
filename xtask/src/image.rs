@@ -174,8 +174,9 @@ pub fn build_img(p: &Payload, out: &Path) -> R<()> {
 
 /// The same boot filesystem on an **MBR** disk: one bootable FAT32 partition
 /// (type 0x0C), like a stick prepared by Rufus in ISO mode or formatted by
-/// Windows. Not a release format: the test that VICEBOOT finds its boot
-/// partition on such sticks too (Phase 4b, found on LAPTOP-VEGA).
+/// Windows. Delivered as `out/viceboot-mbr.img` (ADR 0022: Windows gives the
+/// partition a drive letter); also the test that VICEBOOT finds its boot
+/// partition on such sticks (Phase 4b, found on LAPTOP-VEGA).
 pub fn build_img_mbr(p: &Payload, out: &Path) -> R<()> {
     build_img_as(p, out, true)
 }

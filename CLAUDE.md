@@ -41,7 +41,7 @@ The full specification is in `docs/SPEC.md`. It is NOT auto-loaded (too long).
 All `xtask` commands run inside WSL2 (Ubuntu-24.04). From Windows tools, use
 `wsl.exe -d Ubuntu-24.04 -e bash -lc 'cd /mnt/f/src/c64power && cargo xtask ...'`
 (`-e` avoids a second shell expanding `$vars`; from Git Bash also set `MSYS_NO_PATHCONV=1`).
-- `cargo xtask build [--release]`: build bootable images → `out/viceboot.img` / `.iso` (boots straight into VICE x64sc), plus `out/viceboot-debug.img` / `.iso` (kernel log on screen, for real PCs) `out/viceboot-video.img` (C64 test picture with key controls) and `out/viceboot-input.img` (input events on screen), docs/usb-stick.md. Builds VICE via `xtask/src/vice.rs` (pristine `vice/` + overlay `vice-port/`). Images contain the ROMs from `roms/`: never publish them
+- `cargo xtask build [--release]`: build bootable images → `out/viceboot-mbr.img` (recommended for sticks: Windows shows its files), `out/viceboot.img` / `.iso` (boots straight into VICE x64sc), plus `out/viceboot-debug.img` / `.iso` (kernel log on screen, for real PCs) `out/viceboot-video.img` (C64 test picture with key controls) and `out/viceboot-input.img` (input events on screen), docs/usb-stick.md. Builds VICE via `xtask/src/vice.rs` (pristine `vice/` + overlay `vice-port/`). Images contain the ROMs from `roms/`: never publish them
 - `cargo xtask qemu [--bios|--uefi] [--iso]`: interactive QEMU run
 - `cargo xtask test qemu`: fast headless test suite (run before every commit)
 - `cargo xtask test vbox`: VirtualBox acceptance tests (BIOS + EFI, img + ISO; throw-away VMs `viceboot-test-*`)

@@ -5,7 +5,22 @@
 
 ## What to write
 
-Use `out/viceboot.img` (raw GPT disk image, boots BIOS and UEFI). `out/viceboot.iso` also boots
+**Use `out/viceboot-mbr.img`** (raw MBR disk image, boots BIOS and UEFI; ADR 0022). Windows
+gives its partition a drive letter (`VICEBOOT`), so you can open the folders VICEBOOT writes to
+in Explorer:
+
+| Folder | What's in it |
+|---|---|
+| `disks` | your C64 files (copy them here), disks and files saved from the C64 |
+| `output` | printer output (`print.dump`, `prngfx000.bmp`, ...) |
+| `config` | the saved settings, snapshots |
+| `logs` | `vice.log`, `crash.txt` |
+
+Leave `EFI` and `boot` alone: without them the stick doesn't start. Eject the stick in Windows
+before unplugging it.
+
+`out/viceboot.img` (GPT) is the same system with an EFI system partition, for which Windows shows
+no drive letter; use it if a PC refuses to boot the MBR image. `out/viceboot.iso` also boots
 when written raw (it's a hybrid ISO), **but then nothing is saved**: the ISO filesystem is
 read-only, so settings (F12 > Save settings), snapshots and logs live in RAM and are gone at
 power-off. The menu's *Save settings* says so, and *System info* shows where `/config` is
@@ -19,7 +34,7 @@ Writing the image **erases the whole stick**.
 
 1. Download Rufus from https://rufus.ie (portable version is fine).
 2. Device: select the USB stick. Double-check the drive letter and size.
-3. Boot selection: **SELECT** → `F:\src\c64power\out\viceboot.img`.
+3. Boot selection: **SELECT** → `F:\src\c64power\out\viceboot-mbr.img`.
    Rufus recognises a raw disk image and greys out the partition/file system options.
    If it asks, choose **"Write in DD Image mode"**.
 4. START, and confirm the warning.
@@ -27,13 +42,13 @@ Writing the image **erases the whole stick**.
 ## Windows: balenaEtcher
 
 1. Download from https://etcher.balena.io.
-2. "Flash from file" → `viceboot.img`, "Select target" → the stick, "Flash!".
+2. "Flash from file" → `viceboot-mbr.img`, "Select target" → the stick, "Flash!".
 
 ## Linux
 
 ```bash
 lsblk                       # find the stick, e.g. /dev/sdX. NOT a partition (/dev/sdX1)
-sudo dd if=out/viceboot.img of=/dev/sdX bs=4M conv=fsync status=progress
+sudo dd if=out/viceboot-mbr.img of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
 (`cargo xtask usb-image /dev/sdX` from SPEC §4 is not implemented yet. It can't be tested from
@@ -43,7 +58,7 @@ WSL2, which has no direct access to USB drives.)
 
 | Image | On screen |
 |---|---|
-| `out/viceboot.img` | **The C64** (Phase 9): VICE starts straight away, `READY.` with a blinking cursor after about 2 s |
+| `out/viceboot-mbr.img` (recommended), `out/viceboot.img` | **The C64** (Phase 9): VICE starts straight away, `READY.` with a blinking cursor after about 2 s |
 | `out/viceboot-debug.img` | The kernel log (ending with `VICEBOOT-RESULT: PASS` / `VICEBOOT-HOLD`), a 10 s countdown, then the C64. With `cmdline: debug input-echo`: an input echo (keys, mouse, gamepads) instead of the C64 |
 | `out/viceboot-input.img` | The kernel log, then every key, mouse and gamepad event as a line on screen (input hardware check without VICE) |
 | `out/viceboot-video.img` | The Phase 5 **C64 test picture** through the real picture pipeline at 50 Hz |
@@ -80,7 +95,8 @@ depends on how the stick was written:
 
 | How the stick was written | Partition table | Saving |
 |---|---|---|
-| `viceboot.img` with Rufus in **DD image mode**, balenaEtcher, or `dd` | GPT | works (partition found by its GPT GUID) |
+| `viceboot-mbr.img` with Rufus in **DD image mode**, balenaEtcher, or `dd` (recommended) | MBR | works (found by the MBR disk ID + partition number); Windows shows the files |
+| `viceboot.img` the same way | GPT | works (partition found by its GPT GUID); no drive letter in Windows |
 | Rufus with the ISO in **ISO image mode**, or files copied onto a FAT32 stick formatted by Windows | usually MBR + FAT32 | works (found by the MBR disk ID + partition number, since 2026-12-01) |
 | `viceboot.iso` written raw (DD) | ISO 9660 (hybrid) | **no**: the ISO filesystem is read-only; settings are kept in RAM only (confirmed on a real PC 2026-12-02; the menu's Save settings says so) |
 | exFAT or NTFS stick | any | **no** (FAT32 only, ADR 0013) |
@@ -93,7 +109,7 @@ found, or `none (...)` with the reason. `boot.media:` shows what Limine reported
 The simplest way (ADR 0021): give the stick a FAT32 partition of your own and copy the files
 onto it in Explorer.
 
-1. Write `viceboot.img` to the stick (see above). It uses only the first 128 MB.
+1. Write `viceboot-mbr.img` to the stick (see above). It uses only the first 128 MB. (You can also copy files straight into its `disks` folder; a partition of your own keeps them apart from VICEBOOT and read-only.)
 2. Windows: *Disk Management* (right-click Start). On the stick, right-click the unallocated
    space → *New Simple Volume* → file system **FAT32**, any label (e.g. `MYDISK`). FAT32 is
    offered only up to 32 GB; exFAT and NTFS are not read by VICEBOOT.

@@ -308,7 +308,7 @@ fn wrappers() -> R<PathBuf> {
 fn overlay() -> Vec<(PathBuf, PathBuf)> {
     let p = root().join("vice-port");
     let mut v = Vec::new();
-    for f in ["archdep.h", "video.c", "vsyncarch.c", "ui.c"] {
+    for f in ["archdep.h", "video.c", "vsyncarch.c", "ui.c", "videoarch.h"] {
         v.push((p.join("arch/headless").join(f), PathBuf::from("src/arch/headless").join(f)));
     }
     v.push((p.join("include/viceboot.h"), PathBuf::from("src/arch/headless/viceboot.h")));
@@ -369,9 +369,15 @@ pub fn x64sc() -> R<PathBuf> {
     let mut changed = changes.lines().any(|l| l.starts_with(">f"));
     let vbui = vbui_files()?;
     mkdirs(&tree.join("src/arch/headless/vbui"))?;
+    // A changed overlay header (archdep.h, videoarch.h) is included all over
+    // VICE, and its incremental build left stale objects behind (a crash at
+    // start-up, 2026-12-03): such a change means a clean build.
+    let mut clean = false;
     for (from, to) in overlay().into_iter().chain(vbui.iter().cloned()) {
         let data = std::fs::read(&from).map_err(|e| format!("read {}: {e}", from.display()))?;
-        changed |= write_if_changed(&tree.join(&to), &data)?;
+        let c = write_if_changed(&tree.join(&to), &data)?;
+        clean |= c && to.extension().is_some_and(|e| e == "h") && to.starts_with("src/arch/headless") && !to.starts_with("src/arch/headless/vbui");
+        changed |= c;
     }
     // A file dropped from the list must not stay in the library.
     if let Ok(rd) = std::fs::read_dir(tree.join("src/arch/headless/vbui")) {
@@ -422,7 +428,24 @@ pub fn x64sc() -> R<PathBuf> {
     }
     let exe = tree.join("src/x64sc");
     let stripped = base.join("x64sc");
-    if changed || !exe.exists() || !stripped.exists() {
+    // Change detection compares the sources with their copies in the tree, which
+    // a failed build has already updated: until a build succeeds, this marker
+    // says the binary is stale.
+    let pending = base.join(".build-pending");
+    if changed || pending.exists() || !exe.exists() || !stripped.exists() {
+        std::fs::write(&pending, "").map_err(|e| e.to_string())?;
+        if clean {
+            eprintln!("xtask: an overlay header changed: clean VICE build");
+            run(Command::new("make").current_dir(&tree).env("PATH", &path).args(["-s", "-C", "src", "clean"]))?;
+            // libvbui (built by our own makefile) includes it too.
+            if let Ok(rd) = std::fs::read_dir(tree.join("src/arch/headless/vbui")) {
+                for e in rd.filter_map(|e| e.ok()) {
+                    if e.path().extension().is_some_and(|x| x == "o" || x == "a") {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
         eprintln!("xtask: building VICE x64sc");
         let j = format!("-j{}", jobs());
         // src/Makefile builds a library only when it is missing: a changed
@@ -462,6 +485,7 @@ pub fn x64sc() -> R<PathBuf> {
             .arg(format!("LIBS={} {}", libs.trim(), headless.join("vbui/libvbui.a").display()))
             .arg("x64sc"))?;
         run(Command::new("llvm-strip").arg("-o").arg(&stripped).arg(&exe))?;
+        std::fs::remove_file(&pending).map_err(|e| e.to_string())?;
     }
     Ok(stripped)
 }
@@ -585,6 +609,13 @@ pub fn ui_screens() -> Vec<(&'static str, String)> {
         // one level deeper: VICE's own SID and model menus
         ("audio-sid", format!("{},DOWN,DOWN,RET", section(7))),
         ("machine-model", format!("{},RET", section(8))),
+        // VICE's own video controls (Video rows 5, 6) and Machine's RAM, ROM
+        // and memory-hack menus (rows 5-7)
+        ("video-color", format!("{},DOWN,DOWN,DOWN,DOWN,DOWN,RET", section(6))),
+        ("video-crt", format!("{},DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,RET", section(6))),
+        ("machine-ram", format!("{},DOWN,DOWN,DOWN,DOWN,DOWN,RET", section(8))),
+        ("machine-rom", format!("{},DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,RET", section(8))),
+        ("machine-memhacks", format!("{},DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,DOWN,RET", section(8))),
     ]
 }
 

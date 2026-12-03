@@ -60,3 +60,12 @@ arch/sdl/menu_rs232.h
 arch/sdl/menu_screenshot.c
 arch/sdl/menu_screenshot.h
 arch/sdl/menu_ffmpeg.h
+arch/sdl/menu_video.c
+arch/sdl/menu_video.h
+arch/sdl/fullscreenarch.h
+arch/sdl/menu_ram.c
+arch/sdl/menu_ram.h
+arch/sdl/menu_rom.c
+arch/sdl/menu_rom.h
+arch/sdl/menu_c64_expansions.c
+arch/sdl/menu_c64_expansions.h

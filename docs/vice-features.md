@@ -71,7 +71,7 @@ All of VICE's cartridge types are in the build (CRT attach works, `ktest-vicemed
 | Item | Status | What it needs |
 |---|---|---|
 | Palettes, borders, CRT emulation, aspect, scanlines | **works** | – |
-| Full VICE video menu (`menu_video.c`: colour, saturation, contrast, tint, CRT blur/scanline shade, render filter) | **menu** missing | compile `menu_video.c`; check which items the headless renderer honours |
+| Full VICE video menu (`menu_video.c`: colour, saturation, contrast, tint, CRT blur/scanline shade, render filter) | **done 2026-12-03**: *Video* > *Color controls*, *CRT emulation controls*, VSP bug, audio leak, sprite collisions (VICE's own entries, picked by label) | Checked on Linux with the frame dump: brightness, CRT blur and *Picture: CRT emulation* change the picture. *Scanline shade* does nothing: VICE draws scanlines only in its double-size mode, VICEBOOT has its own *Scanlines*. Not taken: host window settings, VICE's render filter and palette menus (VICEBOOT's own do that). Screens in `ktest-vice` (`video-color`, `video-crt`). |
 | Screenshots (`menu_screenshot.c`): BMP, IFF, PCX, PPM, Koala/Artstudio/Godot/Minipaint (C64 formats) | **done 2026-12-03**: *Screenshots and recording > Save a screenshot* | PNG/GIF need libpng/giflib (both permissive licences): not yet. `ktest-vicedevices`: BMP through the menu, 384×272. |
 | Sound recording (WAV/AIFF/VOC/IFF) | **done 2026-12-03**: *Screenshots and recording > Sound recording* (own menu: VICE's is static in `menu_media.c` next to the FFmpeg video recording) | Save dialog (new file name), *Stop recording*. `ktest-vicedevices`: a WAV of the 440 Hz tone program through the menu. Upstream VICE 3.10 bug found: with `-sounddev dummy` no samples are produced at all (`sound_open()` sets the channel count only for devices with an `init`), so nothing is recorded; VICEBOOT's own device is not affected. |
 | Video recording (FFmpeg) | **build** | not planned (size, licences) |
@@ -96,10 +96,11 @@ All of VICE's cartridge types are in the build (CRT attach works, `ktest-vicemed
 | Item | Status | What it needs |
 |---|---|---|
 | Model, CIA, VIC-II, glue logic, KERNAL revision, reset, warp, speed, JAM | **works** | – |
-| RAM pattern, ROM sets (`menu_ram.c`, `menu_rom.c`: custom KERNAL/BASIC/CHARGEN, e.g. JiffyDOS) | **menu** missing | compile menus; custom ROMs are **owner** files in /disks or /roms |
-| Memory Expansion Hacks (C64 256K, +60K, +256K), Burst mode mod | in the build, **menu** missing | menu (from `menu_c64hw.c`) |
+| RAM pattern, ROM sets (`menu_ram.c`, `menu_rom.c`: custom KERNAL/BASIC/CHARGEN, e.g. JiffyDOS) | **done 2026-12-03**: *Machine* > *RAM pattern at power-on*, *ROM files* (VICE's menus) | custom ROMs are **owner** files (e.g. in /disks); screens in `ktest-vice` (`machine-ram`, `machine-rom`) |
+| Memory Expansion Hacks (C64 256K, +60K, +256K) | **done 2026-12-03**: *Machine* > *Memory expansion hacks* (`menu_c64_expansions.c`) | screen in `ktest-vice` (`machine-memhacks`) |
+| Burst mode mod | in the build, **menu** missing | `burstmod_menu` from `menu_c64hw.c` |
 | REU, GeoRAM, RamCart, and their image save | **works** | – |
-| Monitor (text) | partly: binary monitor on TCP 6502 works | the text monitor over TCP (`-remotemonitor`, port 6510) costs nothing: add to Network next to the binary monitor |
+| Monitor (text) | **done 2026-12-03**: *Network* > *Telnet monitor* (VICE's remote monitor, `ip4://0.0.0.0:6510` on VICEBOOT, off by default; `telnet <ip> 6510`) | `vice-text-monitor-bios`: switched on through the menu over QMP, then `m 0400 0427` from the host. No password, like the binary monitor (on by default, TCP 6502): use it on a trusted LAN only |
 | Snapshots, event history (record/playback) | snapshots **work**; history **menu** missing | `menu_snapshot.c` has it; check it's reachable |
 | Cheats / debug features (`menu_debug.c`) | **menu** missing | low priority |
 

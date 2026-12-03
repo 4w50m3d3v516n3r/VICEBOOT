@@ -35,6 +35,7 @@
 #include "uiactions.h"
 #include "util.h"
 
+#include "menu_c64_expansions.h"
 #include "menu_c64cart.h"
 #include "menu_c64model.h"
 #include "menu_common.h"
@@ -42,6 +43,8 @@
 #include "menu_jam.h"
 #include "menu_joyport.h"
 #include "menu_printer.h"
+#include "menu_ram.h"
+#include "menu_rom.h"
 #include "menu_reset.h"
 #include "menu_rs232.h"
 #include "menu_screenshot.h"
@@ -50,6 +53,7 @@
 #include "menu_sound.h"
 #include "menu_speed.h"
 #include "menu_tape.h"
+#include "menu_video.h"
 #include "menu_userport.h"
 #include "uifilereq.h"
 #include "uimenu.h"
@@ -475,6 +479,8 @@ UI_MENU_DEFINE_TOGGLE(VICIIExternalPalette)
 UI_MENU_DEFINE_RADIO(VICIIPaletteFile)
 UI_MENU_DEFINE_TOGGLE(BinaryMonitorServer)
 UI_MENU_DEFINE_STRING(BinaryMonitorServerAddress)
+UI_MENU_DEFINE_TOGGLE(MonitorServer)
+UI_MENU_DEFINE_STRING(MonitorServerAddress)
 UI_MENU_DEFINE_TOGGLE(Sound)
 UI_MENU_DEFINE_SLIDER(SoundVolume, 0, 100)
 
@@ -572,16 +578,54 @@ static const ui_menu_entry_t palette_menu[] = {
     SDL_MENU_LIST_END
 };
 
-static const ui_menu_entry_t video_menu[] = {
+static const ui_menu_entry_t video_menu_own[] = {
     TOGGLE("Correct pixel aspect", VicebootAspect),
     TOGGLE("Scanlines", VicebootScanlines),
     RADIOMENU("Borders", border_menu),
     RADIOMENU("Picture", filter_menu),
     SUBMENU("Palette", palette_menu),
     SDL_MENU_ITEM_SEPARATOR,
-    { .string = "Resolution: limine.conf", .type = MENU_ENTRY_TEXT },
-    SDL_MENU_LIST_END
 };
+
+/* From VICE's own C64 video menu (menu_video.c, unchanged), by label: what
+ * applies on VICEBOOT. Not taken: host window settings, VICE's render
+ * filter and palette menus (ours above do the same for VICEBOOT's output). */
+static const char *const video_from_vice[] = {
+    "Color controls",
+    "CRT emulation controls",
+    "VICII Audio Leak emulation",
+    "VICII VSP-bug emulation",
+    "Enable Sprite-Sprite collisions",
+    "Enable Sprite-Background collisions",
+};
+
+static ui_menu_entry_t *video_menu;
+
+static void video_menu_create(void)
+{
+    static const ui_menu_entry_t tail[] = {
+        SDL_MENU_ITEM_SEPARATOR,
+        { .string = "Resolution: limine.conf", .type = MENU_ENTRY_TEXT },
+    };
+    size_t own = sizeof video_menu_own / sizeof video_menu_own[0];
+    size_t want = sizeof video_from_vice / sizeof video_from_vice[0];
+    size_t n = own, i, k;
+
+    video_menu = lib_calloc(own + want + 2 + 1, sizeof *video_menu);
+    memcpy(video_menu, video_menu_own, sizeof video_menu_own);
+    for (k = 0; k < want; k++) {
+        for (i = 0; c64sc_video_menu[i].string != NULL; i++) {
+            if (strcmp(c64sc_video_menu[i].string, video_from_vice[k]) == 0) {
+                video_menu[n++] = c64sc_video_menu[i];
+                break;
+            }
+        }
+        if (c64sc_video_menu[i].string == NULL) {
+            log_warning(LOG_DEFAULT, "VICEBOOT: VICE's video menu has no \"%s\"", video_from_vice[k]);
+        }
+    }
+    memcpy(video_menu + n, tail, sizeof tail);
+}
 
 static const ui_menu_entry_t audio_menu[] = {
     TOGGLE("Sound", Sound),
@@ -598,6 +642,10 @@ static const ui_menu_entry_t machine_menu[] = {
     SUBMENU("Speed and warp", speed_menu),
     SUBMENU("On CPU JAM", jam_menu),
     TOGGLE("Fast cold start", VicebootFastBoot),
+    SDL_MENU_ITEM_SEPARATOR,
+    SUBMENU("RAM pattern at power-on", ram_menu),
+    SUBMENU("ROM files", c64_vic20_rom_menu),
+    SUBMENU("Memory expansion hacks", c64_memory_hacks_menu),
     SDL_MENU_LIST_END
 };
 
@@ -648,6 +696,9 @@ static const ui_menu_entry_t network_menu_vb[] = {
     TOGGLE("Binary monitor", BinaryMonitorServer),
     { .string = "Monitor address", .type = MENU_ENTRY_RESOURCE_STRING,
       .callback = string_BinaryMonitorServerAddress_callback, .data = (ui_callback_data_t)"Binary monitor address" },
+    TOGGLE("Telnet monitor", MonitorServer),
+    { .string = "Telnet address", .type = MENU_ENTRY_RESOURCE_STRING,
+      .callback = string_MonitorServerAddress_callback, .data = (ui_callback_data_t)"Telnet monitor address" },
     SDL_MENU_LIST_END
 };
 
@@ -778,7 +829,7 @@ static ui_menu_entry_t vbui_main_menu[] = {
     SUBMENU("User port", userport_menu),
     SUBMENU("Joysticks and gamepads", joystick_menu),
     SUBMENU("Keyboard", keyboard_menu),
-    SUBMENU("Video", video_menu),
+    SUBMENU("Video", NULL),     /* set by vbui_init() */
     SUBMENU("Audio", audio_menu),
     SUBMENU("Machine", machine_menu),
     SUBMENU("Network", network_menu_vb),
@@ -830,9 +881,13 @@ void vbui_init(void)
     media_menu_vb[0].data = (ui_callback_data_t)screenshot_vic_vicii_vdc_menu;
     record_menu_create();
     rs232_menu_create();
+    video_menu_create();
     for (i = 0; vbui_main_menu[i].string != NULL; i++) {
         if (strcmp(vbui_main_menu[i].string, "RS232 (over TCP/IP)") == 0) {
             vbui_main_menu[i].data = (ui_callback_data_t)rs232_menu_vb;
+        }
+        if (strcmp(vbui_main_menu[i].string, "Video") == 0) {
+            vbui_main_menu[i].data = (ui_callback_data_t)video_menu;
         }
     }
     sdl_ui_set_main_menu(vbui_main_menu);
@@ -898,6 +953,11 @@ void c64_create_machine_menu(void)
 }
 
 /* Hotkey labels for menu items: none (see above). */
+/* C128 only (VIC-II/VDC window switch in menu_video.c). */
+void sdl_video_canvas_switch(int index)
+{
+}
+
 char *vhk_hotkey_label(uint32_t vice_keysym, uint32_t vice_modmask)
 {
     return NULL;
