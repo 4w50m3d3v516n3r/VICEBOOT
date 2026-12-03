@@ -223,6 +223,7 @@ void vbui_input_close(void)
 /*   DUMP     (prints the text screen to the log)                        */
 /*   QUIT     (prints the text screen, then VICE exits: the last frame  */
 /*             is the menu, VICEBOOT_LASTFRAME keeps it)                 */
+/*   RUN      (ends the script: the menu closes, the C64 keeps running) */
 
 static char *script;
 static char *script_pos;
@@ -317,6 +318,15 @@ static vbui_key_t script_next(void)
             return k;
         }
         else if (!strcmp(tok, "DUMP")) { dump_screen(); continue; }
+        else if (!strcmp(tok, "RUN")) {
+            /* End of the script without quitting: close the menu and let the
+             * C64 run (e.g. what the file browser autostarted). */
+            log_message(LOG_DEFAULT, "VICEBOOT: UI script done, emulation continues");
+            lib_free(script);
+            script = NULL;
+            script_pos = NULL;
+            k.kind = VBK_EXIT;
+        }
         else if (!strcmp(tok, "QUIT")) {
             dump_screen();
             log_message(LOG_DEFAULT, "VICEBOOT: UI script done");

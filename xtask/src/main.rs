@@ -977,6 +977,42 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             }
             continue;
         }
+        if test == "drives" {
+            // The owner's setup: a FAT32 partition of their own on the boot stick
+            // (read-only under /disks/MYDISK), plus a PC disk whose EFI system
+            // partition must not be shown. The run writes to a copy of the image;
+            // the user partition must be byte for byte the same afterwards.
+            for fw in [Fw::Bios, Fw::Uefi] {
+                let name = format!("ktest-drives-{}", fw_tag(fw));
+                if !selected(&name) {
+                    continue;
+                }
+                let dir = out().join("test");
+                let disk = dir.join(format!("{name}-stick.img"));
+                let pc = dir.join(format!("{name}-pcdisk.img"));
+                util::copy(&t.img, &disk)?;
+                let files = [("TEST.PRG", c64media::exit_prg(44)), ("C64/HELLO.TXT", b"HELLO FROM WINDOWS\r\n".to_vec())];
+                let offset = image::add_user_partition(&disk, 64, "MYDISK", &files)?;
+                image::esp_disk(&pc, 64, "PCESP")?;
+                let region = |p: &Path| -> R<Vec<u8>> { std::fs::read(p).map(|d| d[offset as usize..].to_vec()).map_err(|e| e.to_string()) };
+                let before = region(&disk)?;
+                let pcdrive = format!("if=none,id=pcdisk,format=raw,file={},snapshot=on", pc.display());
+                let devs = ["-drive", pcdrive.as_str(), "-device", "ide-hd,drive=pcdisk,bus=ide.1"];
+                let mut r = run_qemu_case_full(name, fw, Media::ImgWritable, &disk, Expect::UnitTests, &devs, &[], &[])?;
+                let after = region(&disk)?;
+                if before != after {
+                    let first = before.iter().zip(&after).position(|(a, b)| a != b).unwrap_or(0) as u64 + offset;
+                    r.ok = false;
+                    r.detail = format!("the user partition was changed (first difference at byte {first}); {}", r.detail);
+                } else {
+                    r.detail = format!("{}; user partition untouched", r.detail);
+                }
+                let _ = std::fs::remove_file(&disk);
+                let _ = std::fs::remove_file(&pc);
+                results.push(r);
+            }
+            continue;
+        }
         if test == "wic64" {
             // WiC64 (docs/vice-features.md §2): the C64 program against the host side.
             for fw in [Fw::Bios, Fw::Uefi] {

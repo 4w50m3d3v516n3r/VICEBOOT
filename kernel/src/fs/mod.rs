@@ -320,6 +320,9 @@ pub struct StorageInfo {
     pub free_bytes: u64,
     /// Why there is no writable storage, if there isn't.
     pub problem: Option<String>,
+    /// Other FAT32 partitions, read-only under /disks: one line each, or why
+    /// a partition was left out.
+    pub drives: Vec<String>,
 }
 
 static STORAGE: spin::Once<StorageInfo> = spin::Once::new();
@@ -377,23 +380,104 @@ fn find_boot_partition() -> core::result::Result<(crate::block::PartitionInfo, &
     }
 }
 
-fn mount_storage() -> StorageInfo {
+/// A filesystem seen read-only: the user's own drives (VICEBOOT never writes
+/// to a partition it didn't make).
+pub struct ReadOnlyFs(pub Arc<dyn FileSystem>);
+
+impl FileSystem for ReadOnlyFs {
+    fn kind(&self) -> &'static str {
+        "fat32 read-only"
+    }
+    fn metadata(&self, path: &str) -> Result<Metadata> {
+        self.0.metadata(path)
+    }
+    fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>> {
+        self.0.read_dir(path)
+    }
+    fn open(&self, path: &str, mode: OpenMode) -> Result<Box<dyn File>> {
+        match mode {
+            OpenMode::Read => self.0.open(path, mode),
+            OpenMode::Write { .. } => Err(Error::ReadOnly),
+        }
+    }
+}
+
+/// A volume label as a directory name: letters, digits, `-` and `_` kept,
+/// anything else `_`; "DRIVE<n>" when there's none; unique among `taken`.
+pub fn drive_dir_name(label: &str, n: usize, taken: &[String]) -> String {
+    let clean: String = label.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let base = if clean.trim_matches('_').is_empty() { alloc::format!("DRIVE{n}") } else { clean };
+    let mut name = base.clone();
+    let mut k = 2;
+    while taken.iter().any(|t| t.eq_ignore_ascii_case(&name)) {
+        name = alloc::format!("{base}-{k}");
+        k += 1;
+    }
+    name
+}
+
+fn same_partition(a: &crate::block::PartitionInfo, b: &crate::block::PartitionInfo) -> bool {
+    Arc::as_ptr(&a.dev) as *const () == Arc::as_ptr(&b.dev) as *const () && a.first_lba == b.first_lba
+}
+
+/// Every FAT32 partition except the boot partition and EFI system partitions
+/// (the PC's own ESPs), mounted read-only at /disks/<label>: C64 files the
+/// owner put on the stick (or on another one) with Windows.
+fn mount_other_drives(boot: Option<&crate::block::PartitionInfo>) -> Vec<String> {
+    use crate::block::Scheme;
+    let mut lines = Vec::new();
+    let mut taken: Vec<String> = Vec::new();
+    for (i, p) in crate::block::partitions().into_iter().enumerate() {
+        if boot.is_some_and(|b| same_partition(b, &p)) {
+            continue;
+        }
+        let what = alloc::format!("{} #{}", p.dev.name(), p.index);
+        let esp = match p.scheme {
+            Scheme::Gpt { type_guid, .. } => type_guid == gpt::TYPE_ESP,
+            Scheme::Mbr { kind, .. } => kind == 0xEF,
+        };
+        if esp {
+            lines.push(alloc::format!("{what}: EFI system partition, not shown"));
+            continue;
+        }
+        let vol = match fat::FatFs::mount(crate::block::PartitionDisk::new(&p)) {
+            Ok(v) => v,
+            Err(e) => {
+                lines.push(alloc::format!("{what}: not FAT32 ({e:?}), not shown"));
+                continue;
+            }
+        };
+        let label = vol.info().label;
+        let dir = drive_dir_name(&label, i + 1, &taken);
+        let at = alloc::format!("/disks/{dir}");
+        match mount(&at, Arc::new(ReadOnlyFs(Arc::new(vol)))) {
+            Ok(()) => {
+                lines.push(alloc::format!("{what} \"{label}\" at {at}, read-only"));
+                taken.push(dir);
+            }
+            Err(e) => lines.push(alloc::format!("{what}: mount {at}: {e:?}")),
+        }
+    }
+    lines
+}
+
+fn mount_storage() -> (StorageInfo, Option<crate::block::PartitionInfo>) {
     let (part, found_by) = match find_boot_partition() {
         Ok(x) => x,
-        Err(problem) => return StorageInfo { problem: Some(problem), ..Default::default() },
+        Err(problem) => return (StorageInfo { problem: Some(problem), ..Default::default() }, None),
     };
     let name = alloc::format!("{} #{}", part.dev.name(), part.index);
     let vol = match fat::FatFs::mount(crate::block::PartitionDisk::new(&part)) {
         Ok(v) => Arc::new(v),
         Err(e) => {
-            return StorageInfo { partition: Some(name), found_by, problem: Some(alloc::format!("not mountable: {e:?}")), ..Default::default() };
+            return (StorageInfo { partition: Some(name), found_by, problem: Some(alloc::format!("not mountable: {e:?}")), ..Default::default() }, Some(part));
         }
     };
     let info = vol.info();
     let free_bytes = vol.free_bytes().unwrap_or(0);
     let fsys: Arc<dyn FileSystem> = vol;
     if let Err(e) = mount(BOOT_VOLUME, fsys.clone()) {
-        return StorageInfo { partition: Some(name), found_by, problem: Some(alloc::format!("mount: {e:?}")), ..Default::default() };
+        return (StorageInfo { partition: Some(name), found_by, problem: Some(alloc::format!("mount: {e:?}")), ..Default::default() }, Some(part));
     }
     let mut problem = None;
     for d in DATA_DIRS {
@@ -408,14 +492,14 @@ fn mount_storage() -> StorageInfo {
             Err(e) => problem = Some(alloc::format!("/{d}: {e:?}")),
         }
     }
-    StorageInfo { partition: Some(name), found_by, label: info.label, was_dirty: info.was_dirty, free_bytes, problem }
+    (StorageInfo { partition: Some(name), found_by, label: info.label, was_dirty: info.was_dirty, free_bytes, problem, drives: Vec::new() }, Some(part))
 }
 
 /// Mounts the boot partition (after the block drivers ran). Missing storage is
 /// logged, not fatal: VICE still runs from the ramdisk, just without saving.
 pub fn init_storage() {
     STORAGE.call_once(|| {
-        let info = mount_storage();
+        let (mut info, boot) = mount_storage();
         // /tmp, and the data directories the boot partition couldn't provide
         // (ISO boot), live in RAM: VICE needs somewhere to write (Phase 9).
         let _ = mount("/tmp", Arc::new(memfs::MemFs::new(MEMFS_LIMIT)));
@@ -428,6 +512,8 @@ pub fn init_storage() {
                 let _ = mount(&at, Arc::new(memfs::MemFs::new(MEMFS_LIMIT)));
             }
         }
+        // After /disks exists (on the stick or in RAM).
+        info.drives = mount_other_drives(boot.as_ref());
         info
     });
 }
@@ -452,6 +538,9 @@ pub fn report() {
         (Some(p), Some(e)) => kprintln!("fs.boot-volume: {p}: {e}"),
         (None, Some(e)) => kprintln!("fs.boot-volume: none ({e})"),
         (None, None) => kprintln!("fs.boot-volume: not searched yet"),
+    }
+    for d in &s.drives {
+        kprintln!("fs.drive: {d}");
     }
     let r = ramdisk_info();
     match &r.problem {

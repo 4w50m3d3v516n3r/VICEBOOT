@@ -370,3 +370,73 @@ fn storage_fixture_as(out: &Path, tag: &str, bs: usize, mbr: bool) -> R<()> {
     }
     std::fs::write(out, disk).map_err(|e| format!("write {}: {e}", out.display()))
 }
+
+/// The owner's setup (2026-12-03): a stick written from `viceboot.img`, then a
+/// FAT32 partition of their own added with Windows in the free space. `img`
+/// (a copy of a boot image) grows by `mib` MiB and gets partition 3 (basic
+/// data, FAT32, `label`) holding `files` (path on the volume, contents).
+/// Returns the partition's first byte, so the caller can check it stays untouched.
+pub fn add_user_partition(img: &Path, mib: u64, label: &str, files: &[(&str, Vec<u8>)]) -> R<u64> {
+    let old = std::fs::metadata(img).map_err(|e| e.to_string())?.len();
+    let start = old / SECTOR; // the old end is MiB-aligned
+    let f = std::fs::OpenOptions::new().write(true).open(img).map_err(|e| format!("open {}: {e}", img.display()))?;
+    f.set_len(old + mib * 1024 * 1024).map_err(|e| e.to_string())?;
+    drop(f);
+    // -e: move the backup GPT to the new end; then the partition up to the end.
+    run(Command::new("sgdisk").arg(img).arg("-e"))?;
+    run(Command::new("sgdisk").arg(img).arg(format!("-n=3:{start}:0")).arg("-t=3:0700").arg("-c=3:Basic data partition"))?;
+    let end = (old + mib * 1024 * 1024) / SECTOR - 34; // last usable sector
+    let sectors = end - start + 1;
+    fat_volume_into(img, start * SECTOR, sectors, label, files)?;
+    Ok(start * SECTOR)
+}
+
+/// A disk like a PC's system disk, for "not shown" checks: GPT, one EFI system
+/// partition with a FAT32 filesystem labelled `label`.
+pub fn esp_disk(out: &Path, mib: u64, label: &str) -> R<()> {
+    if let Some(d) = out.parent() {
+        mkdirs(d)?;
+    }
+    let _ = std::fs::remove_file(out);
+    let f = std::fs::File::create(out).map_err(|e| format!("create {}: {e}", out.display()))?;
+    f.set_len(mib * 1024 * 1024).map_err(|e| e.to_string())?;
+    drop(f);
+    let last = mib * 1024 * 1024 / SECTOR - 34;
+    run(Command::new("sgdisk").arg(out).arg(format!("-n=1:{PART_START}:{last}")).arg("-t=1:ef00").arg("-c=1:EFI system partition"))?;
+    fat_volume_into(out, PART_START * SECTOR, last - PART_START + 1, label, &[("EFI/BOOT/BOOTX64.EFI", b"not a real loader".to_vec())])
+}
+
+/// mkfs.fat a FAT32 volume of `sectors` 512-byte sectors with `files`, then
+/// write it into `disk` at byte `offset`.
+fn fat_volume_into(disk: &Path, offset: u64, sectors: u64, label: &str, files: &[(&str, Vec<u8>)]) -> R<()> {
+    mkdirs(&cache())?;
+    let vol = cache().join(format!("uservol-{label}.fat"));
+    let _ = std::fs::remove_file(&vol);
+    std::fs::File::create(&vol).and_then(|f| f.set_len(sectors * SECTOR)).map_err(|e| e.to_string())?;
+    run(Command::new("mkfs.fat").args(["-F", "32", "-n", label, "-S", "512", "-s", "1"]).arg(&vol))?;
+    let mt = |c: &str| {
+        let mut cmd = Command::new(c);
+        cmd.env("MTOOLS_SKIP_CHECK", "1");
+        cmd
+    };
+    let src = cache().join(format!("uservol-{label}.file"));
+    let mut made = std::collections::BTreeSet::new();
+    for (name, data) in files {
+        let parts: Vec<&str> = name.split('/').collect();
+        for k in 1..parts.len() {
+            let dir = parts[..k].join("/");
+            if made.insert(dir.clone()) {
+                run(mt("mmd").arg("-i").arg(&vol).arg(format!("::/{dir}")))?;
+            }
+        }
+        std::fs::write(&src, data).map_err(|e| e.to_string())?;
+        run(mt("mcopy").arg("-i").arg(&vol).arg(&src).arg(format!("::/{name}")))?;
+    }
+    let bytes = std::fs::read(&vol).map_err(|e| e.to_string())?;
+    use std::io::{Seek, SeekFrom, Write};
+    let mut f = std::fs::OpenOptions::new().write(true).open(disk).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Start(offset)).and_then(|_| f.write_all(&bytes)).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&vol);
+    let _ = std::fs::remove_file(&src);
+    Ok(())
+}

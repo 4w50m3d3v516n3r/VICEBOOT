@@ -88,6 +88,25 @@ depends on how the stick was written:
 In the debug log, the line `fs.boot-volume:` tells you: either the partition and how it was
 found, or `none (...)` with the reason. `boot.media:` shows what Limine reported.
 
+## Your own C64 files (disk images, PRGs)
+
+The simplest way (ADR 0021): give the stick a FAT32 partition of your own and copy the files
+onto it in Explorer.
+
+1. Write `viceboot.img` to the stick (see above). It uses only the first 128 MB.
+2. Windows: *Disk Management* (right-click Start). On the stick, right-click the unallocated
+   space → *New Simple Volume* → file system **FAT32**, any label (e.g. `MYDISK`). FAT32 is
+   offered only up to 32 GB; exFAT and NTFS are not read by VICEBOOT.
+3. Copy `.d64`, `.prg`, `.t64`, `.crt` etc. onto the new drive, folders are fine.
+4. Boot from the stick, press **F12** → *File browser (autostart)*: the partition is a folder named
+   after its label (`MYDISK`). Pick a program or disk image and press RETURN.
+
+A second stick with a FAT32 partition works the same way if it is plugged in **before** the PC is
+switched on. VICEBOOT only **reads** these partitions: it never writes to them, so nothing can be
+lost there. Saved disks, snapshots and settings go to the boot partition (`/disks`, `/config`).
+Your PC's own EFI system partitions are not shown. *System info* lists every partition found
+(`fs.drive:` lines), with the reason when one isn't shown.
+
 ## Firmware settings on the PC
 
 - **Secure Boot: off** (VICEBOOT is unsigned, SPEC §2.1).
