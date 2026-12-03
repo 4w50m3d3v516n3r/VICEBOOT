@@ -979,7 +979,7 @@ fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
         48 => super::sock::shutdown(a0),
         51 => super::sock::sockname(a0, a1, a2, false),
         52 => super::sock::sockname(a0, a1, a2, true),
-        54 => fd_get(a0).map(|_| 0), // setsockopt: accepted, no effect
+        54 => super::sock::setsockopt(a0, a1, a2, a3, a4),
         55 => super::sock::getsockopt(a0, a1, a2, a3, a4),
         7 => super::sock::poll(a0, a1, if (a2 as i64) < 0 { None } else { Some(a2) }),
         271 => (|| {

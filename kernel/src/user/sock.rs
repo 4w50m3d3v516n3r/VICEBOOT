@@ -28,7 +28,9 @@ pub const EPROTONOSUPPORT: i64 = 93;
 pub const EOPNOTSUPP: i64 = 95;
 pub const EAFNOSUPPORT: i64 = 97;
 pub const EADDRINUSE: i64 = 98;
+pub const EADDRNOTAVAIL: i64 = 99;
 pub const ENETDOWN: i64 = 100;
+pub const ENETUNREACH: i64 = 101;
 pub const EISCONN: i64 = 106;
 pub const ENOTCONN: i64 = 107;
 pub const ETIMEDOUT: i64 = 110;
@@ -45,6 +47,8 @@ pub enum TcpState {
 pub struct TcpFd {
     pub nonblock: bool,
     pub state: TcpState,
+    /// TCP_NODELAY (curl sets it): Nagle off for the connection.
+    pub nodelay: bool,
 }
 
 pub struct UdpFd {
@@ -143,7 +147,7 @@ pub fn socket(domain: u64, ty: u64) -> R {
     }
     let nonblock = ty & 0x800 != 0;
     match ty & 0xF {
-        1 => new_fd(Fd::Tcp(Box::new(TcpFd { nonblock, state: TcpState::Fresh(0) }))),
+        1 => new_fd(Fd::Tcp(Box::new(TcpFd { nonblock, state: TcpState::Fresh(0), nodelay: false }))),
         2 => new_fd(Fd::Udp(Box::new(UdpFd { nonblock, sock: None, peer: None }))),
         _ => Err(EPROTONOSUPPORT),
     }
@@ -164,6 +168,12 @@ pub fn bind(fd: u64, addr: u64, len: u64) -> R {
         Fd::Udp(u) => {
             if u.sock.is_some() {
                 return Err(EINVAL);
+            }
+            // No address yet (DHCP running): a client port can reach no one.
+            // Linux would bind and let the sends fail; musl's resolver then
+            // waits its whole timeout (5 s, VICE frozen): fail at once (ADR 0025).
+            if port == 0 && crate::net::stack::ipv4_addr().is_none() {
+                return Err(EADDRNOTAVAIL);
             }
             u.sock = Some(UdpSocket::bind(port).map_err(|_| EADDRINUSE)?);
             Ok(0)
@@ -212,7 +222,7 @@ pub fn accept(fd: u64, addr: u64, lenptr: u64, flags: u64) -> R {
     };
     let (a, p) = ep(s.remote());
     put_sockaddr(addr, lenptr, a, p)?;
-    new_fd(Fd::Tcp(Box::new(TcpFd { nonblock: flags & 0x800 != 0, state: TcpState::Conn(s) })))
+    new_fd(Fd::Tcp(Box::new(TcpFd { nonblock: flags & 0x800 != 0, state: TcpState::Conn(s), nodelay: false })))
 }
 
 pub fn connect(fd: u64, addr: u64, len: u64) -> R {
@@ -222,6 +232,9 @@ pub fn connect(fd: u64, addr: u64, len: u64) -> R {
         let mut g = f.lock();
         match &mut *g {
             Fd::Udp(u) => {
+                if crate::net::stack::ipv4_addr().is_none() {
+                    return Err(ENETUNREACH); // as Linux without a route
+                }
                 u.peer = Some((a, port));
                 if u.sock.is_none() {
                     u.sock = Some(UdpSocket::bind(0).map_err(|_| EADDRINUSE)?);
@@ -232,7 +245,8 @@ pub fn connect(fd: u64, addr: u64, len: u64) -> R {
                 if !matches!(t.state, TcpState::Fresh(_)) {
                     return Err(EISCONN);
                 }
-                let s = TcpSocket::connect(a, port).map_err(|_| ENETDOWN)?;
+                let s = TcpSocket::connect(a, port).map_err(|e| if e == crate::net::tcp::TcpError::NoAddress { ENETUNREACH } else { ENETDOWN })?;
+                s.set_nodelay(t.nodelay);
                 t.state = TcpState::Conn(s);
                 t.nonblock
             }
@@ -388,10 +402,33 @@ pub fn sockname(fd: u64, addr: u64, lenptr: u64, peer: bool) -> R {
             _ => return Err(ENOTCONN),
         },
         Fd::Udp(u) if peer => u.peer.ok_or(ENOTCONN)?,
-        Fd::Udp(u) => (Ipv4Address::UNSPECIFIED, u.sock.as_ref().map_or(0, |s| s.port)),
+        // Bound: the interface address (VICE's WiC64 finds its IP this way).
+        Fd::Udp(u) => match &u.sock {
+            Some(s) => (crate::net::stack::ipv4_addr().unwrap_or(Ipv4Address::UNSPECIFIED), s.port),
+            None => (Ipv4Address::UNSPECIFIED, 0),
+        },
         _ => return Err(ENOTSOCK),
     };
     put_sockaddr(addr, lenptr, a, p)?;
+    Ok(0)
+}
+
+/// setsockopt: TCP_NODELAY (IPPROTO_TCP 6, option 1) switches Nagle's
+/// algorithm; everything else is accepted without effect, as before.
+pub fn setsockopt(fd: u64, level: u64, opt: u64, val: u64, len: u64) -> R {
+    let f = fd_get(fd)?;
+    if level == 6 && opt == 1 {
+        if len < 4 {
+            return Err(EINVAL);
+        }
+        let on = get::<i32>(val)? != 0;
+        if let Fd::Tcp(t) = &mut *f.lock() {
+            t.nodelay = on;
+            if let TcpState::Conn(s) = &t.state {
+                s.set_nodelay(on);
+            }
+        }
+    }
     Ok(0)
 }
 

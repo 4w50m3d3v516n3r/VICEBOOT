@@ -304,6 +304,43 @@ fn wrappers() -> R<PathBuf> {
     Ok(bin)
 }
 
+/// The files `vice-port/patches/*.patch` change (unified diffs, `-p1` against
+/// `vice/`, applied in name order), with their patched contents: (path under
+/// the VICE tree, contents). Small fixes stay patches instead of whole-file
+/// overlays, so they can go upstream. The pristine `vice/` is never touched.
+fn patched_files() -> R<Vec<(PathBuf, Vec<u8>)>> {
+    let dir = root().join("vice-port/patches");
+    let mut patches: Vec<PathBuf> = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "patch")).collect(),
+        Err(_) => return Ok(Vec::new()),
+    };
+    patches.sort();
+    let work = cache().join("vice-patched");
+    let _ = std::fs::remove_dir_all(&work);
+    let mut files: Vec<PathBuf> = Vec::new();
+    for p in &patches {
+        let text = std::fs::read_to_string(p).map_err(|e| format!("read {}: {e}", p.display()))?;
+        for l in text.lines().filter_map(|l| l.strip_prefix("+++ b/")) {
+            let f = PathBuf::from(l.split('\t').next().unwrap_or(l).trim());
+            if !files.contains(&f) {
+                let dst = work.join(&f);
+                mkdirs(dst.parent().unwrap())?;
+                crate::util::copy(&root().join("vice").join(&f), &dst)?;
+                files.push(f);
+            }
+        }
+        run(Command::new("patch").args(["-p1", "--quiet", "--forward", "--no-backup-if-mismatch", "-d"]).arg(&work).arg("-i").arg(p))
+            .map_err(|e| format!("patch {} does not apply: {e}", p.display()))?;
+    }
+    files
+        .into_iter()
+        .map(|f| {
+            let d = std::fs::read(work.join(&f)).map_err(|e| format!("read patched {}: {e}", f.display()))?;
+            Ok((f, d))
+        })
+        .collect()
+}
+
 /// Overlay files: (path under vice-port/, path under the VICE tree).
 fn overlay() -> Vec<(PathBuf, PathBuf)> {
     let p = root().join("vice-port");
@@ -355,6 +392,10 @@ pub fn x64sc() -> R<PathBuf> {
     for (_, to) in overlay() {
         rs.arg(format!("--exclude=/{}", to.display()));
     }
+    let patched = patched_files()?;
+    for (to, _) in &patched {
+        rs.arg(format!("--exclude=/{}", to.display()));
+    }
     // In the source tree, but rewritten by VICE's build: copied only when missing.
     for f in REGENERATED {
         rs.arg(format!("--exclude=/{f}"));
@@ -373,6 +414,9 @@ pub fn x64sc() -> R<PathBuf> {
     // VICE, and its incremental build left stale objects behind (a crash at
     // start-up, 2026-12-03): such a change means a clean build.
     let mut clean = false;
+    for (to, data) in &patched {
+        changed |= write_if_changed(&tree.join(to), data)?;
+    }
     for (from, to) in overlay().into_iter().chain(vbui.iter().cloned()) {
         let data = std::fs::read(&from).map_err(|e| format!("read {}: {e}", from.display()))?;
         let c = write_if_changed(&tree.join(&to), &data)?;

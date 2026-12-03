@@ -72,28 +72,38 @@ impl TcpSocket {
         stack::with(|s| f(s.sockets.get_mut::<tcp::Socket>(self.h))).ok_or(TcpError::NoNetwork)
     }
 
+    /// State questions: no poll (the tick and the data calls keep it current).
+    fn peek<R>(&self, f: impl FnOnce(&mut tcp::Socket<'static>) -> R) -> Result<R, TcpError> {
+        stack::peek(|s| f(s.sockets.get_mut::<tcp::Socket>(self.h))).ok_or(TcpError::NoNetwork)
+    }
+
+    /// Nagle's algorithm off (TCP_NODELAY): small writes go out at once.
+    pub fn set_nodelay(&self, on: bool) {
+        let _ = self.peek(|s| s.set_nagle_enabled(!on));
+    }
+
     pub fn state(&self) -> tcp::State {
-        self.with(|s| s.state()).unwrap_or(tcp::State::Closed)
+        self.peek(|s| s.state()).unwrap_or(tcp::State::Closed)
     }
 
     /// A peer is connected (handshake done) and the connection is open.
     pub fn is_connected(&self) -> bool {
-        self.with(|s| s.may_send()).unwrap_or(false)
+        self.peek(|s| s.may_send()).unwrap_or(false)
     }
 
     /// Still listening, connecting, connected, or closing with data left.
     pub fn is_active(&self) -> bool {
-        self.with(|s| s.is_active() || s.is_listening()).unwrap_or(false)
+        self.peek(|s| s.is_active() || s.is_listening()).unwrap_or(false)
     }
 
     pub fn local(&self) -> Option<IpEndpoint> {
-        self.with(|s| s.local_endpoint()).ok().flatten()
+        self.peek(|s| s.local_endpoint()).ok().flatten()
     }
 
     /// (data can be read now, data can be queued now, the peer closed or the
     /// connection is gone): what poll/select report.
     pub fn readiness(&self) -> (bool, bool, bool) {
-        self.with(|s| {
+        self.peek(|s| {
             let gone = !s.is_open() || (!s.may_recv() && !s.is_listening() && !matches!(s.state(), tcp::State::SynSent | tcp::State::SynReceived));
             (s.can_recv() || gone, s.can_send(), gone)
         })
@@ -102,11 +112,11 @@ impl TcpSocket {
 
     /// The connection attempt failed (refused or reset before it was established).
     pub fn failed(&self) -> bool {
-        self.with(|s| s.state() == tcp::State::Closed).unwrap_or(true)
+        self.peek(|s| s.state() == tcp::State::Closed).unwrap_or(true)
     }
 
     pub fn remote(&self) -> Option<IpEndpoint> {
-        self.with(|s| s.remote_endpoint()).ok().flatten()
+        self.peek(|s| s.remote_endpoint()).ok().flatten()
     }
 
     /// Bytes received, 0 if nothing is waiting; `Closed` once the peer closed
@@ -135,7 +145,7 @@ impl TcpSocket {
 
     /// Bytes queued but not yet acknowledged by the peer.
     pub fn send_queue(&self) -> usize {
-        self.with(|s| s.send_queue()).unwrap_or(0)
+        self.peek(|s| s.send_queue()).unwrap_or(0)
     }
 
     /// Closes the sending side (FIN after the queued data).

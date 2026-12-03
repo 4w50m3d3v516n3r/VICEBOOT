@@ -42,6 +42,9 @@ const PHYAR: u64 = 0x60;
 const PHY_STATUS: u64 = 0x6C;
 const GPHY_OCP: u64 = 0xB8;
 const RX_MAX_SIZE: u64 = 0xDA;
+/// 8168E and later: misc. control; bit 19 gates the receive path (Linux `MISC`).
+const MISC: u64 = 0xF0;
+const RXDV_GATED_EN: u32 = 1 << 19;
 const CPLUS_CMD: u64 = 0xE0;
 const RX_DESC_LO: u64 = 0xE4;
 const RX_DESC_HI: u64 = 0xE8;
@@ -266,15 +269,27 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     r.w32(TX_DESC_LO, tx.phys() as u32);
     r.w32(RX_DESC_HI, (rx.phys() >> 32) as u32);
     r.w32(RX_DESC_LO, rx.phys() as u32);
+    // 8168G and later (and the 8125/8126): the receive path can be gated.
+    // Linux closes the gate at probe and before every reset, and opens it in
+    // rtl_hw_start_8168g/_8168h_1/_8168ep/_8125_common. Firmware or the OS
+    // that ran before may leave it closed: then nothing is ever received
+    // (no DHCP answer), which is what LAPTOP-VEGA (RTL8168) showed (ADR 0025).
+    let gated = xid >= 0x4c0 && r.r32(MISC) & RXDV_GATED_EN != 0;
+    if xid >= 0x4c0 {
+        r.w32(MISC, r.r32(MISC) & !RXDV_GATED_EN);
+    }
     r.w8(CHIP_CMD, CMD_TX | CMD_RX);
     // Receive: broadcast + multicast + own address, unlimited DMA burst; per family:
     // 8125/8126 default fetch count, PCIe 8168 128-byte interrupt + multi-queue
-    // fetch + early-off, PCI 8169 no FIFO threshold.
+    // fetch (+ early-off from the 8168G on, as Linux's rtl_init_rxcfg), PCI 8169
+    // FIFO threshold.
     let accept = (1 << 3) | (1 << 2) | (1 << 1);
     let rxcfg = if is_8125 {
         8 << 27 | 7 << 8
-    } else if xid >= 0x280 {
+    } else if xid >= 0x4c0 {
         1 << 15 | 1 << 14 | 1 << 11 | 7 << 8
+    } else if xid >= 0x280 {
+        1 << 15 | 1 << 14 | 7 << 8
     } else {
         7 << 13 | 7 << 8
     };
@@ -286,15 +301,20 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     r.w8(CFG9346, 0x00);
     let d = R8169 {
         name: format!("r8169-{n}"),
-        model: format!("Realtek {} (XID {xid:03x}, {:04x}, untested)", chip_name(xid), dev.device),
+        model: format!("Realtek {} (XID {xid:03x}, {:04x}{})", chip_name(xid), dev.device, if gated { ", receive gate was closed" } else { "" }),
         regs: r,
         is_8125,
         mac,
         rings: Mutex::new(Rings { rx, rx_bufs, rx_next: 0, tx, tx_bufs, tx_next: 0 }),
     };
     // The PHY keeps the firmware's setup across the MAC reset, but may be
-    // powered down (no network boot): power up, restart auto-negotiation.
-    if let Some(bmcr) = d.phy_read(ocp_phy, 0) {
+    // powered down (no network boot): then power it up and restart
+    // auto-negotiation. A PHY that is on with auto-negotiation is left alone:
+    // restarting it dropped a working link for ~3 s at every boot, and the
+    // first DHCP DISCOVER went nowhere (ADR 0025).
+    if let Some(bmcr) = d.phy_read(ocp_phy, 0)
+        && (bmcr & (1 << 11) != 0 || bmcr & (1 << 12) == 0)
+    {
         d.phy_write(ocp_phy, 0, (bmcr & !(1 << 11)) | 1 << 12 | 1 << 9);
     }
     Ok(d)

@@ -142,6 +142,33 @@ int main(int argc, char **argv) {
     printf("udp: %d of 3 echoed\n", echoed);
     close(u);
 
+    /* 3b. The local address towards a host without sending anything: a
+     * connected UDP socket's name (VICE's WiC64 finds its IP this way). */
+    u = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in rme;
+    socklen_t rl = sizeof rme;
+    int rc = connect(u, (struct sockaddr *)&ua, sizeof ua);
+    int gs = getsockname(u, (struct sockaddr *)&rme, &rl);
+    printf("udp route: connect %d, getsockname %d, address %s, port %s\n", rc, gs,
+           rme.sin_addr.s_addr != htonl(INADDR_ANY) ? "set" : "ZERO", ntohs(rme.sin_port) ? "set" : "ZERO");
+    close(u);
+
+    /* 3c. TCP_NODELAY (curl sets it on every connection). */
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    int nodelay = 1;
+    printf("TCP_NODELAY: %d\n", setsockopt(s, IPPROTO_TCP, 1 /* TCP_NODELAY */, &nodelay, sizeof nodelay));
+    if (connect(s, (struct sockaddr *)&a, sizeof a) != 0) return fail("connect nodelay");
+    send(s, "ab", 2, 0);
+    send(s, "cd", 2, 0); /* with Nagle this one would wait for the ACK of "ab" */
+    char b5[5] = { 0 };
+    for (size_t k = 0; k < 4;) {
+        ssize_t n = recv(s, b5 + k, 4 - k, 0);
+        if (n <= 0) return fail("recv nodelay");
+        k += n;
+    }
+    printf("echo with TCP_NODELAY: %s\n", b5);
+    close(s);
+
     /* 4. Refused: nothing listens on port 1. */
     s = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in none = addr(host, 1);

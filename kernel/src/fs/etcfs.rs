@@ -46,6 +46,10 @@ pub fn resolv_conf() -> String {
             for d in servers.iter().take(3) {
                 s += &format!("nameserver {d}\n");
             }
+            // musl waits 5 s for an answer by default, and VICE stands still
+            // meanwhile (curl resolves without threads): ask again after 1 s,
+            // give up after 2 s (a home router answers in milliseconds).
+            s += "options timeout:2 attempts:2\n";
         }
     }
     s

@@ -56,6 +56,8 @@ pub(crate) struct Process {
     pub fs_base: u64,
     /// The program's path (`readlink("/proc/self/exe")`).
     pub exe: String,
+    /// The program image [start, end): for code addresses in crash reports.
+    pub image: (u64, u64),
 }
 
 pub(crate) static PROC: Mutex<Option<Process>> = Mutex::new(None);
@@ -169,6 +171,7 @@ pub fn run(path: &str, args: &[&str], env: &[&str]) -> Result<Exit, String> {
         fault: None,
         fs_base: 0,
         exe: String::from(path),
+        image: (l.maps.iter().map(|m| m.0).min().unwrap_or(0), l.end),
     });
     entry::init_cpu();
     let code = entry::enter(l.entry, rsp);
@@ -189,12 +192,38 @@ pub fn run(path: &str, args: &[&str], env: &[&str]) -> Result<Exit, String> {
 /// A CPU exception in ring 3: end the process (called by the exception handlers).
 pub fn kill_on_fault(frame: &mut x86_64::structures::idt::InterruptStackFrame, what: &str, signal: i64) {
     let rip = frame.instruction_pointer.as_u64();
-    let msg = alloc::format!("{what} at {rip:#x}");
-    crate::kprintln!("user: process killed: {msg}");
+    let mut msg = alloc::format!("{what} at {rip:#x}");
     if let Some(mut g) = PROC.try_lock()
         && let Some(p) = g.as_mut()
     {
+        // Return addresses (and other words) on the stack that point into the
+        // program: `addr2line -f -i -e x64sc <addresses>` on the unstripped
+        // build gives the call chain (the program has no frame pointers).
+        let rsp = frame.stack_pointer.as_u64();
+        let (lo, hi) = p.image;
+        let mut found = alloc::vec::Vec::new();
+        if rsp >= STACK_TOP - STACK_SIZE && rsp < STACK_TOP {
+            let words = ((STACK_TOP - rsp) / 8).min(4096);
+            if let Ok(b) = sys::ubuf(rsp & !7, words * 8) {
+                for w in b.chunks_exact(8) {
+                    let v = u64::from_le_bytes(w.try_into().unwrap());
+                    if v >= lo && v < hi && !found.contains(&v) {
+                        found.push(v);
+                        if found.len() == 24 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !found.is_empty() {
+            let list: alloc::vec::Vec<String> = found.iter().map(|a| alloc::format!("{a:#x}")).collect();
+            msg = alloc::format!("{msg}\nprogram addresses on the stack (newest first): {}", list.join(" "));
+        }
+        crate::kprintln!("user: process killed: {msg}");
         p.fault = Some(msg);
+    } else {
+        crate::kprintln!("user: process killed: {msg}");
     }
     entry::fault(frame, 128 + signal);
 }

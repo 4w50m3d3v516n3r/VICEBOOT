@@ -76,3 +76,11 @@ GPL-2.0, compatible with our GPL-2.0 VICE port anyway).
 | https://github.com/torvalds/linux/blob/master/include/sound/hda_register.h | 200 | LLCH 0x14, capability header fields, multi-link IDs and offsets, LCTL SCF/SPA/CPA |
 | https://github.com/torvalds/linux/blob/master/sound/hda/core/controller.c | 200 | `snd_hdac_bus_parse_capabilities` (capability list walk) |
 | `/usr/share/misc/pci.ids` (Ubuntu 24.04 `pci.ids` package) | local | `8086:7a50` = Raptor Lake High Definition Audio Controller |
+
+## Network reference (ADR 0025), checked 2026-12-03
+
+| What | Source | License | Used for |
+|---|---|---|---|
+| Linux Realtek driver `r8169_main.c` | https://raw.githubusercontent.com/torvalds/linux/master/drivers/net/ethernet/realtek/r8169_main.c (HTTP 200, read 2026-12-03) | GPL-2.0-only (SPDX header) | Register facts only, no code copied: `MISC` 0xF0 / `RXDV_GATED_EN` bit 19 and where it is opened (`rtl_hw_start_8168g`, `_8168h_1`, `_8168ep`, `_8117`, `_8125_common`), `rtl_init_rxcfg` values per chip family, `rtl_hw_start` order |
+| smoltcp 0.14 DHCPv4 `RetryConfig` defaults | crates.io source of the pinned smoltcp 0.14.0 | 0BSD | DISCOVER every 10 s by default; VICEBOOT sets 2 s |
+| musl 1.2.5 `res_msend.c`, `resolvconf.c` | the pinned musl tarball (ADR 0017) | MIT | Resolver timeout 5 s / 2 attempts, `options timeout:/attempts:`, 127.0.0.1 without a nameserver |

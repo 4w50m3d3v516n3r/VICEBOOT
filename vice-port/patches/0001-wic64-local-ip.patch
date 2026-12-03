@@ -1,0 +1,153 @@
+WiC64: find the local IP without a blocking HTTP request; fix a heap overflow
+
+getlocalip() ran a complete blocking HTTP GET of the default server on every
+machine reset (VICE start, every autostart) only to learn the local address:
+seconds without a network, a DNS timeout before DHCP finished. On Unix a UDP
+socket connected to a public address gives the same answer at once, without
+traffic; curl stays the fallback (and the only way on Windows).
+
+It also wrote the address (strcpy/snprintf, up to 16 bytes) into
+wic64_internal_ip, which is the "WIC64IPAddress" resource string, allocated
+exactly as long as its saved value ("10.0.0.5" = 9 bytes): a heap overflow
+whenever the new address was longer (musl's malloc then aborted in realloc).
+The string is now replaced with util_string_set().
+
+WIC64_CMD_GET_IP looks again when DHCP is on, so an address the host got
+after the last reset is reported (VICEBOOT: DHCP often finishes after VICE
+started).
+
+Applied by xtask (vice-port/patches/, docs/adr/0025-network-speed.md).
+Upstreamable; GPL-2.0-or-later like the file.
+
+--- a/src/userport/userport_wic64.c	2026-12-03 22:06:43.150018900 +0100
++++ b/src/userport/userport_wic64.c	2026-12-03 22:07:07.967611200 +0100
+@@ -524,6 +524,9 @@
+ #include <string.h>
+ #ifndef WINDOWS_COMPILE
+ #include <unistd.h>
++#include <sys/socket.h>
++#include <netinet/in.h>
++#include <arpa/inet.h>
+ #endif
+ #include <curl/curl.h>
+ 
+@@ -1829,6 +1832,8 @@
+     }
+ }
+ 
++static void wic64_update_ip(void);
++
+ /* get wic64 ip address */
+ static void cmd_get_network(int cmd)
+ {
+@@ -1837,6 +1842,13 @@
+         sprintf(buffer, "%s", wic64_mac_address);
+     }
+     if (cmd == WIC64_CMD_GET_IP) {
++#ifndef WINDOWS_COMPILE
++        /* The host may have got its address after the last reset (DHCP):
++           look again, it is cheap here. */
++        if (current_dhcp) {
++            wic64_update_ip();
++        }
++#endif
+         sprintf(buffer, "%s", wic64_internal_ip);
+     }
+     send_reply_revised(SUCCESS, "Success", (uint8_t *)buffer, strlen(buffer) + 1, NULL);
+@@ -2635,13 +2647,62 @@
+     be used by libcurl when we make connections, so it can be shown to the user
+     in the emulation.
+ */
++#ifndef WINDOWS_COMPILE
++/* The local address the host would use to reach the internet, without any
++   traffic: a UDP socket "connected" to a public address only picks the route
++   and the source address. -1 if there is none (no network yet). */
++static int getlocalip_route(char *str)
++{
++    struct sockaddr_in sa;
++    socklen_t len = sizeof sa;
++    int ok = 0;
++    int fd = socket(AF_INET, SOCK_DGRAM, 0);
++
++    if (fd < 0) {
++        return -1;
++    }
++    memset(&sa, 0, sizeof sa);
++    sa.sin_family = AF_INET;
++    sa.sin_port = htons(53);
++    sa.sin_addr.s_addr = htonl(0x08080808); /* any public address: nothing is sent */
++    if ((connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0) &&
++        (getsockname(fd, (struct sockaddr *)&sa, &len) == 0) &&
++        (sa.sin_addr.s_addr != htonl(INADDR_ANY)) &&
++        (inet_ntop(AF_INET, &sa.sin_addr, str, 16) != NULL)) {
++        ok = 1;
++    }
++    close(fd);
++    return ok ? 0 : -1;
++}
++#endif
++
++static int getlocalip(char *str);
++
++/* wic64_internal_ip is also the "WIC64IPAddress" resource string, allocated
++   exactly as long as its last value: never write into it, replace it. */
++static void wic64_update_ip(void)
++{
++    char ip[16];
++
++    getlocalip(ip);
++    util_string_set((char **)&wic64_internal_ip, ip);
++}
++
++/* str: at least 16 bytes */
+ static int getlocalip(char *str)
+ {
+     char *ip;
+     CURLcode res;
+-    CURL *c = curl_easy_init();
++    CURL *c;
+ 
+     *str = 0;
++#ifndef WINDOWS_COMPILE
++    /* Cheap and never blocks: this runs on every machine reset. */
++    if (getlocalip_route(str) == 0) {
++        return 0;
++    }
++#endif
++    c = curl_easy_init();
+ 
+     /* try to connect to the default server */
+     curl_easy_setopt(c, CURLOPT_URL, default_server_hostname);
+@@ -2653,7 +2714,7 @@
+     if((res == CURLE_OK) &&
+         !curl_easy_getinfo(c, CURLINFO_LOCAL_IP, &ip) && ip) {
+         /* if the connection was successful, libcurl will return the local ip */
+-        strcpy(str, ip);
++        snprintf(str, 16, "%s", ip);
+     } else {
+         /* as a last resort, just produce a random 'local' IP */
+         snprintf(str, 16, "192.168.%u.%u",
+@@ -2745,10 +2806,7 @@
+     }
+ 
+     if (current_dhcp) {
+-        if (wic64_internal_ip == NULL) {
+-            wic64_internal_ip = lib_malloc(16);
+-        }
+-        getlocalip(wic64_internal_ip);
++        wic64_update_ip();
+         debug_log(CONS_COL_NO, 2, "WIC64: generated internal IP: %s", wic64_internal_ip);
+     }
+ 
+@@ -2756,10 +2814,7 @@
+         (tmp == NULL) ||
+         (strcmp((const char *)tmp, IPADDR_INVALID) == 0)) {
+         /* ip is empty */
+-        if (wic64_internal_ip == NULL) {
+-            wic64_internal_ip = lib_malloc(16);
+-        }
+-        getlocalip(wic64_internal_ip);
++        wic64_update_ip();
+         debug_log(CONS_COL_NO, 2, "WIC64: generated internal IP: %s", wic64_internal_ip);
+     } else {
+         /* use saved ip */

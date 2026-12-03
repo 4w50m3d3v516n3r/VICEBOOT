@@ -5,6 +5,11 @@
 //!   command line sets a static address (the settings UI writes it in Phase 10).
 //! - Polled from the 1 kHz timer tick (`try_lock`, never waits) and by every
 //!   socket call, so traffic moves even while a program busy-waits.
+//! - Fast DHCP (ADR 0025): DISCOVER again every 2 s (smoltcp's default is
+//!   10 s, and the first one usually goes out before the link is up); the
+//!   link is watched, and when it comes up without a lease DHCP starts over
+//!   at once. If the chosen device has no link but another one has, the
+//!   stack moves to that one (several network chips, cable in the other).
 
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -90,6 +95,28 @@ pub struct Stack {
     phy: Phy,
     dhcp: Option<SocketHandle>,
     config: NetConfig,
+    /// Link state at the last check, and when to check again (ms since boot).
+    link: bool,
+    next_link_check: u64,
+}
+
+/// How often the link is looked at (a register read per device).
+const LINK_CHECK_MS: u64 = 100;
+
+fn now_ms() -> u64 {
+    time::now_ns() / 1_000_000
+}
+
+fn dhcp_socket() -> dhcpv4::Socket<'static> {
+    let mut s = dhcpv4::Socket::new();
+    let mut rc = dhcpv4::RetryConfig::default();
+    // RFC 2131 suggests ~4 s, randomized; a home router answers in
+    // milliseconds, and a DISCOVER lost while the link came up shouldn't
+    // cost 10 s.
+    rc.discover_timeout = smoltcp::time::Duration::from_secs(2);
+    rc.initial_request_timeout = smoltcp::time::Duration::from_secs(2);
+    s.set_retry_config(rc);
+    s
 }
 
 static STACK: Mutex<Option<Stack>> = Mutex::new(None);
@@ -121,7 +148,44 @@ pub fn parse_static(arg: &str) -> Option<(Ipv4Cidr, Option<Ipv4Address>, Vec<Ipv
 }
 
 impl Stack {
+    /// Link changes (every LINK_CHECK_MS): restart DHCP when the link comes
+    /// up without a lease; move to another device that has a link if ours
+    /// has none and no address.
+    fn watch_link(&mut self) {
+        let ms = now_ms();
+        if ms < self.next_link_check {
+            return;
+        }
+        self.next_link_check = ms + LINK_CHECK_MS;
+        let up = self.phy.dev.link_up();
+        if !up && self.config.address.is_none() {
+            let other = super::devices().into_iter().find(|d| !Arc::ptr_eq(d, &self.phy.dev) && d.link_up());
+            if let Some(d) = other {
+                kprintln!("net: {} has no link, {} has: switching at {ms} ms", self.phy.dev.name(), d.name());
+                self.iface.set_hardware_addr(HardwareAddress::Ethernet(EthernetAddress(d.mac())));
+                self.iface.update_ip_addrs(|a| a.clear());
+                self.iface.routes_mut().remove_default_ipv4_route();
+                self.config.device = d.name().into();
+                self.phy.dev = d;
+                self.link = false;
+                self.next_link_check = ms; // look at the new device's link now
+                return;
+            }
+        }
+        if up != self.link {
+            self.link = up;
+            kprintln!("net: {} link {} at {ms} ms", self.phy.dev.name(), if up { "up" } else { "down" });
+            if up
+                && self.config.address.is_none()
+                && let Some(h) = self.dhcp
+            {
+                self.sockets.get_mut::<dhcpv4::Socket>(h).reset();
+            }
+        }
+    }
+
     fn poll(&mut self) {
+        self.watch_link();
         let t = now();
         self.iface.poll(t, &mut self.phy, &mut self.sockets);
         let Some(h) = self.dhcp else { return };
@@ -145,7 +209,7 @@ impl Stack {
                 self.config.gateway = router;
                 self.config.dns = dns;
                 self.config.configured_ms = Some(time::now_ns() / 1_000_000);
-                kprintln!("net: dhcp lease {addr} gateway {router:?} dns {:?}", self.config.dns);
+                kprintln!("net: dhcp lease {addr} gateway {router:?} dns {:?} at {} ms", self.config.dns, now_ms());
             }
             Some(dhcpv4::Event::Deconfigured) => {
                 // smoltcp also reports this once at start, before any lease.
@@ -178,6 +242,8 @@ pub fn init() {
         phy,
         dhcp: None,
         config: NetConfig { device: dev.name().into(), ..Default::default() },
+        link: false,
+        next_link_check: 0,
     };
     match static_from_cmdline() {
         Some((addr, gw, dns)) => {
@@ -194,7 +260,7 @@ pub fn init() {
             st.config.configured_ms = Some(time::now_ns() / 1_000_000);
         }
         None => {
-            st.dhcp = Some(st.sockets.add(dhcpv4::Socket::new()));
+            st.dhcp = Some(st.sockets.add(dhcp_socket()));
             st.config.source = "dhcp";
         }
     }
@@ -217,6 +283,20 @@ pub fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> Option<R> {
     let r = f(s);
     s.poll();
     Some(r)
+}
+
+/// Runs `f` on the stack without polling: for questions about state
+/// (readiness, addresses). The 1 kHz tick and every data call keep the
+/// state current; two full polls per question made poll/select loops slow.
+pub fn peek<R>(f: impl FnOnce(&mut Stack) -> R) -> Option<R> {
+    let mut g = STACK.lock();
+    let s = g.as_mut()?;
+    Some(f(s))
+}
+
+/// The interface's IPv4 address, once configured (DHCP or static).
+pub fn ipv4_addr() -> Option<Ipv4Address> {
+    peek(|s| s.iface.ipv4_addr()).flatten()
 }
 
 pub fn config() -> Option<NetConfig> {

@@ -133,8 +133,10 @@ pub fn supervise(path: &str, args: &[&str], env: &[&str], runs: Option<u32>, err
             None => format!("VICE ended with exit status {}", e.code),
         };
         kprintln!("vice: {why} after {secs} s");
+        // A fault's further lines: code addresses from the stack (user::kill_on_fault).
+        let detail = e.fault.as_deref().and_then(|f| f.split_once('\n')).map_or(String::new(), |(_, rest)| format!("{rest}\n"));
         let report = format!(
-            "{why}\nafter {secs} s (start {run})\n\n--- last output\n{}\n--- last errors\n{}\n",
+            "{why}\nafter {secs} s (start {run})\n{detail}\n--- last output\n{}\n--- last errors\n{}\n",
             tail(&e.output, 30),
             tail(&e.errout, 30)
         );
