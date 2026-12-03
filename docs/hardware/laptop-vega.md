@@ -80,3 +80,8 @@ UEFI boot from a USB stick. Boot summary unchanged (28/28 CPUs, TSC trusted, 323
   (owner: always written with Rufus, DD mode, `.img`). Not explained by the photos; that kernel
   printed no detail. The current kernel tells a protective MBR without a readable GPT (a read
   problem) apart from a real MBR stick, so a repeat would show which.
+
+## VICEBOOT sound test (2026-12-03, HDA build with ADR 0024)
+
+Owner: **audio works** (Realtek ALC257 on the Intel DSP's HDA link, driven as plain HDA). The
+headphone jack has not been tried yet. No photo of the `audio.*` lines.
