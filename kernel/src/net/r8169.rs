@@ -63,6 +63,8 @@ const RX_RES: u32 = 1 << 21;
 
 const N: usize = 64;
 const BUF: usize = 2048;
+/// Receive completions logged in detail at start (ADR 0025 addendum 4).
+const TRACE_DESCS: usize = 80;
 
 #[derive(Clone, Copy)]
 struct Regs(u64);
@@ -294,6 +296,10 @@ struct Rings {
     rx: DmaBuf,
     rx_bufs: DmaBuf,
     rx_next: usize,
+    /// Receive completions logged so far, and the first 8 bytes of every
+    /// buffer at the last one (to see which buffer the data went to).
+    traced: usize,
+    snap: [u64; N],
     tx: DmaBuf,
     tx_bufs: DmaBuf,
     tx_next: usize,
@@ -416,6 +422,32 @@ impl NetDevice for R8169 {
             let i = r.rx_next;
             let d = i * 16;
             let opts = desc_r32(r.rx_uc, d);
+            // ADR 0025 addendum 4: the first completions in detail — the
+            // descriptor as the chip left it (opts2, the buffer address read
+            // back) and which buffers' first bytes changed since the last
+            // completion (where the data really went).
+            if r.traced < TRACE_DESCS {
+                r.traced += 1;
+                let opts2 = desc_r32(r.rx_uc, d + 4);
+                let addr = desc_r32(r.rx_uc, d + 8) as u64 | (desc_r32(r.rx_uc, d + 12) as u64) << 32;
+                let mut changed = 0u64;
+                for k in 0..N {
+                    let p = r.rx_bufs.virt().wrapping_add(k * BUF);
+                    flush(p, 8);
+                    // SAFETY: slot k owns BUF >= 8 bytes.
+                    let v = unsafe { (p as *const u64).read_volatile() };
+                    if v != r.snap[k] {
+                        changed |= 1 << k;
+                        r.snap[k] = v;
+                    }
+                }
+                let want = r.rx_bufs.phys() + (i * BUF) as u64;
+                kprintln!(
+                    "r8169.rx slot {i}: opts1 {opts:#010x} opts2 {opts2:#010x} addr {addr:#x}{} changed {changed:#018x} first {:016x}",
+                    if addr == want { String::new() } else { format!(" (WRONG, ours {want:#x})") },
+                    r.snap[i].swap_bytes()
+                );
+            }
             if opts & OWN != 0 {
                 return None;
             }
@@ -466,6 +498,9 @@ impl NetDevice for R8169 {
             }
             // Linux rtl8169_mark_to_asic: opts2 cleared before ownership goes back.
             desc_w32(r.rx_uc, d + 4, 0);
+            // The buffer address again on every refill: robust if the chip
+            // wrote anything into it (it is logged above for the first ones).
+            desc_w64(r.rx_uc, d + 8, r.rx_bufs.phys() + (i * BUF) as u64);
             core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
             desc_w32(r.rx_uc, d, OWN | if i == N - 1 { EOR } else { 0 } | BUF as u32);
             r.rx_next = (i + 1) % N;
@@ -486,7 +521,7 @@ impl NetDevice for R8169 {
             ((0..N).filter(|&i| desc_r32(g.tx_uc, i * 16) & OWN != 0).count(), (0..N).filter(|&i| desc_r32(g.rx_uc, i * 16) & OWN != 0).count(), g.rx_next, at)
         };
         format!(
-            "frames rx {} (bad {}, data: stale in cache {} late {} never {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} MCU {:#04x} MISC {:#010x}; rings at {:#x}/{:#x}, buffers at {:#x}/{:#x}; {}",
+            "frames rx {} (bad {}, data: stale in cache {} late {} never {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} MCU {:#04x} MISC {:#010x}; rings at {:#x}/{:#x} (chip: {:#x}), buffers at {:#x}/{:#x}; {}",
             self.rx_ok.load(Ordering::Relaxed),
             self.rx_bad.load(Ordering::Relaxed),
             self.rx_stale.load(Ordering::Relaxed),
@@ -503,6 +538,7 @@ impl NetDevice for R8169 {
             r.r32(MISC),
             rings.0,
             rings.1,
+            r.r32(RX_DESC_LO) as u64 | (r.r32(RX_DESC_HI) as u64) << 32,
             rings.2,
             rings.3,
             self.setup,
@@ -629,7 +665,7 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         regs: r,
         is_8125,
         mac,
-        rings: Mutex::new(Rings { rx_uc: map_mmio(rx.phys(), rx.len() as u64), tx_uc: map_mmio(tx.phys(), tx.len() as u64), rx, rx_bufs, rx_next: 0, tx, tx_bufs, tx_next: 0 }),
+        rings: Mutex::new(Rings { rx_uc: map_mmio(rx.phys(), rx.len() as u64), tx_uc: map_mmio(tx.phys(), tx.len() as u64), rx, rx_bufs, rx_next: 0, traced: 0, snap: [0; N], tx, tx_bufs, tx_next: 0 }),
         rx_ok: AtomicU64::new(0),
         rx_bad: AtomicU64::new(0),
         tx_ok: AtomicU64::new(0),

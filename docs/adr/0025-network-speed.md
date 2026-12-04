@@ -161,3 +161,22 @@ Changes (they are correct on coherent DMA too):
   translation or protected memory on; QEMU starts with both off, so they are not exercised here.
   Non-coherent DMA cannot be produced in QEMU either: whether the RTL8168H now works is for
   LAPTOP-VEGA to show (the `net.diag` counters say which of the causes it was).
+
+## Addendum 2026-12-04 (4): data goes elsewhere, round 5
+
+LAPTOP-VEGA's fourth `kernel.log` (another network, 192.168.2.x): VT-d units present but
+translation and protected memory off; PCIe DevCtl had Relaxed Ordering on (now off). Of 64
+completed receive descriptors, 6 had data and 58 had **none: "stale in cache 0, late 0, never
+58"**. So the CPU caches were not the cause (addendum 3 is kept: it is correct and costs
+little); the chip reports frames whose data it does not write into the buffer the descriptor
+names. Again one data/length mismatch (a DHCP reply header in a 60-byte completion), and again
+nothing after one pass through the ring.
+
+Next step, measurement plus one guarded change:
+- The first 80 receive completions are logged raw: slot, opts1, opts2, the buffer address read
+  back from the descriptor (marked WRONG if the chip changed it), the set of buffers whose first
+  bytes changed since the previous completion, and the slot's first 8 bytes. This shows where
+  the data goes and whether the chip writes into the address field.
+- The buffer address is written again on every refill (Linux writes it once), so a chip that
+  overwrote it gets it back.
+- `net.diag` shows the receive ring address as the chip's register holds it.
