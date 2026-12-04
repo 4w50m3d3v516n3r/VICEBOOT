@@ -740,7 +740,7 @@ fn persist_case(fw: Fw, img: &Path, mbr: bool) -> R<CaseResult> {
 /// ADR 0025: the normal image saves the kernel log to `/logs/kernel.log` on its
 /// boot partition (so the owner can send it like `vice.log`). Boot a writable
 /// copy of the MBR image with a network card for 35 s, then read the file
-/// with mtools: it must hold the network report (DHCP lease, frame counters)
+/// with mtools: it must hold the IOMMU line, the network report (DHCP lease, frame counters)
 /// and the save lines; fsck.fat must find the FAT clean.
 fn kernel_log_case(fw: Fw, mbr_img: &Path) -> R<CaseResult> {
     let name = format!("boot-kernel-log-{}", fw_tag(fw));
@@ -749,7 +749,9 @@ fn kernel_log_case(fw: Fw, mbr_img: &Path) -> R<CaseResult> {
     }
     let disk = out().join("test").join(format!("{name}-rw.img"));
     util::copy(mbr_img, &disk)?;
-    let extra = ["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"];
+    // An emulated Intel IOMMU (ACPI DMAR): kernel/src/iommu.rs reads it; the
+    // network must work with it present.
+    let extra = ["-device", "intel-iommu", "-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"];
     let log_path = qemu::log_path(&name);
     let o = qemu::run_headless(fw, Media::ImgWritable, &disk, &log_path, Duration::from_secs(35), &name, None, &extra, &[])?;
     let part = format!("{}@@{}", disk.display(), 2048 * 512);
@@ -762,7 +764,7 @@ fn kernel_log_case(fw: Fw, mbr_img: &Path) -> R<CaseResult> {
     if !read.status.success() {
         problems.push(format!("no /logs/kernel.log on the disk: {}", String::from_utf8_lossy(&read.stderr).trim()));
     }
-    for want in ["vice: start 1", "net: dhcp lease 10.0.2.15/24", "net.stack: frames in ", "klog: saving to /logs/kernel.log", "(VICE starts)", "(network event)", "(scheduled)"] {
+    for want in ["iommu: unit ", "vice: start 1", "net: dhcp lease 10.0.2.15/24", "net.stack: frames in ", "klog: saving to /logs/kernel.log", "(VICE starts)", "(network event)", "(scheduled)"] {
         if read.status.success() && !text.contains(want) {
             problems.push(format!("kernel.log lacks {want:?}"));
         }

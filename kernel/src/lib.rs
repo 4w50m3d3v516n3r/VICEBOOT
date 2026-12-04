@@ -24,6 +24,7 @@ pub mod gdt;
 pub mod input;
 pub mod interrupts;
 pub mod klog;
+pub mod iommu;
 pub mod logsave;
 pub mod memory;
 pub mod net;
@@ -126,6 +127,8 @@ pub fn init() {
     smp::start_timers();
     step("apic");
     pci::init();
+    // ADR 0025: firmware DMA protection off before any driver starts DMA.
+    iommu::init();
     // Ramdisk (Phase 4a): ROMs, config defaults, VICE data.
     fs::init();
     step("pci+ramdisk");

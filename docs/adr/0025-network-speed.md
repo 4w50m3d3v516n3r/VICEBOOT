@@ -124,3 +124,40 @@ Changes, all from Linux r8169_main.c (read verbatim 2026-12-04):
 - Log: the first 32 received and 16 sent frames (addresses, type, IP, ports, DHCP message type)
   for any NIC; `net.diag` adds the receive ring state, the interrupt status bits seen, TxConfig,
   and what the start-up did.
+
+## Addendum 2026-12-04 (3): received data is zeros, round 4
+
+LAPTOP-VEGA's third `kernel.log` (frame log): the RTL8168H receives frames with plausible lengths
+(60 for ARP, 590 for the router's DHCP OFFER), but the contents of most are **all zeros**. A few
+are right (the router's first ARP, one OFFER, after which our REQUEST went out). One frame had
+the IP header of a DHCP reply but the length of an ARP frame. After one pass through the
+64-entry ring nothing more is received, without any overflow bit. Every one of these is what a
+chip whose DMA is **not coherent with the CPU caches** produces: the CPU reads zeros from its
+cache where the chip wrote to memory, and the chip reads stale descriptors from memory where the
+CPU wrote to its cache (so after the wrap the chip never sees the buffers we gave back). PCIe
+"Enable No Snoop" was already off, so the exact cause is open (the chip, the platform, or a
+firmware DMA protection).
+
+Changes (they are correct on coherent DMA too):
+- **Descriptor rings mapped uncached** (`map_mmio` alias of the ring pages, as Linux's
+  `dma_alloc_coherent` does on platforms that need it); the cached HHDM alias is flushed after
+  init and not touched again. Flushing cached descriptors instead would write whole 64-byte
+  lines back and could overwrite the chip's status in neighbouring descriptors.
+- **Data buffers** are flushed (`clflush`) after we fill a transmit buffer and before we read a
+  received one.
+- **Relaxed Ordering** (PCIe DevCtl bit 4) is switched off as well as No Snoop; the found value
+  is logged.
+- **Checks in every received frame**, counted in `net.diag`: "stale in cache" (the cached first
+  16 bytes differed from memory: DMA was not snooped), "late" (data still zero after the
+  descriptor said done, arrived within 200 µs), "never" (stayed zero; the frame is dropped
+  instead of handed to the stack). The ring and buffer physical addresses are logged.
+- **VT-d** (`kernel/src/iommu.rs`): every DMAR remapping unit is logged (translation, interrupt
+  remapping, protected memory regions, fault status). DMA translation and protected memory
+  regions left on by the firmware are switched off before the drivers start, as Linux does when
+  it does not use the IOMMU (`iommu_disable_translation`, `iommu_disable_protect_mem_regions`;
+  VT-d specification chapter 11 for the registers). Interrupt remapping is left as found.
+- Tests: qemu 129/129; `boot-kernel-log-uefi` now runs with QEMU's `intel-iommu` (DMAR parsed,
+  unit logged, network unaffected). The switch-off paths only run where firmware leaves
+  translation or protected memory on; QEMU starts with both off, so they are not exercised here.
+  Non-coherent DMA cannot be produced in QEMU either: whether the RTL8168H now works is for
+  LAPTOP-VEGA to show (the `net.diag` counters say which of the causes it was).

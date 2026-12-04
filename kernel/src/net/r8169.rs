@@ -94,6 +94,25 @@ impl Regs {
     }
 }
 
+/// Writes back and drops the CPU cache lines of `len` bytes at `p`, then
+/// fences (ADR 0025 addendum 3). A no-op for correctness on coherent DMA; on
+/// a chip whose DMA is not snooped it makes our writes (descriptors, transmit
+/// data) visible to it and its writes (receive data, descriptor status)
+/// visible to us. Every descriptor is flushed right after we write it, so a
+/// flush before a read never writes back stale data over the chip's.
+fn flush(p: *const u8, len: usize) {
+    let start = p as usize & !63;
+    let end = p as usize + len;
+    let mut a = start;
+    while a < end {
+        // SAFETY: clflush on mapped memory (our DMA buffers).
+        unsafe { core::arch::x86_64::_mm_clflush(a as *const u8) };
+        a += 64;
+    }
+    // SAFETY: plain fence.
+    unsafe { core::arch::x86_64::_mm_mfence() };
+}
+
 fn wait(ms: u64, cond: impl Fn() -> bool) -> bool {
     let end = time::now_ns() + ms * 1_000_000;
     while time::now_ns() < end {
@@ -254,6 +273,23 @@ fn start_8168g_family(r: Regs, h: bool, ocp_phy_read: impl Fn(u32) -> Option<u16
     }
 }
 
+fn desc_r32(base: u64, off: usize) -> u32 {
+    assert!(off + 4 <= N * 16);
+    // SAFETY: inside the uncached ring mapping.
+    unsafe { ((base + off as u64) as *const u32).read_volatile() }
+}
+
+fn desc_w32(base: u64, off: usize, v: u32) {
+    assert!(off + 4 <= N * 16);
+    // SAFETY: as above.
+    unsafe { ((base + off as u64) as *mut u32).write_volatile(v) }
+}
+
+fn desc_w64(base: u64, off: usize, v: u64) {
+    desc_w32(base, off, v as u32);
+    desc_w32(base, off + 4, (v >> 32) as u32);
+}
+
 struct Rings {
     rx: DmaBuf,
     rx_bufs: DmaBuf,
@@ -261,6 +297,11 @@ struct Rings {
     tx: DmaBuf,
     tx_bufs: DmaBuf,
     tx_next: usize,
+    /// The descriptor rings mapped uncached (`map_mmio`): the chip and the
+    /// CPU see the same bytes whether or not its DMA is snooped (Linux
+    /// `dma_alloc_coherent`). The cached HHDM alias is not touched after init.
+    rx_uc: u64,
+    tx_uc: u64,
 }
 
 pub struct R8169 {
@@ -277,6 +318,12 @@ pub struct R8169 {
     tx_busy: AtomicU64,
     /// Interrupt status bits seen (and acknowledged) since start.
     intr_seen: AtomicU64,
+    /// Received frames whose cached first bytes differed from memory (DMA not snooped).
+    rx_stale: AtomicU64,
+    /// Received frames whose data arrived after the descriptor said done.
+    rx_late: AtomicU64,
+    /// Received frames that stayed all zero (data never arrived where expected).
+    rx_zero: AtomicU64,
     /// What the start-up found and did, for the log (PCIe, FIFO).
     setup: String,
 }
@@ -325,7 +372,7 @@ impl NetDevice for R8169 {
         let mut r = self.rings.lock();
         let i = r.tx_next;
         let d = i * 16;
-        if r.tx.read_u32(d) & OWN != 0 {
+        if desc_r32(r.tx_uc, d) & OWN != 0 {
             self.tx_busy.fetch_add(1, Ordering::Relaxed);
             return Err(NetError::Busy);
         }
@@ -335,11 +382,12 @@ impl NetDevice for R8169 {
             let p = r.tx_bufs.virt().add(i * BUF);
             core::ptr::copy_nonoverlapping(frame.as_ptr(), p, frame.len());
             core::ptr::write_bytes(p.add(frame.len()), 0, len - frame.len());
+            flush(p, len);
         }
-        r.tx.write_u64(d + 8, r.tx_bufs.phys() + (i * BUF) as u64);
-        r.tx.write_u32(d + 4, 0);
+        desc_w64(r.tx_uc, d + 8, r.tx_bufs.phys() + (i * BUF) as u64);
+        desc_w32(r.tx_uc, d + 4, 0);
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
-        r.tx.write_u32(d, OWN | FS | LS | if i == N - 1 { EOR } else { 0 } | len as u32);
+        desc_w32(r.tx_uc, d, OWN | FS | LS | if i == N - 1 { EOR } else { 0 } | len as u32);
         r.tx_next = (i + 1) % N;
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         if self.is_8125 {
@@ -367,22 +415,59 @@ impl NetDevice for R8169 {
         loop {
             let i = r.rx_next;
             let d = i * 16;
-            let opts = r.rx.read_u32(d);
+            let opts = desc_r32(r.rx_uc, d);
             if opts & OWN != 0 {
                 return None;
             }
             core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
             let len = (opts & 0x3FFF) as usize;
-            let good = opts & (FS | LS) == FS | LS && opts & RX_RES == 0 && len > 4;
-            let n = if good { (len - 4).min(buf.len()).min(BUF) } else { 0 };
+            let mut good = opts & (FS | LS) == FS | LS && opts & RX_RES == 0 && len > 4;
+            let mut n = if good { (len - 4).min(buf.len()).min(BUF) } else { 0 };
             if good {
-                // SAFETY: the chip wrote `len` bytes into slot i.
-                unsafe { core::ptr::copy_nonoverlapping(r.rx_bufs.virt().add(i * BUF), buf.as_mut_ptr(), n) };
+                let p = r.rx_bufs.virt().wrapping_add(i * BUF);
+                // What the CPU cache holds before the flush: if it differs from
+                // memory afterwards, the chip's DMA was not snooped.
+                let mut before = [0u8; 16];
+                // SAFETY: slot i owns BUF >= 16 bytes.
+                unsafe { core::ptr::copy_nonoverlapping(p, before.as_mut_ptr(), 16) };
+                flush(p, len);
+                let mut after = [0u8; 16];
+                // SAFETY: as above.
+                unsafe { core::ptr::copy_nonoverlapping(p, after.as_mut_ptr(), 16) };
+                if before != after {
+                    self.rx_stale.fetch_add(1, Ordering::Relaxed);
+                }
+                // Data still all zero where an Ethernet header must be: look
+                // again for up to 200 us (data written after the descriptor).
+                if after[..14].iter().all(|&b| b == 0) {
+                    let t = time::now_ns();
+                    let mut late = false;
+                    while time::now_ns() - t < 200_000 {
+                        flush(p, 64);
+                        // SAFETY: as above.
+                        unsafe { core::ptr::copy_nonoverlapping(p, after.as_mut_ptr(), 16) };
+                        if after[..14].iter().any(|&b| b != 0) {
+                            late = true;
+                            break;
+                        }
+                    }
+                    if late {
+                        flush(p, len);
+                        self.rx_late.fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        // Garbage: never hand it to the stack.
+                        self.rx_zero.fetch_add(1, Ordering::Relaxed);
+                        good = false;
+                        n = 0;
+                    }
+                }
+                // SAFETY: the chip wrote `len` bytes into slot i (n is 0 if not good).
+                unsafe { core::ptr::copy_nonoverlapping(p, buf.as_mut_ptr(), n) };
             }
             // Linux rtl8169_mark_to_asic: opts2 cleared before ownership goes back.
-            r.rx.write_u32(d + 4, 0);
+            desc_w32(r.rx_uc, d + 4, 0);
             core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
-            r.rx.write_u32(d, OWN | if i == N - 1 { EOR } else { 0 } | BUF as u32);
+            desc_w32(r.rx_uc, d, OWN | if i == N - 1 { EOR } else { 0 } | BUF as u32);
             r.rx_next = (i + 1) % N;
             if good {
                 self.rx_ok.fetch_add(1, Ordering::Relaxed);
@@ -395,14 +480,18 @@ impl NetDevice for R8169 {
         let r = self.regs;
         // Transmit descriptors the chip still owns: frames not sent (yet).
         // Receive descriptors the chip owns (free for it), and where we read next.
-        let (unsent, rx_free, rx_next) = {
+        let (unsent, rx_free, rx_next, rings) = {
             let g = self.rings.lock();
-            ((0..N).filter(|&i| g.tx.read_u32(i * 16) & OWN != 0).count(), (0..N).filter(|&i| g.rx.read_u32(i * 16) & OWN != 0).count(), g.rx_next)
+            let at = (g.rx.phys(), g.tx.phys(), g.rx_bufs.phys(), g.tx_bufs.phys());
+            ((0..N).filter(|&i| desc_r32(g.tx_uc, i * 16) & OWN != 0).count(), (0..N).filter(|&i| desc_r32(g.rx_uc, i * 16) & OWN != 0).count(), g.rx_next, at)
         };
         format!(
-            "frames rx {} (bad {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} MCU {:#04x} MISC {:#010x}; {}",
+            "frames rx {} (bad {}, data: stale in cache {} late {} never {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} MCU {:#04x} MISC {:#010x}; rings at {:#x}/{:#x}, buffers at {:#x}/{:#x}; {}",
             self.rx_ok.load(Ordering::Relaxed),
             self.rx_bad.load(Ordering::Relaxed),
+            self.rx_stale.load(Ordering::Relaxed),
+            self.rx_late.load(Ordering::Relaxed),
+            self.rx_zero.load(Ordering::Relaxed),
             self.tx_ok.load(Ordering::Relaxed),
             self.tx_busy.load(Ordering::Relaxed),
             self.intr_seen.load(Ordering::Relaxed),
@@ -412,6 +501,10 @@ impl NetDevice for R8169 {
             r.r32(TX_CONFIG),
             r.r8(MCU),
             r.r32(MISC),
+            rings.0,
+            rings.1,
+            rings.2,
+            rings.3,
             self.setup,
         )
     }
@@ -426,12 +519,17 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     // PCIe Device Control: "Enable No Snoop" (bit 11, on after reset) lets the
     // chip mark its DMA as not needing cache coherence; our rings and buffers
     // live in normal cached memory, so every access must be snooped.
+    // Relaxed Ordering (bit 4) lets its data writes overtake the descriptor
+    // write that says they are done. Both off; the value found is logged.
     if let Some(&(_, cap)) = dev.capability_offsets().iter().find(|(id, _)| *id == 0x10) {
-        let devctl = dev.read32(cap + 8);
-        if devctl & (1 << 11) != 0 {
-            dev.write32(cap + 8, devctl & 0xFFFF & !(1 << 11));
-            setup.push(format!("PCIe no-snoop was allowed (DevCtl {:#06x}): off", devctl & 0xFFFF));
+        let devctl = dev.read32(cap + 8) & 0xFFFF;
+        let want = devctl & !(1 << 11) & !(1 << 4);
+        if want != devctl {
+            dev.write32(cap + 8, want);
         }
+        setup.push(format!("PCIe DevCtl {devctl:#06x} -> {:#06x}", dev.read32(cap + 8) & 0xFFFF));
+    } else {
+        setup.push("no PCIe capability".into());
     }
     let r = Regs(map_mmio(addr, 0x1000));
     // Linux: (TxConfig >> 20) & 0x7cf, matched against its chip table.
@@ -469,6 +567,9 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         rx.write_u32(i * 16 + 4, 0);
         rx.write_u32(i * 16, OWN | if i == N - 1 { EOR } else { 0 } | BUF as u32);
         tx.write_u32(i * 16, if i == N - 1 { EOR } else { 0 });
+    }
+    for b in [&rx, &rx_bufs, &tx, &tx_bufs] {
+        flush(b.virt(), b.len());
     }
     r.w8(CFG9346, 0xC0); // unlock config registers
     r.w16(RX_MAX_SIZE, BUF as u16);
@@ -528,12 +629,15 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         regs: r,
         is_8125,
         mac,
-        rings: Mutex::new(Rings { rx, rx_bufs, rx_next: 0, tx, tx_bufs, tx_next: 0 }),
+        rings: Mutex::new(Rings { rx_uc: map_mmio(rx.phys(), rx.len() as u64), tx_uc: map_mmio(tx.phys(), tx.len() as u64), rx, rx_bufs, rx_next: 0, tx, tx_bufs, tx_next: 0 }),
         rx_ok: AtomicU64::new(0),
         rx_bad: AtomicU64::new(0),
         tx_ok: AtomicU64::new(0),
         tx_busy: AtomicU64::new(0),
         intr_seen: AtomicU64::new(0),
+        rx_stale: AtomicU64::new(0),
+        rx_late: AtomicU64::new(0),
+        rx_zero: AtomicU64::new(0),
         setup: setup.join(", "),
     };
     // The PHY keeps the firmware's setup across the MAC reset, but may be
