@@ -41,6 +41,56 @@ struct Tx<'a> {
     sent: &'a mut u64,
 }
 
+/// Frames whose headers go into the log at start (ADR 0025: what arrives,
+/// what leaves, e.g. whether the DHCP server answers at all).
+const LOG_RX_FRAMES: u64 = 32;
+const LOG_TX_FRAMES: u64 = 16;
+
+/// One line about an Ethernet frame: addresses, type, and for IPv4 the
+/// protocol, addresses and UDP/TCP ports; for ARP the operation.
+pub fn describe_frame(f: &[u8]) -> String {
+    use core::fmt::Write;
+    let mut s = String::new();
+    if f.len() < 14 {
+        let _ = write!(s, "short frame ({} bytes)", f.len());
+        return s;
+    }
+    let mac = |m: &[u8]| alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5]);
+    let ty = u16::from_be_bytes([f[12], f[13]]);
+    let _ = write!(s, "{} -> {} type {ty:#06x} len {}", mac(&f[6..12]), mac(&f[0..6]), f.len());
+    let p = &f[14..];
+    match ty {
+        0x0800 if p.len() >= 20 => {
+            let ihl = (p[0] & 0x0F) as usize * 4;
+            let ip = |o: usize| alloc::format!("{}.{}.{}.{}", p[o], p[o + 1], p[o + 2], p[o + 3]);
+            let _ = write!(s, ": IPv4 proto {} {} -> {}", p[9], ip(12), ip(16));
+            if (p[9] == 17 || p[9] == 6) && p.len() >= ihl + 4 {
+                let _ = write!(s, " ports {} -> {}", u16::from_be_bytes([p[ihl], p[ihl + 1]]), u16::from_be_bytes([p[ihl + 2], p[ihl + 3]]));
+                // DHCP: message type (option 53) after the 240-byte header.
+                if p[9] == 17 && p.len() >= ihl + 8 + 240 {
+                    let mut o = ihl + 8 + 240;
+                    while o + 2 <= p.len() && p[o] != 255 {
+                        if p[o] == 0 {
+                            o += 1;
+                            continue;
+                        }
+                        if p[o] == 53 && o + 2 < p.len() {
+                            let _ = write!(s, " DHCP type {}", p[o + 2]);
+                            break;
+                        }
+                        o += 2 + p[o + 1] as usize;
+                    }
+                }
+            }
+        }
+        0x0806 if p.len() >= 28 => {
+            let _ = write!(s, ": ARP op {} {}.{}.{}.{} -> {}.{}.{}.{}", u16::from_be_bytes([p[6], p[7]]), p[14], p[15], p[16], p[17], p[24], p[25], p[26], p[27]);
+        }
+        _ => {}
+    }
+    s
+}
+
 impl phy::RxToken for Rx<'_> {
     fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
         f(self.0)
@@ -52,6 +102,9 @@ impl phy::TxToken for Tx<'_> {
         let mut buf = [0u8; MTU_FRAME];
         let r = f(&mut buf[..len]);
         *self.sent += 1;
+        if *self.sent <= LOG_TX_FRAMES {
+            kprintln!("net.tx {}: {}", *self.sent, describe_frame(&buf[..len]));
+        }
         if self.dev.send(&buf[..len]).is_err() {
             *self.errors += 1;
         }
@@ -66,6 +119,9 @@ impl Device for Phy {
     fn receive(&mut self, _t: Instant) -> Option<(Rx<'_>, Tx<'_>)> {
         let n = self.dev.recv(&mut self.rx)?;
         self.rx_frames += 1;
+        if self.rx_frames <= LOG_RX_FRAMES {
+            kprintln!("net.rx {} at {} ms: {}", self.rx_frames, now_ms(), describe_frame(&self.rx[..n]));
+        }
         Some((Rx(&self.rx[..n]), Tx { dev: &self.dev, errors: &mut self.tx_errors, sent: &mut self.tx_frames }))
     }
 

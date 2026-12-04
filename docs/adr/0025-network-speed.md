@@ -98,3 +98,29 @@ fallback addresses; "?load error" in wic-launcher is the missing network).
   calls on its CPU (a write to a USB stick from another CPU would race the USB polling). Test:
   `boot-kernel-log-uefi` boots the normal MBR image (writable copy, virtio NIC) for 35 s and reads
   the file back with mtools.
+
+## Addendum 2026-12-04 (2): what LAPTOP-VEGA's kernel.log showed, round 3
+
+`/logs/kernel.log` from LAPTOP-VEGA: RTL8168H (XID 0x541), **not** out-of-band (MCU 0x32), receive
+gate open, link up at 1 Gbit/s. The chip sent 60 frames (all descriptors completed) and received
+64 frames (none bad), but no DHCP lease; reception stopped at exactly 64 frames (= our receive
+ring) and stayed there. So frames move both ways; the open questions are whether our frames are
+correct on the wire and why the ring does not come round.
+
+Changes, all from Linux r8169_main.c (read verbatim 2026-12-04):
+- TxConfig gets `TXCFG_AUTO_FIFO` (bit 7) on the 8168G family and the 8125, as Linux
+  `rtl_set_tx_config_registers` does for every 8168E-VL and later; without it (and without the
+  FIFO sizes) the chip completes descriptors of frames that may not leave intact.
+- The 8168G/H start sequence (`rtl_hw_start_8168` + `rtl_hw_start_8168g` / `_8168h_1`):
+  MaxTxPacketSize = EarlySize, interrupt mitigation off, FIFO sizes (ERI 0xC8/0xE8), pause
+  thresholds, packet filter reset, ERI 0x5F0/0x2F8/0xC0/0xB8/0x1B0/0x2FC, and on the 8168H the
+  MAC OCP settings including the 1 ms timer from the PHY's counter. Not done: the ePHY table,
+  ASPM and PCIe power states (DLLPR, MISC_1, L2/L3): they concern the PCIe link.
+- The chip's interrupt status is acknowledged on every poll (interrupts stay masked), as Linux's
+  handler does; a latched "receive descriptors unavailable" or FIFO overflow could hold the
+  receiver. Receive descriptors get `opts2` cleared before going back (`rtl8169_mark_to_asic`).
+- PCIe "Enable No Snoop" is switched off for the chip: our rings and buffers are in normal
+  cached memory, so all its DMA must be snooped.
+- Log: the first 32 received and 16 sent frames (addresses, type, IP, ports, DHCP message type)
+  for any NIC; `net.diag` adds the receive ring state, the interrupt status bits seen, TxConfig,
+  and what the start-up did.
