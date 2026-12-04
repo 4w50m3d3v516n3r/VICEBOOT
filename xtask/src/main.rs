@@ -737,6 +737,52 @@ fn persist_case(fw: Fw, img: &Path, mbr: bool) -> R<CaseResult> {
     })
 }
 
+/// ADR 0025 addendum 7: the receive acceptance test end to end. QEMU gets a
+/// virtio NIC on a UDP socket backend; `tools/rx_blaster.py --qemu` sends its
+/// frames there as raw Ethernet broadcasts (steady 1000/s for 3 s, a burst of
+/// 100 (virtio has 128 receive buffers and no overrun counter), the end
+/// marker). The kernel must count every frame whole and log
+/// `rxtest: PASS`. (The r8169-only counters, guard page and descriptor
+/// unavailable, stay 0 on virtio.)
+fn rxtest_case(fw: Fw, img: &Path) -> R<CaseResult> {
+    let name = format!("ktest-rxtest-{}", fw_tag(fw));
+    if !selected(&name) {
+        return Ok(skipped(name));
+    }
+    // Ports per firmware, so parallel cases do not collide.
+    let (qemu_port, peer_port) = if fw == Fw::Uefi { (47181, 47182) } else { (47183, 47184) };
+    let netdev = format!("socket,id=n0,udp=127.0.0.1:{peer_port},localaddr=127.0.0.1:{qemu_port}");
+    let extra = ["-netdev", netdev.as_str(), "-device", "virtio-net-pci,netdev=n0"];
+    let blaster = util::root().join("tools").join("rx_blaster.py");
+    // Start the sender with a delay (boot + VICE start take a few seconds).
+    let child = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(format!("sleep 6 && python3 {} --qemu 127.0.0.1:{qemu_port} --rate 1000 --seconds 3 --burst 100", blaster.display()))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let log_path = qemu::log_path(&name);
+    let o = qemu::run_headless(fw, Media::Img, img, &log_path, Duration::from_secs(25), &name, None, &extra, &[]);
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let o = o?;
+    let log = o.log.clone();
+    let mut problems = Vec::new();
+    if !out.status.success() {
+        problems.push(format!("rx_blaster failed: {}", String::from_utf8_lossy(&out.stdout).trim()));
+    }
+    for want in ["rxtest: steady: 3000 sent, ok 3000, corrupt 0, duplicate 0, missing 0", "rxtest: burst: 100 sent, ok 100, corrupt 0, duplicate 0, missing 0", "rxtest: PASS"] {
+        if !log.contains(want) {
+            problems.push(format!("log lacks {want:?}"));
+        }
+    }
+    let result: Vec<&str> = log.lines().filter(|l| l.contains("rxtest:")).collect();
+    Ok(if problems.is_empty() {
+        CaseResult { suite: "qemu", name, ok: true, detail: format!("{}", result.iter().skip(1).take(2).copied().collect::<Vec<_>>().join(" / ")) }
+    } else {
+        CaseResult { suite: "qemu", name, ok: false, detail: format!("{}; {}", problems.join("; "), result.join(" / ")) }
+    })
+}
+
 /// ADR 0025: the normal image saves the kernel log to `/logs/kernel.log` on its
 /// boot partition (so the owner can send it like `vice.log`). Boot a writable
 /// copy of the MBR image with a network card for 35 s, then read the file
@@ -998,6 +1044,7 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     {
         let mbr = imgs.img_mbr.as_ref().ok_or("no MBR image built")?;
         results.push(kernel_log_case(Fw::Uefi, mbr)?);
+        results.push(rxtest_case(Fw::Uefi, &imgs.img)?);
     }
     // 1d. Phase 9c: keyboard through the whole chain (PS/2 -> kernel -> c64keymap ->
     //     /dev/vbinput -> VICE -> BASIC) and VICE's binary monitor on TCP 6502: type

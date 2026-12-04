@@ -47,4 +47,5 @@ All `xtask` commands run inside WSL2 (Ubuntu-24.04). From Windows tools, use
 - `cargo xtask test vbox`: VirtualBox acceptance tests (BIOS + EFI, img + ISO; throw-away VMs `viceboot-test-*`)
 - `cargo xtask test all`: everything that runs without real hardware; report in `out/test/report.md`
 - `tools/check-setup.sh` (WSL): toolchain check · `tools/hwprobe.ps1` (Windows): hardware report
+- `py tools\rx_blaster.py --bind <this PC's IP>` (Windows, another PC on the same LAN): receive acceptance test for a real NIC; result as `rxtest:` lines in the VICEBOOT kernel log (ADR 0025)
 (Update this list as `xtask` grows.)

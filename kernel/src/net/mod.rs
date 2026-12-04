@@ -8,6 +8,7 @@
 pub mod e1000;
 pub mod r8169;
 pub mod rtl8139;
+pub mod rxtest;
 pub mod stack;
 pub mod tcp;
 pub mod udp;

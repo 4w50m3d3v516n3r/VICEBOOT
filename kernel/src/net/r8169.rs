@@ -1,20 +1,23 @@
 //! Realtek RTL8169 / RTL8111 / RTL8168 / RTL8125 / RTL8126 (and the RTL810x
 //! fast-Ethernet relatives), Phase 7c, ADR 0016: the "r8169" family.
 //!
-//! **Not tested on hardware yet** (no emulator models these chips). Written
-//! from the documented register layout and the general start-up sequence of
-//! Linux's r8169 driver, without its per-revision tuning tables (ePHY/PHY
-//! patches, power saving): those vary per chip revision and can only be added
-//! with the chip at hand (LAPTOP-VEGA has an RTL8168, DESKTOP-ORION an RTL8125).
+//! Written from the documented register layout and the start-up sequence of
+//! Linux's r8169 driver (r8169_main.c, read 2026-12-04; facts only, no code),
+//! without its per-revision ePHY/PHY tables. LAPTOP-VEGA (RTL8168H) is the only
+//! chip of the family run so far (ADR 0025).
 //!
-//! Descriptor rings (64 receive, 64 transmit, 2 KiB buffers), polled. The
-//! chip revision (XID) is read from TxConfig and decides the few differences
-//! handled here: RTL8125/8126 interrupt/poll registers and receive config,
-//! and PHY access through MDIO (old) or the OCP window (8168G and later).
+//! Descriptor rings of 256 entries (one page each, as Linux), 2 KiB buffers,
+//! polled. The receive ring has a zeroed guard page behind it: a chip that
+//! writes past the ring shows up in `net.diag`. The chip revision (XID) is
+//! read from TxConfig and decides the few differences handled here:
+//! RTL8125/8126 interrupt/poll registers and receive config, PHY access
+//! through MDIO (old) or the OCP window (8168G and later), and the 8168G
+//! family's start sequence.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -40,6 +43,11 @@ const TX_POLL_8125: u64 = 0x90;
 const TX_CONFIG: u64 = 0x40;
 const RX_CONFIG: u64 = 0x44;
 const CFG9346: u64 = 0x50;
+/// Config2 bit 7: CLKREQ enable; Config5 bit 0: ASPM enable (Linux ClkReqEn, ASPM_en).
+const CONFIG2: u64 = 0x53;
+const CONFIG5: u64 = 0x56;
+const CLKREQ_EN: u8 = 1 << 7;
+const ASPM_EN: u8 = 1 << 0;
 const PHYAR: u64 = 0x60;
 const PHY_STATUS: u64 = 0x6C;
 const GPHY_OCP: u64 = 0xB8;
@@ -48,12 +56,19 @@ const RX_MAX_SIZE: u64 = 0xDA;
 const MISC: u64 = 0xF0;
 const RXDV_GATED_EN: u32 = 1 << 19;
 const CPLUS_CMD: u64 = 0xE0;
+/// Linux CPCMD_MASK: Normal_mode | RxVlan | RxChkSum | INTT_MASK.
+const CPCMD_MASK: u16 = 0x2063;
 const RX_DESC_LO: u64 = 0xE4;
 const RX_DESC_HI: u64 = 0xE8;
 
 const CMD_RESET: u8 = 0x10;
 const CMD_RX: u8 = 0x08;
 const CMD_TX: u8 = 0x04;
+
+/// Interrupt status: receive descriptor unavailable (Linux RxOverflow) and
+/// receive FIFO overflow.
+const INT_RDU: u32 = 1 << 4;
+const INT_FIFO_OVER: u32 = 1 << 6;
 
 const OWN: u32 = 1 << 31;
 const EOR: u32 = 1 << 30;
@@ -62,13 +77,10 @@ const LS: u32 = 1 << 28;
 const RX_RES: u32 = 1 << 21;
 
 /// Descriptors per ring: 256 x 16 bytes, one whole page, as Linux's
-/// NUM_RX_DESC/NUM_TX_DESC (ADR 0025 addendum 6). With 64, LAPTOP-VEGA's
-/// RTL8168H did not wrap at the end-of-ring bit and wrote statuses (and
-/// frames, to the addresses it found there) past the ring.
+/// NUM_RX_DESC/NUM_TX_DESC (ADR 0025).
 const N: usize = 256;
 const BUF: usize = 2048;
-/// Receive completions logged in detail at start (ADR 0025 addendum 4).
-const TRACE_DESCS: usize = 80;
+const PAGE: usize = 4096;
 
 #[derive(Clone, Copy)]
 struct Regs(u64);
@@ -98,25 +110,6 @@ impl Regs {
         // SAFETY: as above.
         unsafe { ((self.0 + o) as *mut u32).write_volatile(v) }
     }
-}
-
-/// Writes back and drops the CPU cache lines of `len` bytes at `p`, then
-/// fences (ADR 0025 addendum 3). A no-op for correctness on coherent DMA; on
-/// a chip whose DMA is not snooped it makes our writes (descriptors, transmit
-/// data) visible to it and its writes (receive data, descriptor status)
-/// visible to us. Every descriptor is flushed right after we write it, so a
-/// flush before a read never writes back stale data over the chip's.
-fn flush(p: *const u8, len: usize) {
-    let start = p as usize & !63;
-    let end = p as usize + len;
-    let mut a = start;
-    while a < end {
-        // SAFETY: clflush on mapped memory (our DMA buffers).
-        unsafe { core::arch::x86_64::_mm_clflush(a as *const u8) };
-        a += 64;
-    }
-    // SAFETY: plain fence.
-    unsafe { core::arch::x86_64::_mm_mfence() };
 }
 
 fn wait(ms: u64, cond: impl Fn() -> bool) -> bool {
@@ -231,9 +224,7 @@ const TXCFG_AUTO_FIFO: u32 = 1 << 7;
 /// The chip-specific part of Linux `rtl_hw_start` for the 8168G family
 /// (`rtl_hw_start_8168` + `rtl_hw_start_8168g` / `rtl_hw_start_8168h_1`), as far
 /// as it sets up the MAC: FIFO sizes, pause thresholds, packet filter, MAC OCP
-/// settings. Left out: the ePHY table and PCIe power settings (ASPM, L2/L3),
-/// which change the PCIe link, not the data path. `h`: the 8168H/M (XID 0x541,
-/// 0x6c0). Values from r8169_main.c, read 2026-12-04 (ADR 0025).
+/// settings. Left out: the ePHY table. `h`: the 8168H/M (XID 0x541, 0x6c0).
 fn start_8168g_family(r: Regs, h: bool, ocp_phy_read: impl Fn(u32) -> Option<u16>) {
     // rtl_hw_start_8168: 8168E-VL and later.
     r.w8(MAX_TX_PACKET_SIZE, 0x27); // EarlySize
@@ -279,39 +270,90 @@ fn start_8168g_family(r: Regs, h: bool, ocp_phy_read: impl Fn(u32) -> Option<u16
     }
 }
 
-fn desc_r32(base: u64, off: usize) -> u32 {
-    assert!(off + 4 <= N * 16);
-    // SAFETY: inside the uncached ring mapping.
-    unsafe { ((base + off as u64) as *const u32).read_volatile() }
+// ---------------------------------------------------------------- PCIe
+
+/// MaxPayload supported/set, MaxReadRequest, LnkCtl and L1 PM Substates
+/// Control 1 of one PCIe function, for the log.
+fn pcie_state(d: &pci::Device) -> String {
+    let Some(cap) = d.pcie_cap() else { return format!("{:02x}:{:02x}.{}: no PCIe capability", d.bus, d.dev, d.func) };
+    let devcap = d.read32(cap + 4);
+    let devctl = d.read32(cap + 8) & 0xFFFF;
+    let lnkctl = d.read32(cap + 0x10) & 0xFFFF;
+    let l1ss = d.ext_capability(0x1E).map(|o| format!("{:#x}", d.read32(o + 8))).unwrap_or_else(|| "none".into());
+    format!(
+        "{:02x}:{:02x}.{} MaxPayload {} (supports {}) MaxReadReq {} DevCtl {devctl:#06x} LnkCtl {lnkctl:#06x} (ASPM {}) L1SS-Ctl1 {l1ss}",
+        d.bus,
+        d.dev,
+        d.func,
+        128 << ((devctl >> 5) & 7),
+        128 << (devcap & 7),
+        128 << ((devctl >> 12) & 7),
+        ["off", "L0s", "L1", "L0s+L1"][(lnkctl & 3) as usize]
+    )
 }
 
-fn desc_w32(base: u64, off: usize, v: u32) {
-    assert!(off + 4 <= N * 16);
-    // SAFETY: as above.
-    unsafe { ((base + off as u64) as *mut u32).write_volatile(v) }
+/// The root port above `d` (PCIe port type 4), walking up through switches.
+fn root_port(d: &pci::Device) -> Option<&'static pci::Device> {
+    let mut up = d.upstream()?;
+    for _ in 0..8 {
+        if let Some(cap) = up.pcie_cap()
+            && (up.read32(cap) >> 20) & 0xF == 4
+        {
+            return Some(up);
+        }
+        up = up.upstream()?;
+    }
+    None
 }
 
-fn desc_w64(base: u64, off: usize, v: u64) {
-    desc_w32(base, off, v as u32);
-    desc_w32(base, off + 4, (v >> 32) as u32);
+/// ASPM and L1 substates off on the NIC and the port above it, downstream
+/// first (as Linux disables link states), and logged before and after.
+fn link_power_off(d: &pci::Device) -> Vec<String> {
+    let mut log = Vec::new();
+    let up = d.upstream();
+    let pair: Vec<&pci::Device> = core::iter::once(d).chain(up).collect();
+    for f in &pair {
+        log.push(format!("before: {}", pcie_state(f)));
+    }
+    // L1 substates first, then ASPM in the Link Control register.
+    for f in &pair {
+        if let Some(o) = f.ext_capability(0x1E) {
+            let v = f.read32(o + 8);
+            if v & 0xF != 0 {
+                f.write32(o + 8, v & !0xF);
+            }
+        }
+    }
+    for f in &pair {
+        if let Some(cap) = f.pcie_cap() {
+            let v = f.read32(cap + 0x10);
+            if v & 3 != 0 {
+                // Link Status (upper half) is RW1C: write it as 0.
+                f.write32(cap + 0x10, v & 0xFFFF & !3);
+            }
+        }
+    }
+    for f in &pair {
+        log.push(format!("after: {}", pcie_state(f)));
+    }
+    if let Some(rp) = root_port(d)
+        && up.is_none_or(|u| !core::ptr::eq(u, rp))
+    {
+        log.push(format!("root port: {}", pcie_state(rp)));
+    }
+    log
 }
+
+// ---------------------------------------------------------------- device
 
 struct Rings {
+    /// Receive ring (page 0) and its guard page (page 1, stays zero).
     rx: DmaBuf,
     rx_bufs: DmaBuf,
     rx_next: usize,
-    /// Receive completions logged so far, and the first 8 bytes of every
-    /// buffer at the last one (to see which buffer the data went to).
-    traced: usize,
-    snap: [u64; N],
     tx: DmaBuf,
     tx_bufs: DmaBuf,
     tx_next: usize,
-    /// The descriptor rings mapped uncached (`map_mmio`): the chip and the
-    /// CPU see the same bytes whether or not its DMA is snooped (Linux
-    /// `dma_alloc_coherent`). The cached HHDM alias is not touched after init.
-    rx_uc: u64,
-    tx_uc: u64,
 }
 
 pub struct R8169 {
@@ -326,16 +368,27 @@ pub struct R8169 {
     rx_bad: AtomicU64,
     tx_ok: AtomicU64,
     tx_busy: AtomicU64,
+    /// Completed frames whose buffer held no Ethernet header (all zero),
+    /// dropped.
+    rx_empty: AtomicU64,
+    /// Polls that found "receive descriptor unavailable" / "FIFO overflow".
+    rdu: AtomicU64,
+    fifo_over: AtomicU64,
     /// Interrupt status bits seen (and acknowledged) since start.
     intr_seen: AtomicU64,
-    /// Received frames whose cached first bytes differed from memory (DMA not snooped).
-    rx_stale: AtomicU64,
-    /// Received frames whose data arrived after the descriptor said done.
-    rx_late: AtomicU64,
-    /// Received frames that stayed all zero (data never arrived where expected).
-    rx_zero: AtomicU64,
-    /// What the start-up found and did, for the log (PCIe, FIFO).
+    /// What the start-up found and did, for the log.
     setup: String,
+}
+
+/// Counters for tests and the log (`net::rxtest`).
+pub struct Counters {
+    pub rx_ok: u64,
+    pub rx_bad: u64,
+    pub rx_empty: u64,
+    pub rdu: u64,
+    pub fifo_over: u64,
+    /// Non-zero dwords in the receive ring's guard page, first offset.
+    pub guard: (usize, Option<usize>),
 }
 
 impl R8169 {
@@ -360,6 +413,44 @@ impl R8169 {
             wait(10, || r.r32(PHYAR) & (1 << 31) != 0).then(|| r.r32(PHYAR) as u16)
         }
     }
+
+    /// Acknowledges latched interrupt status (interrupts stay masked) and
+    /// counts the receive-overrun conditions.
+    fn ack_status(&self) {
+        let st = if self.is_8125 { self.regs.r32(INTR_STATUS_8125) } else { self.regs.r16(INTR_STATUS) as u32 };
+        if st == 0 {
+            return;
+        }
+        if self.is_8125 {
+            self.regs.w32(INTR_STATUS_8125, st);
+        } else {
+            self.regs.w16(INTR_STATUS, st as u16);
+        }
+        self.intr_seen.fetch_or(st as u64, Ordering::Relaxed);
+        if st & INT_RDU != 0 {
+            self.rdu.fetch_add(1, Ordering::Relaxed);
+        }
+        if st & INT_FIFO_OVER != 0 {
+            self.fifo_over.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn guard(r: &Rings) -> (usize, Option<usize>) {
+        let dirty: Vec<usize> = (PAGE..2 * PAGE).step_by(4).filter(|&o| r.rx.read_u32(o) != 0).collect();
+        (dirty.len(), dirty.first().map(|o| o - PAGE))
+    }
+
+    pub fn counters(&self) -> Counters {
+        self.ack_status();
+        Counters {
+            rx_ok: self.rx_ok.load(Ordering::Relaxed),
+            rx_bad: self.rx_bad.load(Ordering::Relaxed),
+            rx_empty: self.rx_empty.load(Ordering::Relaxed),
+            rdu: self.rdu.load(Ordering::Relaxed),
+            fifo_over: self.fifo_over.load(Ordering::Relaxed),
+            guard: Self::guard(&self.rings.lock()),
+        }
+    }
 }
 
 impl NetDevice for R8169 {
@@ -382,7 +473,7 @@ impl NetDevice for R8169 {
         let mut r = self.rings.lock();
         let i = r.tx_next;
         let d = i * 16;
-        if desc_r32(r.tx_uc, d) & OWN != 0 {
+        if r.tx.read_u32(d) & OWN != 0 {
             self.tx_busy.fetch_add(1, Ordering::Relaxed);
             return Err(NetError::Busy);
         }
@@ -392,14 +483,13 @@ impl NetDevice for R8169 {
             let p = r.tx_bufs.virt().add(i * BUF);
             core::ptr::copy_nonoverlapping(frame.as_ptr(), p, frame.len());
             core::ptr::write_bytes(p.add(frame.len()), 0, len - frame.len());
-            flush(p, len);
         }
-        desc_w64(r.tx_uc, d + 8, r.tx_bufs.phys() + (i * BUF) as u64);
-        desc_w32(r.tx_uc, d + 4, 0);
-        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
-        desc_w32(r.tx_uc, d, OWN | FS | LS | if i == N - 1 { EOR } else { 0 } | len as u32);
+        r.tx.write_u64(d + 8, r.tx_bufs.phys() + (i * BUF) as u64);
+        r.tx.write_u32(d + 4, 0);
+        core::sync::atomic::fence(Ordering::Release);
+        r.tx.write_u32(d, OWN | FS | LS | if i == N - 1 { EOR } else { 0 } | len as u32);
         r.tx_next = (i + 1) % N;
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+        core::sync::atomic::fence(Ordering::SeqCst);
         if self.is_8125 {
             self.regs.w16(TX_POLL_8125, 1);
         } else {
@@ -408,105 +498,38 @@ impl NetDevice for R8169 {
         self.tx_ok.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
+    /// One received frame; the stack calls this until it returns None, so
+    /// every completed descriptor is taken in one poll.
     fn recv(&self, buf: &mut [u8]) -> Option<usize> {
+        self.ack_status();
         let mut r = self.rings.lock();
-        // Interrupts are off, but the chip still latches events (receive
-        // descriptors unavailable, FIFO overflow, ...): acknowledge them as
-        // Linux's interrupt handler does, and keep them for the log.
-        let st = if self.is_8125 { self.regs.r32(INTR_STATUS_8125) } else { self.regs.r16(INTR_STATUS) as u32 };
-        if st != 0 {
-            if self.is_8125 {
-                self.regs.w32(INTR_STATUS_8125, st);
-            } else {
-                self.regs.w16(INTR_STATUS, st as u16);
-            }
-            self.intr_seen.fetch_or(st as u64, Ordering::Relaxed);
-        }
         loop {
             let i = r.rx_next;
             let d = i * 16;
-            let opts = desc_r32(r.rx_uc, d);
-            // ADR 0025 addendum 4: the first completions in detail — the
-            // descriptor as the chip left it (opts2, the buffer address read
-            // back) and which buffers' first bytes changed since the last
-            // completion (where the data really went).
-            if opts & OWN == 0 && r.traced < TRACE_DESCS {
-                r.traced += 1;
-                let opts2 = desc_r32(r.rx_uc, d + 4);
-                let addr = desc_r32(r.rx_uc, d + 8) as u64 | (desc_r32(r.rx_uc, d + 12) as u64) << 32;
-                let mut changed = alloc::vec::Vec::new();
-                for k in 0..N {
-                    let p = r.rx_bufs.virt().wrapping_add(k * BUF);
-                    flush(p, 8);
-                    // SAFETY: slot k owns BUF >= 8 bytes.
-                    let v = unsafe { (p as *const u64).read_volatile() };
-                    if v != r.snap[k] {
-                        changed.push(k);
-                        r.snap[k] = v;
-                    }
-                }
-                let want = r.rx_bufs.phys() + (i * BUF) as u64;
-                kprintln!(
-                    "r8169.rx slot {i}: opts1 {opts:#010x} opts2 {opts2:#010x} addr {addr:#x}{} buffers changed {changed:?} first {:016x}",
-                    if addr == want { String::new() } else { format!(" (WRONG, ours {want:#x})") },
-                    r.snap[i].swap_bytes()
-                );
-            }
+            let opts = r.rx.read_u32(d);
             if opts & OWN != 0 {
                 return None;
             }
-            core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
+            core::sync::atomic::fence(Ordering::Acquire);
             let len = (opts & 0x3FFF) as usize;
             let mut good = opts & (FS | LS) == FS | LS && opts & RX_RES == 0 && len > 4;
-            let mut n = if good { (len - 4).min(buf.len()).min(BUF) } else { 0 };
+            let p = r.rx_bufs.virt().wrapping_add(i * BUF);
             if good {
-                let p = r.rx_bufs.virt().wrapping_add(i * BUF);
-                // What the CPU cache holds before the flush: if it differs from
-                // memory afterwards, the chip's DMA was not snooped.
-                let mut before = [0u8; 16];
-                // SAFETY: slot i owns BUF >= 16 bytes.
-                unsafe { core::ptr::copy_nonoverlapping(p, before.as_mut_ptr(), 16) };
-                flush(p, len);
-                let mut after = [0u8; 16];
-                // SAFETY: as above.
-                unsafe { core::ptr::copy_nonoverlapping(p, after.as_mut_ptr(), 16) };
-                if before != after {
-                    self.rx_stale.fetch_add(1, Ordering::Relaxed);
+                let mut head = [0u8; 14];
+                // SAFETY: slot i owns BUF >= 14 bytes.
+                unsafe { core::ptr::copy_nonoverlapping(p, head.as_mut_ptr(), 14) };
+                if head.iter().all(|&b| b == 0) {
+                    self.rx_empty.fetch_add(1, Ordering::Relaxed);
+                    good = false;
                 }
-                // Data still all zero where an Ethernet header must be: look
-                // again for up to 200 us (data written after the descriptor).
-                if after[..14].iter().all(|&b| b == 0) {
-                    let t = time::now_ns();
-                    let mut late = false;
-                    while time::now_ns() - t < 200_000 {
-                        flush(p, 64);
-                        // SAFETY: as above.
-                        unsafe { core::ptr::copy_nonoverlapping(p, after.as_mut_ptr(), 16) };
-                        if after[..14].iter().any(|&b| b != 0) {
-                            late = true;
-                            break;
-                        }
-                    }
-                    if late {
-                        flush(p, len);
-                        self.rx_late.fetch_add(1, Ordering::Relaxed);
-                    } else {
-                        // Garbage: never hand it to the stack.
-                        self.rx_zero.fetch_add(1, Ordering::Relaxed);
-                        good = false;
-                        n = 0;
-                    }
-                }
-                // SAFETY: the chip wrote `len` bytes into slot i (n is 0 if not good).
-                unsafe { core::ptr::copy_nonoverlapping(p, buf.as_mut_ptr(), n) };
             }
-            // Linux rtl8169_mark_to_asic: opts2 cleared before ownership goes back.
-            desc_w32(r.rx_uc, d + 4, 0);
-            // The buffer address again on every refill: robust if the chip
-            // wrote anything into it (it is logged above for the first ones).
-            desc_w64(r.rx_uc, d + 8, r.rx_bufs.phys() + (i * BUF) as u64);
-            core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
-            desc_w32(r.rx_uc, d, OWN | if i == N - 1 { EOR } else { 0 } | BUF as u32);
+            let n = if good { (len - 4).min(buf.len()).min(BUF) } else { 0 };
+            // SAFETY: the chip wrote `len` bytes into slot i (n is 0 if not good).
+            unsafe { core::ptr::copy_nonoverlapping(p, buf.as_mut_ptr(), n) };
+            // Linux rtl8169_mark_to_asic: opts2 cleared, then ownership back.
+            r.rx.write_u32(d + 4, 0);
+            core::sync::atomic::fence(Ordering::Release);
+            r.rx.write_u32(d, OWN | if i == N - 1 { EOR } else { 0 } | BUF as u32);
             r.rx_next = (i + 1) % N;
             if good {
                 self.rx_ok.fetch_add(1, Ordering::Relaxed);
@@ -517,41 +540,43 @@ impl NetDevice for R8169 {
     }
     fn diag(&self) -> String {
         let r = self.regs;
-        // Transmit descriptors the chip still owns: frames not sent (yet).
-        // Receive descriptors the chip owns (free for it), and where we read next.
-        let (unsent, rx_free, rx_next, (rings, beyond)) = {
+        self.ack_status();
+        let (unsent, rx_free, rx_next, guard, at) = {
             let g = self.rings.lock();
-            let at = (g.rx.phys(), g.tx.phys(), g.rx_bufs.phys(), g.tx_bufs.phys());
-            // Completed descriptors that are not next in line: a chip that
-            // writes statuses out of order (or past a missed wrap) shows here.
-            let run = (0..N).take_while(|&k| desc_r32(g.rx_uc, ((g.rx_next + k) % N) * 16) & OWN == 0).count();
-            let done = (0..N).filter(|&k| desc_r32(g.rx_uc, k * 16) & OWN == 0).count();
-            let beyond: alloc::vec::Vec<usize> = alloc::vec![0; done - run];
-            ((0..N).filter(|&i| desc_r32(g.tx_uc, i * 16) & OWN != 0).count(), (0..N).filter(|&i| desc_r32(g.rx_uc, i * 16) & OWN != 0).count(), g.rx_next, (at, beyond))
+            (
+                (0..N).filter(|&i| g.tx.read_u32(i * 16) & OWN != 0).count(),
+                (0..N).filter(|&i| g.rx.read_u32(i * 16) & OWN != 0).count(),
+                g.rx_next,
+                Self::guard(&g),
+                (g.rx.phys(), g.tx.phys(), g.rx_bufs.phys(), g.tx_bufs.phys()),
+            )
         };
         format!(
-            "frames rx {} (bad {}, data: stale in cache {} late {} never {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}, completed out of order: {}{}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} MCU {:#04x} MISC {:#010x}; rings at {:#x}/{:#x} (chip: {:#x}), buffers at {:#x}/{:#x}; {}",
+            "frames rx {} (bad {}, empty {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}; descriptor unavailable {} FIFO overflow {}; guard page: {}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} CPlusCmd {:#06x} MCU {:#04x} MISC {:#010x}; rings at {:#x}/{:#x} (chip: {:#x}), buffers at {:#x}/{:#x}; {}",
             self.rx_ok.load(Ordering::Relaxed),
             self.rx_bad.load(Ordering::Relaxed),
-            self.rx_stale.load(Ordering::Relaxed),
-            self.rx_late.load(Ordering::Relaxed),
-            self.rx_zero.load(Ordering::Relaxed),
+            self.rx_empty.load(Ordering::Relaxed),
             self.tx_ok.load(Ordering::Relaxed),
             self.tx_busy.load(Ordering::Relaxed),
-            beyond.len(),
-            "",
+            self.rdu.load(Ordering::Relaxed),
+            self.fifo_over.load(Ordering::Relaxed),
+            match guard {
+                (0, _) => String::from("clean"),
+                (n, first) => format!("DIRTY, {n} dwords, first at +{:#x}", first.unwrap_or(0)),
+            },
             self.intr_seen.load(Ordering::Relaxed),
             r.r8(PHY_STATUS),
             r.r8(CHIP_CMD),
             r.r32(RX_CONFIG),
             r.r32(TX_CONFIG),
+            r.r16(CPLUS_CMD),
             r.r8(MCU),
             r.r32(MISC),
-            rings.0,
-            rings.1,
+            at.0,
+            at.1,
             r.r32(RX_DESC_LO) as u64 | (r.r32(RX_DESC_HI) as u64) << 32,
-            rings.2,
-            rings.3,
+            at.2,
+            at.3,
             self.setup,
         )
     }
@@ -562,22 +587,7 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         return Err("no memory BAR".into());
     };
     dev.write32(0x04, dev.read32(0x04) | 0x6);
-    let mut setup: alloc::vec::Vec<String> = alloc::vec::Vec::new();
-    // PCIe Device Control: "Enable No Snoop" (bit 11, on after reset) lets the
-    // chip mark its DMA as not needing cache coherence; our rings and buffers
-    // live in normal cached memory, so every access must be snooped.
-    // Relaxed Ordering (bit 4) lets its data writes overtake the descriptor
-    // write that says they are done. Both off; the value found is logged.
-    if let Some(&(_, cap)) = dev.capability_offsets().iter().find(|(id, _)| *id == 0x10) {
-        let devctl = dev.read32(cap + 8) & 0xFFFF;
-        let want = devctl & !(1 << 11) & !(1 << 4);
-        if want != devctl {
-            dev.write32(cap + 8, want);
-        }
-        setup.push(format!("PCIe DevCtl {devctl:#06x} -> {:#06x}", dev.read32(cap + 8) & 0xFFFF));
-    } else {
-        setup.push("no PCIe capability".into());
-    }
+    let mut setup: Vec<String> = Vec::new();
     let r = Regs(map_mmio(addr, 0x1000));
     // Linux: (TxConfig >> 20) & 0x7cf, matched against its chip table.
     let xid = (r.r32(TX_CONFIG) >> 20) & 0x7CF;
@@ -605,32 +615,28 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     for (i, b) in mac.iter_mut().enumerate() {
         *b = r.r8(MAC0 + i as u64);
     }
-    let rx = DmaBuf::new(N * 16, 256, false).ok_or("no memory")?;
-    let rx_bufs = DmaBuf::new(N * BUF, 4096, false).ok_or("no memory")?;
-    let tx = DmaBuf::new(N * 16, 256, false).ok_or("no memory")?;
-    let tx_bufs = DmaBuf::new(N * BUF, 4096, false).ok_or("no memory")?;
+    // Receive ring in the first page, a guard page behind it that must stay zero.
+    let rx = DmaBuf::new(2 * PAGE, PAGE as u64, false).ok_or("no memory")?;
+    let rx_bufs = DmaBuf::new(N * BUF, PAGE as u64, false).ok_or("no memory")?;
+    let tx = DmaBuf::new(N * 16, PAGE as u64, false).ok_or("no memory")?;
+    let tx_bufs = DmaBuf::new(N * BUF, PAGE as u64, false).ok_or("no memory")?;
     for i in 0..N {
         rx.write_u64(i * 16 + 8, rx_bufs.phys() + (i * BUF) as u64);
         rx.write_u32(i * 16 + 4, 0);
         rx.write_u32(i * 16, OWN | if i == N - 1 { EOR } else { 0 } | BUF as u32);
         tx.write_u32(i * 16, if i == N - 1 { EOR } else { 0 });
     }
-    for b in [&rx, &rx_bufs, &tx, &tx_bufs] {
-        flush(b.virt(), b.len());
-    }
-    r.w8(CFG9346, 0xC0); // unlock config registers
-    r.w16(RX_MAX_SIZE, BUF as u16);
+    // Linux rtl_hw_start order: unlock; ASPM/CLKREQ off; CPlusCmd; chip start
+    // sequence; RxMaxSize; descriptor addresses; lock; TE|RE; RxConfig; TxConfig.
+    r.w8(CFG9346, 0xC0);
+    let (c2, c5) = (r.r8(CONFIG2), r.r8(CONFIG5));
+    r.w8(CONFIG2, c2 & !CLKREQ_EN);
+    r.w8(CONFIG5, c5 & !ASPM_EN);
+    setup.push(format!("Config2 {c2:#04x} -> {:#04x}, Config5 {c5:#04x} -> {:#04x}", r.r8(CONFIG2), r.r8(CONFIG5)));
     let cplus = r.r16(CPLUS_CMD);
-    r.w16(CPLUS_CMD, if xid < 0x100 { cplus | 1 << 3 } else { cplus }); // PCI multiple read/write on the PCI 8169
-    r.w32(TX_DESC_HI, (tx.phys() >> 32) as u32);
-    r.w32(TX_DESC_LO, tx.phys() as u32);
-    r.w32(RX_DESC_HI, (rx.phys() >> 32) as u32);
-    r.w32(RX_DESC_LO, rx.phys() as u32);
-    // 8168G and later (and the 8125/8126): the receive path can be gated.
-    // Linux closes the gate at probe and before every reset, and opens it in
-    // rtl_hw_start_8168g/_8168h_1/_8168ep/_8125_common. Firmware or the OS
-    // that ran before may leave it closed: then nothing is ever received
-    // (no DHCP answer): a suspect for LAPTOP-VEGA (RTL8168, ADR 0025).
+    let cp = (cplus & CPCMD_MASK) | if xid < 0x100 { 1 << 3 } else { 0 }; // PCI multiple read/write on the PCI 8169
+    r.w16(CPLUS_CMD, cp);
+    setup.push(format!("CPlusCmd {cplus:#06x} -> {:#06x}", r.r16(CPLUS_CMD)));
     if g_family {
         let h = matches!(xid, 0x541 | 0x6c0);
         start_8168g_family(r, h, |addr| {
@@ -638,19 +644,21 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
             wait(10, || r.r32(GPHY_OCP) & (1 << 31) != 0).then(|| r.r32(GPHY_OCP) as u16)
         });
         setup.push(if h { "8168H start sequence" } else { "8168G start sequence" }.into());
-    }
-    if xid >= 0x4c0 {
+    } else if is_8125 {
+        // rtl_hw_start_8125_common opens the receive gate as well.
         r.w32(MISC, r.r32(MISC) & !RXDV_GATED_EN);
     }
+    r.w16(RX_MAX_SIZE, BUF as u16);
+    r.w32(TX_DESC_HI, (tx.phys() >> 32) as u32);
+    r.w32(TX_DESC_LO, tx.phys() as u32);
+    r.w32(RX_DESC_HI, (rx.phys() >> 32) as u32);
+    r.w32(RX_DESC_LO, rx.phys() as u32);
+    r.w8(CFG9346, 0x00);
+    r.r8(CHIP_CMD); // PCI commit (Linux rtl_pci_commit)
     r.w8(CHIP_CMD, CMD_TX | CMD_RX);
-    // Receive: broadcast + multicast + own address, unlimited DMA burst; per family:
-    // 8125/8126 default fetch count, PCIe 8168 128-byte interrupt + multi-queue
-    // fetch (+ early-off from the 8168G on, as Linux's rtl_init_rxcfg), PCI 8169
-    // FIFO threshold.
-    // Broadcast + own address. No multicast (ADR 0025 addendum 5): IPv4
-    // DHCP/ARP/UDP/TCP do not need it, and on LAPTOP-VEGA most completions came
-    // without data while broadcast and unicast frames arrived whole.
-    let accept = (1 << 3) | (1 << 1);
+    // Linux rtl_init_rxcfg: 8125/8126 default fetch count; 8168G..: 128-byte
+    // interrupt, multi-descriptor fetch, early-off; 8168C..F without
+    // early-off; PCI 8169 FIFO threshold. Unlimited DMA burst for all.
     let rxcfg = if is_8125 {
         8 << 27 | 7 << 8
     } else if xid >= 0x4c0 {
@@ -660,13 +668,20 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     } else {
         7 << 13 | 7 << 8
     };
+    // Linux rtl_set_rx_mode: broadcast, own address, multicast through the
+    // hash filter, which is empty (the stack joins no multicast group).
+    let accept = (1 << 3) | (1 << 2) | (1 << 1);
     r.w32(RX_CONFIG, rxcfg | accept);
     r.w32(MAR0, 0);
     r.w32(MAR0 + 4, 0);
-    // Transmit: standard inter-frame gap, unlimited DMA burst.
-    // Linux rtl_set_tx_config_registers: + automatic FIFO from the 8168E-VL on.
+    // Transmit: standard inter-frame gap, unlimited DMA burst; automatic FIFO
+    // from the 8168E-VL on (Linux rtl_set_tx_config_registers).
     r.w32(TX_CONFIG, 3 << 24 | 7 << 8 | if g_family || is_8125 { TXCFG_AUTO_FIFO } else { 0 });
-    r.w8(CFG9346, 0x00);
+    // PCIe: link power states off (Linux leaves ASPM off on these chips
+    // unless the platform allows it), all values logged.
+    for line in link_power_off(dev) {
+        kprintln!("r8169.pcie: r8169-{n}: {line}");
+    }
     let d = R8169 {
         name: format!("r8169-{n}"),
         model: format!(
@@ -679,15 +694,15 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         regs: r,
         is_8125,
         mac,
-        rings: Mutex::new(Rings { rx_uc: map_mmio(rx.phys(), rx.len() as u64), tx_uc: map_mmio(tx.phys(), tx.len() as u64), rx, rx_bufs, rx_next: 0, traced: 0, snap: [0; N], tx, tx_bufs, tx_next: 0 }),
+        rings: Mutex::new(Rings { rx, rx_bufs, rx_next: 0, tx, tx_bufs, tx_next: 0 }),
         rx_ok: AtomicU64::new(0),
         rx_bad: AtomicU64::new(0),
         tx_ok: AtomicU64::new(0),
         tx_busy: AtomicU64::new(0),
+        rx_empty: AtomicU64::new(0),
+        rdu: AtomicU64::new(0),
+        fifo_over: AtomicU64::new(0),
         intr_seen: AtomicU64::new(0),
-        rx_stale: AtomicU64::new(0),
-        rx_late: AtomicU64::new(0),
-        rx_zero: AtomicU64::new(0),
         setup: setup.join(", "),
     };
     // The PHY keeps the firmware's setup across the MAC reset, but may be
@@ -703,13 +718,24 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     Ok(d)
 }
 
+/// Every r8169 device, for the receive test (`net::rxtest`).
+static DEVICES: Mutex<Vec<Arc<R8169>>> = Mutex::new(Vec::new());
+
+pub fn devices() -> Vec<Arc<R8169>> {
+    DEVICES.lock().clone()
+}
+
 pub fn init() {
     // r8169 family: 8161/8168 (PCIe GbE), 8169/8167 (PCI GbE), 8136 (810x), 8125/3000 (2.5G), 8126/5000 (5G).
     let ids = [0x8161, 0x8168, 0x8169, 0x8167, 0x8136, 0x8125, 0x3000, 0x8126, 0x5000];
     let devs = pci::devices().iter().filter(|d| d.vendor == 0x10EC && ids.contains(&d.device));
     for (n, d) in devs.enumerate() {
         match init_device(n, d) {
-            Ok(x) => super::register(Arc::new(x)),
+            Ok(x) => {
+                let x = Arc::new(x);
+                DEVICES.lock().push(x.clone());
+                super::register(x);
+            }
             Err(e) => kprintln!("net: r8169-{n} {d}: {e}"),
         }
     }

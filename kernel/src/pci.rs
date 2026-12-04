@@ -146,6 +146,36 @@ impl Device {
         class_name(self.class, self.subclass, self.prog_if)
     }
 
+    /// Offset of the PCI Express capability (ID 0x10).
+    pub fn pcie_cap(&self) -> Option<u16> {
+        self.capability_offsets().iter().find(|(id, _)| *id == 0x10).map(|&(_, o)| o)
+    }
+
+    /// Offset of PCIe extended capability `id` (config space 0x100 on; needs
+    /// ECAM, else the list reads as absent).
+    pub fn ext_capability(&self, id: u16) -> Option<u16> {
+        let mut off = 0x100u16;
+        for _ in 0..64 {
+            let hdr = self.read32(off);
+            if hdr == 0 || hdr == u32::MAX {
+                return None;
+            }
+            if hdr as u16 == id {
+                return Some(off);
+            }
+            off = (hdr >> 20) as u16 & 0xFFC;
+            if off < 0x100 {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// The bridge (PCIe port) whose secondary bus this device is on.
+    pub fn upstream(&self) -> Option<&'static Device> {
+        devices().iter().find(|b| b.class == 0x06 && b.subclass == 0x04 && (b.read32(0x18) >> 8) as u8 == self.bus && self.bus != 0)
+    }
+
     /// (capability ID, config-space offset) of every capability in list order.
     pub fn capability_offsets(&self) -> Vec<(u8, u16)> {
         let mut v = Vec::new();

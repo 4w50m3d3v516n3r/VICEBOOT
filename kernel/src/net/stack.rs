@@ -117,8 +117,14 @@ impl Device for Phy {
     type TxToken<'a> = Tx<'a>;
 
     fn receive(&mut self, _t: Instant) -> Option<(Rx<'_>, Tx<'_>)> {
-        let n = self.dev.recv(&mut self.rx)?;
-        self.rx_frames += 1;
+        // Frames of the receive test (`rxtest`) are counted and taken out.
+        let n = loop {
+            let n = self.dev.recv(&mut self.rx)?;
+            self.rx_frames += 1;
+            if !super::rxtest::frame(&self.rx[..n], now_ms()) {
+                break n;
+            }
+        };
         if self.rx_frames <= LOG_RX_FRAMES {
             kprintln!("net.rx {} at {} ms: {}", self.rx_frames, now_ms(), describe_frame(&self.rx[..n]));
         }
@@ -337,6 +343,8 @@ pub fn poll_from_tick() {
     {
         s.poll();
     }
+    // Outside the stack lock: the test report takes it (net::report).
+    super::rxtest::poll(now_ms());
 }
 
 /// Runs `f` on the stack, polling before and after (so data moves at once).

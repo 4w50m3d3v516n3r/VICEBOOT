@@ -61,12 +61,26 @@ pub(super) fn wait(ms: u64, cond: impl Fn() -> bool) -> bool {
 }
 
 struct Rings {
+    regs: Regs,
     corb: DmaBuf,
     rirb: DmaBuf,
     corb_entries: u16,
     rirb_entries: u16,
     wp: u16,
     rp: u16,
+}
+
+impl Drop for Rings {
+    /// CORB/RIRB DMA off and the addresses away before the pages are freed
+    /// (the fallback to the Immediate Command interface drops the rings).
+    fn drop(&mut self) {
+        let r = self.regs;
+        stop_rings(r);
+        r.w32(CORBLBASE, 0);
+        r.w32(CORBUBASE, 0);
+        r.w32(RIRBLBASE, 0);
+        r.w32(RIRBUBASE, 0);
+    }
 }
 
 enum Transport {
@@ -205,9 +219,12 @@ fn start_rings(r: Regs, below_4g: bool) -> Result<Rings, String> {
     r.w8(RIRBCTL, RIRBCTL_RUN);
     if !wait(REG_TIMEOUT_MS, || r.r8(CORBCTL) & CORBCTL_RUN != 0 && r.r8(RIRBCTL) & RIRBCTL_RUN != 0) {
         stop_rings(r);
+        for reg in [CORBLBASE, CORBUBASE, RIRBLBASE, RIRBUBASE] {
+            r.w32(reg, 0);
+        }
         return Err("CORB/RIRB DMA engines do not start".into());
     }
-    Ok(Rings { corb, rirb, corb_entries, rirb_entries, wp: 0, rp: 0 })
+    Ok(Rings { regs: r, corb, rirb, corb_entries, rirb_entries, wp: 0, rp: 0 })
 }
 
 fn cfg_read(dev: &pci::Device, off: u16, width: u8) -> u32 {

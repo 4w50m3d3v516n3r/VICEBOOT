@@ -311,6 +311,7 @@ fn init_device(n: usize, dev: &'static pci::Device, f: Family, chip: &str) -> Re
     if f == Family::Igb {
         r.w(TXDCTL, r.r(TXDCTL) | QUEUE_ENABLE);
         if !wait(10, || r.r(TXDCTL) & QUEUE_ENABLE != 0) {
+            r.w(RCTL, 0); // receive was on: off before the rings are freed
             return Err("transmit queue does not enable".into());
         }
     }

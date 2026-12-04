@@ -221,3 +221,58 @@ LAPTOP-VEGA's sixth `kernel.log`, with the fixed trace, finally shows the fault:
   order"). The raw trace (first 80 completions) lists the buffers whose first bytes changed.
 - Still unexplained: why the data went to other slots. The next log shows whether that was a
   consequence of the 64-entry ring.
+
+## Addendum 2026-12-04 (7): review, round 8: other drivers' DMA, Linux order, receive test
+
+LAPTOP-VEGA's seventh `kernel.log` (256-entry rings): the owner got an address once, lost it after
+loading WiC64 programs, VICE crashed, and the log ends right after 15 s (as in round 7). A review
+of the r8169, AHCI, xHCI and HDA code and of this ADR changed the reading of rounds 5–7:
+
+- **Other drivers could write into the NIC's memory.** The AHCI driver allocated a command list /
+  FIS page per port and freed it for every port without a disk while `PxCMD.FRE` stayed on and
+  `PxFB` still pointed at page + 0x400. LAPTOP-VEGA has an AHCI controller with 4 empty ports, set
+  up just before the network; the allocator reuses freed pages first, so the NIC's receive ring
+  most likely sat on such a page. The first stray dword reported in round 6 was at **+0x400** of
+  the ring page: exactly where the HBA writes received FISes. That reading replaces "the chip
+  ignores the end-of-ring bit" (addendum 6), which is withdrawn. The same pattern existed for an
+  xHCI control transfer that timed out (buffer freed, TD still queued), the HDA stream and
+  CORB/RIRB on error paths, NVMe after a failed bring-up and e1000 when the transmit queue did
+  not enable.
+- **The trace distorted what it measured.** Scanning all buffers and logging a line per
+  completion put the driver 15–18 frames behind the chip, which is what "data in buffers 15–18
+  slots further on" showed: the chip was simply ahead. "The data went to other buffers" stays
+  **unconfirmed**. What stands is the `never` count of rounds 4–6 (58 of 64 in log 6, measured
+  without the trace): completions whose own buffer held no data when read.
+
+Changes (one build, one owner test):
+- **DMA stopped before memory is freed** everywhere: AHCI `PortState` has a `Drop` that stops
+  the port (ST, FRE off) and zeroes PxCLB/PxFB, and ports are set up together, then get up to
+  100 ms of debounce for `DET` before an empty one is released (all ports' DET are logged).
+  xHCI stops the endpoint and moves its dequeue pointer after a control or bulk timeout (a
+  control buffer that cannot be released this way is leaked, never freed), and halts the
+  controller if it does not start. HDA `Stream` and the CORB/RIRB rings have a `Drop` that stops
+  the engine and clears the base addresses. NVMe disables the controller on any failure after
+  enable; e1000 turns receive off if transmit does not enable.
+- **r8169 back to Linux, experiments removed:** rings are plain cached `DmaBuf`s again (x86 DMA
+  is coherent, round 5 showed "stale 0", and one page mapped WB and UC at once is unsupported on
+  Intel), no clflush, no trace, no address rewrite, multi-descriptor fetch and multicast
+  acceptance as Linux (with an empty hash filter), no safety stop. Kept: 256-entry rings, the
+  counters (good, bad, empty, descriptor unavailable, FIFO overflow) and the frame log.
+  Start-up in Linux's `rtl_hw_start` order: unlock, ASPM/CLKREQ off (Config2 bit 7, Config5 bit
+  0), CPlusCmd = read & 0x2063 (CPCMD_MASK, dropping bits another OS left), chip start sequence,
+  RxMaxSize, descriptor addresses, lock, TE|RE, RxConfig, TxConfig.
+- **Guard page:** the receive ring is page 0 of a two-page buffer; page 1 must stay zero.
+  `net.diag` reports it clean or the dirty dwords with the first offset.
+- **PCIe link power:** L1 PM substates (ext. capability 0x1E, Control 1 bits 3:0), then ASPM
+  (Link Control bits 1:0) off on the NIC and then its upstream port; MaxPayload, MaxReadRequest,
+  DevCtl, LnkCtl and L1SS of both (and of the root port, if different) logged before and after.
+- **Receive acceptance test before DHCP:** `tools/rx_blaster.py` (Windows, standard library)
+  sends UDP broadcasts to port 47099 with a sequence number and byte pattern, sizes
+  18/300/1000/1472, 500/s for 20 s (10,000 frames, 39 laps of the ring), then a 1000-frame
+  burst and an end marker. `kernel/src/net/rxtest.rs` takes them out before the IP stack (no
+  address needed) and logs per phase ok / corrupt / duplicate / missing, plus empty frames,
+  descriptor-unavailable, FIFO overflows and the guard page. **Pass:** 10,000/10,000 steady
+  frames ok, guard page clean, nothing corrupt or empty, burst losses only together with
+  descriptor-unavailable or FIFO overflow. Then DHCP. QEMU test `ktest-rxtest-uefi`: virtio on a
+  UDP socket backend, the blaster in `--qemu` mode (raw Ethernet frames), 3000 steady + 100
+  burst (fits virtio's 128 buffers), must log `rxtest: PASS`.

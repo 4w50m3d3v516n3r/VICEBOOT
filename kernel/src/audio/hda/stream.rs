@@ -63,6 +63,23 @@ pub struct Stream {
     pub rate: u32,
 }
 
+impl Drop for Stream {
+    /// Stop the DMA engine and take the addresses away before the ring, the
+    /// BDL and the position buffer are freed (a freed page goes to the next
+    /// allocation, e.g. a network ring).
+    fn drop(&mut self) {
+        let r = self.regs;
+        r.w8(self.sd + SD_CTL, r.r8(self.sd + SD_CTL) & !SD_CTL_RUN);
+        wait(REG_TIMEOUT_MS, || r.r8(self.sd + SD_CTL) & SD_CTL_RUN == 0);
+        if self.posbuf.is_some() {
+            r.w32(DPLBASE, 0);
+            r.w32(DPUBASE, 0);
+        }
+        r.w32(self.sd + SD_BDPL, 0);
+        r.w32(self.sd + SD_BDPU, 0);
+    }
+}
+
 impl Stream {
     fn lpib(&self) -> usize {
         self.regs.r32(self.sd + SD_LPIB) as usize % RING_BYTES
@@ -163,18 +180,9 @@ impl Controller {
                 None => (None, Some(String::from("no memory for the position buffer"))),
             }
         };
-        // Codec side: converter format + stream tag, paths, then the user's settings.
-        for (c, p) in self.codecs.iter().zip(&self.plans) {
-            for v in hda::setup_verbs(c, p, STREAM_TAG, fmt) {
-                self.cmd(v)?;
-            }
-        }
-        self.apply_output_settings(settings)?;
-        // Run.
-        r.w8(sd + SD_CTL, r.r8(sd + SD_CTL) | SD_CTL_RUN);
-        if !wait(REG_TIMEOUT_MS, || r.r8(sd + SD_CTL) & SD_CTL_RUN != 0) {
-            return Err("stream does not start".into());
-        }
+        // From here on, any error return drops `s`, which stops the stream and
+        // takes the position buffer and BDL addresses away before the memory
+        // is freed (Stream's Drop).
         let mut s = Stream {
             regs: r,
             sd,
@@ -189,6 +197,18 @@ impl Controller {
             fifo_bytes,
             rate,
         };
+        // Codec side: converter format + stream tag, paths, then the user's settings.
+        for (c, p) in self.codecs.iter().zip(&self.plans) {
+            for v in hda::setup_verbs(c, p, STREAM_TAG, fmt) {
+                self.cmd(v)?;
+            }
+        }
+        self.apply_output_settings(settings)?;
+        // Run.
+        r.w8(sd + SD_CTL, r.r8(sd + SD_CTL) | SD_CTL_RUN);
+        if !wait(REG_TIMEOUT_MS, || r.r8(sd + SD_CTL) & SD_CTL_RUN != 0) {
+            return Err("stream does not start".into());
+        }
         // Trust the position buffer only once it follows LPIB.
         if s.source == PositionSource::Buffer {
             if !wait(START_TIMEOUT_MS, || s.lpib() != 0) {

@@ -38,6 +38,7 @@ const TRB_CONFIGURE_EP: u32 = 12;
 const TRB_EVALUATE_CTX: u32 = 13;
 const TRB_RESET_EP: u32 = 14;
 const TRB_SET_TR_DEQUEUE: u32 = 16;
+const TRB_STOP_EP: u32 = 15;
 const EV_TRANSFER: u32 = 32;
 const EV_COMMAND: u32 = 33;
 const EV_PORT: u32 = 34;
@@ -362,6 +363,21 @@ impl Controller {
 
     // ------------------------------------------------------------ transfers
 
+    /// After a timeout: the TD is still queued and the controller may still
+    /// write into its buffer. Stop the endpoint, then move its dequeue pointer
+    /// past everything queued (xHCI 4.6.9, 4.6.10). True if the endpoint no
+    /// longer points at the old TD, i.e. its buffer may be freed.
+    fn abort_queued(&'static self, slot_id: u8, dci: u8) -> bool {
+        // A stopped or halted endpoint answers Context State Error: fine.
+        let _ = self.command(0, 0, (TRB_STOP_EP << 10) | (dci as u32) << 16 | (slot_id as u32) << 24);
+        let deq = {
+            let slots = self.slots.lock();
+            let Some(e) = slots.get(&slot_id).and_then(|s| s.eps.get(&dci)) else { return false };
+            e.ring.enqueue_ptr()
+        };
+        self.command(deq, 0, (TRB_SET_TR_DEQUEUE << 10) | (dci as u32) << 16 | (slot_id as u32) << 24).is_ok()
+    }
+
     /// Control transfer on EP0. `data`: IN buffer to fill (len = wLength) or OUT data.
     pub fn control(&'static self, slot_id: u8, request_type: u8, request: u8, value: u16, index: u16, data: Option<&mut [u8]>, out: bool) -> Result<usize> {
         let len = data.as_ref().map_or(0, |d| d.len());
@@ -385,7 +401,20 @@ impl Controller {
             ring.push(0, 0, (TRB_STATUS << 10) | TRB_IOC | if status_in { 1 << 16 } else { 0 })
         };
         self.doorbell(slot_id, 1);
-        let (code, _, _) = self.wait(status_trb, 1000)?;
+        let (code, _, _) = match self.wait(status_trb, 1000) {
+            Ok(v) => v,
+            Err(e) => {
+                // The TD may still be live on EP0: take it off before `buf`
+                // is freed; if that fails, never free `buf`.
+                if !self.abort_queued(slot_id, 1)
+                    && let Some(b) = buf
+                {
+                    kprintln!("usb: slot {slot_id}: control transfer timed out and could not be stopped; its buffer is kept");
+                    core::mem::forget(b);
+                }
+                return Err(e);
+            }
+        };
         if code != CC_SUCCESS && code != CC_SHORT_PACKET {
             return Err(UsbError::Completion(code));
         }
@@ -732,7 +761,17 @@ impl Controller {
             e.ring.push(phys, len as u32, (TRB_NORMAL << 10) | TRB_IOC | (1 << 2))
         };
         self.doorbell(slot_id, dci as u32);
-        let (code, _, residual) = self.wait(trb, timeout_ms)?;
+        let (code, _, residual) = match self.wait(trb, timeout_ms) {
+            Ok(v) => v,
+            Err(e) => {
+                // The caller frees or reuses its buffer after an error: the
+                // TD must not stay queued.
+                if !self.abort_queued(slot_id, dci) {
+                    kprintln!("usb: slot {slot_id} endpoint {dci}: bulk transfer timed out and could not be stopped");
+                }
+                return Err(e);
+            }
+        };
         if code != CC_SUCCESS && code != CC_SHORT_PACKET {
             return Err(UsbError::Completion(code));
         }
@@ -929,6 +968,9 @@ pub fn init_controller(dev: &'static pci::Device) -> core::result::Result<&'stat
     // Run.
     op.w32(0x00, op.r32(0x00) | 1);
     if !wait_until(1000, || op.r32(0x04) & 1 == 0) {
+        // Halt it again before the rings and contexts are freed.
+        op.w32(0x00, op.r32(0x00) & !1);
+        wait_until(1000, || op.r32(0x04) & 1 != 0);
         return Err("controller did not start");
     }
 

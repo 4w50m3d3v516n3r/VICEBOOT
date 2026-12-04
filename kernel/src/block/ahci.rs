@@ -14,6 +14,7 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use spin::Mutex;
 
@@ -70,6 +71,8 @@ const ATA_FLUSH_EXT: u8 = 0xEA;
 const ATA_FLUSH: u8 = 0xE7;
 
 const IO_TIMEOUT_MS: u64 = 10_000;
+/// How long powered ports get, together, to bring their links up.
+const LINK_DEBOUNCE_MS: u64 = 100;
 
 #[derive(Clone, Copy)]
 struct Regs(u64);
@@ -99,9 +102,26 @@ fn wait(ms: u64, cond: impl Fn() -> bool) -> bool {
 }
 
 struct PortState {
+    /// The port whose command list and FIS area these are.
+    port: Regs,
     /// Command list (1 KiB) at 0, received FIS (256 B) at 0x400, command table at 0x800.
     mem: DmaBuf,
     bounce: DmaBuf,
+}
+
+impl Drop for PortState {
+    /// The HBA must not write into these pages once they are freed (it
+    /// writes received FISes to PxFB as long as PxCMD.FRE is set; a freed
+    /// page goes to the next allocation, e.g. a network ring): stop the
+    /// port, then take the addresses away.
+    fn drop(&mut self) {
+        let p = self.port;
+        stop_port(p);
+        p.w(PX_CLB, 0);
+        p.w(PX_CLB + 4, 0);
+        p.w(PX_FB, 0);
+        p.w(PX_FB + 4, 0);
+    }
 }
 
 pub struct Disk {
@@ -265,7 +285,16 @@ fn ata_string(id: &[u8], words: core::ops::Range<usize>) -> String {
     String::from(s.trim())
 }
 
-fn init_port(ctrl: usize, i: u32, port: Regs, below_4g: bool, staggered: bool) -> core::result::Result<Option<Disk>, String> {
+/// A port set up and powered, waiting for its link.
+struct Prepared {
+    name: String,
+    port: Regs,
+    st: PortState,
+}
+
+/// Command list, FIS area, power on / spin-up. The link is looked at later
+/// (`finish_port`), after all ports had the debounce time together.
+fn prepare_port(ctrl: usize, i: u32, port: Regs, below_4g: bool, staggered: bool) -> core::result::Result<Prepared, String> {
     let name = format!("ahci{ctrl}.p{i}");
     if !stop_port(port) {
         return Err(format!("{name}: port does not stop"));
@@ -276,6 +305,8 @@ fn init_port(ctrl: usize, i: u32, port: Regs, below_4g: bool, staggered: bool) -
     port.w(PX_CLB + 4, (mem.phys() >> 32) as u32);
     port.w(PX_FB, (mem.phys() + 0x400) as u32);
     port.w(PX_FB + 4, ((mem.phys() + 0x400) >> 32) as u32);
+    // From here on, dropping `st` stops the port and clears the addresses.
+    let st = PortState { port, mem, bounce };
     port.w(PX_IE, 0);
     port.w(PX_SERR, u32::MAX);
     port.w(PX_IS, u32::MAX);
@@ -284,6 +315,13 @@ fn init_port(ctrl: usize, i: u32, port: Regs, below_4g: bool, staggered: bool) -
         cmd |= CMD_SUD;
     }
     port.w(PX_CMD, cmd);
+    Ok(Prepared { name, port, st })
+}
+
+/// Any return without a disk drops `st`, which stops the port (FRE, ST off)
+/// and clears PxCLB/PxFB before the memory is freed.
+fn finish_port(pp: Prepared) -> core::result::Result<Option<Disk>, String> {
+    let Prepared { name, port, st } = pp;
     let det = port.r(PX_SSTS) & 0xF;
     if det != 3 {
         return Ok(None); // nothing attached (or no link)
@@ -308,7 +346,7 @@ fn init_port(ctrl: usize, i: u32, port: Regs, below_4g: bool, staggered: bool) -
         lba48: false,
         block_size: 512,
         blocks: 1,
-        state: Mutex::new(PortState { mem, bounce }),
+        state: Mutex::new(st),
     };
     {
         let st = d.state.lock();
@@ -364,12 +402,26 @@ fn init_controller(ctrl: usize, dev: &'static pci::Device) -> core::result::Resu
         (vs >> 8) & 0xFF,
         if below_4g { 32 } else { 64 }
     );
+    let mut prepared = Vec::new();
     for i in 0..32u32 {
         if pi & (1 << i) == 0 {
             continue;
         }
         let port = Regs(hba.0 + 0x100 + i as u64 * 0x80);
-        match init_port(ctrl, i, port, below_4g, staggered) {
+        match prepare_port(ctrl, i, port, below_4g, staggered) {
+            Ok(pp) => prepared.push(pp),
+            Err(e) => kprintln!("ahci: {e}"),
+        }
+    }
+    // Debounce: after power-on / spin-up a link needs time to come up (DET 1
+    // -> 3). All ports wait together, at most LINK_DEBOUNCE_MS.
+    let t0 = time::now_ns();
+    wait(LINK_DEBOUNCE_MS, || prepared.iter().all(|pp| pp.port.r(PX_SSTS) & 0xF == 3));
+    let waited = (time::now_ns() - t0) / 1_000_000;
+    let dets: Vec<String> = prepared.iter().map(|pp| format!("{} DET {}", pp.name, pp.port.r(PX_SSTS) & 0xF)).collect();
+    kprintln!("ahci{ctrl}: links after {waited} ms: {}", dets.join(", "));
+    for pp in prepared {
+        match finish_port(pp) {
             Ok(Some(d)) => super::register(Arc::new(d)),
             Ok(None) => {}
             Err(e) => kprintln!("ahci: {e}"),

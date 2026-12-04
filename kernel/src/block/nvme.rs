@@ -296,11 +296,21 @@ fn init_controller(n: usize, dev: &'static pci::Device) -> core::result::Result<
     // NVM command set, 4 KiB pages, round robin, SQ entry 64 B (2^6), CQ entry 16 B (2^4).
     regs.w32(REG_CC, (6 << 16) | (4 << 20) | 1);
     if !wait(timeout_ms, || regs.r32(REG_CSTS) & 3 != 0) || regs.r32(REG_CSTS) & 2 != 0 {
-        return Err(format!("controller does not become ready (CSTS {:#x})", regs.r32(REG_CSTS)));
+        let csts = regs.r32(REG_CSTS);
+        regs.w32(REG_CC, regs.r32(REG_CC) & !1);
+        wait(timeout_ms, || regs.r32(REG_CSTS) & 1 == 0);
+        return Err(format!("controller does not become ready (CSTS {csts:#x})"));
     }
+    // Any failure from here on: disable the controller again before the
+    // queues and buffers are freed (it would keep the queue addresses).
+    let off = |e: String| {
+        regs.w32(REG_CC, regs.r32(REG_CC) & !1);
+        wait(timeout_ms, || regs.r32(REG_CSTS) & 1 == 0);
+        e
+    };
     let ctrl = Ctrl { regs, stride, name: name.clone() };
-    let buf = DmaBuf::new(PAGE, PAGE as u64, false).ok_or("no memory")?;
-    identify(&ctrl, &mut admin, &buf, 1, 0)?;
+    let buf = DmaBuf::new(PAGE, PAGE as u64, false).ok_or("no memory").map_err(|e| off(e.into()))?;
+    identify(&ctrl, &mut admin, &buf, 1, 0).map_err(off)?;
     let id = buf.as_slice().to_vec();
     let model = text(&id[24..64]);
     let mdts = id[77];
@@ -308,34 +318,34 @@ fn init_controller(n: usize, dev: &'static pci::Device) -> core::result::Result<
     let max_bytes = if mdts == 0 { BOUNCE } else { BOUNCE.min(PAGE << mdts) };
 
     // I/O queue pair 1.
-    let q = Queue::new(1).ok_or("no memory")?;
+    let q = Queue::new(1).ok_or("no memory").map_err(|e| off(e.into()))?;
     let mut c = [0u32; 16];
     c[0] = ADM_CREATE_CQ as u32;
     c[6] = q.cq.phys() as u32;
     c[7] = (q.cq.phys() >> 32) as u32;
     c[10] = ((QSIZE as u32 - 1) << 16) | 1;
     c[11] = 1; // physically contiguous, no interrupts
-    ctrl.submit(&mut admin, c).map_err(|e| format!("create I/O CQ: {e}"))?;
+    ctrl.submit(&mut admin, c).map_err(|e| off(format!("create I/O CQ: {e}")))?;
     let mut c = [0u32; 16];
     c[0] = ADM_CREATE_SQ as u32;
     c[6] = q.sq.phys() as u32;
     c[7] = (q.sq.phys() >> 32) as u32;
     c[10] = ((QSIZE as u32 - 1) << 16) | 1;
     c[11] = (1 << 16) | 1; // CQ 1, physically contiguous
-    ctrl.submit(&mut admin, c).map_err(|e| format!("create I/O SQ: {e}"))?;
+    ctrl.submit(&mut admin, c).map_err(|e| off(format!("create I/O SQ: {e}")))?;
 
-    let bounce = DmaBuf::new(BOUNCE, PAGE as u64, false).ok_or("no memory")?;
-    let prp_list = DmaBuf::new(PAGE, PAGE as u64, false).ok_or("no memory")?;
+    let bounce = DmaBuf::new(BOUNCE, PAGE as u64, false).ok_or("no memory").map_err(|e| off(e.into()))?;
+    let prp_list = DmaBuf::new(PAGE, PAGE as u64, false).ok_or("no memory").map_err(|e| off(e.into()))?;
     for i in 1..BOUNCE / PAGE {
         prp_list.write_u64((i - 1) * 8, bounce.phys() + (i * PAGE) as u64);
     }
 
     // Active namespaces (CNS 2: list of up to 1024 NSIDs).
-    identify(&ctrl, &mut admin, &buf, 2, 0)?;
+    identify(&ctrl, &mut admin, &buf, 2, 0).map_err(off)?;
     let nsids: Vec<u32> = buf.as_slice()[..PAGE].chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).take_while(|&n| n != 0).collect();
     let mut found = Vec::new();
     for nsid in nsids {
-        identify(&ctrl, &mut admin, &buf, 0, nsid)?;
+        identify(&ctrl, &mut admin, &buf, 0, nsid).map_err(off)?;
         let d = buf.as_slice();
         let nsze = u64::from_le_bytes(d[0..8].try_into().unwrap());
         let flbas = (d[26] & 0xF) as usize;
