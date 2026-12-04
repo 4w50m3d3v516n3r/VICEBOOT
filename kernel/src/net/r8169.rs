@@ -426,7 +426,7 @@ impl NetDevice for R8169 {
             // descriptor as the chip left it (opts2, the buffer address read
             // back) and which buffers' first bytes changed since the last
             // completion (where the data really went).
-            if r.traced < TRACE_DESCS {
+            if opts & OWN == 0 && r.traced < TRACE_DESCS {
                 r.traced += 1;
                 let opts2 = desc_r32(r.rx_uc, d + 4);
                 let addr = desc_r32(r.rx_uc, d + 8) as u64 | (desc_r32(r.rx_uc, d + 12) as u64) << 32;
@@ -515,13 +515,21 @@ impl NetDevice for R8169 {
         let r = self.regs;
         // Transmit descriptors the chip still owns: frames not sent (yet).
         // Receive descriptors the chip owns (free for it), and where we read next.
-        let (unsent, rx_free, rx_next, rings) = {
+        let (unsent, rx_free, rx_next, (rings, beyond)) = {
             let g = self.rings.lock();
             let at = (g.rx.phys(), g.tx.phys(), g.rx_bufs.phys(), g.tx_bufs.phys());
-            ((0..N).filter(|&i| desc_r32(g.tx_uc, i * 16) & OWN != 0).count(), (0..N).filter(|&i| desc_r32(g.rx_uc, i * 16) & OWN != 0).count(), g.rx_next, at)
+            // Past the ring end (rest of its page, zeroed at start): a chip
+            // that does not wrap at EOR would write its status there.
+            let beyond = (N * 16..4096).step_by(4).filter(|&o| {
+                // SAFETY: the uncached mapping covers the whole page.
+                let v = unsafe { ((g.rx_uc + o as u64) as *const u32).read_volatile() };
+                v != 0
+            });
+            let beyond: alloc::vec::Vec<usize> = beyond.collect();
+            ((0..N).filter(|&i| desc_r32(g.tx_uc, i * 16) & OWN != 0).count(), (0..N).filter(|&i| desc_r32(g.rx_uc, i * 16) & OWN != 0).count(), g.rx_next, (at, beyond))
         };
         format!(
-            "frames rx {} (bad {}, data: stale in cache {} late {} never {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} MCU {:#04x} MISC {:#010x}; rings at {:#x}/{:#x} (chip: {:#x}), buffers at {:#x}/{:#x}; {}",
+            "frames rx {} (bad {}, data: stale in cache {} late {} never {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}, written past its end: {} dwords{}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} MCU {:#04x} MISC {:#010x}; rings at {:#x}/{:#x} (chip: {:#x}), buffers at {:#x}/{:#x}; {}",
             self.rx_ok.load(Ordering::Relaxed),
             self.rx_bad.load(Ordering::Relaxed),
             self.rx_stale.load(Ordering::Relaxed),
@@ -529,6 +537,8 @@ impl NetDevice for R8169 {
             self.rx_zero.load(Ordering::Relaxed),
             self.tx_ok.load(Ordering::Relaxed),
             self.tx_busy.load(Ordering::Relaxed),
+            beyond.len(),
+            beyond.first().map(|o| format!(" (first at +{o:#x})")).unwrap_or_default(),
             self.intr_seen.load(Ordering::Relaxed),
             r.r8(PHY_STATUS),
             r.r8(CHIP_CMD),
@@ -636,7 +646,10 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     // 8125/8126 default fetch count, PCIe 8168 128-byte interrupt + multi-queue
     // fetch (+ early-off from the 8168G on, as Linux's rtl_init_rxcfg), PCI 8169
     // FIFO threshold.
-    let accept = (1 << 3) | (1 << 2) | (1 << 1);
+    // Broadcast + own address. No multicast (ADR 0025 addendum 5): IPv4
+    // DHCP/ARP/UDP/TCP do not need it, and on LAPTOP-VEGA most completions came
+    // without data while broadcast and unicast frames arrived whole.
+    let accept = (1 << 3) | (1 << 1);
     let rxcfg = if is_8125 {
         8 << 27 | 7 << 8
     } else if xid >= 0x4c0 {
@@ -647,8 +660,8 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         7 << 13 | 7 << 8
     };
     r.w32(RX_CONFIG, rxcfg | accept);
-    r.w32(MAR0, u32::MAX);
-    r.w32(MAR0 + 4, u32::MAX);
+    r.w32(MAR0, 0);
+    r.w32(MAR0 + 4, 0);
     // Transmit: standard inter-frame gap, unlimited DMA burst.
     // Linux rtl_set_tx_config_registers: + automatic FIFO from the 8168E-VL on.
     r.w32(TX_CONFIG, 3 << 24 | 7 << 8 | if g_family || is_8125 { TXCFG_AUTO_FIFO } else { 0 });

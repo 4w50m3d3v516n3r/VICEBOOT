@@ -180,3 +180,22 @@ Next step, measurement plus one guarded change:
 - The buffer address is written again on every refill (Linux writes it once), so a chip that
   overwrote it gets it back.
 - `net.diag` shows the receive ring address as the chip's register holds it.
+
+## Addendum 2026-12-04 (5): fifth log, round 6
+
+The raw trace of round 5 had a bug (it logged every look at the next descriptor, including the
+ones still owned by the chip, and used up its 80 lines on those). What it still showed: the
+buffer address in the descriptors is never changed by the chip (so rewriting it is harmless
+but not the fix), and one completion carried an ARP header with the length of the DHCP OFFER
+that followed: data and status of neighbouring frames get out of step. Of 64 completions, the
+6 with data were broadcast or addressed to us; the rest were most likely multicast traffic
+(mDNS, SSDP, IPv6) on that network.
+
+Changes:
+- **No multicast reception** on the r8169 (RxConfig without AcceptMulticast, MAR filter 0). The
+  stack runs IPv4 DHCP, ARP, UDP and TCP, which need only broadcast and our own address. If the
+  dataless completions were the multicast frames, they are gone, and with them the shift.
+- The trace now logs only completed descriptors (first 80).
+- `net.diag` reports any non-zero dwords in the rest of the receive ring's page (a chip that
+  does not wrap at EOR would write its status there; the ring has stalled after exactly 64
+  completions in every LAPTOP-VEGA log).
