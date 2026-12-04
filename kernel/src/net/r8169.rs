@@ -61,7 +61,11 @@ const FS: u32 = 1 << 29;
 const LS: u32 = 1 << 28;
 const RX_RES: u32 = 1 << 21;
 
-const N: usize = 64;
+/// Descriptors per ring: 256 x 16 bytes, one whole page, as Linux's
+/// NUM_RX_DESC/NUM_TX_DESC (ADR 0025 addendum 6). With 64, LAPTOP-VEGA's
+/// RTL8168H did not wrap at the end-of-ring bit and wrote statuses (and
+/// frames, to the addresses it found there) past the ring.
+const N: usize = 256;
 const BUF: usize = 2048;
 /// Receive completions logged in detail at start (ADR 0025 addendum 4).
 const TRACE_DESCS: usize = 80;
@@ -430,20 +434,20 @@ impl NetDevice for R8169 {
                 r.traced += 1;
                 let opts2 = desc_r32(r.rx_uc, d + 4);
                 let addr = desc_r32(r.rx_uc, d + 8) as u64 | (desc_r32(r.rx_uc, d + 12) as u64) << 32;
-                let mut changed = 0u64;
+                let mut changed = alloc::vec::Vec::new();
                 for k in 0..N {
                     let p = r.rx_bufs.virt().wrapping_add(k * BUF);
                     flush(p, 8);
                     // SAFETY: slot k owns BUF >= 8 bytes.
                     let v = unsafe { (p as *const u64).read_volatile() };
                     if v != r.snap[k] {
-                        changed |= 1 << k;
+                        changed.push(k);
                         r.snap[k] = v;
                     }
                 }
                 let want = r.rx_bufs.phys() + (i * BUF) as u64;
                 kprintln!(
-                    "r8169.rx slot {i}: opts1 {opts:#010x} opts2 {opts2:#010x} addr {addr:#x}{} changed {changed:#018x} first {:016x}",
+                    "r8169.rx slot {i}: opts1 {opts:#010x} opts2 {opts2:#010x} addr {addr:#x}{} buffers changed {changed:?} first {:016x}",
                     if addr == want { String::new() } else { format!(" (WRONG, ours {want:#x})") },
                     r.snap[i].swap_bytes()
                 );
@@ -518,18 +522,15 @@ impl NetDevice for R8169 {
         let (unsent, rx_free, rx_next, (rings, beyond)) = {
             let g = self.rings.lock();
             let at = (g.rx.phys(), g.tx.phys(), g.rx_bufs.phys(), g.tx_bufs.phys());
-            // Past the ring end (rest of its page, zeroed at start): a chip
-            // that does not wrap at EOR would write its status there.
-            let beyond = (N * 16..4096).step_by(4).filter(|&o| {
-                // SAFETY: the uncached mapping covers the whole page.
-                let v = unsafe { ((g.rx_uc + o as u64) as *const u32).read_volatile() };
-                v != 0
-            });
-            let beyond: alloc::vec::Vec<usize> = beyond.collect();
+            // Completed descriptors that are not next in line: a chip that
+            // writes statuses out of order (or past a missed wrap) shows here.
+            let run = (0..N).take_while(|&k| desc_r32(g.rx_uc, ((g.rx_next + k) % N) * 16) & OWN == 0).count();
+            let done = (0..N).filter(|&k| desc_r32(g.rx_uc, k * 16) & OWN == 0).count();
+            let beyond: alloc::vec::Vec<usize> = alloc::vec![0; done - run];
             ((0..N).filter(|&i| desc_r32(g.tx_uc, i * 16) & OWN != 0).count(), (0..N).filter(|&i| desc_r32(g.rx_uc, i * 16) & OWN != 0).count(), g.rx_next, (at, beyond))
         };
         format!(
-            "frames rx {} (bad {}, data: stale in cache {} late {} never {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}, written past its end: {} dwords{}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} MCU {:#04x} MISC {:#010x}; rings at {:#x}/{:#x} (chip: {:#x}), buffers at {:#x}/{:#x}; {}",
+            "frames rx {} (bad {}, data: stale in cache {} late {} never {}) tx {} (ring full {}, unsent {unsent}); rx ring {rx_free}/{N} free, next {rx_next}, completed out of order: {}{}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} TxConfig {:#010x} MCU {:#04x} MISC {:#010x}; rings at {:#x}/{:#x} (chip: {:#x}), buffers at {:#x}/{:#x}; {}",
             self.rx_ok.load(Ordering::Relaxed),
             self.rx_bad.load(Ordering::Relaxed),
             self.rx_stale.load(Ordering::Relaxed),
@@ -538,7 +539,7 @@ impl NetDevice for R8169 {
             self.tx_ok.load(Ordering::Relaxed),
             self.tx_busy.load(Ordering::Relaxed),
             beyond.len(),
-            beyond.first().map(|o| format!(" (first at +{o:#x})")).unwrap_or_default(),
+            "",
             self.intr_seen.load(Ordering::Relaxed),
             r.r8(PHY_STATUS),
             r.r8(CHIP_CMD),

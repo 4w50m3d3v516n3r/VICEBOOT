@@ -199,3 +199,25 @@ Changes:
 - `net.diag` reports any non-zero dwords in the rest of the receive ring's page (a chip that
   does not wrap at EOR would write its status there; the ring has stalled after exactly 64
   completions in every LAPTOP-VEGA log).
+
+## Addendum 2026-12-04 (6): the chip runs past a 64-entry ring, round 7
+
+LAPTOP-VEGA's sixth `kernel.log`, with the fixed trace, finally shows the fault:
+- All 64 completions carry the same status, `0x3201c040`: 64-byte broadcast ARP frames (a host
+  on that network scans the subnet, so they come in dozens). So every completion is a real frame.
+- The data went into other buffers than the completed descriptor names (15 to 18 slots
+  further on); when we reached those slots later, we found that old data there.
+- **The chip does not wrap at the end-of-ring bit of a 64-entry ring.** It keeps writing
+  statuses past the ring's end (11 dwords at 2.7 s, 196 at 15 s): into descriptors with no
+  owner bit and buffer address 0, so its DMA writes frames to physical address 0, and beyond
+  the page it would read frame bytes as buffer addresses. The log ends just after 15 s, and the
+  owner saw VICE crash: memory corruption by the network chip is the likely cause. The same
+  happened in all earlier rounds (the ring "stalled" after 64 frames).
+- **Change:** 256 descriptors per ring, 16 bytes each, exactly one 4 KiB page: what Linux uses
+  (`NUM_RX_DESC`/`NUM_TX_DESC` = 256), so the only geometry this chip is known to work with.
+  If the chip wraps at 256 on its own instead of at the end-of-ring bit, it now stays within
+  our ring.
+- `net.diag` counts completed descriptors that are not next in line ("completed out of
+  order"). The raw trace (first 80 completions) lists the buffers whose first bytes changed.
+- Still unexplained: why the data went to other slots. The next log shows whether that was a
+  consequence of the 64-entry ring.
