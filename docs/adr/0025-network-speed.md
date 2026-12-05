@@ -358,3 +358,53 @@ runs only with the command-line word `r8169.matrix` (in `limine.conf`) plus blas
 Owner check: boot with only the cable (no blaster); a DHCP lease straight away confirms the
 order. If not, the fallback is a second start after the first (it worked in the matrix, the
 reason is not known); not built.
+
+## Addendum 2026-12-05 (11): restart until healthy, quarantined rings, start modes (review W1, C1, C2)
+
+Round 10 result (owner log, 2026-12-05): ASPM off before the start did **not** help. At boot, 240
+of 255 completions had untouched buffers, and a landing-zone hit came at the end of the first lap
+(`docs/issues/network-wic64-review.md` section 2).
+
+Decisions:
+1. **Restart until healthy (W1 item 1, C1).** Outside the variant matrix, the driver requests a
+   restart when:
+   - a completion has a good status but a buffer still all 0xA5 (`Untouched`, the boot-start
+     signature);
+   - a status lands in the landing zone;
+   - a guard area is dirty.
+
+   The chip stops at once (ChipCmd 0, bus master off). The next timer tick does a full
+   `bring_up(V0)` with new rings, which resets the chip, sets the rings, then switches bus master
+   on and TE|RE. Up to **3 restarts per boot**; the fourth violation stops the chip for good
+   (`net: off`, ADR 0026). Each restart is logged (`r8169.restart:`). The device's restart count
+   is part of `NetDevice`: the stack restarts DHCP when it changes and there is no address.
+   After a (re)start, 64 intact completions without an untouched one give one
+   `r8169.health: ... healthy` line, so the log says which start worked.
+2. **Quarantine (W1 item 2, C2).** Rings replaced on an r8169 are never freed: `reinit` moves
+   them to a per-device quarantine list. The chip has written to addresses it cached from old
+   rings, so their memory must never be reused. That is a few hundred KiB per restart (bounded
+   by the 3 restarts). In the matrix it is up to ~10 MiB (V3/V8 have 16 KiB buffers, V5 has
+   1024 entries), and only with `r8169.matrix`. The total is logged with each restart.
+3. **Start modes for the boot start (W1 items 3, 4)**, `cmdline: r8169.boot=<mode>`; default
+   `plain`, the current start. They are not matrix variants: every matrix start is a re-start
+   and passes, so what has to be compared is the first start at boot. The restart count and the
+   `r8169.health` line give the result without a blaster.
+   - `twice` (review V9): `bring_up(V0)` twice in a row at boot, the first rings quarantined.
+   - `link` (review V10): no start until the PHY reports link, plus 1 s.
+   - `linux` (review item 4): Linux's order, checked against `r8169_main.c` (2026-12-05; list in
+     `docs/resources.md`):
+     - before the reset, Linux `rtl8169_cleanup` (VER_40+): interrupts masked and acked, the
+       RxConfig accept bits cleared, the receive gate closed, 2 ms, TX FIFO empty (TxConfig bit 11)
+       and RX/TX empty (MCU bits 4|5), each waited ≤ 4.2 ms, 2 ms more, then `CmdReset`;
+     - our start skips these steps of `rtl_hw_start_8168h_1` / `rtl_hw_start`, which this mode
+       adds: the ePHY table `e_info_8168h_1`, ASPM entry latency 0x27 (PCI config byte 0x70F),
+       DLLPR PFM_EN and TX_10M_PS_EN off, MISC_1 PFM_D3COLD_EN off, Config3 Rdy_to_L23 off, and
+       the EEE TX idle timer (MAC OCP 0xE048 = MTU + 46).
+
+     Not done: the PHY firmware patch (`rtl8168h-2.fw`, a binary blob) and Linux's PHY parameter
+     writes, which depend on it.
+   Probe facts not read verbatim (`rtl_init_one` order) are not relied on.
+
+Owner test: boot normally and with each mode. Per boot, `r8169.restart` lines (or none) and
+`r8169.health` say whether the boot start worked. The default stays `plain` with automatic
+restarts until a mode proves itself.

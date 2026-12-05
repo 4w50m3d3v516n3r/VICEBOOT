@@ -274,6 +274,82 @@ fn start_8168g_family(r: Regs, h: bool, ocp_phy_read: impl Fn(u32) -> Option<u16
     }
 }
 
+
+// ------------------------------------------- Linux-order start (r8169.boot=linux)
+
+const EPHYAR: u64 = 0x80;
+const DLLPR: u64 = 0xD0;
+const PFM_EN: u8 = 1 << 6;
+const TX_10M_PS_EN: u8 = 1 << 7;
+const MISC_1: u64 = 0xF2;
+const PFM_D3COLD_EN: u8 = 1 << 6;
+const CONFIG3: u64 = 0x54;
+const RDY_TO_L23: u8 = 1 << 1;
+const TXCFG_EMPTY: u32 = 1 << 11;
+const RXTX_EMPTY: u8 = 0x30;
+/// RxConfig accept bits (Linux RX_CONFIG_ACCEPT_MASK).
+const RX_ACCEPT_MASK: u32 = 0x3F;
+/// Linux `e_info_8168h_1`: (ePHY register, bits cleared, bits set).
+const EPHY_8168H: [(u32, u16, u16); 6] = [(0x1E, 0x0800, 0x0001), (0x1D, 0x0000, 0x0800), (0x05, 0xFFFF, 0x2089), (0x06, 0xFFFF, 0x5881), (0x04, 0xFFFF, 0x854A), (0x01, 0xFFFF, 0x068B)];
+
+impl Regs {
+    fn ephy_read(&self, reg: u32) -> Option<u16> {
+        self.w32(EPHYAR, (reg & 0x1F) << 16);
+        wait(2, || self.r32(EPHYAR) & (1 << 31) != 0).then(|| self.r32(EPHYAR) as u16)
+    }
+    fn ephy_write(&self, reg: u32, v: u16) -> bool {
+        self.w32(EPHYAR, 1 << 31 | (reg & 0x1F) << 16 | v as u32);
+        let ok = wait(2, || self.r32(EPHYAR) & (1 << 31) == 0);
+        time::busy_wait_us(10);
+        ok
+    }
+}
+
+/// Linux `rtl8169_cleanup` for VER_40 and later, before `rtl_hw_reset`:
+/// accept bits off, receive gate closed, 2 ms, TX FIFO empty and RX/TX empty
+/// (each up to 4.2 ms), 2 ms more. Returns what the waits saw.
+fn linux_cleanup(r: Regs) -> String {
+    r.w32(RX_CONFIG, r.r32(RX_CONFIG) & !RX_ACCEPT_MASK);
+    r.w32(MISC, r.r32(MISC) | RXDV_GATED_EN);
+    time::busy_wait_us(2000);
+    let tx = wait(5, || r.r32(TX_CONFIG) & TXCFG_EMPTY != 0);
+    let rxtx = wait(5, || r.r8(MCU) & RXTX_EMPTY == RXTX_EMPTY);
+    time::busy_wait_us(2000);
+    format!("Linux cleanup: TX FIFO {}, RX/TX {}", if tx { "empty" } else { "NOT empty" }, if rxtx { "empty" } else { "NOT empty" })
+}
+
+/// The 8168H steps of Linux `rtl_hw_start_8168h_1` / `rtl_hw_start` that the
+/// plain start leaves out. `when`: before (ePHY, ASPM entry latency) or
+/// after the receive gate opens (power-management bits).
+fn linux_8168h_extra(r: Regs, pci: &pci::Device, after_gate: bool, out: &mut Vec<String>) {
+    if !after_gate {
+        let mut bad = 0;
+        for (reg, clear, set) in EPHY_8168H {
+            match r.ephy_read(reg) {
+                Some(v) if r.ephy_write(reg, (v & !clear) | set) => {}
+                _ => bad += 1,
+            }
+        }
+        out.push(format!("ePHY table {}", if bad == 0 { "written".into() } else { format!("{bad} of 6 FAILED") }));
+        // rtl_set_def_aspm_entry_latency: config byte 0x70F = 0x27 (only
+        // reachable through ECAM; Linux then falls back to CSI, not here).
+        if pci::access_kind(pci.bus) == "ecam" {
+            let v = pci.read32(0x70C);
+            pci.write32(0x70C, (v & 0x00FF_FFFF) | 0x27 << 24);
+            out.push(format!("ASPM entry latency {:#04x} -> {:#04x}", v >> 24, pci.read32(0x70C) >> 24));
+        } else {
+            out.push("ASPM entry latency not set (no ECAM)".into());
+        }
+        // rtl_set_eee_txidle_timer: MTU + Ethernet header + 0x20.
+        r.mac_ocp_write(0xE048, 1500 + 14 + 0x20);
+    } else {
+        let (d, m, c3) = (r.r8(DLLPR), r.r8(MISC_1), r.r8(CONFIG3));
+        r.w8(DLLPR, d & !(PFM_EN | TX_10M_PS_EN));
+        r.w8(MISC_1, m & !PFM_D3COLD_EN);
+        r.w8(CONFIG3, c3 & !RDY_TO_L23);
+        out.push(format!("DLLPR {d:#04x} -> {:#04x}, MISC_1 {m:#04x} -> {:#04x}, Config3 {c3:#04x} -> {:#04x}", r.r8(DLLPR), r.r8(MISC_1), r.r8(CONFIG3)));
+    }
+}
 // ---------------------------------------------------------------- PCIe
 
 /// MaxPayload supported/set, MaxReadRequest, LnkCtl and L1 PM Substates
@@ -363,6 +439,10 @@ const LOG_NONINTACT: u32 = 8;
 /// Completions of blaster frame sizes (346/1046/1518 bytes with CRC) that
 /// start the variant matrix, only with the command-line word `r8169.matrix`.
 const MATRIX_TRIGGER: u64 = 50;
+/// Automatic restarts per boot before the chip stays off (ADR 0025 addendum 11).
+const MAX_RESTARTS: u32 = 3;
+/// Intact completions after a (re)start that count as a healthy start.
+const HEALTHY_AFTER: u64 = 64;
 /// Memory for variant V6/V8: at or above 256 MiB.
 const HIGH_MIN: u64 = 256 << 20;
 
@@ -493,6 +573,9 @@ struct Chip {
     is_8125: bool,
     g_family: bool,
     h: bool,
+    /// `r8169.boot=linux`: Linux's cleanup before the reset and the full
+    /// 8168H start (ADR 0025 addendum 11).
+    linux: bool,
     /// The PCI function (bus mastering on/off).
     pci: &'static pci::Device,
 }
@@ -562,6 +645,11 @@ impl Rings {
         if i == self.v.n - 1 { EOR } else { 0 }
     }
 
+    /// DMA memory held (for the quarantine total).
+    fn bytes(&self) -> usize {
+        self.rx.len() + self.sink.len() + self.rx_bufs.len() + self.tx.len() + self.tx_bufs.len()
+    }
+
     /// Offset of receive buffer `i` in `rx_bufs` (after the leading guard).
     fn buf_at(&self, i: usize) -> usize {
         (i + 1) * self.v.buf
@@ -607,6 +695,9 @@ fn bring_up(c: Chip, v: Variant) -> Result<(Rings, Vec<String>), String> {
     if !v.minimal && (c.g_family || c.is_8125) {
         setup.push(take_from_firmware(r, c.is_8125));
     }
+    if c.linux && c.g_family {
+        setup.push(linux_cleanup(r));
+    }
     r.w8(CHIP_CMD, CMD_RESET);
     if !wait(100, || r.r8(CHIP_CMD) & CMD_RESET == 0) {
         return Err("reset does not complete".into());
@@ -627,12 +718,18 @@ fn bring_up(c: Chip, v: Variant) -> Result<(Rings, Vec<String>), String> {
         let cp = (cplus & CPCMD_MASK) | if c.xid < 0x100 { 1 << 3 } else { 0 } | if v.linux_regs { RX_CHKSUM } else { 0 };
         r.w16(CPLUS_CMD, cp);
         setup.push(format!("CPlusCmd {cplus:#06x} -> {:#06x}", r.r16(CPLUS_CMD)));
+        if c.g_family && c.h && c.linux {
+            linux_8168h_extra(r, c.pci, false, &mut setup);
+        }
         if c.g_family {
             start_8168g_family(r, c.h, |addr| {
                 r.w32(GPHY_OCP, addr << 15);
                 wait(10, || r.r32(GPHY_OCP) & (1 << 31) != 0).then(|| r.r32(GPHY_OCP) as u16)
             });
             setup.push(if c.h { "8168H start sequence" } else { "8168G start sequence" }.into());
+            if c.h && c.linux {
+                linux_8168h_extra(r, c.pci, true, &mut setup);
+            }
         } else if c.is_8125 {
             r.w32(MISC, r.r32(MISC) & !RXDV_GATED_EN);
         }
@@ -739,6 +836,22 @@ pub struct R8169 {
     stopped: AtomicBool,
     /// In the matrix: the current variant was stopped for the same reason.
     variant_halted: AtomicBool,
+    /// Automatic restarts done (ADR 0025 addendum 11), and the reason of a
+    /// requested one (the timer does it).
+    restarts: AtomicU32,
+    restart_why: Mutex<Option<String>>,
+    /// Rings the chip has owned: never freed (it writes to addresses it
+    /// cached), and their size.
+    quarantine: Mutex<Vec<Rings>>,
+    quarantined: AtomicU64,
+    /// Intact completions since the last (re)start, and whether the healthy
+    /// line was logged for it.
+    since_start: AtomicU64,
+    health_logged: AtomicBool,
+    /// `r8169.boot=link`: not started yet; when the link was first seen (ms).
+    deferred: AtomicBool,
+    link_seen_ms: AtomicU64,
+    boot_mode: &'static str,
     setup: Mutex<String>,
 }
 
@@ -872,15 +985,103 @@ impl R8169 {
             }
             return;
         }
-        if self.stopped.swap(true, Ordering::Relaxed) {
+        self.request_restart(why);
+    }
+
+    /// Stops the chip at once (ChipCmd 0, bus master off, receive off) and
+    /// asks the timer for a full restart; after MAX_RESTARTS it stays off
+    /// (ADR 0025 addendum 11, review C1).
+    fn request_restart(&self, why: &str) {
+        if self.stopped.load(Ordering::Relaxed) {
             return;
         }
+        let mut want = self.restart_why.lock();
+        if want.is_some() {
+            return;
+        }
+        let r = self.regs();
         r.w8(CHIP_CMD, 0);
         let p = self.chip.pci;
         p.write32(0x04, (p.read32(0x04) & 0xFFFF) & !0x4);
         self.rx_off.store(true, Ordering::Relaxed);
-        kprintln!("r8169.dma: {}: {why}: chip stopped (ChipCmd 0, PCI command {:#06x}, bus master off)", self.name, p.read32(0x04) & 0xFFFF);
-        super::set_off(&format!("{} stopped: it wrote outside its memory ({why})", self.name));
+        let done = self.restarts.load(Ordering::Relaxed);
+        if done < MAX_RESTARTS {
+            kprintln!("r8169.restart: {}: {why}: chip stopped, restart {} of {MAX_RESTARTS} requested", self.name, done + 1);
+            *want = Some(why.into());
+            WORK.store(true, Ordering::Relaxed);
+            crate::logsave::request();
+            return;
+        }
+        drop(want);
+        self.stop_for_good(&format!("{why}, after {done} restarts"));
+    }
+
+    fn stop_for_good(&self, why: &str) {
+        if self.stopped.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        self.regs().w8(CHIP_CMD, 0);
+        let p = self.chip.pci;
+        p.write32(0x04, (p.read32(0x04) & 0xFFFF) & !0x4);
+        self.rx_off.store(true, Ordering::Relaxed);
+        kprintln!("r8169.dma: {}: {why}: chip stopped for good (ChipCmd 0, PCI command {:#06x}, bus master off)", self.name, p.read32(0x04) & 0xFFFF);
+        super::set_off(&format!("{} stopped: {why}", self.name));
+    }
+
+    /// Timer: a requested restart, done as a full start with new rings (the
+    /// old ones quarantined). False: rings busy, try at the next tick.
+    fn restart(&self) -> bool {
+        let Some(why) = self.restart_why.lock().clone() else { return true };
+        match self.reinit(V0) {
+            None => false,
+            Some(Ok(())) => {
+                let n = self.restarts.fetch_add(1, Ordering::Relaxed) + 1;
+                self.rx_off.store(false, Ordering::Relaxed);
+                *self.restart_why.lock() = None;
+                kprintln!(
+                    "r8169.restart: {}: restart {n} of {MAX_RESTARTS} done at {} ms ({why}); {} KiB of old rings quarantined so far; {}",
+                    self.name,
+                    time::fast_now_ns() / 1_000_000,
+                    self.quarantined.load(Ordering::Relaxed) / 1024,
+                    self.setup.lock()
+                );
+                crate::logsave::request();
+                true
+            }
+            Some(Err(e)) => {
+                *self.restart_why.lock() = None;
+                self.stop_for_good(&format!("restart after \"{why}\" failed: {e}"));
+                true
+            }
+        }
+    }
+
+    /// `r8169.boot=link`: the first start, once the PHY has had link for 1 s.
+    fn deferred_start(&self, now_ms: u64) {
+        if self.regs().r8(PHY_STATUS) & 0x02 == 0 {
+            self.link_seen_ms.store(0, Ordering::Relaxed);
+            return;
+        }
+        let seen = self.link_seen_ms.load(Ordering::Relaxed);
+        if seen == 0 {
+            self.link_seen_ms.store(now_ms.max(1), Ordering::Relaxed);
+            return;
+        }
+        if now_ms < seen + 1000 {
+            return;
+        }
+        match self.reinit(V0) {
+            None => {}
+            Some(Ok(())) => {
+                self.deferred.store(false, Ordering::Relaxed);
+                kprintln!("r8169.order: {}: started at {now_ms} ms, link up since {seen} ms (r8169.boot=link): {}", self.name, self.setup.lock());
+                crate::logsave::request();
+            }
+            Some(Err(e)) => {
+                self.deferred.store(false, Ordering::Relaxed);
+                self.stop_for_good(&format!("deferred start failed: {e}"));
+            }
+        }
     }
 
     /// Once a second and at the end of a matrix variant: landing zone and
@@ -994,6 +1195,27 @@ impl R8169 {
             if class != Class::Intact {
                 self.log_nonintact(r, i, opts, opts2, class, data);
             }
+            let in_matrix = self.in_matrix.load(Ordering::Relaxed);
+            // The boot-start signature: a good status, but the buffer never
+            // written (the data went elsewhere). Restart (ADR 0025 addendum 11).
+            if !in_matrix && status_ok && class == Class::Untouched {
+                let after = self.since_start.load(Ordering::Relaxed);
+                self.request_restart(&format!("completion in slot {i} with a good status (length {len}) but an untouched buffer, after {after} intact ones"));
+                return None;
+            }
+            if !in_matrix && class == Class::Intact {
+                let k = self.since_start.fetch_add(1, Ordering::Relaxed) + 1;
+                if k >= HEALTHY_AFTER && !self.health_logged.swap(true, Ordering::Relaxed) {
+                    kprintln!(
+                        "r8169.health: {}: healthy: {k} intact completions without an untouched one since the {} (start mode {}, {} restarts)",
+                        self.name,
+                        if self.restarts.load(Ordering::Relaxed) == 0 { "boot start" } else { "last restart" },
+                        self.boot_mode,
+                        self.restarts.load(Ordering::Relaxed)
+                    );
+                    crate::logsave::request();
+                }
+            }
             let deliver = status_ok && class == Class::Intact;
             let n = if deliver { (len - 4).min(out.len()) } else { 0 };
             out[..n].copy_from_slice(&data[..n]);
@@ -1017,7 +1239,15 @@ impl R8169 {
     fn reinit(&self, v: Variant) -> Option<Result<(), String>> {
         let mut g = self.rings.try_lock()?;
         let res = bring_up(self.chip, v);
-        // The chip was reset in bring_up: the old rings can go now.
+        // The chip was reset in bring_up, but it has written to addresses it
+        // cached from old rings: their memory is never reused (quarantine,
+        // ADR 0025 addendum 11).
+        if let Some(old) = g.take() {
+            self.quarantined.fetch_add(old.bytes() as u64, Ordering::Relaxed);
+            self.quarantine.lock().push(old);
+        }
+        self.since_start.store(0, Ordering::Relaxed);
+        self.health_logged.store(false, Ordering::Relaxed);
         Some(match res {
             Ok((mut rings, setup)) => {
                 rings.rdu0 = self.rdu.load(Ordering::Relaxed);
@@ -1065,10 +1295,13 @@ impl NetDevice for R8169 {
     /// Down while the variant matrix runs or receive is off: the stack
     /// restarts DHCP when it comes up again.
     fn link_up(&self) -> bool {
-        self.regs().r8(PHY_STATUS) & 0x02 != 0 && !self.in_matrix.load(Ordering::Relaxed) && !self.rx_off.load(Ordering::Relaxed)
+        self.regs().r8(PHY_STATUS) & 0x02 != 0
+            && !self.in_matrix.load(Ordering::Relaxed)
+            && !self.rx_off.load(Ordering::Relaxed)
+            && !self.deferred.load(Ordering::Relaxed)
     }
     fn send(&self, frame: &[u8]) -> Result<(), NetError> {
-        if self.stopped.load(Ordering::Relaxed) {
+        if self.stopped.load(Ordering::Relaxed) || self.rx_off.load(Ordering::Relaxed) {
             return Err(NetError::Busy);
         }
         if frame.len() > MTU_FRAME {
@@ -1110,6 +1343,9 @@ impl NetDevice for R8169 {
             return None;
         }
         self.take(buf)
+    }
+    fn restarts(&self) -> u32 {
+        self.restarts.load(Ordering::Relaxed)
     }
     fn diag(&self) -> String {
         let r = self.regs();
@@ -1173,7 +1409,7 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     // 8168G/GU/H/M, 8411B, 8168EP/FP (Linux VER_40..52). (8168EP/FP: Linux
     // first stops the management controller, rtl8168ep_stop_cmac; not here.)
     let g_family = matches!(xid, 0x4c0 | 0x509 | 0x5c8 | 0x541 | 0x6c0 | 0x502 | 0x54b | 0x54a);
-    let chip = Chip { regs: r, xid, is_8125, g_family, h: matches!(xid, 0x541 | 0x6c0), pci: dev };
+    let chip = Chip { regs: r, xid, is_8125, g_family, h: matches!(xid, 0x541 | 0x6c0), linux: false, pci: dev };
     let gated = (g_family || is_8125) && r.r32(MISC) & RXDV_GATED_EN != 0;
     let chip_cmd0 = r.r8(CHIP_CMD);
     r.w8(CHIP_CMD, chip_cmd0 & !(CMD_TX | CMD_RX));
@@ -1184,10 +1420,43 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     for line in link_power_off(dev) {
         kprintln!("r8169.pcie: r8169-{n}: {line}");
     }
-    let (rings, setup) = bring_up(chip, V0)?;
+    // Boot start mode (ADR 0025 addendum 11): plain, twice, link, linux.
+    let mode = match crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("r8169.boot=")) {
+        Some("twice") => "twice",
+        Some("link") => "link",
+        Some("linux") => "linux",
+        Some(other) => {
+            kprintln!("r8169: r8169-{n}: unknown r8169.boot={other}, using plain");
+            "plain"
+        }
+        None => "plain",
+    };
+    let chip = Chip { linux: mode == "linux", ..chip };
+    let deferred = mode == "link";
+    if deferred {
+        WORK.store(true, Ordering::Relaxed);
+    }
+    let mut early_quarantine = Vec::new();
+    let mut early_bytes = 0u64;
+    let (rings, setup) = if deferred {
+        (None, alloc::vec![String::from("start deferred until link up + 1 s (r8169.boot=link)")])
+    } else {
+        let (first, mut setup) = bring_up(chip, V0)?;
+        if mode == "twice" {
+            // Review V9: a second full start at once, no traffic, no wait.
+            let (second, setup2) = bring_up(chip, V0)?;
+            early_bytes += first.bytes() as u64;
+            early_quarantine.push(first);
+            setup.push(String::from("then a second start (r8169.boot=twice)"));
+            setup.extend(setup2);
+            (Some(second), setup)
+        } else {
+            (Some(first), setup)
+        }
+    };
     // The start order, for a photo of the debug screen (ADR 0026).
     kprintln!(
-        "r8169.order: r8169-{n}: 1 PCI command {cmd0:#06x} -> {cmd1:#06x} (bus master off), 2 ChipCmd {chip_cmd0:#04x} -> receive/transmit off, 3 ASPM/L1SS off, 4 {}",
+        "r8169.order: r8169-{n} (start mode {mode}): 1 PCI command {cmd0:#06x} -> {cmd1:#06x} (bus master off), 2 ChipCmd {chip_cmd0:#04x} -> receive/transmit off, 3 ASPM/L1SS off, 4 {}",
         setup.join(", ")
     );
     let mut mac = [0u8; 6];
@@ -1202,7 +1471,7 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         model: format!("Realtek {} (XID {xid:03x}, {:04x}{})", chip_name(xid), dev.device, if gated { ", receive gate was closed" } else { "" }),
         chip,
         mac,
-        rings: Mutex::new(Some(rings)),
+        rings: Mutex::new(rings),
         rx_ok: AtomicU64::new(0),
         rx_bad: AtomicU64::new(0),
         tx_ok: AtomicU64::new(0),
@@ -1221,6 +1490,15 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         matrix_done: AtomicBool::new(false),
         stopped: AtomicBool::new(false),
         variant_halted: AtomicBool::new(false),
+        restarts: AtomicU32::new(0),
+        restart_why: Mutex::new(None),
+        quarantine: Mutex::new(early_quarantine),
+        quarantined: AtomicU64::new(early_bytes),
+        since_start: AtomicU64::new(0),
+        health_logged: AtomicBool::new(false),
+        deferred: AtomicBool::new(deferred),
+        link_seen_ms: AtomicU64::new(0),
+        boot_mode: mode,
         setup: Mutex::new(setup.join(", ")),
     };
     // The PHY keeps the firmware's setup across the MAC reset, but may be
@@ -1252,6 +1530,8 @@ static MATRIX: Mutex<Option<Matrix>> = Mutex::new(None);
 /// Every matrix line so far (reprinted with the receive test's status).
 static MATRIX_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static LAST_SLOW_MS: AtomicU64 = AtomicU64::new(0);
+/// A device has a restart or a deferred start pending.
+static WORK: AtomicBool = AtomicBool::new(false);
 
 pub fn matrix_lines() -> Vec<String> {
     MATRIX_LINES.try_lock().map(|g| g.clone()).unwrap_or_default()
@@ -1273,6 +1553,22 @@ fn passes(st: &Stats) -> bool {
 /// trigger, and the matrix itself.
 pub fn poll() {
     let now = time::fast_now_ns() / 1_000_000;
+    // Requested restarts and deferred starts (ADR 0025 addendum 11).
+    if WORK.load(Ordering::Relaxed)
+        && let Some(devs) = DEVICES.try_lock().map(|g| g.clone())
+    {
+        let mut left = false;
+        for d in &devs {
+            if d.restart_why.try_lock().is_some_and(|w| w.is_some()) && !d.restart() {
+                left = true;
+            }
+            if d.deferred.load(Ordering::Relaxed) {
+                d.deferred_start(now);
+                left |= d.deferred.load(Ordering::Relaxed);
+            }
+        }
+        WORK.store(left, Ordering::Relaxed);
+    }
     if now.saturating_sub(LAST_SLOW_MS.load(Ordering::Relaxed)) >= 1000 {
         LAST_SLOW_MS.store(now, Ordering::Relaxed);
         let Some(devs) = DEVICES.try_lock().map(|g| g.clone()) else { return };

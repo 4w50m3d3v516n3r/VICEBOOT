@@ -172,6 +172,26 @@ To set it on the MBR stick (`viceboot-mbr.img`, Windows shows its files): open
 line, add ` nonet` to its end instead (words are separated by spaces, e.g. `cmdline: debug nonet`).
 Remove it again to get the network back.
 
+## Realtek network chip: start modes (`r8169.boot=`)
+
+For the RTL8168H receive fault (ADR 0025 addendum 11). The driver restarts the chip by itself (up
+to 3 times) when it sees the fault. The kernel log says how the start went:
+- `r8169.restart: ...` for each restart;
+- `r8169.health: ... healthy` once 64 frames arrived intact;
+- `net: off: ...` if it gave up.
+
+To compare how the chip is started at boot, add one of these words to the `cmdline:` line in
+`limine.conf` (as for `nonet` above), one per boot:
+
+| Word | Start at boot |
+|---|---|
+| (none) | as before (`plain`) |
+| `r8169.boot=twice` | two full starts in a row |
+| `r8169.boot=link` | no start until the cable has had link for 1 s |
+| `r8169.boot=linux` | Linux's order: drain the chip's FIFOs before the reset, plus the 8168H steps Linux does and we did not |
+
+A boot whose log has `r8169.health: ... (... 0 restarts)` started cleanly the first time.
+
 ## Debug mode: kernel log on screen
 
 Real PCs have no serial port. To see the kernel log on screen, write

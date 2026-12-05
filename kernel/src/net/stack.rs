@@ -164,6 +164,8 @@ pub struct Stack {
     config: NetConfig,
     /// Link state at the last check, and when to check again (ms since boot).
     link: bool,
+    /// The device's restart count at the last check (`NetDevice::restarts`).
+    restarts: u32,
     next_link_check: u64,
 }
 
@@ -224,6 +226,18 @@ impl Stack {
             return;
         }
         self.next_link_check = ms + LINK_CHECK_MS;
+        // The driver restarted the chip on its own (r8169, ADR 0025 addendum
+        // 11): without an address, DHCP starts over at once.
+        let restarts = self.phy.dev.restarts();
+        if restarts != self.restarts {
+            self.restarts = restarts;
+            kprintln!("net: {} restarted by its driver ({restarts} so far) at {ms} ms{}", self.phy.dev.name(), if self.config.address.is_none() { ", DHCP starts over" } else { "" });
+            if self.config.address.is_none()
+                && let Some(h) = self.dhcp
+            {
+                self.sockets.get_mut::<dhcpv4::Socket>(h).reset();
+            }
+        }
         let up = self.phy.dev.link_up();
         if !up && self.config.address.is_none() {
             let other = super::devices().into_iter().find(|d| !Arc::ptr_eq(d, &self.phy.dev) && d.link_up());
@@ -233,6 +247,7 @@ impl Stack {
                 self.iface.update_ip_addrs(|a| a.clear());
                 self.iface.routes_mut().remove_default_ipv4_route();
                 self.config.device = d.name().into();
+                self.restarts = d.restarts();
                 self.phy.dev = d;
                 self.link = false;
                 self.next_link_check = ms; // look at the new device's link now
@@ -313,6 +328,7 @@ pub fn init() {
         dhcp: None,
         config: NetConfig { device: dev.name().into(), ..Default::default() },
         link: false,
+        restarts: 0,
         next_link_check: 0,
     };
     match static_from_cmdline() {

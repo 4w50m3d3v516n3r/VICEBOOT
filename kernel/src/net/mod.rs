@@ -53,6 +53,11 @@ pub trait NetDevice: Send + Sync {
     /// One received frame into `buf` (at least 1514 bytes), if there is one.
     fn recv(&self, buf: &mut [u8]) -> Option<usize>;
     /// Driver state for the log (counters, registers); empty if none.
+    /// Full restarts the driver did on its own (new rings): the stack then
+    /// restarts DHCP if it has no address.
+    fn restarts(&self) -> u32 {
+        0
+    }
     fn diag(&self) -> alloc::string::String {
         alloc::string::String::new()
     }
