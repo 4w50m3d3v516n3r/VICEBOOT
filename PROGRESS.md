@@ -285,6 +285,10 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - `net.stack:` counts frames that waited and frames dropped.
     - Test: `ktest-usernet-txbusy-uefi` (`test.net.txbusy=4` refuses every 4th send): the socket programs still match Linux, with 27 frames waited and 0 dropped. Regression: `ktest-net` 11, usernet 3, rxtest, WiC64 2, `boot-uefi` 6, all pass.
   - **N2 (ADR 0028)**, done: `FIONREAD` (TCP receive queue, size of the next UDP datagram) and `FIONBIO` on sockets. Test: new sections in `userland/nettests/sockets.c`, output identical to Linux in `ktest-usernet-*` (3 of 3 pass).
+  - **N3 (ADR 0028)**, done:
+    - keep-alive 60 s and timeout 120 s on every TCP connection, 30 s while lingering;
+    - `SO_ERROR`, the first `recv` and a blocking `connect` report the cause once: `ETIMEDOUT`, `ECONNRESET` or `ECONNREFUSED`.
+    - Test (`tcp_dead_peer_times_out` in `ktest-usernet-txbusy-uefi`): an idle live connection stays open for 1.5 timeouts; a silent peer closes it 3000 ms after its last segment (timeout 3000 ms); a closed port is refused. A reset after the handshake is not tested.
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.

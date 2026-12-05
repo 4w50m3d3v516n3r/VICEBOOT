@@ -7,6 +7,9 @@ use alloc::vec;
 
 use smoltcp::iface::SocketHandle;
 use smoltcp::socket::tcp;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use smoltcp::time::Duration;
 use smoltcp::wire::{IpAddress, IpEndpoint, Ipv4Address};
 
 use super::stack;
@@ -26,10 +29,50 @@ const BUF: usize = 64 * 1024;
 
 pub struct TcpSocket {
     h: SocketHandle,
+    /// For `close_cause` (review N3): seen established at least once; seen in
+    /// a FIN state; the connection's addresses (peer IPv4 << 32 | peer port
+    /// << 16 | local port, 0 = not known yet; smoltcp forgets them on reset);
+    /// the cause was already reported once.
+    established: AtomicBool,
+    graceful: AtomicBool,
+    tuple: AtomicU64,
+    reported: AtomicBool,
+}
+
+/// Why a connection ended without a normal close (`SO_ERROR`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseCause {
+    /// Refused (reset during the handshake).
+    Refused,
+    /// No answer within the timeout (connect, or a dead peer).
+    TimedOut,
+    /// Reset by the peer.
+    Reset,
+}
+
+/// (keep-alive interval, timeout) for every connection (review N3): 60 s and
+/// 120 s. smoltcp closes a connection when nothing came from the peer for
+/// the timeout (a dead peer, with keep-alive also on an idle one) and when a
+/// connect gets no answer. `test.net.tcptimeout=<ms>` sets the timeout
+/// (keep-alive half of it).
+pub fn timeouts() -> (Duration, Duration) {
+    static MS: spin::Once<u64> = spin::Once::new();
+    let ms = *MS.call_once(|| crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("test.net.tcptimeout=")).and_then(|v| v.parse().ok()).unwrap_or(120_000));
+    (Duration::from_millis((ms / 2).max(100)), Duration::from_millis(ms))
+}
+
+/// Timeout for a closed connection still delivering its last data and FIN:
+/// 30 s (or the shorter test timeout).
+fn linger_timeout() -> Duration {
+    timeouts().1.min(Duration::from_secs(30))
 }
 
 fn new_socket() -> tcp::Socket<'static> {
-    tcp::Socket::new(tcp::SocketBuffer::new(vec![0u8; BUF]), tcp::SocketBuffer::new(vec![0u8; BUF]))
+    let mut s = tcp::Socket::new(tcp::SocketBuffer::new(vec![0u8; BUF]), tcp::SocketBuffer::new(vec![0u8; BUF]));
+    let (keep_alive, timeout) = timeouts();
+    s.set_keep_alive(Some(keep_alive));
+    s.set_timeout(Some(timeout));
+    s
 }
 
 static NEXT_PORT: spin::Mutex<u16> = spin::Mutex::new(0);
@@ -44,12 +87,62 @@ fn ephemeral_port() -> u16 {
 }
 
 impl TcpSocket {
+    fn wrap(h: SocketHandle) -> TcpSocket {
+        TcpSocket { h, established: AtomicBool::new(false), graceful: AtomicBool::new(false), tuple: AtomicU64::new(0), reported: AtomicBool::new(false) }
+    }
+
+    /// Notes what `close_cause` needs, at every look at the socket.
+    fn observe(&self, s: &tcp::Socket<'static>) {
+        use tcp::State::*;
+        match s.state() {
+            Established => self.established.store(true, Ordering::Relaxed),
+            FinWait1 | FinWait2 | CloseWait | Closing | LastAck | TimeWait => {
+                self.established.store(true, Ordering::Relaxed);
+                self.graceful.store(true, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+        if let (Some(r), Some(l)) = (s.remote_endpoint(), s.local_endpoint())
+            && let IpAddress::Ipv4(a) = r.addr
+        {
+            self.tuple.store((u32::from_be_bytes(a.octets()) as u64) << 32 | (r.port as u64) << 16 | l.port as u64, Ordering::Relaxed);
+        }
+    }
+
+    /// Why the connection ended, if it ended without a normal close (FIN):
+    /// an RST from the peer before the handshake finished is a refusal, after
+    /// it a reset; anything else is smoltcp's timeout. `None` while open.
+    pub fn close_cause(&self) -> Option<CloseCause> {
+        if self.peek(|s| s.state()).ok()? != tcp::State::Closed || self.graceful.load(Ordering::Relaxed) {
+            return None;
+        }
+        let t = self.tuple.load(Ordering::Relaxed);
+        let reset = t != 0 && stack::tcp_peer_last(Ipv4Address::from_bits((t >> 32) as u32), (t >> 16) as u16, t as u16).is_some_and(|l| l.0);
+        Some(match (reset, self.established.load(Ordering::Relaxed)) {
+            (true, false) => CloseCause::Refused,
+            (true, true) => CloseCause::Reset,
+            (false, _) => CloseCause::TimedOut,
+        })
+    }
+
+    /// `close_cause` the first time it is known, then `None` (a socket
+    /// reports its error once, as `sk_err` on Linux).
+    pub fn take_error(&self) -> Option<CloseCause> {
+        let c = self.close_cause()?;
+        if self.reported.swap(true, Ordering::Relaxed) { None } else { Some(c) }
+    }
+
+    /// For a closed socket that lingers: a shorter timeout.
+    pub fn set_linger_timeout(&self) {
+        let _ = self.peek(|s| s.set_timeout(Some(linger_timeout())));
+    }
+
     /// A socket waiting for one connection on `port`.
     pub fn listen(port: u16) -> Result<TcpSocket, TcpError> {
         stack::with(|s| {
             let mut sock = new_socket();
             sock.listen(port).map_err(|_| TcpError::InvalidState)?;
-            Ok(TcpSocket { h: s.sockets.add(sock) })
+            Ok(TcpSocket::wrap(s.sockets.add(sock)))
         })
         .ok_or(TcpError::NoNetwork)?
     }
@@ -63,18 +156,31 @@ impl TcpSocket {
             let mut sock = new_socket();
             let local = ephemeral_port();
             sock.connect(s.iface.context(), IpEndpoint::new(IpAddress::Ipv4(addr), port), local).map_err(|_| TcpError::InvalidState)?;
-            Ok(TcpSocket { h: s.sockets.add(sock) })
+            let t = TcpSocket::wrap(s.sockets.add(sock));
+            // Known now: a refusal can arrive before anyone looks.
+            t.tuple.store((u32::from_be_bytes(addr.octets()) as u64) << 32 | (port as u64) << 16 | local as u64, Ordering::Relaxed);
+            Ok(t)
         })
         .ok_or(TcpError::NoNetwork)?
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut tcp::Socket<'static>) -> R) -> Result<R, TcpError> {
-        stack::with(|s| f(s.sockets.get_mut::<tcp::Socket>(self.h))).ok_or(TcpError::NoNetwork)
+        stack::with(|s| {
+            let sock = s.sockets.get_mut::<tcp::Socket>(self.h);
+            self.observe(sock);
+            f(sock)
+        })
+        .ok_or(TcpError::NoNetwork)
     }
 
     /// State questions: no poll (the tick and the data calls keep it current).
     fn peek<R>(&self, f: impl FnOnce(&mut tcp::Socket<'static>) -> R) -> Result<R, TcpError> {
-        stack::peek(|s| f(s.sockets.get_mut::<tcp::Socket>(self.h))).ok_or(TcpError::NoNetwork)
+        stack::peek(|s| {
+            let sock = s.sockets.get_mut::<tcp::Socket>(self.h);
+            self.observe(sock);
+            f(sock)
+        })
+        .ok_or(TcpError::NoNetwork)
     }
 
     /// Nagle's algorithm off (TCP_NODELAY): small writes go out at once.

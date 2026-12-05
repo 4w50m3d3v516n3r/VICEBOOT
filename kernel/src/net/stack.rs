@@ -12,7 +12,8 @@
 //!   stack moves to that one (several network chips, cable in the other).
 
 use alloc::string::String;
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -113,6 +114,48 @@ struct Tx<'a> {
 /// Frames whose headers go into the log at start (ADR 0025: what arrives,
 /// what leaves, e.g. whether the DHCP server answers at all).
 const LOG_RX_FRAMES: u64 = 32;
+
+/// Per TCP connection (peer address, peer port, local port): did the peer's
+/// last segment carry RST, and when it came (ms). `tcp.rs` uses it to tell
+/// a refused or reset connection from one that timed out (review N3).
+static TCP_SEEN: Mutex<BTreeMap<(u32, u16, u16), (bool, u64)>> = Mutex::new(BTreeMap::new());
+
+fn note_tcp_segment(f: &[u8]) {
+    if f.len() < 34 || f[12..14] != [0x08, 0x00] || f[14] >> 4 != 4 || f[23] != 6 {
+        return;
+    }
+    let t = 14 + (f[14] & 0x0F) as usize * 4;
+    if f.len() < t + 14 {
+        return;
+    }
+    let key = (u32::from_be_bytes([f[26], f[27], f[28], f[29]]), u16::from_be_bytes([f[t], f[t + 1]]), u16::from_be_bytes([f[t + 2], f[t + 3]]));
+    let rst = f[t + 13] & 0x04 != 0;
+    let now = now_ms();
+    let mut m = TCP_SEEN.lock();
+    if m.len() >= 512 {
+        m.retain(|_, v| now.saturating_sub(v.1) < 600_000);
+        if m.len() >= 512 {
+            m.clear();
+        }
+    }
+    m.insert(key, (rst, now));
+}
+
+/// The peer's last segment on this connection: (it was a reset, when it came
+/// in ms of `time::now_ns`). `None`: nothing seen from it.
+pub fn tcp_peer_last(peer: Ipv4Address, peer_port: u16, local_port: u16) -> Option<(bool, u64)> {
+    TCP_SEEN.lock().get(&(u32::from_be_bytes(peer.octets()), peer_port, local_port)).copied()
+}
+
+/// Tests only: drop every received frame while on (a peer that went silent
+/// without FIN or RST). Counts what it dropped.
+static BLACKHOLE: AtomicBool = AtomicBool::new(false);
+static BLACKHOLED: AtomicU64 = AtomicU64::new(0);
+
+pub fn test_blackhole(on: bool) -> u64 {
+    BLACKHOLE.store(on, Ordering::SeqCst);
+    BLACKHOLED.load(Ordering::SeqCst)
+}
 const LOG_TX_FRAMES: u64 = 16;
 
 /// One line about an Ethernet frame: addresses, type, and for IPv4 the
@@ -188,10 +231,15 @@ impl Device for Phy {
         let n = loop {
             let n = self.dev.recv(&mut self.rx)?;
             self.rx_frames += 1;
+            if BLACKHOLE.load(Ordering::Relaxed) {
+                BLACKHOLED.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
             if !super::rxtest::frame(&self.rx[..n], now_ms()) {
                 break n;
             }
         };
+        note_tcp_segment(&self.rx[..n]);
         if self.rx_frames <= LOG_RX_FRAMES {
             kprintln!("net.rx {} at {} ms: {}", self.rx_frames, now_ms(), describe_frame(&self.rx[..n]));
         }

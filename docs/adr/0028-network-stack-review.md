@@ -44,3 +44,47 @@ Test: `userland/nettests/sockets.c` sections 2b and 3d (FIONREAD on a TCP echo b
 reading, FIONREAD on a UDP echo, FIONBIO, then a receive on an empty socket). The output must
 match the same binary run on Linux. Under the old kernel the `ioctl` fails and the program
 stops.
+
+## N3: TCP timeouts, keep-alive, and why a connection ended
+
+Before: no smoltcp timeout and no keep-alive. A peer that vanished (power off, cable pulled
+at the far end, NAT state lost) left a connection, such as a WiC64 TCP session, waiting
+forever. Closed sockets in `LINGER` were never released either.
+
+Decision:
+- Every connection gets keep-alive every 60 s and a timeout of 120 s. smoltcp closes the
+  connection when nothing came from the peer for that long, and a connect that gets no answer.
+- A closed socket that still lingers gets 30 s.
+- `test.net.tcptimeout=<ms>` shortens the timeout for tests; keep-alive is then half of it.
+
+smoltcp does not say why a socket went to `Closed`, so the kernel finds out itself:
+- the stack's receive path records, per connection (peer address and port, local port), when
+  the peer's last TCP segment came and whether it was an RST;
+- the socket records whether it was ever established and whether it closed through FIN.
+
+Cause:
+- an RST before the handshake finished = refused;
+- an RST after it = reset;
+- any other end without FIN = timeout (smoltcp has no other way to close).
+
+As on Linux, the error is reported once: by `SO_ERROR`, or by the first `recv` (-1 with
+`ETIMEDOUT` / `ECONNRESET` / `ECONNREFUSED`). After that `recv` gives end of stream. A blocking
+`connect` reports the same cause.
+
+Alternatives:
+- Patch smoltcp to expose its close reason: works too, but is a fork for 30 lines.
+- A timeout in the kernel's socket layer instead of smoltcp's: duplicates smoltcp's
+  keep-alive bookkeeping.
+
+Test (`ktest-usernet-txbusy-uefi`, `test.net.tcptimeout=3000`, kernel test
+`tcp_dead_peer_times_out`):
+1. Connect to the host's echo server and get an echo.
+2. Stay idle for 4.5 s (1.5 timeouts). The connection must stay open, because slirp answers
+   the keep-alives.
+3. Drop every received frame (`stack::test_blackhole`: a peer gone without FIN or RST). The
+   connection must close as timed out within the timeout, counted from the peer's last
+   segment. Measured: 3000 ms. The error must be reported once, and `recv` gives `Closed`.
+4. Connect to a closed host port. The result must be `Refused`.
+
+Not covered by a test: a reset after the handshake (needs a host server that aborts with
+RST; std cannot do that).

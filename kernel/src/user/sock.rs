@@ -17,7 +17,7 @@ use smoltcp::wire::{IpAddress, Ipv4Address};
 use spin::Mutex;
 
 use super::sys::{EAGAIN, EBADF, EINVAL, ENOTTY, Fd, FdRef, R, fd_get_pub as fd_get, get, put, ubuf, ubuf_mut, with_proc_pub as with_proc};
-use crate::net::tcp::TcpSocket;
+use crate::net::tcp::{CloseCause, TcpSocket};
 use crate::net::udp::UdpSocket;
 use crate::time;
 
@@ -35,7 +35,17 @@ pub const EISCONN: i64 = 106;
 pub const ENOTCONN: i64 = 107;
 pub const ETIMEDOUT: i64 = 110;
 pub const ECONNREFUSED: i64 = 111;
+pub const ECONNRESET: i64 = 104;
 pub const EINPROGRESS: i64 = 115;
+
+/// The errno for why a connection ended (review N3).
+fn cause_errno(c: CloseCause) -> i64 {
+    match c {
+        CloseCause::Refused => ECONNREFUSED,
+        CloseCause::TimedOut => ETIMEDOUT,
+        CloseCause::Reset => ECONNRESET,
+    }
+}
 
 pub enum TcpState {
     /// Created, maybe bound to a port.
@@ -60,9 +70,11 @@ pub struct UdpFd {
 /// Closed TCP connections still sending their last data and FIN.
 static LINGER: Mutex<Vec<TcpSocket>> = Mutex::new(Vec::new());
 
-/// Called when the last descriptor of a TCP socket goes away.
+/// Called when the last descriptor of a TCP socket goes away. A peer that
+/// never acknowledges ends it after `tcp::linger_timeout` (review N3).
 pub fn linger(s: TcpSocket) {
     s.close();
+    s.set_linger_timeout();
     let mut l = LINGER.lock();
     l.retain(|x| x.is_active());
     l.push(s);
@@ -256,16 +268,18 @@ pub fn connect(fd: u64, addr: u64, len: u64) -> R {
     if nonblock {
         return Err(EINPROGRESS);
     }
-    let mut refused = false;
+    let mut failed = None;
     let ok = wait_until(20_000, || {
         let g = f.lock();
         let Fd::Tcp(t) = &*g else { return true };
         let TcpState::Conn(s) = &t.state else { return true };
-        refused = s.failed();
-        s.is_connected() || refused
+        if s.failed() {
+            failed = Some(s.take_error().map_or(ECONNREFUSED, cause_errno));
+        }
+        s.is_connected() || failed.is_some()
     });
-    if refused {
-        return Err(ECONNREFUSED);
+    if let Some(e) = failed {
+        return Err(e);
     }
     if ok { Ok(0) } else { Err(ETIMEDOUT) }
 }
@@ -350,7 +364,9 @@ pub fn recv(fd: &FdRef, buf: &mut [u8]) -> Result<(i64, Option<(Ipv4Address, u16
                         true
                     }
                     Err(_) => {
-                        res = Some(Ok((0, None))); // closed: end of stream
+                        // Closed: a timeout or reset is reported once (as
+                        // on Linux), after that end of stream.
+                        res = Some(s.take_error().map_or(Ok((0, None)), |c| Err(cause_errno(c))));
                         true
                     }
                 }
@@ -435,9 +451,10 @@ pub fn setsockopt(fd: u64, level: u64, opt: u64, val: u64, len: u64) -> R {
 pub fn getsockopt(fd: u64, level: u64, opt: u64, val: u64, lenptr: u64) -> R {
     let f = fd_get(fd)?;
     let v: i32 = match (&*f.lock(), level, opt) {
-        // SO_ERROR: a failed non-blocking connect.
+        // SO_ERROR: why the connection failed or ended (refused, timed out,
+        // reset; review N3), once.
         (Fd::Tcp(t), 1, 4) => match &t.state {
-            TcpState::Conn(s) if s.failed() => ECONNREFUSED as i32,
+            TcpState::Conn(s) => s.take_error().map_or(0, cause_errno) as i32,
             _ => 0,
         },
         (Fd::Tcp(_) | Fd::Udp(_), _, _) => 0,

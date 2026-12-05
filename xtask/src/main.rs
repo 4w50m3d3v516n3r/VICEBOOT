@@ -1225,7 +1225,8 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         if test == "usernet" {
             // Phase 8b: socket programs in ring 3 against the host side (sockhost).
             // Review N1: the same with every 4th send refused (`test.net.txbusy=4`).
-            let busy = make_images_with(&exe, &dir, "ktest-usernet-txbusy", Some("test.net.txbusy=4"))?;
+            // Review N3: a short TCP timeout for the dead-peer test.
+            let busy = make_images_with(&exe, &dir, "ktest-usernet-txbusy", Some("test.net.txbusy=4 test.net.tcptimeout=3000"))?;
             for (fw, img, name) in [(Fw::Bios, &t.img, "ktest-usernet-bios"), (Fw::Uefi, &t.img, "ktest-usernet-uefi"), (Fw::Uefi, &busy.img, "ktest-usernet-txbusy-uefi")] {
                 let name = name.to_string();
                 if !selected(&name) {
@@ -1235,7 +1236,7 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 let host = sockhost::start(hp, Duration::from_secs(60)).map_err(|e| format!("sockets host side: {e}"))?;
                 let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{hp}-:{}", sockhost::GUEST_LISTEN);
                 let devs = ["-netdev", netdev.as_str(), "-device", "virtio-net-pci,netdev=n0"];
-                let must: &[&str] = if name.contains("txbusy") { &["(refusals injected)"] } else { &[] };
+                let must: &[&str] = if name.contains("txbusy") { &["(refusals injected)", "user: dead peer: idle "] } else { &[] };
                 let mut r = run_qemu_case_full(name, fw, Media::Img, img, Expect::UnitTests, &devs, must, &[])?;
                 let (served, attempts) = host.finish_with_log();
                 if served.as_deref() != Some("HELLO SERVER") {

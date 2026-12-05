@@ -87,3 +87,75 @@ fn tx_queue_refused_frames_wait_instead_of_being_lost() {
     }
     kprintln!("user: transmit queue: {sent} frames sent, {queued} waited for the device, {dropped} dropped{}", if injected { " (refusals injected)" } else { "" });
 }
+
+/// Review N3: a peer that goes silent (no FIN, no RST; here every received
+/// frame is dropped) ends the connection after the timeout, as `TimedOut`,
+/// reported once; a connect to a closed port is `Refused`. Needs a short
+/// `test.net.tcptimeout=<ms>` (the default 120 s is too long for a test).
+#[test_case]
+fn tcp_dead_peer_times_out() {
+    use kernel::net::tcp::{CloseCause, TcpError, TcpSocket, timeouts};
+    use smoltcp::wire::Ipv4Address;
+    if !kernel::boot::info().cmdline.contains("test.net.tcptimeout=") {
+        kprintln!("user: dead peer: skipped (no test.net.tcptimeout)");
+        return;
+    }
+    let wait = |ms: u64, cond: &mut dyn FnMut() -> bool| {
+        let end = time::now_ns() + ms * 1_000_000;
+        while !cond() {
+            if time::now_ns() > end {
+                return false;
+            }
+            kernel::cpu::idle();
+        }
+        true
+    };
+    assert!(wait(10_000, &mut || net::stack::config().is_some_and(|c| c.address.is_some())), "no network address");
+    let host = Ipv4Address::new(10, 0, 2, 2);
+    let timeout = timeouts().1.total_millis();
+
+    let s = TcpSocket::connect(host, TCP_ECHO.parse().unwrap()).expect("connect");
+    assert!(wait(5000, &mut || s.is_connected()), "no connection to the echo server");
+    let mut sent = 0;
+    assert!(wait(2000, &mut || {
+        sent += s.send(&b"ping\n"[sent..]).unwrap_or(0);
+        sent == 5
+    }));
+    let mut back = [0u8; 16];
+    let mut n = 0;
+    assert!(wait(5000, &mut || {
+        n += s.recv(&mut back[n..]).unwrap_or(0);
+        n >= 5
+    }), "no echo");
+    assert_eq!(s.close_cause(), None, "open connection has a close cause");
+    // Idle but alive: keep-alive is answered, so 1.5 timeouts without data
+    // must not end the connection.
+    let idle = timeout * 3 / 2;
+    assert!(!wait(idle, &mut || s.close_cause().is_some()), "idle connection with a live peer ended after {idle} ms: {:?}", s.close_cause());
+    assert!(s.is_connected(), "idle connection not open after {idle} ms ({:?})", s.state());
+
+    // The timeout counts from the peer's last segment (after the idle phase:
+    // the last keep-alive answer), not from when the black hole starts.
+    let local = s.local().expect("local endpoint").port;
+    let peer_port: u16 = TCP_ECHO.parse().unwrap();
+    let t0 = time::now_ns();
+    let before = net::stack::test_blackhole(true);
+    let closed = wait(timeout + 5000, &mut || s.close_cause().is_some());
+    let end_ms = time::now_ns() / 1_000_000;
+    let ms = end_ms - t0 / 1_000_000;
+    let dropped = net::stack::test_blackhole(false) - before;
+    assert!(closed, "connection still open {ms} ms after the peer went silent (timeout {timeout} ms, {dropped} frames dropped)");
+    assert_eq!(s.close_cause(), Some(CloseCause::TimedOut));
+    let (_, last) = net::stack::tcp_peer_last(host, peer_port, local).expect("no segment from the peer recorded");
+    let silent = end_ms - last;
+    assert!(silent + 100 >= timeout && silent <= timeout + 2000, "closed {silent} ms after the peer's last segment, timeout {timeout} ms");
+    assert_eq!(s.take_error(), Some(CloseCause::TimedOut));
+    assert_eq!(s.take_error(), None, "error reported twice");
+    assert_eq!(s.recv(&mut back), Err(TcpError::Closed));
+
+    // Nothing listens on the host's port 47099: slirp answers with RST.
+    let r = TcpSocket::connect(host, 47099).expect("connect");
+    assert!(wait(5000, &mut || r.failed()), "connect to a closed port did not fail");
+    assert_eq!(r.close_cause(), Some(CloseCause::Refused));
+    kprintln!("user: dead peer: idle {idle} ms still open; closed {silent} ms after the peer's last segment, {ms} ms into the silence (timeout {timeout} ms, {dropped} frames dropped); closed port: refused");
+}
