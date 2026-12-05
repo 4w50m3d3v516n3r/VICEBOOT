@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -115,6 +116,24 @@ int main(int argc, char **argv) {
         k += n;
     }
     printf("echo after nonblocking connect: %s\n", b4);
+    /* 2b. FIONREAD (review N2; VICE's WiC64 "TCP available" uses it): the
+     * echo of 6 bytes, once all of it is there. */
+    send(s, "fionrd", 6, 0);
+    int avail = 0;
+    for (int tries = 0; tries < 200 && avail < 6; tries++) {
+        struct pollfd fp = { s, POLLIN, 0 };
+        poll(&fp, 1, 10);
+        if (ioctl(s, FIONREAD, &avail) != 0) return fail("ioctl FIONREAD tcp");
+    }
+    printf("FIONREAD tcp: %d\n", avail);
+    char b6[7] = { 0 };
+    for (size_t k = 0; k < 6;) {
+        ssize_t n = recv(s, b6 + k, 6 - k, 0);
+        if (n <= 0) return fail("recv fionrd");
+        k += n;
+    }
+    if (ioctl(s, FIONREAD, &avail) != 0) return fail("ioctl FIONREAD tcp 2");
+    printf("FIONREAD tcp after reading: %d\n", avail);
     close(s);
 
     /* 3. UDP: three datagrams to the echo server. */
@@ -152,6 +171,26 @@ int main(int argc, char **argv) {
     printf("udp route: connect %d, getsockname %d, address %s, port %s\n", rc, gs,
            rme.sin_addr.s_addr != htonl(INADDR_ANY) ? "set" : "ZERO", ntohs(rme.sin_port) ? "set" : "ZERO");
     close(u);
+
+    /* 3d. FIONREAD on UDP: the size of the next datagram; FIONBIO: a
+     * non-blocking receive on an empty socket. */
+    {
+        int fu = socket(AF_INET, SOCK_DGRAM, 0);
+        int next = -1;
+        for (int tries = 0; tries < 5 && next <= 0; tries++) {
+            sendto(fu, "eleven char", 11, 0, (struct sockaddr *)&ua, sizeof ua);
+            struct pollfd up = { fu, POLLIN, 0 };
+            if (poll(&up, 1, 1000) == 1 && ioctl(fu, FIONREAD, &next) != 0) return fail("ioctl FIONREAD udp");
+        }
+        printf("FIONREAD udp: %d\n", next);
+        int on = 1;
+        printf("FIONBIO: %d\n", ioctl(fu, FIONBIO, &on));
+        char drain[64];
+        while (recv(fu, drain, sizeof drain, 0) > 0) {
+        }
+        printf("recv on an empty non-blocking socket: %s\n", errno == EAGAIN || errno == EWOULDBLOCK ? "EAGAIN" : "WRONG");
+        close(fu);
+    }
 
     /* 3c. TCP_NODELAY (curl sets it on every connection). */
     s = socket(AF_INET, SOCK_STREAM, 0);

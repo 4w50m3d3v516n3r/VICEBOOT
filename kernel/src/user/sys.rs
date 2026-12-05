@@ -860,12 +860,18 @@ fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
                 Ok(a1 as i64)
             })
         }),
-        16 => fd_get(a0).and_then(|fd| match (&*fd.lock(), a1) {
-            (Fd::Dev(d), _) => super::dev::ioctl(*d, a1, a2),
-            // TIOCGWINSZ on the console: 25 rows, 80 columns (so stdout is a tty).
-            (Fd::Console(_), 0x5413) => put(a2, [25u16, 80, 0, 0]).map(|_| 0),
-            (Fd::Console(_), _) => Err(EINVAL),
-            _ => Err(ENOTTY),
+        16 => fd_get(a0).and_then(|fd| {
+            // Sockets (FIONREAD, FIONBIO; review N2) lock the descriptor themselves.
+            if matches!(&*fd.lock(), Fd::Tcp(_) | Fd::Udp(_)) {
+                return super::sock::ioctl(&fd, a1, a2);
+            }
+            match (&*fd.lock(), a1) {
+                (Fd::Dev(d), _) => super::dev::ioctl(*d, a1, a2),
+                // TIOCGWINSZ on the console: 25 rows, 80 columns (so stdout is a tty).
+                (Fd::Console(_), 0x5413) => put(a2, [25u16, 80, 0, 0]).map(|_| 0),
+                (Fd::Console(_), _) => Err(EINVAL),
+                _ => Err(ENOTTY),
+            }
         }),
         12 => brk(a0),
         9 => mmap(a0, a1, a2, a3, a4 as i64, a5),

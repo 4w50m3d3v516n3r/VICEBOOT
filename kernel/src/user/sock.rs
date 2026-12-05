@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use smoltcp::wire::{IpAddress, Ipv4Address};
 use spin::Mutex;
 
-use super::sys::{EAGAIN, EBADF, EINVAL, Fd, FdRef, R, fd_get_pub as fd_get, get, put, ubuf, ubuf_mut, with_proc_pub as with_proc};
+use super::sys::{EAGAIN, EBADF, EINVAL, ENOTTY, Fd, FdRef, R, fd_get_pub as fd_get, get, put, ubuf, ubuf_mut, with_proc_pub as with_proc};
 use crate::net::tcp::TcpSocket;
 use crate::net::udp::UdpSocket;
 use crate::time;
@@ -634,4 +634,28 @@ pub fn recvmsg(fd: u64, msg: u64) -> R {
     put(msg + 40, 0u64)?; // msg_controllen: no control messages
     put(msg + 48, 0u32)?; // msg_flags
     Ok(n)
+}
+
+/// ioctl on a socket (review N2): FIONREAD (bytes readable now: TCP the
+/// receive queue, UDP the size of the next datagram) and FIONBIO.
+pub fn ioctl(f: &FdRef, req: u64, arg: u64) -> R {
+    match req {
+        0x541B => {
+            let n = match &*f.lock() {
+                Fd::Tcp(t) => match &t.state {
+                    TcpState::Conn(s) => s.recv_queue(),
+                    _ => 0,
+                },
+                Fd::Udp(u) => u.sock.as_ref().map_or(0, |s| s.next_len()),
+                _ => return Err(ENOTSOCK),
+            };
+            put(arg, n.min(i32::MAX as usize) as i32).map(|_| 0)
+        }
+        0x5421 => {
+            let on: i32 = get(arg)?;
+            set_nonblock(f, on != 0);
+            Ok(0)
+        }
+        _ => Err(ENOTTY),
+    }
 }

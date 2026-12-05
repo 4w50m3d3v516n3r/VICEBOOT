@@ -63,6 +63,11 @@ impl UdpSocket {
         .ok_or(UdpError::NoNetwork)?
     }
 
+    /// Size of the next waiting datagram, 0 if none (FIONREAD).
+    pub fn next_len(&self) -> usize {
+        stack::peek(|s| s.sockets.get_mut::<udp::Socket>(self.h).peek().map_or(0, |(d, _)| d.len())).unwrap_or(0)
+    }
+
     /// A datagram is waiting.
     pub fn can_recv(&self) -> bool {
         stack::peek(|s| s.sockets.get_mut::<udp::Socket>(self.h).can_recv()).unwrap_or(false)

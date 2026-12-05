@@ -27,3 +27,20 @@ refuses every 4th send attempt in the stack before it reaches the driver. The ri
 programs must still print what they print on Linux (64 KiB TCP echo, UDP, server). The kernel
 test asserts that frames waited (more than 0) and none were dropped. First run: 84 frames sent,
 27 waited, 0 dropped.
+
+## N2: FIONREAD and FIONBIO on sockets
+
+Before: `ioctl` on a socket returned `ENOTTY`. VICE's WiC64 command 0x30 ("TCP available") asks
+`archdep_socketpeek()`, which uses `ioctl(FIONREAD)`, and so always answered "NETWORK ERROR".
+
+Decision, as Linux does:
+- `FIONREAD` (0x541B) on TCP: the bytes in the receive queue (smoltcp `recv_queue`).
+- `FIONREAD` on UDP: the size of the next datagram, 0 if there is none (smoltcp `peek`).
+- `FIONBIO` (0x5421): sets or clears non-blocking mode, like `fcntl(O_NONBLOCK)`.
+
+Other requests on sockets give `ENOTTY`.
+
+Test: `userland/nettests/sockets.c` sections 2b and 3d (FIONREAD on a TCP echo before and after
+reading, FIONREAD on a UDP echo, FIONBIO, then a receive on an empty socket). The output must
+match the same binary run on Linux. Under the old kernel the `ioctl` fails and the program
+stops.

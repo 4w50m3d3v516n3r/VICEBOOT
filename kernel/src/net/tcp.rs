@@ -143,6 +143,11 @@ impl TcpSocket {
         })?
     }
 
+    /// Bytes received and not yet read (FIONREAD).
+    pub fn recv_queue(&self) -> usize {
+        self.peek(|s| s.recv_queue()).unwrap_or(0)
+    }
+
     /// Bytes queued but not yet acknowledged by the peer.
     pub fn send_queue(&self) -> usize {
         self.peek(|s| s.send_queue()).unwrap_or(0)
