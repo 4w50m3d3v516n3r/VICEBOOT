@@ -24,6 +24,7 @@ pub mod gdt;
 pub mod input;
 pub mod interrupts;
 pub mod klog;
+pub mod igpu;
 pub mod iommu;
 pub mod logsave;
 pub mod memory;
@@ -42,6 +43,7 @@ pub mod time;
 pub mod usb;
 pub mod user;
 pub mod vicerun;
+pub mod watchdog;
 // Phase 5: picture pipeline (`gfx`, so it does not shadow the `video` crate).
 pub mod gfx;
 
@@ -70,6 +72,11 @@ fn step(name: &'static str) {
         STEP_TSC[i].store(time::rdtsc(), Ordering::Relaxed);
         STEP_NAME.lock()[i] = name;
     }
+}
+
+/// TSC at the kernel start (boot watchdog).
+pub fn start_tsc() -> u64 {
+    START_TSC.load(Ordering::Relaxed)
 }
 
 /// `boot.steps: smp 412 ms, acpi 3 ms, ...`: how long each init step took
@@ -102,9 +109,11 @@ pub fn init() {
     percpu::install(percpu::create(0, boot::info().bsp_lapic_id));
     step("early");
     // All CPUs up before anything is calibrated (see smp::start).
+    watchdog::enter("smp");
     apic::init_mode();
     smp::start();
     step("smp");
+    watchdog::enter("fb+acpi");
     let have_fb = fb::init();
     if have_fb && boot::cmdline_has("debug") {
         console::enable();
@@ -115,35 +124,49 @@ pub fn init() {
         kprintln!("acpi: init failed: {e}");
     }
     step("fb+acpi");
+    watchdog::enter("clock");
     if let Err(e) = time::init() {
         // No clock means no emulation timing; nothing sensible can run.
         panic!("no usable clock: {e}");
     }
     step("clock");
     // Enables interrupts.
+    watchdog::enter("apic");
     if let Err(e) = apic::init() {
         panic!("interrupt controller setup failed: {e}");
     }
     smp::start_timers();
     step("apic");
+    watchdog::enter("pci");
     pci::init();
     // ADR 0025: firmware DMA protection off before any driver starts DMA.
+    pci::quiesce_network();
+    // ADR 0027: the Intel display engine state; PSR / FBC off.
+    watchdog::enter("igpu");
+    igpu::init();
+    watchdog::enter("iommu");
     iommu::init();
     // Ramdisk (Phase 4a): ROMs, config defaults, VICE data.
+    watchdog::enter("ramdisk");
     fs::init();
     step("pci+ramdisk");
+    watchdog::enter("ps2");
     ps2::init();
     step("ps2");
+    watchdog::enter("usb");
     usb::init();
     step("usb");
     // Phase 4b: drives, then the boot partition (/config, /disks, /logs).
+    watchdog::enter("storage");
     block::init();
     fs::init_storage();
     step("storage");
     // Phase 6: sound (silent until something plays).
+    watchdog::enter("audio");
     audio::init();
     step("audio");
     // Phase 7: network (DHCP runs in the background).
+    watchdog::enter("net");
     net::init();
     step("net");
 }

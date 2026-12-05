@@ -48,4 +48,5 @@ All `xtask` commands run inside WSL2 (Ubuntu-24.04). From Windows tools, use
 - `cargo xtask test all`: everything that runs without real hardware; report in `out/test/report.md`
 - `tools/check-setup.sh` (WSL): toolchain check · `tools/hwprobe.ps1` (Windows): hardware report
 - `py tools\rx_blaster.py --bind <this PC's IP> [--loop]` (Windows, another PC on the same LAN): receive acceptance test for a real NIC; `--loop` sends until Ctrl-C (start it before booting; with `cmdline: r8169.matrix` in limine.conf VICEBOOT then runs its r8169 variant matrix); results as `rxtest:` / `r8169.matrix:` lines in the kernel log and in VICE under Network → Receive test (ADR 0025)
+- Kernel command-line words for owner tests (`cmdline:` in limine.conf): `nonet` (no network), `igpu.keep` (log the Intel display state, change nothing), `r8169.matrix`, `test.stall=<step>` (tests only) (ADRs 0025-0027)
 (Update this list as `xtask` grows.)

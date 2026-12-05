@@ -10,21 +10,29 @@ use kernel::{boot, exit, fb, kprintln};
 
 #[unsafe(no_mangle)]
 extern "C" fn _start() -> ! {
+    // Black screens get a stall screen instead (docs/issues/black-screen-laptop-vega.md).
+    kernel::watchdog::arm();
     kernel::init();
     kernel::memory::stack::run_on_new_stack(kmain)
 }
 
 extern "C" fn kmain() -> ! {
     let t_init = kernel::time::now_ns();
+    kernel::watchdog::enter("late_init");
     kernel::late_init();
     kprintln!("VICEBOOT kernel {} starting", env!("CARGO_PKG_VERSION"));
     kprintln!("boot.time: init done at {} ms, late_init done at {} ms", t_init / 1_000_000, kernel::time::now_ns() / 1_000_000);
 
+    kernel::watchdog::enter("boot report");
     if let Err(e) = boot::report() {
         exit::fail(format_args!("{e}"));
     }
     kprintln!("boot.report: done at {} ms", kernel::time::now_ns() / 1_000_000);
 
+    if boot::cmdline_has("video-test") || boot::cmdline_has("test-pattern") {
+        // No VICE frame on purpose.
+        kernel::watchdog::disarm();
+    }
     if boot::cmdline_has("video-test") {
         video_test();
     }
@@ -44,9 +52,11 @@ extern "C" fn kmain() -> ! {
         chime();
         exit::announce_pass_hold();
         if boot::cmdline_has("input-echo") {
+            kernel::watchdog::disarm();
             input_echo()
         }
         // Debug image on a real PC: time to photograph the summary, then the C64.
+        kernel::watchdog::extend_ms(DEBUG_PAUSE_S as u64 * 1000);
         for s in (1..=DEBUG_PAUSE_S).rev() {
             kprintln!("starting VICE in {s} s (cmdline `input-echo` shows input events instead)");
             let until = kernel::time::now_ns() + 1_000_000_000;

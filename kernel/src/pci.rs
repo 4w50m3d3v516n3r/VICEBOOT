@@ -399,3 +399,25 @@ pub fn report() {
         kprintln!("pci.dev: {}", d);
     }
 }
+
+/// Before firmware DMA protection goes off (`iommu::init`): bus mastering off
+/// on every network controller, so DMA a network boot left running stops
+/// (the network drivers switch it on again once their rings are set up;
+/// docs/issues/black-screen-laptop-vega.md, ADR 0026).
+pub fn quiesce_network() {
+    for d in devices().iter().filter(|d| d.class == 0x02) {
+        let cmd = d.read32(0x04) & 0xFFFF;
+        if cmd & 0x4 != 0 {
+            d.write32(0x04, cmd & !0x4);
+        }
+        crate::kprintln!(
+            "pci.quiesce: {:02x}:{:02x}.{} {:04x}:{:04x} network controller: command {cmd:#06x} -> {:#06x} (bus master off)",
+            d.bus,
+            d.dev,
+            d.func,
+            d.vendor,
+            d.device,
+            d.read32(0x04) & 0xFFFF
+        );
+    }
+}

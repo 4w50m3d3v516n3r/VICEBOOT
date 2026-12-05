@@ -265,8 +265,15 @@ fn timer_tick(_v: u8) {
             crate::serial::pump();
             // Audio: track the DMA position, keep silence ahead of it.
             crate::audio::poll();
+            // ADR 0027: display state after VICE's first frame.
+            crate::igpu::poll();
             // Network: move packets, run DHCP and TCP timers.
             crate::net::poll();
+        }
+        // Boot watchdog: on CPU 1, so it fires while CPU 0 hangs with
+        // interrupts off (the only CPU on single-core machines).
+        if p.index == if crate::percpu::count() > 1 { 1 } else { 0 } {
+            crate::watchdog::tick();
         }
     }
 }

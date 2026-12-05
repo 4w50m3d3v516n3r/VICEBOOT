@@ -170,8 +170,10 @@ pub fn prepare() {
 
 /// Starts VICE and keeps it running. Never returns.
 pub fn run_forever() -> ! {
+    crate::watchdog::enter("vice");
     if let Err(e) = check() {
         kprintln!("vice: cannot start: {}", e.lines().next().unwrap_or(""));
+        crate::watchdog::disarm();
         message_screen("VICEBOOT: CANNOT START VICE", &e);
         crate::exit::announce_pass_hold();
         loop {

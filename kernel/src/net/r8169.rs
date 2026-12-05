@@ -493,6 +493,8 @@ struct Chip {
     is_8125: bool,
     g_family: bool,
     h: bool,
+    /// The PCI function (bus mastering on/off).
+    pci: &'static pci::Device,
 }
 
 struct Rings {
@@ -506,6 +508,8 @@ struct Rings {
     rx_bufs: DmaBuf,
     rx_next: usize,
     tx: DmaBuf,
+    /// Transmit ring bytes (a zero guard page follows).
+    tx_ring_bytes: usize,
     tx_bufs: DmaBuf,
     tx_next: usize,
     st: Stats,
@@ -530,13 +534,17 @@ impl Rings {
         let rx = alloc(ring_bytes + ZONE_PAGES * PAGE, v.high)?;
         let sink_len = v.buf.max(PAGE);
         let sink = alloc(sink_len, v.high)?;
-        let rx_bufs = alloc(v.n * v.buf, v.high)?;
-        let tx = alloc(v.n * 16, v.high)?;
+        // One guard buffer before and one after the receive buffers (0xA5),
+        // a zero guard page after the transmit ring: any write there means
+        // the chip wrote outside its memory.
+        let rx_bufs = alloc((v.n + 2) * v.buf, v.high)?;
+        let tx_ring_bytes = (v.n * 16).next_multiple_of(PAGE);
+        let tx = alloc(tx_ring_bytes + PAGE, v.high)?;
         let tx_bufs = alloc(v.n * TX_BUF, v.high)?;
         fill(sink.virt(), sink_len);
-        fill(rx_bufs.virt(), v.n * v.buf);
+        fill(rx_bufs.virt(), (v.n + 2) * v.buf);
         for i in 0..v.n {
-            rx.write_u64(i * 16 + 8, rx_bufs.phys() + (i * v.buf) as u64);
+            rx.write_u64(i * 16 + 8, rx_bufs.phys() + ((i + 1) * v.buf) as u64);
             rx.write_u32(i * 16 + 4, 0);
             rx.write_u32(i * 16, OWN | if i == v.n - 1 { EOR } else { 0 } | v.size_field);
             tx.write_u32(i * 16, if i == v.n - 1 { EOR } else { 0 });
@@ -547,11 +555,38 @@ impl Rings {
             rx.write_u32(o + 4, 0);
             rx.write_u32(o, OWN | EOR | v.size_field);
         }
-        Ok(Rings { v, rx, ring_bytes, zone_descs, sink, rx_bufs, rx_next: 0, tx, tx_bufs, tx_next: 0, st: Stats::default(), rdu0: 0, fifo0: 0 })
+        Ok(Rings { v, rx, ring_bytes, zone_descs, sink, rx_bufs, rx_next: 0, tx, tx_ring_bytes, tx_bufs, tx_next: 0, st: Stats::default(), rdu0: 0, fifo0: 0 })
     }
 
     fn eor(&self, i: usize) -> u32 {
         if i == self.v.n - 1 { EOR } else { 0 }
+    }
+
+    /// Offset of receive buffer `i` in `rx_bufs` (after the leading guard).
+    fn buf_at(&self, i: usize) -> usize {
+        (i + 1) * self.v.buf
+    }
+
+    /// The first changed guard area: before or after the receive buffers
+    /// (not all 0xA5), or behind the transmit ring (not zero).
+    fn guard_dirty(&self) -> Option<String> {
+        let words = self.v.buf / 8;
+        for (name, off) in [("guard buffer before the receive buffers", 0), ("guard buffer after the receive buffers", (self.v.n + 1) * self.v.buf)] {
+            // SAFETY: inside rx_bufs ((n + 2) buffers), read as u64 words.
+            let w0 = unsafe { self.rx_bufs.virt().add(off) as *const u64 };
+            if let Some(w) = (0..words).find(|&w| unsafe { w0.add(w).read_volatile() } != FILL64) {
+                // SAFETY: as above.
+                let b = unsafe { core::slice::from_raw_parts(self.rx_bufs.virt().add(off + w * 8), 32.min(self.v.buf - w * 8)) };
+                return Some(format!("{name} written at +{:#x}: {}", w * 8, hex(b)));
+            }
+        }
+        for o in (self.tx_ring_bytes..self.tx_ring_bytes + PAGE).step_by(4) {
+            let v = self.tx.read_u32(o);
+            if v != 0 {
+                return Some(format!("guard page behind the transmit ring written at +{:#x}: {v:#010x}", o - self.tx_ring_bytes));
+            }
+        }
+        None
     }
 }
 
@@ -612,6 +647,10 @@ fn bring_up(c: Chip, v: Variant) -> Result<(Rings, Vec<String>), String> {
     r.w32(RX_DESC_LO, rings.rx.phys() as u32);
     r.w8(CFG9346, 0x00);
     r.r8(CHIP_CMD); // PCI commit (Linux rtl_pci_commit)
+    // Rings and descriptor addresses are set: only now may the chip master
+    // the bus (it was switched off in init_device; ADR 0026).
+    c.pci.write32(0x04, (c.pci.read32(0x04) & 0xFFFF) | 0x6);
+    setup.push("rings set, bus master on, then TE|RE".into());
     r.w8(CHIP_CMD, CMD_TX | CMD_RX);
     // Linux rtl_init_rxcfg: 8125/8126 default fetch count; 8168G..: 128-byte
     // interrupt, multi-descriptor fetch, early-off; 8168C..F without
@@ -696,6 +735,10 @@ pub struct R8169 {
     /// The variant matrix owns the receive ring (the stack gets nothing).
     in_matrix: AtomicBool,
     matrix_done: AtomicBool,
+    /// Stopped for good: the chip wrote outside its memory (bus master off).
+    stopped: AtomicBool,
+    /// In the matrix: the current variant was stopped for the same reason.
+    variant_halted: AtomicBool,
     setup: Mutex<String>,
 }
 
@@ -812,11 +855,40 @@ impl R8169 {
             r.rx.write_u32(o + 4, 0);
             core::sync::atomic::fence(Ordering::Release);
             r.rx.write_u32(o, OWN | EOR | r.v.size_field);
-            if !self.in_matrix.load(Ordering::Relaxed) && !self.rx_off.swap(true, Ordering::Relaxed) {
-                self.regs().w8(CHIP_CMD, self.regs().r8(CHIP_CMD) & !CMD_RX);
-                kprintln!("r8169.zone: {}: receive switched off (landing-zone hit outside the variant matrix)", self.name);
-                crate::logsave::request();
+            self.violation(&format!("status written behind the receive ring (landing-zone descriptor {j})"));
+        }
+    }
+
+    /// The chip wrote outside its ring and buffers. In the variant matrix the
+    /// chip is stopped and the variant ends (the next one resets it);
+    /// otherwise it is stopped for good: receive and transmit off, bus
+    /// mastering off, network marked off (ADR 0026).
+    fn violation(&self, why: &str) {
+        let r = self.regs();
+        if self.in_matrix.load(Ordering::Relaxed) {
+            if !self.variant_halted.swap(true, Ordering::Relaxed) {
+                r.w8(CHIP_CMD, 0);
+                kprintln!("r8169.dma: {}: {why}: chip stopped, this variant ends", self.name);
             }
+            return;
+        }
+        if self.stopped.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        r.w8(CHIP_CMD, 0);
+        let p = self.chip.pci;
+        p.write32(0x04, (p.read32(0x04) & 0xFFFF) & !0x4);
+        self.rx_off.store(true, Ordering::Relaxed);
+        kprintln!("r8169.dma: {}: {why}: chip stopped (ChipCmd 0, PCI command {:#06x}, bus master off)", self.name, p.read32(0x04) & 0xFFFF);
+        super::set_off(&format!("{} stopped: it wrote outside its memory ({why})", self.name));
+    }
+
+    /// Once a second and at the end of a matrix variant: landing zone and
+    /// guard areas.
+    fn sweep(&self, r: &mut Rings) {
+        self.check_zone(r, true);
+        if let Some(why) = r.guard_dirty() {
+            self.violation(&why);
         }
     }
 
@@ -828,7 +900,7 @@ impl R8169 {
             if r.rx.read_u32(s * 16) & OWN == 0 {
                 continue; // completed, not yet taken: accounted for
             }
-            let base = s * r.v.buf;
+            let base = r.buf_at(s);
             let words = r.v.buf / 8;
             // SAFETY: inside rx_bufs; read as u64 words.
             let w0 = unsafe { r.rx_bufs.virt().add(base) as *const u64 };
@@ -859,7 +931,7 @@ impl R8169 {
             self.name,
             r.v.k,
             r.rx.read_u64(d + 8),
-            r.rx_bufs.phys() + (i * r.v.buf) as u64,
+            r.rx_bufs.phys() + r.buf_at(i) as u64,
             hex(&data[..data.len().min(64)])
         );
         if nr == LOG_NONINTACT {
@@ -891,7 +963,7 @@ impl R8169 {
             let opts2 = r.rx.read_u32(d + 4);
             let len = (opts & 0x3FFF) as usize;
             let status_ok = opts & (FS | LS) == FS | LS && opts & RX_RES == 0 && len > 4;
-            let p = r.rx_bufs.virt().wrapping_add(i * r.v.buf);
+            let p = r.rx_bufs.virt().wrapping_add(r.buf_at(i));
             // SAFETY: slot i owns v.buf bytes; the chip handed it back.
             let data = unsafe { core::slice::from_raw_parts(p, len.min(r.v.buf)) };
             let class = classify(data, self.mac);
@@ -951,6 +1023,7 @@ impl R8169 {
                 rings.rdu0 = self.rdu.load(Ordering::Relaxed);
                 rings.fifo0 = self.fifo_over.load(Ordering::Relaxed);
                 *g = Some(rings);
+                self.variant_halted.store(false, Ordering::Relaxed);
                 *self.setup.lock() = setup.join(", ");
                 Ok(())
             }
@@ -966,7 +1039,7 @@ impl R8169 {
     fn variant_result(&self) -> Option<(String, Stats)> {
         let mut g = self.rings.try_lock()?;
         let Some(r) = g.as_mut() else { return Some((String::from("no rings"), Stats::default())) };
-        self.check_zone(r, true);
+        self.sweep(r);
         let stray = self.stray(r, 4);
         let st = r.st;
         let rdu = self.rdu.load(Ordering::Relaxed) - r.rdu0;
@@ -995,6 +1068,9 @@ impl NetDevice for R8169 {
         self.regs().r8(PHY_STATUS) & 0x02 != 0 && !self.in_matrix.load(Ordering::Relaxed) && !self.rx_off.load(Ordering::Relaxed)
     }
     fn send(&self, frame: &[u8]) -> Result<(), NetError> {
+        if self.stopped.load(Ordering::Relaxed) {
+            return Err(NetError::Busy);
+        }
         if frame.len() > MTU_FRAME {
             return Err(NetError::TooBig);
         }
@@ -1085,7 +1161,11 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     let Some(Bar::Memory { addr, .. }) = dev.bars.iter().copied().find(|b| matches!(b, Bar::Memory { addr, .. } if *addr != 0)) else {
         return Err("no memory BAR".into());
     };
-    dev.write32(0x04, dev.read32(0x04) | 0x6);
+    // Memory space on, bus master OFF until the rings are set up (any DMA
+    // the firmware left running stops here; ADR 0026).
+    let cmd0 = dev.read32(0x04) & 0xFFFF;
+    dev.write32(0x04, (cmd0 | 0x2) & !0x4);
+    let cmd1 = dev.read32(0x04) & 0xFFFF;
     let r = Regs(map_mmio(addr, 0x1000));
     // Linux: (TxConfig >> 20) & 0x7cf, matched against its chip table.
     let xid = (r.r32(TX_CONFIG) >> 20) & 0x7CF;
@@ -1093,8 +1173,10 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     // 8168G/GU/H/M, 8411B, 8168EP/FP (Linux VER_40..52). (8168EP/FP: Linux
     // first stops the management controller, rtl8168ep_stop_cmac; not here.)
     let g_family = matches!(xid, 0x4c0 | 0x509 | 0x5c8 | 0x541 | 0x6c0 | 0x502 | 0x54b | 0x54a);
-    let chip = Chip { regs: r, xid, is_8125, g_family, h: matches!(xid, 0x541 | 0x6c0) };
+    let chip = Chip { regs: r, xid, is_8125, g_family, h: matches!(xid, 0x541 | 0x6c0), pci: dev };
     let gated = (g_family || is_8125) && r.r32(MISC) & RXDV_GATED_EN != 0;
+    let chip_cmd0 = r.r8(CHIP_CMD);
+    r.w8(CHIP_CMD, chip_cmd0 & !(CMD_TX | CMD_RX));
     // PCIe link power states off BEFORE the chip is started, as Linux does
     // (pci_disable_link_state at probe): started with ASPM L1 / L1 substates
     // on, the RTL8168H wrote received data into other buffers; started with
@@ -1103,6 +1185,11 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         kprintln!("r8169.pcie: r8169-{n}: {line}");
     }
     let (rings, setup) = bring_up(chip, V0)?;
+    // The start order, for a photo of the debug screen (ADR 0026).
+    kprintln!(
+        "r8169.order: r8169-{n}: 1 PCI command {cmd0:#06x} -> {cmd1:#06x} (bus master off), 2 ChipCmd {chip_cmd0:#04x} -> receive/transmit off, 3 ASPM/L1SS off, 4 {}",
+        setup.join(", ")
+    );
     let mut mac = [0u8; 6];
     for (i, b) in mac.iter_mut().enumerate() {
         *b = r.r8(MAC0 + i as u64);
@@ -1132,6 +1219,8 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         rx_off: AtomicBool::new(false),
         in_matrix: AtomicBool::new(false),
         matrix_done: AtomicBool::new(false),
+        stopped: AtomicBool::new(false),
+        variant_halted: AtomicBool::new(false),
         setup: Mutex::new(setup.join(", ")),
     };
     // The PHY keeps the firmware's setup across the MAC reset, but may be
@@ -1191,7 +1280,7 @@ pub fn poll() {
             if let Some(mut g) = d.rings.try_lock()
                 && let Some(r) = g.as_mut()
             {
-                d.check_zone(r, true);
+                d.sweep(r);
             }
         }
         if let Some(mut m) = MATRIX.try_lock()
@@ -1236,7 +1325,7 @@ fn step(m: &mut Matrix, now: u64) -> bool {
         }
     } else {
         while m.dev.take(&mut m.scratch).is_some() {}
-        if now.saturating_sub(m.since_ms) < v.run_ms {
+        if now.saturating_sub(m.since_ms) < v.run_ms && !m.dev.variant_halted.load(Ordering::Relaxed) {
             return false;
         }
         let Some((line, st)) = m.dev.variant_result() else { return false };

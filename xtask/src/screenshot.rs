@@ -277,3 +277,43 @@ mod video_check_tests {
         std::fs::remove_file(&p).unwrap();
     }
 }
+
+/// The boot watchdog's stall screen (ADR 0026): a red title bar with white
+/// text, then the kernel log in white on C64 blue; nothing else.
+pub fn check_stall_screen(png: &Path, log: &str) -> R<String> {
+    const BG: Rgb = Rgb(0x27, 0x24, 0xC4);
+    const FG: Rgb = Rgb(0xFF, 0xFF, 0xFF);
+    const TITLE_BG: Rgb = Rgb(0x96, 0x28, 0x2E);
+    let img = Image::load_png(png)?;
+    // The stall comes before the boot report (no `boot.fb0:` line): the watchdog
+    // names the size itself.
+    let (fw, fh) = log
+        .lines()
+        .find_map(|l| l.split("watchdog: stall screen drawn on ").nth(1))
+        .and_then(|s| s.trim().split_once('x'))
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+        .or_else(|| fb0_size(log))
+        .ok_or("no framebuffer size in the log")?;
+    if (img.width, img.height) != (fw, fh) {
+        return Err(format!("screenshot is {}x{}, kernel framebuffer is {fw}x{fh}", img.width, img.height));
+    }
+    // kernel console::scale_for: 2x from 1024 px; title bar 3 glyph rows of 8 px.
+    let th = 8 * if fw >= 1024 { 2 } else { 1 } * 3;
+    let (mut title_text, mut title_bg, mut body_text, mut body_bg, mut other) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    for y in 0..fh {
+        for x in 0..fw {
+            let c = img.at(x, y);
+            match (y < th, testpattern::close(c, FG), testpattern::close(c, if y < th { TITLE_BG } else { BG })) {
+                (true, true, _) => title_text += 1,
+                (true, _, true) => title_bg += 1,
+                (false, true, _) => body_text += 1,
+                (false, _, true) => body_bg += 1,
+                _ => other += 1,
+            }
+        }
+    }
+    if title_text < 200 || title_bg < title_text || body_text < 2000 || body_bg < body_text || other > 0 {
+        return Err(format!("not the stall screen (title text {title_text} / bar {title_bg} px, log text {body_text} / background {body_bg} px, other {other} px)"));
+    }
+    Ok(format!("stall screen: title {title_text} text px on the red bar, {body_text} px of log text, {fw}x{fh}"))
+}

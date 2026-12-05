@@ -249,6 +249,10 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
             } else {
                 return Err("no `boot.media: type=disk partition=1` or `type=optical` line".into());
             }
+            // Negative control for the boot watchdog: a normal boot never shows it.
+            if log.contains("VICEBOOT: boot stalled") {
+                return Err("the boot watchdog fired on a normal boot".into());
+            }
             if !has("VICEBOOT-RESULT: PASS") {
                 return Err("no `VICEBOOT-RESULT: PASS`".into());
             }
@@ -737,6 +741,72 @@ fn persist_case(fw: Fw, img: &Path, mbr: bool) -> R<CaseResult> {
     })
 }
 
+/// Boot watchdog (docs/issues/black-screen-laptop-vega.md, ADR 0026):
+/// `test.stall=net` stops the boot CPU with interrupts off as it enters the
+/// network step; CPU 1's watchdog must put the stall screen up (title naming
+/// the step, the kernel log below) and say so on serial.
+fn watchdog_case(fw: Fw, img: &Path) -> R<CaseResult> {
+    let name = format!("watchdog-stall-{}", fw_tag(fw));
+    if !selected(&name) {
+        return Ok(skipped(name));
+    }
+    let png = qemu::png_path(&name);
+    let _ = std::fs::remove_file(&png);
+    let p = png.clone();
+    let r = qemu::run_session(fw, img, &qemu::log_path(&name), Duration::from_secs(40), &name, &[], "watchdog: stall screen", move |q| q.screendump_png(&p));
+    let (log, shot) = match r {
+        Ok(x) => x,
+        Err(e) => return Ok(CaseResult { suite: "qemu", name, ok: false, detail: e }),
+    };
+    let mut problems = Vec::new();
+    for want in ["watchdog.test: stalling in step net with interrupts off", "VICEBOOT: boot stalled after step audio (in net) at ", "watchdog: stall screen drawn"] {
+        if !log.contains(want) {
+            problems.push(format!("log lacks {want:?}"));
+        }
+    }
+    let screen = shot.and_then(|_| screenshot::check_stall_screen(&png, &log));
+    match &screen {
+        Ok(_) => {}
+        Err(e) => problems.push(e.clone()),
+    }
+    Ok(if problems.is_empty() {
+        CaseResult { suite: "qemu", name, ok: true, detail: format!("{}; {}", log.lines().find(|l| l.starts_with("VICEBOOT: boot stalled")).unwrap_or(""), screen.unwrap_or_default()) }
+    } else {
+        CaseResult { suite: "qemu", name, ok: false, detail: problems.join("; ") }
+    })
+}
+
+/// `nonet` (ADR 0026): with a virtio NIC attached, no network device is
+/// registered, the network says it is off, and VICE still reaches READY.
+fn nonet_case(fw: Fw, img: &Path) -> R<CaseResult> {
+    let name = format!("nonet-{}", fw_tag(fw));
+    if !selected(&name) {
+        return Ok(skipped(name));
+    }
+    let extra = ["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"];
+    let r = qemu::run_session(fw, img, &qemu::log_path(&name), Duration::from_secs(40), &name, &extra, "vice.ready: READY", |_| Ok(()));
+    let log = match r {
+        Ok((log, Ok(()))) => log,
+        Ok((_, Err(e))) | Err(e) => return Ok(CaseResult { suite: "qemu", name, ok: false, detail: e }),
+    };
+    let mut problems = Vec::new();
+    for want in ["net: off: nonet on the command line", "net.ip: - off (nonet", "pci.quiesce: ", "vice.ready: READY"] {
+        if !log.contains(want) {
+            problems.push(format!("log lacks {want:?}"));
+        }
+    }
+    for unwanted in ["net.dev: ", "net: dhcp lease", "VICEBOOT: boot stalled"] {
+        if log.contains(unwanted) {
+            problems.push(format!("log has {unwanted:?}"));
+        }
+    }
+    Ok(if problems.is_empty() {
+        CaseResult { suite: "qemu", name, ok: true, detail: format!("{}; {}", log.lines().find(|l| l.starts_with("net: off:")).unwrap_or(""), log.lines().find(|l| l.starts_with("vice.ready:")).unwrap_or("")) }
+    } else {
+        CaseResult { suite: "qemu", name, ok: false, detail: problems.join("; ") }
+    })
+}
+
 /// ADR 0025 addendum 7: the receive acceptance test end to end. QEMU gets a
 /// virtio NIC on a UDP socket backend; `tools/rx_blaster.py --qemu` sends its
 /// frames there as raw Ethernet broadcasts (steady 1000/s for 3 s, a burst of
@@ -1088,6 +1158,15 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     // 1b. Debug mode (`cmdline: debug`): the on-screen log for PCs without serial (SPEC §4).
     let k = kernel::build(false, &[])?;
     let d = make_images_with(&k, &dir, "debug-console", Some("debug"))?;
+    // Boot watchdog and `nonet` (ADR 0026): same kernel, other command lines.
+    if selected("watchdog-stall-uefi") {
+        let w = make_images_with(&k, &dir, "watchdog-stall", Some("test.stall=net"))?;
+        results.push(watchdog_case(Fw::Uefi, &w.img)?);
+    }
+    if selected("nonet-uefi") {
+        let w = make_images_with(&k, &dir, "nonet", Some("nonet"))?;
+        results.push(nonet_case(Fw::Uefi, &w.img)?);
+    }
     for fw in [Fw::Bios, Fw::Uefi] {
         let name = format!("debug-console-{}", fw_tag(fw));
         // With an HDA controller: debug mode plays its chime (Phase 6).

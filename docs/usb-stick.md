@@ -150,6 +150,28 @@ stops, a blue screen titled **VICE STOPPED** shows the reason and the log path
 The earlier Phase 1 test pattern (white frame, 16 bars in the C64 palette, checkerboard) is still
 in the kernel: `cmdline: test-pattern`.
 
+## If the screen stays black: the stall screen
+
+If VICE has not shown its first frame 8 seconds after the kernel started, a blue screen with a red
+title bar appears: **`VICEBOOT: boot stalled after step <name> (in <name>)`**, then the newest
+kernel log lines. Please take a phone photo; the step names say where the boot stopped (ADR 0026).
+If the screen stays black longer than ~10 s, either VICE runs but the panel shows nothing (the
+Intel display state is then in `/logs/kernel.log`, lines starting with `igpu`; ADR 0027), or
+the boot stopped before the CPUs' timers run (very early).
+
+## Network off: `nonet`
+
+`nonet` on the kernel command line starts VICEBOOT without any network: no network chip is
+touched (only its bus mastering is switched off, so nothing it was left doing by the firmware can
+write to memory), no DHCP. VICE starts as usual. System info shows `net: off: nonet on the command
+line`, the Network menu's IP address shows `off`, and WiC64 programs find no IP address.
+
+To set it on the MBR stick (`viceboot-mbr.img`, Windows shows its files): open
+`X:\boot\limine\limine.conf` (X = the stick's drive letter) in Notepad and add a line
+`cmdline: nonet` directly below the `path:` line. If there already is a `cmdline:`
+line, add ` nonet` to its end instead (words are separated by spaces, e.g. `cmdline: debug nonet`).
+Remove it again to get the network back.
+
 ## Debug mode: kernel log on screen
 
 Real PCs have no serial port. To see the kernel log on screen, write

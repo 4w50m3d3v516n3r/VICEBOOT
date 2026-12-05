@@ -75,9 +75,32 @@ pub fn mac_text(m: [u8; 6]) -> alloc::string::String {
     alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5])
 }
 
+/// Why the network is off (`nonet`, or a driver stopped a chip that wrote
+/// outside its memory); None while it is on.
+static OFF: spin::Mutex<Option<alloc::string::String>> = spin::Mutex::new(None);
+
+/// Marks the network as off and logs why (System info and the Network menu
+/// show the reason).
+pub fn set_off(why: &str) {
+    if let Some(mut g) = OFF.try_lock() {
+        *g = Some(why.into());
+    }
+    kprintln!("net: off: {why}");
+    crate::logsave::request();
+}
+
+pub fn off_reason() -> Option<alloc::string::String> {
+    OFF.try_lock().and_then(|g| g.clone())
+}
+
 /// Finds the network chips, then starts the IP stack on the first one with a
 /// link (DHCP in the background; nothing here waits for the network).
+/// `nonet` on the command line: no chip is touched at all.
 pub fn init() {
+    if crate::boot::cmdline_has("nonet") {
+        set_off("nonet on the command line (no network chip touched)");
+        return;
+    }
     virtio::init();
     e1000::init();
     rtl8139::init();
@@ -94,8 +117,9 @@ pub fn poll() {
 }
 
 pub fn report() {
+    let off = off_reason();
     let devs = devices();
-    if devs.is_empty() {
+    if devs.is_empty() && off.is_none() {
         kprintln!("net: no supported network device");
     }
     for d in &devs {
@@ -105,5 +129,12 @@ pub fn report() {
             kprintln!("net.diag: {}: {diag}", d.name());
         }
     }
-    stack::report();
+    if !devs.is_empty() || off.is_none() {
+        stack::report();
+    }
+    // Last, so it is the newest "net.ip:" line ("net.ip: <device> <state>":
+    // the Network menu shows the state).
+    if let Some(why) = off {
+        kprintln!("net.ip: - off ({why})");
+    }
 }

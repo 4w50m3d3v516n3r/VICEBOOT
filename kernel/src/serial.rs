@@ -200,7 +200,7 @@ impl fmt::Write for Serial<'_> {
 
 /// Serialises log output across CPUs (a whole `kprint!` call is atomic) and
 /// guards the transmit ring.
-static LOCK: spin::Mutex<Ring> = spin::Mutex::new(Ring { buf: [0; RING], head: 0, tail: 0, boot: [0; BOOT], boot_len: 0, hist: [0; HIST], hist_pos: 0, hist_full: false });
+static LOCK: spin::mutex::SpinMutex<Ring> = spin::mutex::SpinMutex::new(Ring { buf: [0; RING], head: 0, tail: 0, boot: [0; BOOT], boot_len: 0, hist: [0; HIST], hist_pos: 0, hist_full: false });
 /// Set on the panic path: every print is on the wire before it returns.
 static SYNC: AtomicBool = AtomicBool::new(false);
 
@@ -241,6 +241,61 @@ pub fn flush() {
     crate::memory::critical(|| LOCK.lock().drain_to(0));
 }
 
+
+/// Boot watchdog: takes the log lock if it comes free within `wait_ms`;
+/// otherwise its holder is taken to be hung and `None` is returned.
+fn lock_or_give_up(wait_ms: u64) -> Option<spin::mutex::SpinMutexGuard<'static, Ring>> {
+    let end = crate::time::rdtsc() + crate::time::tsc_hz() / 1000 * wait_ms;
+    loop {
+        if let Some(g) = LOCK.try_lock() {
+            return Some(g);
+        }
+        if crate::time::rdtsc() > end {
+            return None;
+        }
+        core::hint::spin_loop();
+    }
+}
+
+/// Boot watchdog: print and send at once, without waiting more than
+/// `wait_ms` for the log lock (its holder may be hung). Returns whether it
+/// printed.
+pub fn try_print(args: fmt::Arguments, wait_ms: u64) -> bool {
+    use fmt::Write;
+    crate::memory::critical(|| {
+        let Some(mut ring) = lock_or_give_up(wait_ms) else { return false };
+        let _ = History(&mut ring).write_fmt(args);
+        if PRESENT.load(Ordering::Relaxed) {
+            let _ = Serial(&mut ring).write_fmt(args);
+            ring.drain_to(0);
+        }
+        true
+    })
+}
+
+/// Boot watchdog: the log history as its parts (boot text, then the ring in
+/// order), without allocating. If the lock stays taken for `wait_ms`, the
+/// history is read without it: display only, a hung holder changes nothing.
+pub fn with_history_nonblocking<R>(wait_ms: u64, f: impl FnOnce(&[&[u8]; 3]) -> R) -> R {
+    match lock_or_give_up(wait_ms) {
+        Some(g) => f(&g.parts()),
+        None => {
+            // SAFETY: read-only, for display; the lock holder is hung.
+            let r = unsafe { &*LOCK.as_mut_ptr() };
+            f(&r.parts())
+        }
+    }
+}
+
+impl Ring {
+    fn parts(&self) -> [&[u8]; 3] {
+        if self.hist_full {
+            [&self.boot[..self.boot_len], &self.hist[self.hist_pos..], &self.hist[..self.hist_pos]]
+        } else {
+            [&self.boot[..self.boot_len], &self.hist[..self.hist_pos], &[]]
+        }
+    }
+}
 /// Panic path only: the other CPUs have been stopped, one of them may have died
 /// holding the log lock.
 ///
