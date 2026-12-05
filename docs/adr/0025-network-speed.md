@@ -326,3 +326,24 @@ Round 9 measures; it does not explain:
 
 Not run on the RTL8168H yet: QEMU has no model of the chip. The QEMU case `ktest-rxtest-uefi`
 covers the blaster phases and `--loop` on virtio.
+
+## Addendum 2026-12-05 (9): what round 9 measured (owner log 10)
+
+LAPTOP-VEGA, `rx_blaster.py --loop` at 500 frames/s started before boot, round 9 build:
+- **Boot start (V0 settings):** completions with a correct status (`opts1` FS|LS, plausible
+  length, `opts2 0x40000000`) left their own buffer **untouched** (all 0xA5); the descriptor
+  still held its own buffer address. The data was in **other, chip-owned buffers** (19 and 20,
+  while the chip completed slots 1–8): "data goes to other buffers" is now measured, not inferred.
+- **Matrix (each variant a full reset and start, ASPM/L1SS already off):** V0, V3, V4, V5, V6,
+  V7 and V8 all 100 % intact (2005–3010 completions, 2–7 laps, no zone hit, no stray data). V1
+  (multi-descriptor fetch off): 1600 of 1791 intact, 190 partial (another frame's data in the
+  buffer), 203 descriptor-unavailable. V2 (RxConfig `7<<13 | 7<<8`): the boot fault again,
+  stronger: 241 of 256 untouched, data in every 4th chip-owned buffer, and then statuses written
+  into the landing zone descriptors 0, 1, 2, 3, ... in turn (1751 hits): the chip did not wrap
+  at EOR, and the last ring descriptor (255) stayed armed.
+- **After the matrix (V0 again):** `using V0`, DHCP lease 192.168.178.122 at 39 s, then 35,507
+  of 35,509 stream frames intact over 70 s with no new loss (the 2 corrupt and ~19,000 missing
+  date from boot and the matrix, when the stack got nothing).
+- Order at boot: the chip was started while ASPM L1 and L1 substates were on (LnkCtl `0x0142`,
+  L1SS `0x...1f` on the NIC and the root port); they were switched off after the start. In the
+  matrix every start happened with them off. V0's settings are otherwise identical.
