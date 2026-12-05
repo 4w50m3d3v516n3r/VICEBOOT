@@ -89,6 +89,8 @@ pub fn init() {
 /// Timer tick (boot CPU, 1 kHz).
 pub fn poll() {
     stack::poll_from_tick();
+    // Receive diagnostics and the variant matrix (ADR 0025 addendum 8).
+    r8169::poll();
 }
 
 pub fn report() {

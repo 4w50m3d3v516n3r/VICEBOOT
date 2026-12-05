@@ -276,3 +276,53 @@ Changes (one build, one owner test):
   descriptor-unavailable or FIFO overflow. Then DHCP. QEMU test `ktest-rxtest-uefi`: virtio on a
   UDP socket backend, the blaster in `--qemu` mode (raw Ethernet frames), 3000 steady + 100
   burst (fits virtio's 128 buffers), must log `rxtest: PASS`.
+
+## Addendum 2026-12-05 (8): round 9, ground truth and a variant matrix
+
+Addendum 7's withdrawal of "the chip ignores the end-of-ring bit" was premature. Owner log 9
+(round 8 build): reception stopped at exactly 256 completions, every slot re-armed, no
+"descriptor unavailable"; at that moment the zeroed guard page behind the ring held 511 non-zero
+dwords from offset 0. The AHCI ports were stopped in that build, so the writes came from the NIC.
+241 of 256 completions had no data, at a steady ~2.4/s; all 15 intact frames were the router's.
+The blaster's frames did not appear in the saved log (it was last saved at 120 s, and only an
+intact test frame triggered a save).
+
+The same laptop under Linux (owner, `ethtool -d`, `lspci -vvv`, 2026-12-05) runs the chip with
+RxConfig `0x0002cf0e` and TxConfig `0x57100f80` as here, ASPM and L1 substates off, MaxPayload
+128, MaxReadReq 4096, Relaxed Ordering **on**, No Snoop off. Different from VICEBOOT: RxMaxSize
+`0x4000` (16 KiB buffers), rings above 4 GiB (`0x1_1724_2000`), MISC `0x3f` (bit 22 clear; ours
+`0x0040003f`), CPlusCmd `0x2061` (receive checksum on), Config2/Config5 `0xbc`/`0x03`, interrupts
+on (MSI-X).
+
+Round 9 measures; it does not explain:
+- **Ground truth per completion.** Every receive buffer is filled with 0xA5 before the chip gets
+  it; each completion is classified as intact (plausible Ethernet header, CRC not 0xA5),
+  untouched (all 0xA5), zeroed or partial. The first 8 non-intact completions (and 2 per matrix
+  variant) are logged with slot, opts1, opts2, the address read back from the descriptor and 64
+  bytes of the buffer; after the 8th, every chip-owned buffer that is not all 0xA5 is logged
+  (data no completion accounts for).
+- **Landing zone** instead of the zero guard page: the ring is followed by 15 pages of armed
+  descriptors (OWN | EOR | size), all pointing at one 0xA5 sink buffer. The first statuses
+  written there are logged with the zone index, opts1/opts2, 64 bytes of the sink and the last
+  ring descriptor as memory holds it. Index 0 only, and the chip then continues at the ring
+  start, means it reads the flags and wraps one descriptor late; higher indices mean it runs on.
+  Outside the matrix a zone hit switches receive off at once.
+- **Registers 0x00..0xFF** are logged after start-up and after the matrix, in `ethtool -d` form.
+- **Variant matrix**, started when 50 completions of a blaster frame size (346/1046/1518 bytes
+  with CRC, data or not) were seen, or by the command-line word `r8169.matrix`: for each variant a
+  full reset and start, 4 s (V5 6 s), one line `r8169.matrix: V<k> <name>: completions / intact /
+  untouched / zeroed / zone hits / laps / RDU / FOVW (...)`. V0 current settings; V1 without
+  RxConfig bit 14; V2 RxConfig `7<<13 | 7<<8`; V3 16 KiB buffers, size field 0x3FFF, RxMaxSize
+  0x4000; V4 minimal start (reset, rings, receive gate, TE|RE, RxConfig; RxMaxSize and TxConfig
+  kept); V5 1024-entry rings; V6 everything at or above 256 MiB; V7 the Linux register values
+  (MISC bit 22 off, receive checksum on); V8 V3 + V6 + V7. The IP stack gets nothing meanwhile
+  (the device reports its link down). Then the first variant with >= 99 % intact, >= 2 laps and
+  no zone hit is started again (`r8169.matrix: using V<k>`) and DHCP restarts when the link comes
+  "up"; if none passes, receive stays off and the log says so.
+- **Test plumbing:** `rx_blaster.py --loop` sends phase-4 frames until Ctrl-C, started before the
+  laptop boots. While blaster frames arrive (seen intact, or by size in the driver) a status line
+  is logged and the log saved every 5 s, the matrix lines repeated every 60 s; the matrix lines
+  also trigger saves. VICE: Network menu → Receive test (its last entry) shows these lines.
+
+Not run on the RTL8168H yet: QEMU has no model of the chip. The QEMU case `ktest-rxtest-uefi`
+covers the blaster phases and `--loop` on virtio.

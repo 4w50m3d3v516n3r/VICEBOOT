@@ -757,7 +757,7 @@ fn rxtest_case(fw: Fw, img: &Path) -> R<CaseResult> {
     // Start the sender with a delay (boot + VICE start take a few seconds).
     let child = std::process::Command::new("bash")
         .arg("-c")
-        .arg(format!("sleep 6 && python3 {} --qemu 127.0.0.1:{qemu_port} --rate 1000 --seconds 3 --burst 100", blaster.display()))
+        .arg(format!("sleep 6 && python3 {b} --qemu 127.0.0.1:{qemu_port} --rate 1000 --seconds 3 --burst 100 && (timeout -s INT 7 python3 {b} --loop --qemu 127.0.0.1:{qemu_port} --rate 500; true)", b = blaster.display()))
         .stdout(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
@@ -769,6 +769,15 @@ fn rxtest_case(fw: Fw, img: &Path) -> R<CaseResult> {
     let mut problems = Vec::new();
     if !out.status.success() {
         problems.push(format!("rx_blaster failed: {}", String::from_utf8_lossy(&out.stdout).trim()));
+    }
+    // --loop (ADR 0025 addendum 8): status lines every 5 s count the stream.
+    let stream_ok = log.lines().any(|l| {
+        l.starts_with("rxtest: status at")
+            && l.split("stream received ").nth(1).and_then(|t| t.split(' ').next()).and_then(|n| n.parse::<u64>().ok()).is_some_and(|n| n >= 500)
+            && l.contains(", corrupt 0,")
+    });
+    if !stream_ok {
+        problems.push("no rxtest status line with >= 500 stream frames received and none corrupt".into());
     }
     for want in ["rxtest: steady: 3000 sent, ok 3000, corrupt 0, duplicate 0, missing 0", "rxtest: burst: 100 sent, ok 100, corrupt 0, duplicate 0, missing 0", "rxtest: PASS"] {
         if !log.contains(want) {

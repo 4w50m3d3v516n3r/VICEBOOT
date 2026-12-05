@@ -780,6 +780,49 @@ static UI_MENU_CALLBACK(ip_callback)
     return ip;
 }
 
+/* ADR 0025 addendum 8: the receive test and r8169 variant matrix as they run
+   (tools/rx_blaster.py --loop on another PC). Reopen to refresh. */
+static const char *const rxtest_keys[] = {
+    "r8169.matrix:", "r8169.zone:", "rxtest:", "net: dhcp lease", NULL
+};
+
+static UI_MENU_CALLBACK(rxtest_callback)
+{
+    textbuf_t t = { NULL, 0, 0 };
+    char *log, *line, *next;
+    int n, i, found = 0;
+
+    if (activated) {
+        n = vbui_klog(&log);
+        if (n < 0) {
+            tb_add_text(&t, "(not running on VICEBOOT)", strlen("(not running on VICEBOOT)"));
+        } else {
+            log[n] = 0;
+            for (line = log; line != NULL && *line; line = next) {
+                next = strchr(line, '\n');
+                if (next != NULL) {
+                    *next++ = 0;
+                }
+                for (i = 0; rxtest_keys[i] != NULL; i++) {
+                    if (strncmp(line, rxtest_keys[i], strlen(rxtest_keys[i])) == 0) {
+                        tb_add_text(&t, line, strlen(line));
+                        found = 1;
+                        break;
+                    }
+                }
+            }
+            lib_free(log);
+            if (!found) {
+                const char *none = "No receive test yet: run tools\rx_blaster.py --loop on another PC in this network.";
+                tb_add_text(&t, none, strlen(none));
+            }
+        }
+        text_view("Receive test", &t, 1);
+        tb_free(&t);
+    }
+    return NULL;
+}
+
 static const ui_menu_entry_t network_menu_vb[] = {
     { .string = "IP address", .type = MENU_ENTRY_OTHER, .callback = ip_callback },
     { .string = "DHCP or static: limine.conf", .type = MENU_ENTRY_TEXT },
@@ -791,6 +834,8 @@ static const ui_menu_entry_t network_menu_vb[] = {
     TOGGLE("Telnet monitor", MonitorServer),
     { .string = "Telnet address", .type = MENU_ENTRY_RESOURCE_STRING,
       .callback = string_MonitorServerAddress_callback, .data = (ui_callback_data_t)"Telnet monitor address" },
+    SDL_MENU_ITEM_SEPARATOR,
+    DIALOG("Receive test", rxtest_callback),
     SDL_MENU_LIST_END
 };
 

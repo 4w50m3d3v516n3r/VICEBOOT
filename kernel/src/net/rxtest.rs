@@ -1,27 +1,35 @@
-//! Receive acceptance test for real network cards (ADR 0025 addendum 7),
+//! Receive acceptance test for real network cards (ADR 0025 addenda 7, 8),
 //! driven by `tools/rx_blaster.py` on another PC in the same network.
 //!
 //! The blaster sends UDP broadcasts to port [`PORT`]. Payload: `VBRX`,
 //! sequence (u32 BE), frames in the phase (u32 BE), phase (u8: 1 steady,
-//! 2 burst, 3 end), reserved (u8), payload size (u16 BE), then pattern bytes
-//! `(seq * 31 + i) & 0xFF` for every offset `i` from 16 on. The frames are
-//! taken here before the IP stack sees them, so the test needs no address
-//! (it runs before DHCP works).
+//! 2 burst, 3 end, 4 stream = `--loop`), reserved (u8), payload size (u16
+//! BE), then pattern bytes `(seq * 31 + i) & 0xFF` for every offset `i` from
+//! 16 on. The frames are taken here before the IP stack sees them, so the
+//! test needs no address (it runs before DHCP works).
 //!
 //! Per phase: frames whole (`ok`), damaged (`corrupt`: wrong size or
-//! pattern), duplicates and missing sequence numbers. During the test the
-//! r8169 counters show frames without data (`empty`), "receive descriptor
-//! unavailable" and FIFO overflows, and whether the receive ring's guard page
-//! stayed clean. The result is logged when the end marker arrives or 3 s after
-//! the last test frame, and the kernel log is saved (`logsave`).
+//! pattern), duplicates and missing sequence numbers. The r8169 driver counts
+//! what never gets here: completions without data (untouched / zeroed /
+//! partial), landing-zone hits, descriptor unavailable, FIFO overflow, and
+//! completions of a blaster frame size whatever they hold.
 //!
-//! Pass: every steady frame ok, guard page clean, nothing corrupt or empty,
-//! burst losses only together with descriptor-unavailable / FIFO overflow.
+//! While blaster frames arrive (seen here or by their size in the driver), a
+//! status line is logged and the kernel log saved every 5 s, and the variant
+//! matrix lines are repeated every 60 s; nothing waits for an intact frame.
+//! The phase 1/2 result is logged at the end marker or 3 s after the last
+//! test frame.
+//!
+//! Pass (phases 1/2): every steady frame ok, no landing-zone hit, nothing
+//! corrupt or empty, burst losses only together with descriptor-unavailable /
+//! FIFO overflow.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use spin::Mutex;
 
@@ -32,6 +40,8 @@ const MAGIC: &[u8; 4] = b"VBRX";
 const HEADER: usize = 16;
 const MAX_TOTAL: u32 = 200_000;
 const QUIET_MS: u64 = 3_000;
+const STATUS_MS: u64 = 5_000;
+const MATRIX_REPEAT_MS: u64 = 60_000;
 
 #[derive(Default)]
 struct Phase {
@@ -49,23 +59,43 @@ impl Phase {
     }
 }
 
+/// `--loop`: an open-ended stream, counted without a bitmap.
+#[derive(Default, Clone, Copy)]
+struct Stream {
+    received: u64,
+    ok: u64,
+    corrupt: u64,
+    first_seq: Option<u32>,
+    max_seq: u32,
+}
+
+impl Stream {
+    fn missing(&self) -> u64 {
+        self.first_seq.map_or(0, |f| (self.max_seq.wrapping_sub(f) as u64 + 1).saturating_sub(self.received))
+    }
+}
+
 /// Driver counters (all r8169 devices together).
 #[derive(Clone, Copy, Default)]
 struct Snap {
+    intact: u64,
     empty: u64,
+    zone_hits: u64,
+    blaster: u64,
     rdu: u64,
     fifo: u64,
-    guard_dirty: usize,
 }
 
 fn snap() -> Snap {
     let mut s = Snap::default();
     for d in super::r8169::devices() {
         let c = d.counters();
-        s.empty += c.rx_empty;
+        s.intact += c.intact;
+        s.empty += c.untouched + c.zeroed + c.partial;
+        s.zone_hits += c.zone_hits;
+        s.blaster += c.blaster;
         s.rdu += c.rdu;
         s.fifo += c.fifo_over;
-        s.guard_dirty += c.guard.0;
     }
     s
 }
@@ -81,6 +111,15 @@ struct Run {
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
+static STREAM: Mutex<Stream> = Mutex::new(Stream { received: 0, ok: 0, corrupt: 0, first_seq: None, max_seq: 0 });
+static LAST_STATUS_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_MATRIX_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_BLASTER: AtomicU64 = AtomicU64::new(0);
+static LAST_FRAME_MS: AtomicU64 = AtomicU64::new(0);
+
+fn pattern_ok(payload: &[u8], seq: u32) -> bool {
+    payload[HEADER..].iter().enumerate().all(|(k, &b)| b == (seq.wrapping_mul(31) as usize + HEADER + k) as u8)
+}
 
 /// Looks at one received Ethernet frame; true if it was a test frame (then
 /// it is counted and not handed to the IP stack).
@@ -99,10 +138,31 @@ pub fn frame(f: &[u8], now_ms: u64) -> bool {
     }
     let udp_len = u16::from_be_bytes([udp[4], udp[5]]) as usize;
     let payload = &udp[8..udp.len().min(udp_len.max(8))];
+    LAST_FRAME_MS.store(now_ms.max(1), Ordering::Relaxed);
+    let valid = payload.len() >= HEADER && &payload[..4] == MAGIC;
+    // Stream frames (`--loop`) are counted on their own: no run, no bitmap.
+    if valid && payload[12] == 4 {
+        let seq = u32::from_be_bytes(payload[4..8].try_into().unwrap());
+        let size = u16::from_be_bytes([payload[14], payload[15]]) as usize;
+        let whole = size == payload.len() && udp_len == size + 8 && pattern_ok(payload, seq);
+        let mut s = STREAM.lock();
+        s.received += 1;
+        if whole {
+            s.ok += 1;
+        } else {
+            s.corrupt += 1;
+        }
+        if s.first_seq.is_none() {
+            s.first_seq = Some(seq);
+            kprintln!("rxtest: stream frames arriving at {now_ms} ms (first sequence {seq})");
+        }
+        s.max_seq = s.max_seq.max(seq);
+        return true;
+    }
     let mut g = RUN.lock();
     // The end marker comes three times: once the test is reported, the
     // repeats must not start a new, empty run.
-    if g.is_none() && payload.len() >= HEADER && &payload[..4] == MAGIC && payload[12] == 3 {
+    if g.is_none() && valid && payload[12] == 3 {
         return true;
     }
     let run = g.get_or_insert_with(|| {
@@ -110,7 +170,7 @@ pub fn frame(f: &[u8], now_ms: u64) -> bool {
         Run { phases: [Phase::default(), Phase::default()], malformed: 0, start: snap(), last_ms: now_ms, ended: false }
     });
     run.last_ms = now_ms;
-    if payload.len() < HEADER || &payload[..4] != MAGIC {
+    if !valid {
         run.malformed += 1;
         return true;
     }
@@ -132,7 +192,7 @@ pub fn frame(f: &[u8], now_ms: u64) -> bool {
     if p.total != total {
         *p = Phase { total, seen: vec![0; (total as usize).div_ceil(64)], ..Phase::default() };
     }
-    let whole = size == payload.len() && udp_len == size + 8 && payload[HEADER..].iter().enumerate().all(|(k, &b)| b == (seq.wrapping_mul(31) as usize + HEADER + k) as u8);
+    let whole = size == payload.len() && udp_len == size + 8 && pattern_ok(payload, seq);
     let (w, bit) = (seq as usize / 64, 1u64 << (seq % 64));
     if p.seen[w] & bit != 0 {
         p.dup += 1;
@@ -147,16 +207,63 @@ pub fn frame(f: &[u8], now_ms: u64) -> bool {
 }
 
 /// Every tick, outside the stack lock: report a finished test (end marker,
-/// or quiet for QUIET_MS).
+/// or quiet for QUIET_MS); while blaster frames arrive, a status line and a
+/// log save every 5 s.
 pub fn poll(now_ms: u64) {
-    let Some(mut g) = RUN.try_lock() else { return };
-    if let Some(why) = g.as_ref().and_then(|r| if r.ended { Some("end marker") } else if now_ms.saturating_sub(r.last_ms) >= QUIET_MS { Some("3 s without test frames") } else { None }) {
+    if let Some(mut g) = RUN.try_lock()
+        && let Some(why) = g.as_ref().and_then(|r| {
+            if r.ended {
+                Some("end marker")
+            } else if now_ms.saturating_sub(r.last_ms) >= QUIET_MS {
+                Some("3 s without test frames")
+            } else {
+                None
+            }
+        })
+    {
         let r = g.take();
         drop(g);
         if let Some(r) = r {
             report(r, why);
         }
     }
+    if now_ms.saturating_sub(LAST_STATUS_MS.load(Ordering::Relaxed)) < STATUS_MS {
+        return;
+    }
+    LAST_STATUS_MS.store(now_ms, Ordering::Relaxed);
+    let now = snap();
+    let blaster_moved = now.blaster != LAST_BLASTER.swap(now.blaster, Ordering::Relaxed);
+    let last_frame = LAST_FRAME_MS.load(Ordering::Relaxed);
+    let frames_recent = last_frame != 0 && now_ms.saturating_sub(last_frame) < STATUS_MS;
+    if !blaster_moved && !frames_recent {
+        return;
+    }
+    let s = STREAM.try_lock().map(|s| *s).unwrap_or_default();
+    kprintln!(
+        "rxtest: status at {now_ms} ms: stream received {} (ok {}, corrupt {}, missing ~{}, sequence up to {}); r8169: intact {}, without data {}, blaster-size completions {}, landing-zone hits {}, descriptor unavailable {}, FIFO overflow {}",
+        s.received,
+        s.ok,
+        s.corrupt,
+        s.missing(),
+        s.max_seq,
+        now.intact,
+        now.empty,
+        now.blaster,
+        now.zone_hits,
+        now.rdu,
+        now.fifo
+    );
+    if now_ms.saturating_sub(LAST_MATRIX_MS.load(Ordering::Relaxed)) >= MATRIX_REPEAT_MS {
+        LAST_MATRIX_MS.store(now_ms, Ordering::Relaxed);
+        let lines = super::r8169::matrix_lines();
+        if !lines.is_empty() {
+            kprintln!("rxtest: the variant matrix so far:");
+            for l in lines {
+                kprintln!("{l}");
+            }
+        }
+    }
+    crate::logsave::request();
 }
 
 fn report(r: Run, why: &str) {
@@ -164,6 +271,7 @@ fn report(r: Run, why: &str) {
     let empty = now.empty - r.start.empty;
     let rdu = now.rdu - r.start.rdu;
     let fifo = now.fifo - r.start.fifo;
+    let zone = now.zone_hits - r.start.zone_hits;
     let line = |name: &str, p: &Phase| -> String {
         format!("{name}: {} sent, ok {}, corrupt {}, duplicate {}, missing {}", p.total, p.ok, p.corrupt, p.dup, p.missing())
     };
@@ -172,16 +280,15 @@ fn report(r: Run, why: &str) {
     kprintln!("rxtest: {}", line("steady", steady));
     kprintln!("rxtest: {}", line("burst", burst));
     kprintln!(
-        "rxtest: during the test: empty {empty}, descriptor unavailable {rdu}, FIFO overflow {fifo}, malformed {}; guard page {}",
-        r.malformed,
-        if now.guard_dirty == 0 { String::from("clean") } else { format!("DIRTY ({} dwords)", now.guard_dirty) }
+        "rxtest: during the test: without data {empty}, descriptor unavailable {rdu}, FIFO overflow {fifo}, malformed {}, landing-zone hits {zone}",
+        r.malformed
     );
     let mut fails = Vec::new();
     if steady.total == 0 || steady.ok != steady.total {
         fails.push(format!("steady {}/{} ok", steady.ok, steady.total));
     }
-    if now.guard_dirty != 0 {
-        fails.push("guard page dirty".into());
+    if zone != 0 {
+        fails.push("landing-zone hits".into());
     }
     if steady.corrupt + burst.corrupt + r.malformed != 0 || empty != 0 {
         fails.push("corrupt, malformed or empty frames".into());

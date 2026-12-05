@@ -22,6 +22,16 @@ impl DmaBuf {
         Some(DmaBuf { phys, pages, len })
     }
 
+    /// As `new`, placed at or above physical address `min` (diagnostics:
+    /// rules out a conflict over low memory, ADR 0025).
+    pub fn new_above(len: usize, align: u64, min: u64) -> Option<DmaBuf> {
+        let pages = len.max(1).div_ceil(PAGE as usize);
+        let phys = phys::alloc_contiguous_in(pages, align.max(PAGE), min, u64::MAX)?;
+        // SAFETY: fresh frames, HHDM-mapped.
+        unsafe { core::ptr::write_bytes((phys + hhdm()) as *mut u8, 0, pages * PAGE as usize) };
+        Some(DmaBuf { phys, pages, len })
+    }
+
     pub fn phys(&self) -> u64 {
         self.phys
     }

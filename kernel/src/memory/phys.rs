@@ -106,13 +106,18 @@ pub fn alloc() -> Option<u64> {
 /// Allocate `count` physically contiguous frames whose first frame is aligned to
 /// `align` bytes and which end at or below `limit` (for DMA: e.g. 4 GiB for 32-bit devices).
 pub fn alloc_contiguous(count: usize, align: u64, limit: u64) -> Option<u64> {
+    alloc_contiguous_in(count, align, LOW_RESERVED, limit)
+}
+
+/// As `alloc_contiguous`, at or above physical address `min`.
+pub fn alloc_contiguous_in(count: usize, align: u64, min: u64, limit: u64) -> Option<u64> {
     assert!(count > 0 && align.is_power_of_two() && align >= PAGE);
     critical(|| {
         let mut g = FRAMES.lock();
         let bm = g.as_mut()?;
         let step = (align / PAGE) as usize;
         let max_frame = (limit / PAGE) as usize;
-        let mut f = (LOW_RESERVED / PAGE) as usize;
+        let mut f = (min.max(LOW_RESERVED) / PAGE) as usize;
         f = f.div_ceil(step) * step;
         while f + count <= bm.frames.min(max_frame) {
             match (f..f + count).find(|&x| bm.is_used(x)) {
