@@ -92,3 +92,25 @@ ones prove nothing for an intermittent fault. Changes from the round 10 build:
 
 The state dumps stay: on the next black boot they show whether the display engine still scans out
 the framebuffer (frame counter, plane, panel, backlight). PSR/FBC off stays as a harmless guard.
+
+## Addendum 2 (2026-12-05): 20 good boots; VT-d on the iGPU's unit left alone
+
+Owner test 3 (`f109d4f`): 20 of 20 boots reached the C64 (10 with, 10 without the cable). The
+issue is closed as "not reproduced since `f109d4f`, cause unknown".
+
+The owner's remaining candidate was `iommu::init` (since `afa8310`, 2026-12-04, after the last
+good boots). It switches translation off on every VT-d unit, including the one whose only device
+is the iGPU. If the firmware sometimes leaves translation on there, switching it off under a
+running GOP display could blank the panel while VICE keeps running.
+
+Evidence: in the newest log and in the log of a **confirmed black boot** (owner test 1), the
+iGPU's unit `0xfed90000` reported translation **off** at hand-over, and nothing was written to
+it. So that black boot was not caused this way. The candidate stays only because other black
+boots left no log. Changes:
+- `iommu.rs` reads the DRHD device scopes. On a unit whose only scope is PCI endpoint 00:02.0
+  (`(iGPU 00:02.0 only)` in the log), translation found on is **left on** and logged. Protected
+  memory regions are still switched off as before. The cost is that the firmware's translation
+  tables for the iGPU must stay intact: if they lie in memory the kernel reclaims, the display
+  would break. The log line shows whether this case ever happens.
+- `igpu::dump_now("after-iommu")` logs the display state right after `iommu::init`, so a change
+  there shows up next to the boot dump.

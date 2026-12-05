@@ -146,6 +146,8 @@ pub fn init() {
     igpu::init();
     watchdog::enter("iommu");
     iommu::init();
+    // ADR 0027 addendum 2: the display state right after the VT-d change.
+    igpu::dump_now("after-iommu");
     // Ramdisk (Phase 4a): ROMs, config defaults, VICE data.
     watchdog::enter("ramdisk");
     fs::init();

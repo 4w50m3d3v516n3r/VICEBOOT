@@ -63,6 +63,9 @@ the NIC must not be able to corrupt memory.
      `cmdline: r8169.matrix`) the chip is stopped (ChipCmd 0) and the variant ends at once. The
      next variant resets it. Before, the matrix let a chip that ran on write through the zone for
      the rest of the 4 s.
+4. **(2026-12-05) VT-d and the iGPU:** `iommu::init` no longer switches translation off on a unit
+   whose only device is the iGPU 00:02.0. It was a candidate for the black screens; the evidence
+   and the trade-off are in ADR 0027 addendum 2.
 
 ## Alternatives
 

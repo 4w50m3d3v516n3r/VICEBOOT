@@ -71,13 +71,28 @@ pub fn init() {
         }
         if ty == 0 && l >= 16 {
             let base = u64_at(o + 8);
-            unit(base, b(o + 4) & 1 != 0);
+            // Device scopes from offset 16: type, length, reserved u16,
+            // enumeration ID, start bus, then (device, function) pairs.
+            let mut scopes = alloc::vec::Vec::new();
+            let mut s = o + 16;
+            while s + 6 <= o + l {
+                let sl = b(s + 1) as u32;
+                if sl < 6 || s + sl > o + l {
+                    break;
+                }
+                let path: alloc::vec::Vec<(u8, u8)> = (0..(sl - 6) / 2).map(|i| (b(s + 6 + 2 * i), b(s + 7 + 2 * i))).collect();
+                scopes.push((b(s), b(s + 5), path));
+                s += sl;
+            }
+            // Only the integrated graphics (PCI endpoint 00:02.0).
+            let igpu_only = scopes.len() == 1 && scopes[0].0 == 1 && scopes[0].1 == 0 && scopes[0].2 == [(2, 0)];
+            unit(base, b(o + 4) & 1 != 0, igpu_only);
         }
         o += l;
     }
 }
 
-fn unit(phys: u64, all_devices: bool) {
+fn unit(phys: u64, all_devices: bool, igpu_only: bool) {
     let r = map_mmio(phys, 0x1000);
     let gsts = r32(r, GSTS);
     let cap = r32(r, CAP) as u64 | (r32(r, CAP + 4) as u64) << 32;
@@ -85,7 +100,13 @@ fn unit(phys: u64, all_devices: bool) {
     let pmen = if pmr_cap { r32(r, PMEN) } else { 0 };
     let fsts = r32(r, FSTS);
     let mut did = alloc::vec::Vec::<&str>::new();
-    if gsts & TE != 0 {
+    // ADR 0026/0027: the unit that serves only the iGPU keeps its
+    // translation: switching it off while the GOP display scans out is a
+    // candidate for the black screens on LAPTOP-VEGA. (Its firmware tables must
+    // then stay intact.)
+    if gsts & TE != 0 && igpu_only {
+        did.push("translation left on (unit serves only the iGPU 00:02.0)");
+    } else if gsts & TE != 0 {
         let cmd = gsts & !ONE_SHOT & !TE;
         w32(r, GCMD, cmd);
         did.push(if spin_until(|| r32(r, GSTS) & TE == 0) { "translation switched off" } else { "translation did not switch off" });
@@ -96,7 +117,7 @@ fn unit(phys: u64, all_devices: bool) {
     }
     kprintln!(
         "iommu: unit {phys:#x}{}: version {:#x}, status {gsts:#010x} (translation {}, interrupt remapping {}), protected memory {}, fault status {fsts:#x}{}{}",
-        if all_devices { " (all devices)" } else { "" },
+        if all_devices { " (all devices)" } else if igpu_only { " (iGPU 00:02.0 only)" } else { "" },
         r32(r, 0),
         if gsts & TE != 0 { "on" } else { "off" },
         if gsts & (1 << 25) != 0 { "on" } else { "off" },

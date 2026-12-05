@@ -304,3 +304,10 @@ pub fn poll() {
     dump(g, &tag, false);
     crate::logsave::request();
 }
+
+/// One more state dump at boot (e.g. right after `iommu::init`).
+pub fn dump_now(tag: &str) {
+    if let Some(g) = IGPU.get() {
+        dump(g, tag, true);
+    }
+}
