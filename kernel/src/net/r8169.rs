@@ -16,7 +16,8 @@
 //! partial); a "landing zone" of armed descriptors behind the ring, all
 //! pointing at one sink buffer, shows whether the chip runs past the end of
 //! its ring; and a variant matrix (`VARIANTS`) re-initialises the chip with
-//! different settings while `tools/rx_blaster.py --loop` sends.
+//! different settings while `tools/rx_blaster.py --loop` sends (command-line
+//! word `r8169.matrix` only).
 
 use alloc::format;
 use alloc::string::String;
@@ -360,7 +361,7 @@ const FILL64: u64 = 0xA5A5_A5A5_A5A5_A5A5;
 /// Non-intact completions logged in detail (per boot; plus 2 per variant).
 const LOG_NONINTACT: u32 = 8;
 /// Completions of blaster frame sizes (346/1046/1518 bytes with CRC) that
-/// start the variant matrix.
+/// start the variant matrix, only with the command-line word `r8169.matrix`.
 const MATRIX_TRIGGER: u64 = 50;
 /// Memory for variant V6/V8: at or above 256 MiB.
 const HIGH_MIN: u64 = 256 << 20;
@@ -1094,14 +1095,17 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     let g_family = matches!(xid, 0x4c0 | 0x509 | 0x5c8 | 0x541 | 0x6c0 | 0x502 | 0x54b | 0x54a);
     let chip = Chip { regs: r, xid, is_8125, g_family, h: matches!(xid, 0x541 | 0x6c0) };
     let gated = (g_family || is_8125) && r.r32(MISC) & RXDV_GATED_EN != 0;
+    // PCIe link power states off BEFORE the chip is started, as Linux does
+    // (pci_disable_link_state at probe): started with ASPM L1 / L1 substates
+    // on, the RTL8168H wrote received data into other buffers; started with
+    // them off it received cleanly (ADR 0025 addenda 9, 10).
+    for line in link_power_off(dev) {
+        kprintln!("r8169.pcie: r8169-{n}: {line}");
+    }
     let (rings, setup) = bring_up(chip, V0)?;
     let mut mac = [0u8; 6];
     for (i, b) in mac.iter_mut().enumerate() {
         *b = r.r8(MAC0 + i as u64);
-    }
-    // PCIe: link power states off, all values logged.
-    for line in link_power_off(dev) {
-        kprintln!("r8169.pcie: r8169-{n}: {line}");
     }
     for line in reg_dump(r) {
         kprintln!("r8169.regs: r8169-{n} {line}");
@@ -1193,7 +1197,7 @@ pub fn poll() {
         if let Some(mut m) = MATRIX.try_lock()
             && m.is_none()
             && let Some(d) = devs.iter().find(|d| {
-                !d.matrix_done.load(Ordering::Relaxed) && (d.blaster.load(Ordering::Relaxed) >= MATRIX_TRIGGER || (crate::boot::cmdline_has("r8169.matrix") && now > 5000))
+                !d.matrix_done.load(Ordering::Relaxed) && crate::boot::cmdline_has("r8169.matrix") && d.blaster.load(Ordering::Relaxed) >= MATRIX_TRIGGER
             })
         {
             d.in_matrix.store(true, Ordering::Relaxed);

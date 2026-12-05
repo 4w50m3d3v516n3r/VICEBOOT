@@ -347,3 +347,14 @@ LAPTOP-VEGA, `rx_blaster.py --loop` at 500 frames/s started before boot, round 9
 - Order at boot: the chip was started while ASPM L1 and L1 substates were on (LnkCtl `0x0142`,
   L1SS `0x...1f` on the NIC and the root port); they were switched off after the start. In the
   matrix every start happened with them off. V0's settings are otherwise identical.
+
+## Addendum 2026-12-05 (10): link power off before the chip starts
+
+Decision from addendum 9: the r8169 driver switches PCIe ASPM and L1 substates off (NIC, then
+its upstream port) **before** the first chip start, as Linux does at probe; until round 9 it did
+so after the start. Nothing else changes in the start: V0's settings passed in the matrix. The
+diagnostics stay (0xA5 fill and classification, landing zone, register dump); the variant matrix
+runs only with the command-line word `r8169.matrix` (in `limine.conf`) plus blaster frames.
+Owner check: boot with only the cable (no blaster); a DHCP lease straight away confirms the
+order. If not, the fallback is a second start after the first (it worked in the matrix, the
+reason is not known); not built.
