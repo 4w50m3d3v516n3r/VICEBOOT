@@ -279,6 +279,11 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - `r8169.health` line once a start has proven itself;
     - boot start modes `r8169.boot=twice|link|linux`. `linux` adds Linux's FIFO-drain cleanup before the reset and the 8168H steps we skipped (ePHY table, ASPM entry latency, DLLPR/MISC_1/Config3 bits, EEE TX idle timer), checked against `r8169_main.c`.
     - No QEMU test possible: QEMU has no RTL8168 model. Rerun: 14 network cases, `ktest-rxtest-uefi`, both WiC64 cases and 13 boot cases, all pass. Owner test: one boot per mode; `r8169.restart` / `r8169.health` lines in `kernel.log`.
+  - **N1 (ADR 0028)**, done:
+    - frames the device refuses (`Busy`) wait in a transmit queue in the stack and go out in order;
+    - smoltcp gets no transmit token while 64 frames wait;
+    - `net.stack:` counts frames that waited and frames dropped.
+    - Test: `ktest-usernet-txbusy-uefi` (`test.net.txbusy=4` refuses every 4th send): the socket programs still match Linux, with 27 frames waited and 0 dropped. Regression: `ktest-net` 11, usernet 3, rxtest, WiC64 2, `boot-uefi` 6, all pass.
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.

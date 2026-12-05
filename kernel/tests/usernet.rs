@@ -69,3 +69,21 @@ fn etc_resolv_conf_follows_the_network_configuration() {
     assert!(net::stack::parse_static("192.168.1.20/24,192.168.1.1,nonsense").is_none());
     kprintln!("user: /etc/resolv.conf from DHCP, static DNS servers parsed");
 }
+
+/// (Named to run after `socket_programs_...`: under an earlier name it ran
+/// first, before any traffic.)
+/// Review N1: frames the device refuses (`Busy`) wait in the stack's queue
+/// instead of being lost. With `test.net.txbusy=N` every Nth send attempt is
+/// refused; the socket programs above must still behave as on Linux, and
+/// nothing may have been dropped.
+#[test_case]
+fn tx_queue_refused_frames_wait_instead_of_being_lost() {
+    let (sent, queued, dropped) = net::stack::tx_counters().expect("network stack");
+    net::report();
+    let injected = kernel::boot::info().cmdline.split_whitespace().any(|w| w.starts_with("test.net.txbusy="));
+    assert_eq!(dropped, 0, "frames dropped from the transmit queue");
+    if injected {
+        assert!(queued > 0, "test.net.txbusy set, but no frame waited ({sent} sent)");
+    }
+    kprintln!("user: transmit queue: {sent} frames sent, {queued} waited for the device, {dropped} dropped{}", if injected { " (refusals injected)" } else { "" });
+}

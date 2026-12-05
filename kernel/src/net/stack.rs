@@ -12,6 +12,7 @@
 //!   stack moves to that one (several network chips, cable in the other).
 
 use alloc::string::String;
+use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -23,22 +24,90 @@ use smoltcp::time::Instant;
 use smoltcp::wire::{EthernetAddress, HardwareAddress, IpCidr, Ipv4Address, Ipv4Cidr};
 use spin::Mutex;
 
-use super::{MTU_FRAME, NetDevice};
+use super::{MTU_FRAME, NetDevice, NetError};
 use crate::{kprintln, time};
 
 struct Phy {
     dev: Arc<dyn NetDevice>,
     rx: Vec<u8>,
-    tx_errors: u64,
     rx_frames: u64,
-    tx_frames: u64,
+    tx: TxSide,
+}
+
+/// Transmit side (review N1): frames the device refused with `Busy` wait in
+/// `queue` and go out in order at the next poll; smoltcp gets no transmit
+/// token while the queue is at `TXQ_SOFT`, so it keeps data in its sockets
+/// instead of losing it.
+struct TxSide {
+    queue: VecDeque<Vec<u8>>,
+    errors: u64,
+    sent: u64,
+    /// Frames that had to wait, and frames lost because the queue was full.
+    queued: u64,
+    dropped: u64,
+    /// `test.net.txbusy=N`: every Nth send attempt is refused (tests).
+    inject_every: u64,
+    attempts: u64,
+}
+
+/// No new transmit token from this many waiting frames on; drop beyond
+/// `TXQ_HARD` (replies smoltcp makes while receiving).
+const TXQ_SOFT: usize = 64;
+const TXQ_HARD: usize = 128;
+
+impl TxSide {
+    fn new() -> TxSide {
+        let inject_every = crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("test.net.txbusy=")).and_then(|n| n.parse().ok()).unwrap_or(0);
+        TxSide { queue: VecDeque::new(), errors: 0, sent: 0, queued: 0, dropped: 0, inject_every, attempts: 0 }
+    }
+
+    fn try_send(&mut self, dev: &Arc<dyn NetDevice>, frame: &[u8]) -> Result<(), NetError> {
+        self.attempts += 1;
+        if self.inject_every > 0 && self.attempts % self.inject_every == 0 {
+            return Err(NetError::Busy);
+        }
+        dev.send(frame)
+    }
+
+    /// Sends waiting frames in order until the device is busy.
+    fn flush(&mut self, dev: &Arc<dyn NetDevice>) {
+        while let Some(f) = self.queue.pop_front() {
+            match self.try_send(dev, &f) {
+                Ok(()) => {}
+                Err(NetError::Busy) => {
+                    self.queue.push_front(f);
+                    return;
+                }
+                Err(_) => self.errors += 1,
+            }
+        }
+    }
+
+    /// A new frame from smoltcp: behind waiting ones, or straight out.
+    fn push(&mut self, dev: &Arc<dyn NetDevice>, frame: &[u8]) {
+        if self.queue.is_empty() {
+            match self.try_send(dev, frame) {
+                Ok(()) => return,
+                Err(NetError::Busy) => {}
+                Err(_) => {
+                    self.errors += 1;
+                    return;
+                }
+            }
+        }
+        if self.queue.len() >= TXQ_HARD {
+            self.dropped += 1;
+            return;
+        }
+        self.queued += 1;
+        self.queue.push_back(frame.to_vec());
+    }
 }
 
 struct Rx<'a>(&'a [u8]);
 struct Tx<'a> {
     dev: &'a Arc<dyn NetDevice>,
-    errors: &'a mut u64,
-    sent: &'a mut u64,
+    side: &'a mut TxSide,
 }
 
 /// Frames whose headers go into the log at start (ADR 0025: what arrives,
@@ -101,13 +170,11 @@ impl phy::TxToken for Tx<'_> {
     fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
         let mut buf = [0u8; MTU_FRAME];
         let r = f(&mut buf[..len]);
-        *self.sent += 1;
-        if *self.sent <= LOG_TX_FRAMES {
-            kprintln!("net.tx {}: {}", *self.sent, describe_frame(&buf[..len]));
+        self.side.sent += 1;
+        if self.side.sent <= LOG_TX_FRAMES {
+            kprintln!("net.tx {}: {}", self.side.sent, describe_frame(&buf[..len]));
         }
-        if self.dev.send(&buf[..len]).is_err() {
-            *self.errors += 1;
-        }
+        self.side.push(self.dev, &buf[..len]);
         r
     }
 }
@@ -128,11 +195,15 @@ impl Device for Phy {
         if self.rx_frames <= LOG_RX_FRAMES {
             kprintln!("net.rx {} at {} ms: {}", self.rx_frames, now_ms(), describe_frame(&self.rx[..n]));
         }
-        Some((Rx(&self.rx[..n]), Tx { dev: &self.dev, errors: &mut self.tx_errors, sent: &mut self.tx_frames }))
+        Some((Rx(&self.rx[..n]), Tx { dev: &self.dev, side: &mut self.tx }))
     }
 
     fn transmit(&mut self, _t: Instant) -> Option<Tx<'_>> {
-        Some(Tx { dev: &self.dev, errors: &mut self.tx_errors, sent: &mut self.tx_frames })
+        self.tx.flush(&self.dev);
+        if self.tx.queue.len() >= TXQ_SOFT {
+            return None;
+        }
+        Some(Tx { dev: &self.dev, side: &mut self.tx })
     }
 
     fn capabilities(&self) -> DeviceCapabilities {
@@ -249,6 +320,9 @@ impl Stack {
                 self.config.device = d.name().into();
                 self.restarts = d.restarts();
                 self.phy.dev = d;
+                // Frames for the old device (its MAC address) are dropped.
+                self.phy.tx.dropped += self.phy.tx.queue.len() as u64;
+                self.phy.tx.queue.clear();
                 self.link = false;
                 self.next_link_check = ms; // look at the new device's link now
                 return;
@@ -270,6 +344,7 @@ impl Stack {
     fn poll(&mut self) {
         self.watch_link();
         let t = now();
+        self.phy.tx.flush(&self.phy.dev);
         self.iface.poll(t, &mut self.phy, &mut self.sockets);
         let Some(h) = self.dhcp else { return };
         let event = self.sockets.get_mut::<dhcpv4::Socket>(h).poll();
@@ -317,7 +392,7 @@ pub fn init() {
     let devs = super::devices();
     let Some(dev) = devs.iter().find(|d| d.link_up()).or(devs.first()).cloned() else { return };
     let mac = dev.mac();
-    let mut phy = Phy { dev: dev.clone(), rx: vec![0u8; 2048], tx_errors: 0, rx_frames: 0, tx_frames: 0 };
+    let mut phy = Phy { dev: dev.clone(), rx: vec![0u8; 2048], rx_frames: 0, tx: TxSide::new() };
     let mut cfg = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
     cfg.random_seed = time::rdtsc() ^ u64::from_le_bytes([mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0x56, 0x42]);
     let iface = Interface::new(cfg, &mut phy, now());
@@ -399,7 +474,19 @@ pub fn report() {
             None => kprintln!("net.ip: {} waiting for DHCP", c.device),
         },
     }
-    if let Some((rx, tx, err, link)) = peek(|s| (s.phy.rx_frames, s.phy.tx_frames, s.phy.tx_errors, s.link)) {
-        kprintln!("net.stack: frames in {rx} out {tx} (send errors {err}), link {} at {} ms", if link { "up" } else { "down" }, now_ms());
+    if let Some((rx, tx, err, q, link)) = peek(|s| (s.phy.rx_frames, s.phy.tx.sent, s.phy.tx.errors, (s.phy.tx.queued, s.phy.tx.dropped, s.phy.tx.queue.len()), s.link)) {
+        kprintln!(
+            "net.stack: frames in {rx} out {tx} (send errors {err}; waited for the device {}, dropped {}, waiting now {}), link {} at {} ms",
+            q.0,
+            q.1,
+            q.2,
+            if link { "up" } else { "down" },
+            now_ms()
+        );
     }
+}
+
+/// (frames sent, frames that waited for the device, frames dropped): review N1.
+pub fn tx_counters() -> Option<(u64, u64, u64)> {
+    peek(|s| (s.phy.tx.sent, s.phy.tx.queued, s.phy.tx.dropped))
 }
