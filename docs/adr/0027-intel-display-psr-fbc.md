@@ -67,3 +67,28 @@ Register offsets from Linux (`i915_reg.h`, `intel_psr_regs.h`, `intel_fbc_regs.h
 
 QEMU has no Intel display engine: only the "no Intel graphics" path runs there (`igpu: none` in
 every QEMU boot log). The real test is LAPTOP-VEGA, `igpu` lines in `/logs/kernel.log`.
+
+## Addendum 1 (2026-12-05): owner test with this build. The PSR/FBC hypothesis is wrong
+
+LAPTOP-VEGA with the `f109d4f` build: the owner reports that it booted to the C64, both normally and
+with `cmdline: igpu.keep`. The saved log is from the `igpu.keep` boot. Its display state at boot
+is normal:
+- pipe A running (frame counter moving), plane 1 on;
+- surface 0 = the GOP framebuffer at aperture + 0;
+- **PSR off on all transcoders, FBC off**, no DC states allowed;
+- panel power on, backlight enabled, PWM duty 100%;
+- one DDI buffer on.
+
+So PSR and FBC were not what blanked the screen in that boot, and switching them off fixed
+nothing: there was nothing to switch off. The log of the boot without `igpu.keep` was
+overwritten, so whether PSR was on there is unknown. The log ends at 2.8 s, before the first
+timed dump, so there is no display state from later in the run.
+
+What the black boots had and these do not is still unknown. Two good boots after a run of black
+ones prove nothing for an intermittent fault. Changes from the round 10 build:
+- network bus mastering off before the IOMMU change, r8169 DMA only after its rings are set;
+- the watchdog;
+- the `igpu` step itself (reads only, with `igpu.keep`).
+
+The state dumps stay: on the next black boot they show whether the display engine still scans out
+the framebuffer (frame counter, plane, panel, backlight). PSR/FBC off stays as a harmless guard.

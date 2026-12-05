@@ -277,7 +277,8 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
   - **Made visible:**
     - boot watchdog: stall screen with the step and the log if VICE shows no frame within 8 s (ADR 0026);
     - Intel display engine state in the log at boot and 2/10/60 s after VICE's first frame: pipes, planes, PSR, FBC, panel power, backlight (ADR 0027).
-  - **Attempted fix, NOT verified:** PSR1, PSR2 and FBC are switched off if the GOP left them on (ADR 0027; `igpu.keep` skips this). The hypothesis is that the panel keeps showing its stored frame (PSR), but there is no register evidence from LAPTOP-VEGA yet.
+  - **Attempted fix, NOT verified:** PSR1, PSR2 and FBC are switched off if the GOP left them on (ADR 0027; `igpu.keep` skips this).
+  - **Owner test 2 (2026-12-05, build `f109d4f`):** booted to the C64 normally and with `igpu.keep`. The display state in the `igpu.keep` log is normal: PSR and FBC off, panel on, backlight 100%, and the plane scans out the GOP framebuffer. **The PSR/FBC hypothesis is wrong** (ADR 0027 addendum 1). The cause of the earlier black boots is unknown; two good boots do not prove a fix.
   - **Hardened:**
     - `nonet` (no network at all);
     - bus mastering off on every network controller before firmware DMA protection goes off;
@@ -290,7 +291,7 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - full qemu suite 131/132: the one failure was the known `ktest-storage-uefi` USB-fixture timeout, which passed when rerun alone (8.0 s). After a final stall-screen fix (log fitted to the rows left, step timeline added), `watchdog-stall-uefi` and the 13 boot cases were rerun: all pass;
     - the `igpu` code has no QEMU test: QEMU has no Intel display engine.
   - **Open:**
-    - the black screen itself (owner test with this build);
+    - the cause of the black screen (intermittent; the next black boot leaves the display state in `kernel.log`, if the machine runs for 70 s);
     - the 10 + 10 boots required by the issue;
     - the RTL8168H receive fault.
 - [x] **Network round 7 (LAPTOP-VEGA kernel.log 6, 2026-12-04)**: the RTL8168H ignores the end-of-ring bit of our 64-entry ring and writes statuses and frames past it (DMA to address 0, VICE crash). Rings now 256 entries = one page as Linux (ADR 0025 addendum 6). qemu 129/129. Owner test pending.
