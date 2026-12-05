@@ -88,3 +88,29 @@ Test (`ktest-usernet-txbusy-uefi`, `test.net.tcptimeout=3000`, kernel test
 
 Not covered by a test: a reset after the handshake (needs a host server that aborts with
 RST; std cannot do that).
+
+## N4: a link that stays down loses its address; fail-over to another device
+
+Before: a stopped device (r8169 `stop_for_good`) or a pulled cable turned `link_up()` false.
+But `watch_link` only acted on that when there was no address. The interface kept its lease,
+`getsockname` and the WiC64 still reported it, and a second device with link was never used.
+
+Decision:
+- If the current device has had no link for 5 s (`LINK_GRACE_MS`): a DHCP address is dropped
+  (address, default route and DNS cleared, DHCP reset), logged as
+  `net: address A dropped at T ms: X has had no link for N ms`.
+- If another device has link, the stack switches to it, as before when there was no address.
+  A static address is kept and moves to the new device.
+- New connections then fail at once (no address). Open ones end through N3's timeout.
+- An outage shorter than 5 s keeps everything: a reseated cable, or an r8169 restart (W1),
+  which takes milliseconds.
+- The DHCP lease line now names the device (`... at T ms on virtio0`).
+
+Alternative: drop the address at once on link down. Rejected: every cable reseat and driver
+restart would cost a new lease and break open connections.
+
+Test (`net-failover-uefi`): virtio-net and e1000, each on its own QEMU user-mode NAT. After the
+first lease (on virtio0), QMP `set_link`:
+1. Down for 2 s, then up: no address dropped, no switch.
+2. Down for good: the address is dropped 5000 ms later. The stack switches to e1000-0 and
+   gets a lease there 2 ms after the switch (5.2 s after the link went down).

@@ -286,10 +286,17 @@ pub struct Stack {
     /// The device's restart count at the last check (`NetDevice::restarts`).
     restarts: u32,
     next_link_check: u64,
+    /// Since when (ms) the device has had no link (or was stopped); review N4.
+    down_since: Option<u64>,
 }
 
 /// How often the link is looked at (a register read per device).
 const LINK_CHECK_MS: u64 = 100;
+
+/// A link down this long (or a stopped device) loses its DHCP address, and
+/// the stack moves to another device with link (review N4). Shorter outages
+/// (a cable reseated, a driver restart) keep it.
+const LINK_GRACE_MS: u64 = 5000;
 
 fn now_ms() -> u64 {
     time::now_ns() / 1_000_000
@@ -358,13 +365,29 @@ impl Stack {
             }
         }
         let up = self.phy.dev.link_up();
-        if !up && self.config.address.is_none() {
+        // Review N4: a link that stays down (a stopped device reports no
+        // link) loses its DHCP address: sockets and the WiC64 stop seeing
+        // it, new connections fail at once, DHCP starts over.
+        if up {
+            self.down_since = None;
+        } else if self.down_since.is_none() {
+            self.down_since = Some(ms);
+        }
+        let down_long = self.down_since.is_some_and(|t| ms - t >= LINK_GRACE_MS);
+        if down_long && self.config.source == "dhcp" && self.config.address.is_some() {
+            self.forget_lease(&alloc::format!("{} has had no link for {} ms", self.phy.dev.name(), ms - self.down_since.unwrap_or(ms)));
+        }
+        if !up && (self.config.address.is_none() || down_long) {
             let other = super::devices().into_iter().find(|d| !Arc::ptr_eq(d, &self.phy.dev) && d.link_up());
             if let Some(d) = other {
                 kprintln!("net: {} has no link, {} has: switching at {ms} ms", self.phy.dev.name(), d.name());
                 self.iface.set_hardware_addr(HardwareAddress::Ethernet(EthernetAddress(d.mac())));
-                self.iface.update_ip_addrs(|a| a.clear());
-                self.iface.routes_mut().remove_default_ipv4_route();
+                // A static address moves with the stack to the new device.
+                if self.config.source != "static" {
+                    self.iface.update_ip_addrs(|a| a.clear());
+                    self.iface.routes_mut().remove_default_ipv4_route();
+                }
+                self.down_since = None;
                 self.config.device = d.name().into();
                 self.restarts = d.restarts();
                 self.phy.dev = d;
@@ -387,6 +410,22 @@ impl Stack {
                 self.sockets.get_mut::<dhcpv4::Socket>(h).reset();
             }
         }
+    }
+
+    /// Drops the DHCP address and default route and starts DHCP over.
+    fn forget_lease(&mut self, why: &str) {
+        let old = self.config.address;
+        self.iface.update_ip_addrs(|a| a.clear());
+        self.iface.routes_mut().remove_default_ipv4_route();
+        self.config.address = None;
+        self.config.gateway = None;
+        self.config.dns.clear();
+        self.config.configured_ms = None;
+        if let Some(h) = self.dhcp {
+            self.sockets.get_mut::<dhcpv4::Socket>(h).reset();
+        }
+        kprintln!("net: address {} dropped at {} ms: {why}", old.map_or("-".into(), |a| alloc::format!("{a}")), now_ms());
+        crate::logsave::request();
     }
 
     fn poll(&mut self) {
@@ -415,7 +454,7 @@ impl Stack {
                 self.config.gateway = router;
                 self.config.dns = dns;
                 self.config.configured_ms = Some(time::now_ns() / 1_000_000);
-                kprintln!("net: dhcp lease {addr} gateway {router:?} dns {:?} at {} ms", self.config.dns, now_ms());
+                kprintln!("net: dhcp lease {addr} gateway {router:?} dns {:?} at {} ms on {}", self.config.dns, now_ms(), self.config.device);
                 crate::logsave::request();
             }
             Some(dhcpv4::Event::Deconfigured) => {
@@ -451,6 +490,7 @@ pub fn init() {
         dhcp: None,
         config: NetConfig { device: dev.name().into(), ..Default::default() },
         link: false,
+        down_since: None,
         restarts: 0,
         next_link_check: 0,
     };

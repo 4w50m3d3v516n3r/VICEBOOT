@@ -160,6 +160,8 @@ Open / not yet verified:
 - Gamepad → C64 joystick port assignment and configuration: Phase 10 menu (default pad 0 → port 2).
 - Real hardware: internal keyboard (PS/2), USB keyboard, mouse and gamepad **work on LAPTOP-VEGA**. **Touchpad does not work** (likely I2C-HID: needs Intel Serial IO I2C + ACPI device discovery; candidate for after Step 1, a USB mouse is the workaround). DESKTOP-ORION not tried.
 - **Intermittent:** `ktest-smp-pmtimer-uefi` (4 CPUs reading QEMU's PM timer concurrently) failed twice in full-suite runs, with different symptoms (84 ticks / 100 ms, later 198 ticks / 100 ms). 10/10 isolated runs and the following full run passed. The test now measures each window with three clocks (APIC ticks, now_ns, raw TSC), so the next occurrence shows which one is off. Suspected: host load on the nested KVM (QEMU serialises PM-timer reads in userspace), not yet proven.
+  - 2026-12-05, third occurrence (full run after N4): CPU 0 got 84 ticks in 100 ms, CPUs 1-3 got 97-100, and all three clocks agree on 100 ms (now_ns 100.010 ms, TSC 100 ms). So the clocks are fine: CPU 0 missed timer interrupts. CPU 0's tick also polls the network, and a DHCP frame was being received and logged to serial at that moment. That points to review item M1 (network polling off CPU 0); not proven yet.
+  - Not a regression from the review work: 6 isolated runs each, same command. Before N1-N4 (555b754): 2 of 6 failed; CPU 0 got 104/84/86/105/96/84 ticks, CPUs 1-3 98-102. After N4: 1 of 6 failed; CPU 0 got 90/93/91/68/100/100. Only CPU 0 loses ticks, and it is the CPU whose tick polls USB, serial, audio, iGPU and the network. To be revisited with M1.
 
 ## Phase 4: Storage (ADR 0012)
 
@@ -289,6 +291,10 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - keep-alive 60 s and timeout 120 s on every TCP connection, 30 s while lingering;
     - `SO_ERROR`, the first `recv` and a blocking `connect` report the cause once: `ETIMEDOUT`, `ECONNRESET` or `ECONNREFUSED`.
     - Test (`tcp_dead_peer_times_out` in `ktest-usernet-txbusy-uefi`): an idle live connection stays open for 1.5 timeouts; a silent peer closes it 3000 ms after its last segment (timeout 3000 ms); a closed port is refused. A reset after the handshake is not tested.
+  - **N4 (ADR 0028)**, done:
+    - a device without link for 5 s (or stopped) loses its DHCP address, and the stack moves to another device with link (a static address moves with it);
+    - shorter outages keep the address.
+    - Test `net-failover-uefi` (virtio + e1000, QMP `set_link`): a 2 s flap keeps the lease; a lasting outage drops it after 5000 ms, and e1000-0 has a new lease 5.2 s after the link went down.
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.

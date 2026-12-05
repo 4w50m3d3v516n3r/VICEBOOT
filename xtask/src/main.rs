@@ -776,6 +776,67 @@ fn watchdog_case(fw: Fw, img: &Path) -> R<CaseResult> {
     })
 }
 
+/// Review N4: two NICs on separate user-mode NATs. After the first DHCP lease
+/// the active NIC's link goes down (QMP `set_link`); after 5 s the stack
+/// drops the address, switches to the other NIC and gets a new lease there.
+fn failover_case(fw: Fw, img: &Path) -> R<CaseResult> {
+    let name = format!("net-failover-{}", fw_tag(fw));
+    if !selected(&name) {
+        return Ok(skipped(name));
+    }
+    let extra = ["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0,id=nic0", "-netdev", "user,id=n1", "-device", "e1000,netdev=n1,id=nic1"];
+    let live = cache().join("serial").join(format!("{name}.log"));
+    let t0 = Instant::now();
+    let r = qemu::run_session(fw, img, &qemu::log_path(&name), Duration::from_secs(60), &name, &extra, "net: dhcp lease ", |q| {
+        let log = std::fs::read_to_string(&live).unwrap_or_default();
+        let first = log.lines().find(|l| l.starts_with("net: dhcp lease ")).ok_or("no lease line")?.to_string();
+        let (id, other) = if first.ends_with(" on e1000-0") { ("nic1", "virtio") } else if first.contains(" on virtio") { ("nic0", "e1000") } else { return Err(format!("lease on an unexpected device: {first}")) };
+        // A short outage (2 s, under the 5 s grace) keeps the address.
+        q.execute("set_link", serde_json::json!({ "name": id, "up": false }))?;
+        std::thread::sleep(Duration::from_secs(2));
+        q.execute("set_link", serde_json::json!({ "name": id, "up": true }))?;
+        std::thread::sleep(Duration::from_secs(4));
+        let log = std::fs::read_to_string(&live).unwrap_or_default();
+        let flap: Vec<&str> = log.lines().skip_while(|l| *l != first).filter(|l| l.starts_with("net: ")).collect();
+        if flap.iter().any(|l| l.contains(" dropped at ") || l.contains("switching")) || !flap.iter().any(|l| l.contains(" link up at ")) {
+            return Err(format!("2 s link flap: {flap:?}"));
+        }
+        let mark = flap.last().map(|l| l.to_string()).unwrap_or(first.clone());
+        q.execute("set_link", serde_json::json!({ "name": id, "up": false }))?;
+        let down = Instant::now();
+        loop {
+            let log = std::fs::read_to_string(&live).unwrap_or_default();
+            let after: Vec<&str> = log.lines().skip_while(|l| *l != mark).skip(1).collect();
+            if let Some(l) = after.iter().find(|l| l.starts_with("net: dhcp lease ") && l.contains(&format!(" on {other}"))) {
+                return Ok((first.clone(), l.to_string(), down.elapsed()));
+            }
+            if down.elapsed() > Duration::from_secs(25) {
+                return Err(format!("no new lease on {other} 25 s after the link went down: {:?}", after.iter().filter(|l| l.starts_with("net: ")).collect::<Vec<_>>()));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    });
+    let (log, first, second, took) = match r {
+        Ok((log, Ok((a, b, t)))) => (log, a, b, t),
+        Ok((_, Err(e))) | Err(e) => return Ok(CaseResult { suite: "qemu", name, ok: false, detail: e }),
+    };
+    let mut problems = Vec::new();
+    for want in ["net: address 10.0.2.15/24 dropped at ", "has no link, ", ": switching at "] {
+        if !log.contains(want) {
+            problems.push(format!("log lacks {want:?}"));
+        }
+    }
+    if took < Duration::from_secs(5) {
+        problems.push(format!("switched after {:.1} s, before the 5 s grace", took.as_secs_f64()));
+    }
+    if log.contains("VICEBOOT: boot stalled") {
+        problems.push("boot stalled".into());
+    }
+    let ok = problems.is_empty();
+    let detail = if ok { format!("{:.1} s; {first} -> 2 s flap kept it -> link down -> {second} after {:.1} s", t0.elapsed().as_secs_f64(), took.as_secs_f64()) } else { problems.join("; ") };
+    Ok(CaseResult { suite: "qemu", name, ok, detail })
+}
+
 /// `nonet` (ADR 0026): with a virtio NIC attached, no network device is
 /// registered, the network says it is off, and VICE still reaches READY.
 fn nonet_case(fw: Fw, img: &Path) -> R<CaseResult> {
@@ -1162,6 +1223,10 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     if selected("watchdog-stall-uefi") {
         let w = make_images_with(&k, &dir, "watchdog-stall", Some("test.stall=net"))?;
         results.push(watchdog_case(Fw::Uefi, &w.img)?);
+    }
+    if selected("net-failover-uefi") {
+        let w = make_images_with(&k, &dir, "net-failover", None)?;
+        results.push(failover_case(Fw::Uefi, &w.img)?);
     }
     if selected("nonet-uefi") {
         let w = make_images_with(&k, &dir, "nonet", Some("nonet"))?;
