@@ -39,6 +39,16 @@ pub struct TcpSocket {
     reported: AtomicBool,
 }
 
+/// Linux `poll` event bits (asm-generic/poll.h).
+pub const POLLIN: u16 = 0x1;
+pub const POLLOUT: u16 = 0x4;
+pub const POLLERR: u16 = 0x8;
+pub const POLLHUP: u16 = 0x10;
+pub const POLLNVAL: u16 = 0x20;
+pub const POLLRDNORM: u16 = 0x40;
+pub const POLLWRNORM: u16 = 0x100;
+pub const POLLRDHUP: u16 = 0x2000;
+
 /// Why a connection ended without a normal close (`SO_ERROR`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseCause {
@@ -206,14 +216,46 @@ impl TcpSocket {
         self.peek(|s| s.local_endpoint()).ok().flatten()
     }
 
-    /// (data can be read now, data can be queued now, the peer closed or the
-    /// connection is gone): what poll/select report.
+    /// Linux poll bits for this connection, as `tcp_poll` computes them
+    /// (review N7):
+    /// - peer sent FIN (receive side shut): IN + RDHUP, and OUT while we may send;
+    /// - we sent FIN (send side shut): OUT, so a write fails at once (EPIPE);
+    /// - both, or closed: HUP;
+    /// - an error not yet reported (reset, refused, timed out): ERR.
+    pub fn poll_mask(&self) -> u16 {
+        use tcp::State::*;
+        let err = self.close_cause().is_some() && !self.reported.load(Ordering::Relaxed);
+        let m = self.peek(|s| {
+            let st = s.state();
+            let rcv_shut = matches!(st, CloseWait | LastAck | Closing | TimeWait | Closed);
+            let snd_shut = matches!(st, FinWait1 | FinWait2 | Closing | LastAck | TimeWait | Closed);
+            let mut m = 0;
+            if rcv_shut && snd_shut {
+                m |= POLLHUP;
+            }
+            if rcv_shut || s.can_recv() {
+                m |= POLLIN | POLLRDNORM;
+            }
+            if rcv_shut {
+                m |= POLLRDHUP;
+            }
+            if !matches!(st, Listen | SynSent | SynReceived) && (snd_shut || s.can_send()) {
+                m |= POLLOUT | POLLWRNORM;
+            }
+            m
+        });
+        match m {
+            Ok(m) if err => m | POLLERR,
+            Ok(m) => m,
+            Err(_) => POLLHUP | POLLERR,
+        }
+    }
+
+    /// (readable, writable, hang-up) as select sees them: readable includes
+    /// HUP and ERR, writable includes ERR (Linux `POLLIN_SET`/`POLLOUT_SET`).
     pub fn readiness(&self) -> (bool, bool, bool) {
-        self.peek(|s| {
-            let gone = !s.is_open() || (!s.may_recv() && !s.is_listening() && !matches!(s.state(), tcp::State::SynSent | tcp::State::SynReceived));
-            (s.can_recv() || gone, s.can_send(), gone)
-        })
-        .unwrap_or((true, false, true))
+        let m = self.poll_mask();
+        (m & (POLLIN | POLLHUP | POLLERR) != 0, m & (POLLOUT | POLLERR) != 0, m & POLLHUP != 0)
     }
 
     /// The connection attempt failed (refused or reset before it was established).

@@ -17,7 +17,7 @@ use smoltcp::wire::{IpAddress, Ipv4Address};
 use spin::Mutex;
 
 use super::sys::{EAGAIN, EBADF, EINVAL, ENOTTY, Fd, FdRef, R, fd_get_pub as fd_get, get, put, ubuf, ubuf_mut, with_proc_pub as with_proc};
-use crate::net::tcp::{CloseCause, TcpSocket};
+use crate::net::tcp::{CloseCause, POLLERR, POLLHUP, POLLIN, POLLNVAL, POLLOUT, POLLRDNORM, POLLWRNORM, TcpSocket};
 use crate::net::udp::UdpSocket;
 use crate::time;
 
@@ -493,24 +493,35 @@ pub fn is_nonblock(f: &FdRef) -> bool {
     }
 }
 
-/// (readable, writable, hang-up) for poll/select.
-pub fn readiness(f: &FdRef) -> (bool, bool, bool) {
+/// Linux poll bits of a descriptor (review N7: TCP as `tcp_poll` does it).
+pub fn mask(f: &FdRef) -> u16 {
+    const IN: u16 = POLLIN | POLLRDNORM;
+    const OUT: u16 = POLLOUT | POLLWRNORM;
+    let rw = |r: bool, w: bool| if r { IN } else { 0 } | if w { OUT } else { 0 };
     match &*f.lock() {
-        Fd::Console(0) => (true, false, false),
-        Fd::Console(_) => (false, true, false),
-        Fd::File { .. } | Fd::Dir { .. } => (true, true, false),
+        Fd::Console(0) => IN,
+        Fd::Console(_) => OUT,
+        Fd::File { .. } | Fd::Dir { .. } => IN | OUT,
         Fd::Tcp(t) => match &t.state {
-            TcpState::Conn(s) => s.readiness(),
-            TcpState::Listening { pool, .. } => (pool.iter().any(|s| s.is_connected() || s.readiness().0), false, false),
-            TcpState::Fresh(_) => (false, false, true),
+            TcpState::Conn(s) => s.poll_mask(),
+            TcpState::Listening { pool, .. } => rw(pool.iter().any(|s| s.is_connected() || s.readiness().0), false),
+            // Not connected (Linux TCP_CLOSE): writable and hung up.
+            TcpState::Fresh(_) => OUT | POLLHUP,
         },
-        Fd::Udp(u) => (u.sock.as_ref().is_some_and(|s| s.can_recv()), true, false),
-        Fd::Event { count, .. } => (*count > 0, *count < u64::MAX - 1, false),
+        Fd::Udp(u) => rw(u.sock.as_ref().is_some_and(|s| s.can_recv()), true),
+        Fd::Event { count, .. } => rw(*count > 0, *count < u64::MAX - 1),
         Fd::Dev(d) => {
             let (r, w) = super::dev::readiness(*d);
-            (r, w, false)
+            rw(r, w)
         }
     }
+}
+
+/// (readable, writable, hang-up) for select: readable includes HUP and ERR,
+/// writable includes ERR (Linux `POLLIN_SET` / `POLLOUT_SET`).
+pub fn readiness(f: &FdRef) -> (bool, bool, bool) {
+    let m = mask(f);
+    (m & (POLLIN | POLLRDNORM | POLLHUP | POLLERR) != 0, m & (POLLOUT | POLLWRNORM | POLLERR) != 0, m & POLLHUP != 0)
 }
 
 /// poll/ppoll: `struct pollfd { int fd; short events; short revents; }`.
@@ -525,24 +536,14 @@ pub fn poll(fds: u64, n: u64, timeout_ms: Option<u64>) -> R {
         for i in 0..n as usize {
             let e = &mut buf[i * 8..i * 8 + 8];
             let fd = i32::from_le_bytes(e[0..4].try_into().unwrap());
-            let events = i16::from_le_bytes([e[4], e[5]]);
-            let mut rev: i16 = 0;
+            let events = u16::from_le_bytes([e[4], e[5]]);
+            let mut rev: u16 = 0;
             if fd >= 0 {
-                match fd_get(fd as u64) {
-                    Ok(f) => {
-                        let (r, w, h) = readiness(&f);
-                        if r && events & 1 != 0 {
-                            rev |= 1; // POLLIN
-                        }
-                        if w && events & 4 != 0 {
-                            rev |= 4; // POLLOUT
-                        }
-                        if h {
-                            rev |= 16; // POLLHUP
-                        }
-                    }
-                    Err(_) => rev = 32, // POLLNVAL
-                }
+                // Asked-for events, plus ERR and HUP always (as Linux).
+                rev = match fd_get(fd as u64) {
+                    Ok(f) => mask(&f) & (events | POLLERR | POLLHUP),
+                    Err(_) => POLLNVAL,
+                };
             }
             e[6..8].copy_from_slice(&rev.to_le_bytes());
             if rev != 0 {

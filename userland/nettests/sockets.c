@@ -3,6 +3,7 @@
  * The host side (xtask/src/sockhost.rs) runs a TCP echo server, a UDP echo
  * server, and a client that connects to LISTEN_PORT, sends "hello server\n"
  * and expects "HELLO SERVER\n". Output is the same on Linux and VICEBOOT. */
+#define _GNU_SOURCE /* POLLRDHUP */
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -153,6 +154,28 @@ int main(int argc, char **argv) {
     printf("MSG_DONTWAIT tcp on an empty blocking socket: %s\n", nd < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? "EAGAIN" : "WRONG");
     close(s);
 
+    /* 2d. A refused non-blocking connect (nothing listens on port 47099):
+     * poll shows ERR and HUP; SO_ERROR reports and clears the error, so the
+     * next poll has no ERR (review N7). */
+    {
+        int r = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        struct sockaddr_in ra = addr(host, 47099);
+        connect(r, (struct sockaddr *)&ra, sizeof ra);
+        struct pollfd rp = { r, 0, 0 }; /* ERR and HUP are always reported */
+        poll(&rp, 1, 5000);
+        rp.events = POLLIN | POLLOUT;
+        poll(&rp, 1, 0);
+        printf("poll after a refused connect: %#x\n", rp.revents);
+        int err = 0;
+        socklen_t el = sizeof err;
+        getsockopt(r, SOL_SOCKET, SO_ERROR, &err, &el);
+        printf("SO_ERROR: %s\n", err == ECONNREFUSED ? "ECONNREFUSED" : "WRONG");
+        rp.revents = 0;
+        poll(&rp, 1, 0);
+        printf("poll after SO_ERROR: %#x\n", rp.revents);
+        close(r);
+    }
+
     /* 3. UDP: three datagrams to the echo server. */
     int u = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in ua = addr(host, udp);
@@ -270,6 +293,24 @@ int main(int argc, char **argv) {
     line[n] = 0;
     for (size_t i = 0; i < n; i++) line[i] = toupper((unsigned char)line[i]);
     send(c, line, n, 0);
+    /* 5b. poll bits as Linux sets them (review N7). The host client closes
+     * after reading the reply: a half-close (IN|OUT|RDHUP, no HUP). After
+     * our shutdown(SHUT_WR) both directions are closed: HUP as well. */
+    /* Wait for the change with only the event that changes (POLLOUT is
+     * ready all along and would end the wait at once), then one snapshot
+     * with the full set. */
+    short want = POLLIN | POLLOUT | POLLRDHUP;
+    struct pollfd hp = { c, POLLRDHUP, 0 };
+    poll(&hp, 1, 5000);
+    hp.events = want;
+    poll(&hp, 1, 0);
+    printf("poll after the peer closed: %#x\n", hp.revents);
+    shutdown(c, SHUT_WR);
+    hp.events = 0; /* HUP is always reported */
+    poll(&hp, 1, 5000);
+    hp.events = want;
+    poll(&hp, 1, 0);
+    printf("poll after both sides closed: %#x\n", hp.revents);
     line[n ? n - 1 : 0] = 0;
     printf("served: %s\n", line);
     close(c);

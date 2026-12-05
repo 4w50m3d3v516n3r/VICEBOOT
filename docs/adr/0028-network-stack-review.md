@@ -179,3 +179,34 @@ Tests:
     block;
   - a re-seed happens after 1.25 MiB;
   - jitter entropy differs between calls.
+
+## N7: poll bits as Linux sets them
+
+Before:
+- `POLLHUP` came as soon as the peer sent FIN, while we could still send.
+- `POLLERR` and `POLLRDHUP` were never set.
+- `poll` built `revents` from a (readable, writable, hang-up) tuple.
+
+Decision: one Linux-style mask per descriptor (`sock::mask`), and for TCP
+`TcpSocket::poll_mask`, which follows `tcp_poll`:
+- receive side shut (peer FIN: CloseWait, LastAck, Closing, TimeWait, Closed): `POLLIN` and
+  `POLLRDHUP`;
+- send side shut (our FIN: FinWait1/2, Closing, LastAck, TimeWait, Closed): `POLLOUT`, so a
+  write fails at once instead of blocking;
+- both, or closed: `POLLHUP`;
+- an error not yet reported (N3: refused, reset, timed out): `POLLERR`, until `SO_ERROR` or
+  `recv` reports it;
+- a socket that is not connected: `POLLOUT | POLLHUP`, as Linux reports for `TCP_CLOSE`.
+
+`poll` returns `mask & (events | POLLERR | POLLHUP)`. `select` treats HUP/ERR as readable and
+ERR as writable (Linux `POLLIN_SET`/`POLLOUT_SET`).
+
+Test: `userland/nettests/sockets.c` 2d and 5b, output identical to Linux:
+- refused non-blocking connect `0x1d`, after `SO_ERROR` `0x15`;
+- peer half-close `0x2005`;
+- after our `shutdown(SHUT_WR)` as well `0x2015`.
+
+The test's first version polled with `POLLOUT` in the events, which is ready all along. It
+printed a snapshot taken before the FIN arrived, so its "Linux" value (`0x4`) checked nothing.
+Found by running the binary on Linux by hand. Now it waits for the change with only the
+changing event (or `events = 0` for HUP/ERR), then takes one snapshot with the full set.

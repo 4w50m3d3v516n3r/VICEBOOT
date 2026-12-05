@@ -303,6 +303,10 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - `getrandom`, TCP sequence numbers and ephemeral ports come from a ChaCha20 generator with fast key erasure (`shared/chacha`, RFC 8439 vectors in `host-chacha`);
     - seeded from RDSEED, else RDRAND, else TSC jitter (logged as weak); re-seeded every 60 s and every 1 MiB.
     - Tests: `ktest-random-{bios,uefi}` (jitter, QEMU's default CPU) and `ktest-random-rdrand-uefi` (`-cpu max`: rdseed).
+  - **N7 (ADR 0028)**, done:
+    - poll bits as Linux's `tcp_poll` sets them: a peer half-close is `POLLIN | POLLRDHUP` (no `POLLHUP`), `POLLHUP` only when both sides are closed, `POLLERR` for an unreported error;
+    - `select` follows the same mask.
+    - Test: `sockets.c` 2d/5b, identical to Linux (refused `0x1d` -> `0x15` after `SO_ERROR`, half-close `0x2005`, both closed `0x2015`).
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.
