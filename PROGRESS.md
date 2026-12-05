@@ -295,6 +295,10 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - a device without link for 5 s (or stopped) loses its DHCP address, and the stack moves to another device with link (a static address moves with it);
     - shorter outages keep the address.
     - Test `net-failover-uefi` (virtio + e1000, QMP `set_link`): a 2 s flap keeps the lease; a lasting outage drops it after 5000 ms, and e1000-0 has a new lease 5.2 s after the link went down.
+  - **N5 (ADR 0028)**, done:
+    - `MSG_PEEK` (TCP and UDP) and `MSG_DONTWAIT` on `send`/`recv` and their `msg` forms;
+    - a UDP datagram longer than the buffer is cut, as on Linux (it used to be dropped while `recv` kept waiting).
+    - Test: `sockets.c` sections 2c/3d, output identical to Linux (usernet 3 of 3).
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.

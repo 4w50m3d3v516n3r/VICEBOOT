@@ -114,3 +114,26 @@ first lease (on virtio0), QMP `set_link`:
 1. Down for 2 s, then up: no address dropped, no switch.
 2. Down for good: the address is dropped 5000 ms later. The stack switches to e1000-0 and
    gets a lease there 2 ms after the switch (5.2 s after the link went down).
+
+## N5: MSG_PEEK, MSG_DONTWAIT, and UDP truncation
+
+Before:
+- `sendto`/`recvfrom`/`sendmsg`/`recvmsg` ignored their flags argument.
+- `recv(MSG_PEEK)` consumed the data.
+- `recv(MSG_DONTWAIT)` on a blocking socket blocked.
+
+Decision, as Linux does:
+- `MSG_PEEK` (0x2): TCP uses smoltcp `peek_slice`, and the bytes stay queued. UDP copies from
+  smoltcp `peek()`, and the datagram stays queued.
+- `MSG_DONTWAIT` (0x40): this one call is non-blocking (`EAGAIN`).
+- `MSG_NOSIGNAL` needs nothing, because there are no signals. Other flags are ignored as
+  before.
+
+Found on the way: smoltcp's UDP `recv_slice` dequeues the datagram before it finds the
+buffer too short, and the kernel then dropped it. A short-buffer `recv` lost the datagram and
+went on waiting. Now the first bytes are returned and the rest is discarded, as on Linux.
+
+Test: `userland/nettests/sockets.c`, output identical to Linux (`ktest-usernet-*`):
+- 2c: TCP `MSG_PEEK`, then `recv`, give the same 6 bytes; `MSG_DONTWAIT` on an empty
+  blocking socket gives `EAGAIN`.
+- 3d: UDP `MSG_PEEK` gives the 11-byte datagram; a 5-byte `recv` then gives its first 5 bytes.

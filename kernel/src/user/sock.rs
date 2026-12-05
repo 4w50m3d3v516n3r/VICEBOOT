@@ -38,6 +38,11 @@ pub const ECONNREFUSED: i64 = 111;
 pub const ECONNRESET: i64 = 104;
 pub const EINPROGRESS: i64 = 115;
 
+/// recv/send flags (review N5); MSG_NOSIGNAL (0x4000) needs nothing: there
+/// are no signals.
+const MSG_PEEK: u64 = 0x2;
+const MSG_DONTWAIT: u64 = 0x40;
+
 /// The errno for why a connection ended (review N3).
 fn cause_errno(c: CloseCause) -> i64 {
     match c {
@@ -285,8 +290,9 @@ pub fn connect(fd: u64, addr: u64, len: u64) -> R {
 }
 
 /// send/sendto and write on sockets.
-pub fn send(fd: &FdRef, buf: &[u8], to: Option<(Ipv4Address, u16)>) -> R {
-    let nonblock = match &*fd.lock() {
+pub fn send(fd: &FdRef, buf: &[u8], to: Option<(Ipv4Address, u16)>, flags: u64) -> R {
+    let nonblock = flags & MSG_DONTWAIT != 0;
+    let nonblock = nonblock | match &*fd.lock() {
         Fd::Tcp(t) => t.nonblock,
         Fd::Udp(u) => u.nonblock,
         _ => return Err(ENOTSOCK),
@@ -331,8 +337,10 @@ pub fn send(fd: &FdRef, buf: &[u8], to: Option<(Ipv4Address, u16)>) -> R {
 type RecvResult = Result<(i64, Option<(Ipv4Address, u16)>), i64>;
 
 /// recv/recvfrom and read on sockets. Returns (bytes, sender for UDP).
-pub fn recv(fd: &FdRef, buf: &mut [u8]) -> Result<(i64, Option<(Ipv4Address, u16)>), i64> {
-    let nonblock = match &*fd.lock() {
+pub fn recv(fd: &FdRef, buf: &mut [u8], flags: u64) -> Result<(i64, Option<(Ipv4Address, u16)>), i64> {
+    let peek = flags & MSG_PEEK != 0;
+    let nonblock = flags & MSG_DONTWAIT != 0;
+    let nonblock = nonblock | match &*fd.lock() {
         Fd::Tcp(t) => t.nonblock,
         Fd::Udp(u) => u.nonblock,
         _ => return Err(ENOTSOCK),
@@ -346,7 +354,7 @@ pub fn recv(fd: &FdRef, buf: &mut [u8]) -> Result<(i64, Option<(Ipv4Address, u16
                     res = Some(Err(EINVAL));
                     return true;
                 };
-                if let Ok(Some((n, a, p))) = s.recv_from(buf) {
+                if let Ok(Some((n, a, p))) = if peek { s.peek_from(buf) } else { s.recv_from(buf) } {
                     res = Some(Ok((n as i64, Some((a, p)))));
                     return true;
                 }
@@ -357,7 +365,7 @@ pub fn recv(fd: &FdRef, buf: &mut [u8]) -> Result<(i64, Option<(Ipv4Address, u16
                     res = Some(Err(ENOTCONN));
                     return true;
                 };
-                match s.recv(buf) {
+                match if peek { s.peek_data(buf) } else { s.recv(buf) } {
                     Ok(0) => false,
                     Ok(n) => {
                         res = Some(Ok((n as i64, None)));
@@ -377,15 +385,15 @@ pub fn recv(fd: &FdRef, buf: &mut [u8]) -> Result<(i64, Option<(Ipv4Address, u16
     res.unwrap_or(Err(EAGAIN))
 }
 
-pub fn sendto(fd: u64, buf: u64, len: u64, addr: u64, alen: u64) -> R {
+pub fn sendto(fd: u64, buf: u64, len: u64, flags: u64, addr: u64, alen: u64) -> R {
     let to = if addr != 0 { Some(sockaddr(addr, alen)?) } else { None };
     let f = fd_get(fd)?;
-    send(&f, ubuf(buf, len)?, to)
+    send(&f, ubuf(buf, len)?, to, flags)
 }
 
-pub fn recvfrom(fd: u64, buf: u64, len: u64, addr: u64, lenptr: u64) -> R {
+pub fn recvfrom(fd: u64, buf: u64, len: u64, flags: u64, addr: u64, lenptr: u64) -> R {
     let f = fd_get(fd)?;
-    let (n, from) = recv(&f, ubuf_mut(buf, len)?)?;
+    let (n, from) = recv(&f, ubuf_mut(buf, len)?, flags)?;
     if let Some((a, p)) = from {
         put_sockaddr(addr, lenptr, a, p)?;
     }
@@ -616,7 +624,7 @@ fn msghdr(msg: u64) -> Result<([u64; 7], Vec<[u64; 2]>), i64> {
     Ok((m, iovs))
 }
 
-pub fn sendmsg(fd: u64, msg: u64) -> R {
+pub fn sendmsg(fd: u64, msg: u64, flags: u64) -> R {
     let (m, iovs) = msghdr(msg)?;
     let to = if m[0] != 0 { Some(sockaddr(m[0], m[1] & 0xFFFF_FFFF)?) } else { None };
     let mut data = Vec::new();
@@ -624,15 +632,15 @@ pub fn sendmsg(fd: u64, msg: u64) -> R {
         data.extend_from_slice(ubuf(v[0], v[1])?);
     }
     let f = fd_get(fd)?;
-    send(&f, &data, to)
+    send(&f, &data, to, flags)
 }
 
-pub fn recvmsg(fd: u64, msg: u64) -> R {
+pub fn recvmsg(fd: u64, msg: u64, flags: u64) -> R {
     let (m, iovs) = msghdr(msg)?;
     let total: u64 = iovs.iter().map(|v| v[1]).sum();
     let mut buf = alloc::vec![0u8; total.min(1 << 20) as usize];
     let f = fd_get(fd)?;
-    let (n, from) = recv(&f, &mut buf)?;
+    let (n, from) = recv(&f, &mut buf, flags)?;
     let mut off = 0usize;
     for v in &iovs {
         if off >= n as usize {

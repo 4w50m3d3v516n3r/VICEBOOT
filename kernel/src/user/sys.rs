@@ -239,7 +239,7 @@ fn console_write(stream: u8, b: &[u8]) {
 fn do_read(fd: u64, buf: &mut [u8], at: Option<u64>) -> R {
     let f = fd_get(fd)?;
     if matches!(&*f.lock(), Fd::Tcp(_) | Fd::Udp(_)) {
-        return if at.is_some() { Err(ESPIPE) } else { super::sock::recv(&f, buf).map(|r| r.0) };
+        return if at.is_some() { Err(ESPIPE) } else { super::sock::recv(&f, buf, 0).map(|r| r.0) };
     }
     let dev = if let Fd::Dev(d) = &*f.lock() { Some(*d) } else { None };
     if let Some(d) = dev {
@@ -281,7 +281,7 @@ fn do_read(fd: u64, buf: &mut [u8], at: Option<u64>) -> R {
 fn do_write(fd: u64, buf: &[u8], at: Option<u64>) -> R {
     let f = fd_get(fd)?;
     if matches!(&*f.lock(), Fd::Tcp(_) | Fd::Udp(_)) {
-        return if at.is_some() { Err(ESPIPE) } else { super::sock::send(&f, buf, None) };
+        return if at.is_some() { Err(ESPIPE) } else { super::sock::send(&f, buf, None, 0) };
     }
     let dev = if let Fd::Dev(d) = &*f.lock() { Some(*d) } else { None };
     if let Some(d) = dev {
@@ -980,10 +980,10 @@ fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
         43 => super::sock::accept(a0, a1, a2, 0),
         288 => super::sock::accept(a0, a1, a2, a3),
         42 => super::sock::connect(a0, a1, a2),
-        44 => super::sock::sendto(a0, a1, a2, a4, a5),
-        46 => super::sock::sendmsg(a0, a1),
-        47 => super::sock::recvmsg(a0, a1),
-        45 => super::sock::recvfrom(a0, a1, a2, a4, a5),
+        44 => super::sock::sendto(a0, a1, a2, a3, a4, a5),
+        46 => super::sock::sendmsg(a0, a1, a2),
+        47 => super::sock::recvmsg(a0, a1, a2),
+        45 => super::sock::recvfrom(a0, a1, a2, a3, a4, a5),
         48 => super::sock::shutdown(a0),
         51 => super::sock::sockname(a0, a1, a2, false),
         52 => super::sock::sockname(a0, a1, a2, true),

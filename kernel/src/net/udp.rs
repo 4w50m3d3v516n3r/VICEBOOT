@@ -73,18 +73,32 @@ impl UdpSocket {
         stack::peek(|s| s.sockets.get_mut::<udp::Socket>(self.h).can_recv()).unwrap_or(false)
     }
 
-    /// One datagram, if one is waiting: (length, sender address, sender port).
+    /// One datagram, if one is waiting: (bytes copied, sender address, sender
+    /// port). A datagram longer than `buf` is cut to it and the rest is lost,
+    /// as on Linux (smoltcp's `recv_slice` would drop it whole).
     pub fn recv_from(&self, buf: &mut [u8]) -> Result<Option<(usize, Ipv4Address, u16)>, UdpError> {
+        self.take(buf, false)
+    }
+
+    /// As `recv_from`, but the datagram stays queued (MSG_PEEK; review N5).
+    pub fn peek_from(&self, buf: &mut [u8]) -> Result<Option<(usize, Ipv4Address, u16)>, UdpError> {
+        self.take(buf, true)
+    }
+
+    fn take(&self, buf: &mut [u8], peek: bool) -> Result<Option<(usize, Ipv4Address, u16)>, UdpError> {
         stack::with(|s| {
             let sock = s.sockets.get_mut::<udp::Socket>(self.h);
-            if !sock.can_recv() {
-                return None;
-            }
-            match sock.recv_slice(buf) {
-                Ok((n, meta)) => match meta.endpoint.addr {
-                    IpAddress::Ipv4(a) => Some((n, a, meta.endpoint.port)),
-                },
-                Err(_) => None, // truncated datagram: dropped
+            let copy = |d: &[u8], ep: IpEndpoint, buf: &mut [u8]| {
+                let n = d.len().min(buf.len());
+                buf[..n].copy_from_slice(&d[..n]);
+                match ep.addr {
+                    IpAddress::Ipv4(a) => (n, a, ep.port),
+                }
+            };
+            if peek {
+                sock.peek().ok().map(|(d, meta)| copy(d, meta.endpoint, buf))
+            } else {
+                sock.recv().ok().map(|(d, meta)| copy(d, meta.endpoint, buf))
             }
         })
         .ok_or(UdpError::NoNetwork)

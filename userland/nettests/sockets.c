@@ -134,6 +134,23 @@ int main(int argc, char **argv) {
     }
     if (ioctl(s, FIONREAD, &avail) != 0) return fail("ioctl FIONREAD tcp 2");
     printf("FIONREAD tcp after reading: %d\n", avail);
+
+    /* 2c. MSG_PEEK and MSG_DONTWAIT on TCP (review N5): peeked bytes are
+     * read again by the next recv; MSG_DONTWAIT on a blocking socket with
+     * nothing waiting gives EAGAIN instead of blocking. */
+    send(s, "peekme", 6, 0);
+    avail = 0;
+    for (int tries = 0; tries < 200 && avail < 6; tries++) {
+        struct pollfd fp = { s, POLLIN, 0 };
+        poll(&fp, 1, 10);
+        ioctl(s, FIONREAD, &avail);
+    }
+    char pk[8] = { 0 }, rd[8] = { 0 };
+    ssize_t np = recv(s, pk, 6, MSG_PEEK);
+    ssize_t nr = recv(s, rd, 6, 0);
+    printf("MSG_PEEK tcp: %zd \"%s\", then recv %zd \"%s\"\n", np, pk, nr, rd);
+    ssize_t nd = recv(s, rd, 6, MSG_DONTWAIT);
+    printf("MSG_DONTWAIT tcp on an empty blocking socket: %s\n", nd < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? "EAGAIN" : "WRONG");
     close(s);
 
     /* 3. UDP: three datagrams to the echo server. */
@@ -183,6 +200,12 @@ int main(int argc, char **argv) {
             if (poll(&up, 1, 1000) == 1 && ioctl(fu, FIONREAD, &next) != 0) return fail("ioctl FIONREAD udp");
         }
         printf("FIONREAD udp: %d\n", next);
+        /* MSG_PEEK keeps the datagram; a buffer shorter than the datagram
+         * gets its first bytes and the rest is discarded (review N5). */
+        char up[16] = { 0 }, cut[8] = { 0 };
+        ssize_t upn = recv(fu, up, sizeof up, MSG_PEEK);
+        ssize_t cutn = recv(fu, cut, 5, 0);
+        printf("MSG_PEEK udp: %zd \"%s\", then recv into 5 bytes: %zd \"%s\"\n", upn, up, cutn, cut);
         int on = 1;
         printf("FIONBIO: %d\n", ioctl(fu, FIONBIO, &on));
         char drain[64];

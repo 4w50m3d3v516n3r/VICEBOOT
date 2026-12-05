@@ -239,6 +239,19 @@ impl TcpSocket {
         })?
     }
 
+    /// As `recv`, but the bytes stay queued (MSG_PEEK; review N5).
+    pub fn peek_data(&self, buf: &mut [u8]) -> Result<usize, TcpError> {
+        self.with(|s| {
+            if s.can_recv() {
+                s.peek_slice(buf).map_err(|_| TcpError::Closed)
+            } else if s.may_recv() || s.is_listening() || s.state() == tcp::State::SynReceived || s.state() == tcp::State::SynSent {
+                Ok(0)
+            } else {
+                Err(TcpError::Closed)
+            }
+        })?
+    }
+
     /// Queues as much of `data` as fits; returns how much.
     pub fn send(&self, data: &[u8]) -> Result<usize, TcpError> {
         self.with(|s| {
