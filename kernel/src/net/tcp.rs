@@ -80,7 +80,7 @@ static NEXT_PORT: spin::Mutex<u16> = spin::Mutex::new(0);
 fn ephemeral_port() -> u16 {
     let mut p = NEXT_PORT.lock();
     if *p == 0 {
-        *p = 49152 + (crate::time::rdtsc() % 16000) as u16;
+        *p = 49152 + (crate::random::u64() % 16000) as u16;
     }
     *p = if *p >= 65000 { 49152 } else { *p + 1 };
     *p

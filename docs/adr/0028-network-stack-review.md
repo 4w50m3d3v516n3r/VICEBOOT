@@ -137,3 +137,45 @@ Test: `userland/nettests/sockets.c`, output identical to Linux (`ktest-usernet-*
 - 2c: TCP `MSG_PEEK`, then `recv`, give the same 6 bytes; `MSG_DONTWAIT` on an empty
   blocking socket gives `EAGAIN`.
 - 3d: UDP `MSG_PEEK` gives the 11-byte datagram; a 5-byte `recv` then gives its first 5 bytes.
+
+## N6: getrandom from RDSEED/RDRAND through ChaCha20
+
+Before: `getrandom` was xorshift64 seeded once from `rdtsc`. Mbed TLS takes its entropy from
+`getrandom`, so a TLS session's keys followed from one TSC value. TCP initial sequence numbers
+(smoltcp's `random_seed`) and the first ephemeral port also came from the TSC.
+
+Decision:
+- `shared/chacha`: the ChaCha20 block function (RFC 8439), checked against the RFC's §2.3.2
+  and A.1 #1 vectors in host tests. On top of it, a generator with fast key erasure
+  (Bernstein 2017): block 0 of each request becomes the next key, so a later state compromise
+  does not reveal earlier output.
+- `kernel/src/random.rs` seeds it:
+  1. from RDSEED (CPUID.7:EBX[18], up to 1000 tries per word);
+  2. else from RDRAND (CPUID.1:ECX[30], 10 tries per word, as Intel recommends);
+  3. else from TSC jitter (2048 timed samples around memory accesses, folded through ChaCha20),
+     logged as weak.
+
+  The TSC and the clock are XORed in on top. It re-seeds every 60 s and every 1 MiB; a
+  re-seed XORs the new entropy into the key, so weak entropy never weakens the state.
+- Every PC VICEBOOT targets has RDRAND, and RDSEED since Broadwell/Zen. The jitter path exists
+  for QEMU's default CPU model and very old CPUs.
+- The lock is held with interrupts off, so a network tick on the same CPU cannot deadlock on
+  it. Large requests go 4 KiB at a time.
+- Users: `getrandom`, smoltcp's `random_seed` (TCP initial sequence numbers, DHCP ids), and the
+  first ephemeral port. There is no `/dev/urandom` device.
+
+Alternatives:
+- A crate (`rand_chacha`, `chacha20`): about 60 lines of our own instead of a dependency tree
+  and a license entry. The RFC vectors check it.
+- RDRAND output directly: no protection if the instruction is weak or broken, and slow.
+
+Tests:
+- `host-chacha`: the two RFC 8439 vectors; output differs per request and per seed; entropy
+  given to `reseed` changes the stream; 3 chunks of output show no repeat and a fair bit count.
+- `ktest-random-{bios,uefi}` (QEMU default CPU: jitter) and `ktest-random-rdrand-uefi`
+  (`-cpu max`: RDSEED):
+  - the source matches what CPUID reports;
+  - 64 KiB of output has a bit count within 4 standard deviations and no repeated 16-byte
+    block;
+  - a re-seed happens after 1.25 MiB;
+  - jitter entropy differs between calls.

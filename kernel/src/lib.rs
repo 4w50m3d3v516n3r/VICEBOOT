@@ -35,6 +35,7 @@ pub mod pci;
 pub mod port;
 pub mod ps2;
 pub mod rsdp;
+pub mod random;
 pub mod rtc;
 pub mod serial;
 pub mod smp;

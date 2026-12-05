@@ -1604,6 +1604,18 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 &["cpu: vendor=AuthenticAMD"],
             )?);
         }
+        if test == "random" {
+            // Review N6: with RDSEED/RDRAND (QEMU's default CPU model has neither).
+            results.push(run_qemu_case_with(
+                "ktest-random-rdrand-uefi".into(),
+                Fw::Uefi,
+                Media::Img,
+                &t.img,
+                Expect::UnitTests,
+                &["-cpu", "max"],
+                &["random: ChaCha20 seeded from rd"],
+            )?);
+        }
         if test == "smp" {
             // Concurrent clock reads on the narrow-counter path (QEMU's 24-bit PM timer).
             results.push(run_qemu_case_with(
@@ -1927,7 +1939,7 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Vec<CaseResult>) {
-    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "xtask"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "xtask"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;

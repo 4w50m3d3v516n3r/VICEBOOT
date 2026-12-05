@@ -648,20 +648,6 @@ fn read_timespec(ptr: u64) -> Result<u64, i64> {
 
 // ------------------------------------------------------------------ misc
 
-fn random_fill(buf: &mut [u8]) {
-    static STATE: spin::Mutex<u64> = spin::Mutex::new(0);
-    let mut s = STATE.lock();
-    if *s == 0 {
-        *s = time::rdtsc() | 1;
-    }
-    for b in buf {
-        *s ^= *s << 13;
-        *s ^= *s >> 7;
-        *s ^= *s << 17;
-        *b = (*s >> 24) as u8;
-    }
-}
-
 fn uname(out: u64) -> R {
     let mut u = [0u8; 65 * 6];
     for (i, s) in ["VICEBOOT", "viceboot", "0.1", env!("CARGO_PKG_VERSION"), "x86_64", "(none)"].iter().enumerate() {
@@ -922,7 +908,7 @@ fn dispatch_inner(f: &mut SyscallFrame) -> i64 {
             _ => Err(EINVAL),
         },
         318 => ubuf_mut(a0, a1).map(|b| {
-            random_fill(b);
+            crate::random::fill(b);
             a1 as i64
         }),
         228 => clock_ns(a0).and_then(|ns| put(a1, [(ns / 1_000_000_000) as i64, (ns % 1_000_000_000) as i64]).map(|_| 0)),

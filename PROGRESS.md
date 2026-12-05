@@ -299,6 +299,10 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - `MSG_PEEK` (TCP and UDP) and `MSG_DONTWAIT` on `send`/`recv` and their `msg` forms;
     - a UDP datagram longer than the buffer is cut, as on Linux (it used to be dropped while `recv` kept waiting).
     - Test: `sockets.c` sections 2c/3d, output identical to Linux (usernet 3 of 3).
+  - **N6 (ADR 0028)**, done:
+    - `getrandom`, TCP sequence numbers and ephemeral ports come from a ChaCha20 generator with fast key erasure (`shared/chacha`, RFC 8439 vectors in `host-chacha`);
+    - seeded from RDSEED, else RDRAND, else TSC jitter (logged as weak); re-seeded every 60 s and every 1 MiB.
+    - Tests: `ktest-random-{bios,uefi}` (jitter, QEMU's default CPU) and `ktest-random-rdrand-uefi` (`-cpu max`: rdseed).
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.

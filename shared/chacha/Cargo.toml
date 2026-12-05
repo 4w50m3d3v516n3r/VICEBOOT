@@ -1,0 +1,9 @@
+[package]
+name = "chacha"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "ChaCha20 block function (RFC 8439) and a fast-key-erasure generator for the kernel's getrandom (review N6)."
+
+[dependencies]

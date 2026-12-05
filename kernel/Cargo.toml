@@ -26,6 +26,7 @@ gpt = { path = "../shared/gpt" }
 fat32 = { path = "../shared/fat32" }
 video = { path = "../shared/video" }
 hda = { path = "../shared/hda" }
+chacha = { path = "../shared/chacha" }
 # TCP/IP (Phase 7, ADR 0016). 0BSD. No std, no log; IPv4, DHCP, DNS, TCP, UDP, ICMP.
 smoltcp = { version = "=0.14.0", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "socket-tcp", "socket-udp", "socket-icmp", "socket-dhcpv4", "socket-dns", "auto-icmp-echo-reply"] }
 x86_64 = { version = "=0.15.5", default-features = false, features = ["instructions", "abi_x86_interrupt"] }

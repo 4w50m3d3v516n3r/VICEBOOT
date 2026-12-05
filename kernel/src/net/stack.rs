@@ -481,7 +481,8 @@ pub fn init() {
     let mac = dev.mac();
     let mut phy = Phy { dev: dev.clone(), rx: vec![0u8; 2048], rx_frames: 0, tx: TxSide::new() };
     let mut cfg = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
-    cfg.random_seed = time::rdtsc() ^ u64::from_le_bytes([mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0x56, 0x42]);
+    // TCP initial sequence numbers and DHCP ids come from this (review N6).
+    cfg.random_seed = crate::random::u64();
     let iface = Interface::new(cfg, &mut phy, now());
     let mut st = Stack {
         iface,
