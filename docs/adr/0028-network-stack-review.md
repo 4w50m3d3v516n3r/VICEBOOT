@@ -265,3 +265,33 @@ millisecond `Instant` uses. The longest poll fell from milliseconds to 15-29 µs
 
 CPU 0 still dips sometimes (91-95; the limit is 85). Its own tick does PM-timer and port I/O
 (clock resync, USB, serial pump) under the same contention. Not fixed; tracked in PROGRESS.
+
+## M4: VICE, one curl share handle
+
+Before: every WiC64 HTTP GET created a new multi handle, resolved the name, opened a new TCP
+connection (and did a full TLS handshake for https), then called `curl_global_cleanup()`.
+That tore down curl's global (TLS) state, which the next request set up again. POST and TCP
+open did the same.
+
+Decision: VICE patch `vice-port/patches/0002-wic64-curl-share.patch` (upstreamable,
+GPL-2.0-or-later like the file):
+- One `CURLSH` with `CURL_LOCK_DATA_DNS`, `CURL_LOCK_DATA_SSL_SESSION` and
+  `CURL_LOCK_DATA_CONNECT`, set on every easy handle: GET, POST, TCP open, and the
+  `getlocalip` fallback.
+- The DNS cache, TLS sessions and open connections survive the per-request handles. VICE's
+  WiC64 code is single-threaded, so the share needs no lock callbacks.
+- curl is initialised once (at reset, the first time) instead of cleaned up after every
+  request, and released in `userport_wic64_resources_shutdown()`.
+
+Test: `ktest-wic64-*`.
+- The host's HTTP server now supports keep-alive, runs one thread per connection, and logs
+  `(connection N)` per request.
+- The C64 program fetches `/hello` a second time (new step 10).
+- xtask fails the case unless both GETs came over one connection (`wic64test::same_connection`,
+  with a unit test in `host-xtask`).
+- Result: `2 GETs over one connection`.
+- Negative control: with the patch set aside the case fails (`GET /hello over connections
+  ["1", "2"]: not reused`).
+
+Not covered by a test yet: DNS cache hits (needs host names; T1) and TLS session resumption
+(`openssl s_server -WWW` closes after each request).

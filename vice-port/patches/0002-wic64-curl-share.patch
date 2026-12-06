@@ -1,0 +1,144 @@
+WiC64: one curl share handle; curl initialised once
+
+Every HTTP GET created a new multi handle, resolved the host name, made a
+new TCP connection (and a full TLS handshake for https), then cleaned up
+and called curl_global_cleanup(), which tore down curl's global (TLS)
+state, to be set up again on the next request. POST and TCP open did the
+same.
+
+A CURLSH shared by every easy handle (CURL_LOCK_DATA_DNS, _SSL_SESSION,
+_CONNECT) keeps the DNS cache, TLS sessions and open connections across
+requests, so a second request to the same server reuses them. curl is
+initialised once (at reset, as before, but only the first time) and
+cleaned up in userport_wic64_resources_shutdown(). VICE's WiC64 code is
+single-threaded, so the share needs no lock callbacks.
+
+Applied by xtask (vice-port/patches/, docs/adr/0028-network-stack-review.md
+M4). Upstreamable; GPL-2.0-or-later like the file.
+
+--- a/src/userport/userport_wic64.c
++++ b/src/userport/userport_wic64.c
+@@ -530,6 +530,35 @@
+ #endif
+ #include <curl/curl.h>
+ 
++/* One share handle for every transfer: DNS cache, TLS sessions and the
++ * connection cache survive the per-request multi and easy handles, so a
++ * second request to the same server skips the lookup, the TCP and the TLS
++ * handshake. curl is initialised once (curl_global_cleanup() after every
++ * request redid the TLS library setup each time); single-threaded, so no
++ * lock callbacks are needed. */
++static CURLSH *wic64_share = NULL;
++
++static void wic64_curl_init(void)
++{
++    if (wic64_share == NULL) {
++        curl_global_init(CURL_GLOBAL_ALL);
++        wic64_share = curl_share_init();
++        if (wic64_share) {
++            curl_share_setopt(wic64_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
++            curl_share_setopt(wic64_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
++            curl_share_setopt(wic64_share, CURLSHOPT_SHARE, CURL_LOCK_DATA_CONNECT);
++        }
++    }
++}
++
++static void wic64_curl_share(CURL *eh)
++{
++    wic64_curl_init();
++    if (eh && wic64_share) {
++        curl_easy_setopt(eh, CURLOPT_SHARE, wic64_share);
++    }
++}
++
+ #define MAX_PARALLEL 1 /* number of simultaneous transfers */
+ #define NUM_URLS 10
+ static int still_alive = 0;
+@@ -606,7 +635,6 @@
+         if (curl) {
+             /* connection closed */
+             curl_easy_cleanup(curl);
+-            curl_global_cleanup();
+             curl = NULL;
+         }
+         if (post_url) {
+@@ -813,6 +841,11 @@
+     lib_free(wic64_mac_address);
+     lib_free(wic64_internal_ip);
+     lib_free(wic64_sec_token);
++    if (wic64_share) {
++        curl_share_cleanup(wic64_share);
++        wic64_share = NULL;
++        curl_global_cleanup();
++    }
+     if (httpbuffer) {
+         lib_free(httpbuffer);
+     }
+@@ -959,6 +992,7 @@
+ static void add_transfer(CURLM *cmulti, char *url)
+ {
+     CURL *eh = curl_easy_init();
++    wic64_curl_share(eh);
+     if (wic64_loglevel > 1) {
+         curl_easy_setopt(eh, CURLOPT_VERBOSE, 1L);
+     } else {
+@@ -1153,7 +1187,6 @@
+         curl_easy_cleanup(msg->easy_handle);
+     }
+     curl_multi_cleanup(cm);
+-    curl_global_cleanup();
+     alarm_unset(http_get_alarm);
+     memset(httpbuffer, 0, httpbufferptr);
+     big_load = 0;
+@@ -1732,6 +1765,7 @@
+ 
+         if (!curl) {
+             curl = curl_easy_init();
++            wic64_curl_share(curl);
+         }
+ 
+         if (wic64_loglevel > 1) {
+@@ -1919,6 +1953,7 @@
+     CURLcode res;
+ 
+     curl = curl_easy_init();
++    wic64_curl_share(curl);
+     if (!curl) {
+         send_reply_revised(NETWORK_ERROR, "Could not open connection", NULL, 0, "!E");
+         return;
+@@ -2010,7 +2045,6 @@
+     if ((res == CURLE_OK) && (nread == 0)) {
+         /* connection closed */
+         curl_easy_cleanup(curl);
+-        curl_global_cleanup();
+         alarm_unset(tcp_get_alarm);
+         curl = NULL;
+         wic64_log(CONS_COL_NO, "%s: connection closed", __FUNCTION__);
+@@ -2108,7 +2142,6 @@
+     if (curl) {
+         /* connection closed */
+         curl_easy_cleanup(curl);
+-        curl_global_cleanup();
+         curl = NULL;
+     }
+     if (tcp_send_alarm) {
+@@ -2703,6 +2736,7 @@
+     }
+ #endif
+     c = curl_easy_init();
++    wic64_curl_share(c);
+ 
+     /* try to connect to the default server */
+     curl_easy_setopt(c, CURLOPT_URL, default_server_hostname);
+@@ -2768,10 +2802,9 @@
+     if (curl) {
+         /* connection closed */
+         curl_easy_cleanup(curl);
+-        curl_global_cleanup();
+         curl = NULL;
+     }
+-    curl_global_init(CURL_GLOBAL_ALL);
++    wic64_curl_init();
+     if (post_url) {
+         lib_free(post_url);
+         post_url = NULL;

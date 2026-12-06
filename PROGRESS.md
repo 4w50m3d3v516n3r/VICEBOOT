@@ -159,6 +159,11 @@ Open / not yet verified:
 - High-speed hub + low/full-speed device (TT path) not testable in QEMU (only full-speed hub) → real hardware.
 - Gamepad → C64 joystick port assignment and configuration: Phase 10 menu (default pad 0 → port 2).
 - Real hardware: internal keyboard (PS/2), USB keyboard, mouse and gamepad **work on LAPTOP-VEGA**. **Touchpad does not work** (likely I2C-HID: needs Intel Serial IO I2C + ACPI device discovery; candidate for after Step 1, a USB mouse is the workaround). DESKTOP-ORION not tried.
+- **Intermittent:** `ktest-audio-ich9-duplex-uefi`, the gap between the recorded tones.
+  - Failed 2026-12-06 in a full run: 142.6 ms against the accepted 150-230 ms.
+  - Also failed 2026-12-03 (`out/test/failed/1796308167-*`, at `bd50d9f`, before the review work); the kernel side passed both times.
+  - Three isolated reruns passed: 165, 170 and 158 ms. The guest queue stayed within its 40 ms limit (1920 frames) in passing and failing runs, so the guest did not queue more.
+  - The gap sits near the floor: 200 ms of silence minus up to 40 ms queued plus the restart lead, measured on QEMU's recording timeline. Suspected: host load shifting QEMU's audio timer against the guest clock. Not proven, window not widened.
 - **Intermittent:** `ktest-smp-pmtimer-uefi` (4 CPUs reading QEMU's PM timer concurrently) failed twice in full-suite runs, with different symptoms (84 ticks / 100 ms, later 198 ticks / 100 ms). 10/10 isolated runs and the following full run passed. The test now measures each window with three clocks (APIC ticks, now_ns, raw TSC), so the next occurrence shows which one is off. Suspected: host load on the nested KVM (QEMU serialises PM-timer reads in userspace), not yet proven.
   - 2026-12-05, third occurrence (full run after N4): CPU 0 got 84 ticks in 100 ms, CPUs 1-3 got 97-100, and all three clocks agree on 100 ms (now_ns 100.010 ms, TSC 100 ms). So the clocks are fine: CPU 0 missed timer interrupts. CPU 0's tick also polls the network, and a DHCP frame was being received and logged to serial at that moment. That points to review item M1 (network polling off CPU 0); not proven yet.
   - Not a regression from the review work: 6 isolated runs each, same command. Before N1-N4 (555b754): 2 of 6 failed; CPU 0 got 104/84/86/105/96/84 ticks, CPUs 1-3 98-102. After N4: 1 of 6 failed; CPU 0 got 90/93/91/68/100/100. Only CPU 0 loses ticks, and it is the CPU whose tick polls USB, serial, audio, iGPU and the network. To be revisited with M1.
@@ -314,6 +319,9 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - the stack's clock is `fast_now_ns` (no PM-timer read per poll), and the longest poll fell from 0.9-4.7 ms to 15-29 µs;
     - found on the way: a same-CPU deadlock window on `TCP_SEEN` (N3), fixed.
     - Tests: `polled_on_the_io_cpu` in `ktest-net-*` (CPU 2, 201 polls in 200 ms); `ktest-net-iocpu-fallback-uefi` (CPU 0 takes over at full rate; its first run found a takeover bug).
+  - **M4 (ADR 0028)**, done:
+    - VICE patch `vice-port/patches/0002-wic64-curl-share.patch`: one curl share handle (DNS cache, TLS sessions, connections) and curl initialised once.
+    - Test: the WiC64 C64 program fetches `/hello` twice, and the keep-alive host server must see both GETs on one connection (`2 GETs over one connection`). Without the patch the case fails (connections 1 and 2).
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.

@@ -1528,6 +1528,14 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 if let Some(code) = log.lines().find_map(|l| l.strip_prefix("wic64: exit ")).and_then(|r| r.split_whitespace().next()).and_then(|c| c.parse::<i64>().ok()) {
                     r.detail = format!("{}; {}", r.detail, wic64test::explain(code));
                 }
+                // Review M4: both GETs of /hello over one connection (curl share handle).
+                match wic64test::same_connection(&served) {
+                    Ok(n) => r.detail = format!("{}; {n} GETs over one connection", r.detail),
+                    Err(e) => {
+                        r.ok = false;
+                        r.detail = format!("{}; {e}", r.detail);
+                    }
+                }
                 r.detail = format!("{}; host side: {served}", r.detail);
                 results.push(r);
             }

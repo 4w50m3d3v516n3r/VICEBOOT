@@ -48,6 +48,7 @@ pub const STEPS: &[(u8, &str)] = &[
     (7, "TCP read (0x22): the echo"),
     (8, "TCP close (0x2e)"),
     (9, "get local time (0x15)"),
+    (10, "HTTP GET (0x01) of the same URL again: same TCP connection (review M4)"),
 ];
 
 /// Explains an exit status of the test program.
@@ -131,6 +132,10 @@ pub fn program() -> Vec<u8> {
     expect(&mut a, &mut data, 2, &ip);
     exchange(&mut a, &mut data, 3, request(0x01, http.as_bytes()));
     expect(&mut a, &mut data, 3, HTTP_BODY.as_bytes());
+    // Review M4: the same URL again; the host side checks it came over the
+    // same connection (`same_connection`).
+    exchange(&mut a, &mut data, 10, request(0x01, http.as_bytes()));
+    expect(&mut a, &mut data, 10, HTTP_BODY.as_bytes());
     exchange(&mut a, &mut data, 4, request(0x01, https.as_bytes()));
     expect(&mut a, &mut data, 4, HTTPS_BODY.as_bytes());
     exchange(&mut a, &mut data, 5, request(0x21, tcp.as_bytes()));
@@ -204,28 +209,55 @@ pub struct Wic64Host {
     pub log: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
+/// HTTP/1.1 with keep-alive, one thread per connection. Each request is
+/// logged as `http: <request line> (connection N)`, so a test can see
+/// whether a client reused a connection (review M4).
 fn http_server(l: TcpListener, stop: Arc<AtomicBool>, log: Arc<std::sync::Mutex<Vec<String>>>) {
     l.set_nonblocking(true).ok();
+    let mut conns = 0u32;
     while !stop.load(Ordering::SeqCst) {
         match l.accept() {
-            Ok((mut s, _)) => {
-                s.set_nonblocking(false).ok();
-                s.set_read_timeout(Some(Duration::from_secs(5))).ok();
-                let mut req = Vec::new();
-                let mut b = [0u8; 1024];
-                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
-                    match s.read(&mut b) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => req.extend_from_slice(&b[..n]),
-                    }
-                }
-                let line = String::from_utf8_lossy(&req).lines().next().unwrap_or("").to_string();
-                log.lock().unwrap().push(format!("http: {line}"));
-                let body = if line.starts_with("GET /hello ") { HTTP_BODY } else { "" };
-                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n{body}", body.len());
+            Ok((s, _)) => {
+                conns += 1;
+                let (n, stop, log) = (conns, stop.clone(), log.clone());
+                std::thread::spawn(move || http_connection(s, n, stop, log));
             }
             Err(_) => std::thread::sleep(Duration::from_millis(20)),
         }
+    }
+}
+
+fn http_connection(mut s: TcpStream, conn: u32, stop: Arc<AtomicBool>, log: Arc<std::sync::Mutex<Vec<String>>>) {
+    s.set_nonblocking(false).ok();
+    s.set_read_timeout(Some(Duration::from_secs(10))).ok();
+    let mut buf = Vec::new();
+    let mut b = [0u8; 1024];
+    while !stop.load(Ordering::SeqCst) {
+        let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+            match s.read(&mut b) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => buf.extend_from_slice(&b[..n]),
+            }
+            continue;
+        };
+        let head: Vec<u8> = buf.drain(..end + 4).collect();
+        let line = String::from_utf8_lossy(&head).lines().next().unwrap_or("").to_string();
+        log.lock().unwrap().push(format!("http: {line} (connection {conn})"));
+        let body = if line.starts_with("GET /hello ") { HTTP_BODY } else { "" };
+        if write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: text/plain\r\n\r\n{body}", body.len()).is_err() {
+            return;
+        }
+    }
+}
+
+/// Review M4: the GETs of /hello in the host log came over one connection.
+/// Ok(count), or what was seen.
+pub fn same_connection(log: &str) -> Result<usize, String> {
+    let conns: Vec<&str> = log.split("; ").filter(|e| e.starts_with("http: GET /hello ")).filter_map(|e| e.rsplit_once("(connection ").map(|(_, n)| n.trim_end_matches(')'))).collect();
+    match conns.as_slice() {
+        [] | [_] => Err(format!("{} GET /hello in the host log", conns.len())),
+        [first, rest @ ..] if rest.iter().all(|c| c == first) => Ok(conns.len()),
+        _ => Err(format!("GET /hello over connections {conns:?}: not reused")),
     }
 }
 
@@ -333,6 +365,15 @@ mod tests {
         assert_eq!(&p[..2], &[0x01, 0x08]);
         assert!(p.len() < 0x0800);
         assert!(p.windows(HTTP_BODY.len()).any(|w| w == HTTP_BODY.as_bytes()));
+    }
+
+    #[test]
+    fn connection_reuse_is_read_from_the_host_log() {
+        let one = "http: GET /hello HTTP/1.1 (connection 1); http: GET /hello HTTP/1.1 (connection 1); tcp echo: 14 bytes";
+        assert_eq!(same_connection(one), Ok(2));
+        let two = "http: GET /hello HTTP/1.1 (connection 1); http: GET /hello HTTP/1.1 (connection 2)";
+        assert!(same_connection(two).is_err());
+        assert!(same_connection("http: GET /hello HTTP/1.1 (connection 1)").is_err());
     }
 
     #[test]
