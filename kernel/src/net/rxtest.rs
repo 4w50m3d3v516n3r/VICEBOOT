@@ -240,7 +240,7 @@ pub fn poll(now_ms: u64) {
     }
     let s = STREAM.try_lock().map(|s| *s).unwrap_or_default();
     kprintln!(
-        "rxtest: status at {now_ms} ms: stream received {} (ok {}, corrupt {}, missing ~{}, sequence up to {}); r8169: intact {}, without data {}, blaster-size completions {}, landing-zone hits {}, descriptor unavailable {}, FIFO overflow {}",
+        "rxtest: status at {now_ms} ms: stream received {} (ok {}, corrupt {}, missing ~{}, sequence up to {}); r8169: intact {}, without data {}, blaster-size 346/1046/1518 completions {} (3 of every 4 stream frames), landing-zone hits {}, descriptor unavailable {}, FIFO overflow {}",
         s.received,
         s.ok,
         s.corrupt,

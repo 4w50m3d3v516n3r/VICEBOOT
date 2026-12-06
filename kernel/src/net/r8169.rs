@@ -441,8 +441,6 @@ const LOG_NONINTACT: u32 = 8;
 const MATRIX_TRIGGER: u64 = 50;
 /// Automatic restarts per boot before the chip stays off (ADR 0025 addendum 11).
 const MAX_RESTARTS: u32 = 3;
-/// Intact completions after a (re)start that count as a healthy start.
-const HEALTHY_AFTER: u64 = 64;
 /// Memory for variant V6/V8: at or above 256 MiB.
 const HIGH_MIN: u64 = 256 << 20;
 
@@ -820,7 +818,10 @@ pub struct R8169 {
     partial: AtomicU64,
     /// Statuses written into the landing zone.
     zone_hits: AtomicU64,
-    /// Completions with a blaster frame size, data or not.
+    /// Completions with a blaster frame size, data or not: 346, 1046 or
+    /// 1518 bytes with CRC, so 3 of every 4 blaster frames. The fourth
+    /// (18-byte payload) is a 64-byte minimum frame like ARP and is not
+    /// counted; `rxtest` counts the stream itself.
     blaster: AtomicU64,
     nonintact_logged: AtomicU32,
     /// Polls that found "receive descriptor unavailable" / "FIFO overflow".
@@ -1203,12 +1204,18 @@ impl R8169 {
                 self.request_restart(&format!("completion in slot {i} with a good status (length {len}) but an untouched buffer, after {after} intact ones"));
                 return None;
             }
+            // Healthy once the ring has wrapped: the first completion of the
+            // second lap is intact. The RTL8168H's other fault came at the end
+            // of the first lap (statuses behind the ring, ADR 0025 addenda 6,
+            // 9), and `check_zone` runs before every completion, so a bad wrap
+            // shows before this line can (ADR 0025 addendum 12).
             if !in_matrix && class == Class::Intact {
                 let k = self.since_start.fetch_add(1, Ordering::Relaxed) + 1;
-                if k >= HEALTHY_AFTER && !self.health_logged.swap(true, Ordering::Relaxed) {
+                if k > r.v.n as u64 && !self.health_logged.swap(true, Ordering::Relaxed) {
                     kprintln!(
-                        "r8169.health: {}: healthy: {k} intact completions without an untouched one since the {} (start mode {}, {} restarts)",
+                        "r8169.health: {}: healthy: the ring of {} wrapped, {k} intact completions without an untouched one since the {} (start mode {}, {} restarts)",
                         self.name,
+                        r.v.n,
                         if self.restarts.load(Ordering::Relaxed) == 0 { "boot start" } else { "last restart" },
                         self.boot_mode,
                         self.restarts.load(Ordering::Relaxed)
@@ -1275,7 +1282,7 @@ impl R8169 {
         let rdu = self.rdu.load(Ordering::Relaxed) - r.rdu0;
         let fifo = self.fifo_over.load(Ordering::Relaxed) - r.fifo0;
         let line = format!(
-            "completions {} / intact {} / untouched {} / zeroed {} / zone hits {} / laps {} / RDU {rdu} / FOVW {fifo} (partial {}, bad status {}, blaster-size {}, stray buffers {stray})",
+            "completions {} / intact {} / untouched {} / zeroed {} / zone hits {} / laps {} / RDU {rdu} / FOVW {fifo} (partial {}, bad status {}, blaster-size 346/1046/1518 {}, stray buffers {stray})",
             st.completions, st.intact, st.untouched, st.zeroed, st.zone_hits, st.laps, st.partial, st.bad_status, st.blaster
         );
         Some((line, st))
@@ -1367,7 +1374,7 @@ impl NetDevice for R8169 {
         };
         let c = self.counters();
         format!(
-            "{}{}frames rx {} (untouched {}, zeroed {}, partial {}, bad status {}; blaster-size {}) tx {} (ring full {}); {ring}; landing-zone hits {}; descriptor unavailable {} FIFO overflow {}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} CPlusCmd {:#06x} MCU {:#04x} MISC {:#010x}; {}",
+            "{}{}frames rx {} (untouched {}, zeroed {}, partial {}, bad status {}; blaster-size 346/1046/1518 {}) tx {} (ring full {}); {ring}; landing-zone hits {}; descriptor unavailable {} FIFO overflow {}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} CPlusCmd {:#06x} MCU {:#04x} MISC {:#010x}; {}",
             if self.rx_off.load(Ordering::Relaxed) { "RECEIVE OFF; " } else { "" },
             if self.in_matrix.load(Ordering::Relaxed) { "variant matrix running; " } else { "" },
             c.intact,
@@ -1420,16 +1427,22 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     for line in link_power_off(dev) {
         kprintln!("r8169.pcie: r8169-{n}: {line}");
     }
-    // Boot start mode (ADR 0025 addendum 11): plain, twice, link, linux.
-    let mode = match crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("r8169.boot=")) {
-        Some("twice") => "twice",
-        Some("link") => "link",
-        Some("linux") => "linux",
+    // Boot start mode (ADR 0025 addenda 11, 12): plain, twice, link, linux.
+    // The 8168H family starts twice by default: its first start after the
+    // firmware loses the second received frame (LAPTOP-VEGA: 5 of 5 boots in
+    // plain, link and linux), a second start before any traffic did not
+    // (6 of 6, one with 312 ring laps). Other chips: plain, until tested.
+    let default_mode = if chip.h { "twice" } else { "plain" };
+    let (mode, mode_from) = match crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("r8169.boot=")) {
+        Some("plain") => ("plain", "command line"),
+        Some("twice") => ("twice", "command line"),
+        Some("link") => ("link", "command line"),
+        Some("linux") => ("linux", "command line"),
         Some(other) => {
-            kprintln!("r8169: r8169-{n}: unknown r8169.boot={other}, using plain");
-            "plain"
+            kprintln!("r8169: r8169-{n}: unknown r8169.boot={other}, using the default {default_mode}");
+            (default_mode, "default for this chip")
         }
-        None => "plain",
+        None => (default_mode, "default for this chip"),
     };
     let chip = Chip { linux: mode == "linux", ..chip };
     let deferred = mode == "link";
@@ -1443,7 +1456,8 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     } else {
         let (first, mut setup) = bring_up(chip, V0)?;
         if mode == "twice" {
-            // Review V9: a second full start at once, no traffic, no wait.
+            // Review V9: a second full start at once, no traffic, no wait
+            // (the default on the 8168H, ADR 0025 addendum 12).
             let (second, setup2) = bring_up(chip, V0)?;
             early_bytes += first.bytes() as u64;
             early_quarantine.push(first);
@@ -1456,7 +1470,7 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     };
     // The start order, for a photo of the debug screen (ADR 0026).
     kprintln!(
-        "r8169.order: r8169-{n} (start mode {mode}): 1 PCI command {cmd0:#06x} -> {cmd1:#06x} (bus master off), 2 ChipCmd {chip_cmd0:#04x} -> receive/transmit off, 3 ASPM/L1SS off, 4 {}",
+        "r8169.order: r8169-{n} (start mode {mode}, {mode_from}): 1 PCI command {cmd0:#06x} -> {cmd1:#06x} (bus master off), 2 ChipCmd {chip_cmd0:#04x} -> receive/transmit off, 3 ASPM/L1SS off, 4 {}",
         setup.join(", ")
     );
     let mut mac = [0u8; 6];
@@ -1587,7 +1601,7 @@ pub fn poll() {
         {
             d.in_matrix.store(true, Ordering::Relaxed);
             matrix_line(format!(
-                "r8169.matrix: {}: starting at {now} ms ({} blaster-size completions seen): {} variants, 4 s each (V5 6 s); the IP stack gets no frames meanwhile",
+                "r8169.matrix: {}: starting at {now} ms ({} blaster-size 346/1046/1518 completions seen): {} variants, 4 s each (V5 6 s); the IP stack gets no frames meanwhile",
                 d.name,
                 d.blaster.load(Ordering::Relaxed),
                 VARIANTS.len()

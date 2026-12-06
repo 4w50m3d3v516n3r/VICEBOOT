@@ -218,11 +218,11 @@ Open / not yet verified:
 
 - [x] **7a** Core: `NetDevice` trait, smoltcp 0.14 (0BSD) polled from the 1 kHz tick, DHCP or `net=static:` on the command line, kernel TCP and UDP sockets (non-blocking; what Phase 8's BSD calls wrap). virtio-net 1.0 driver.
 - [x] **7b** Intel e1000 family in one driver: 8254x, 82574L/82583, 82575/82576/I210/I211 (igb: queue enables, advanced receive descriptors because QEMU's 82576 lacks legacy write-back, PHY power-up over MDIO).
-- [x] **7c** RTL8139 (tested). RTL8169/8111/8168/810x/8125/8126 "r8169" driver written but **not tested** (no emulator; needs LAPTOP-VEGA RTL8168 / DESKTOP-ORION RTL8125).
+- [x] **7c** RTL8139 (tested). RTL8169/8111/8168/810x/8125/8126 "r8169" driver written; no emulator. **RTL8168H on LAPTOP-VEGA works since 2026-12-06** (two starts at boot, ADR 0025 addendum 12, see the network review below); the other chips (DESKTOP-ORION RTL8125) are not tested.
 - [x] **7d** USB Ethernet CDC ECM, with USB-layer support: CDC MAC descriptor, configuration choice preferring CDC over RNDIS, non-blocking bulk transfers.
 - [x] Tests (`ktest-net`): link, DHCP (or static), guest→host TCP (nonce), UDP round trip (nonce), host→guest TCP echo of 64 KiB through a port forward. QEMU: virtio (BIOS, UEFI, static), e1000 (BIOS, UEFI), e1000e, igb, rtl8139 (BIOS, UEFI), usb-net (BIOS, UEFI). VirtualBox NAT: 82540EM, virtio (host side as a PowerShell script on Windows; `--nat-localhostreachable1 on`). Boot tests require `net.ip:`.
 - Found on the way: QEMU's igb has no legacy receive write-back; VirtualBox 7 blocks 10.0.2.2 → host loopback by default; my first UDP host responder quit before the guest's UDP test ran (tests run in name order).
-- [ ] **7f** (Step 1 per ADR 0010, needs real hardware to test): CDC NCM, RTL8152/8153 and AX88179 USB adapters, Intel igc (I225/I226) and I217–I219. Real-hardware check of the r8169 driver.
+- [ ] **7f** (Step 1 per ADR 0010, needs real hardware to test): CDC NCM, RTL8152/8153 and AX88179 USB adapters, Intel igc (I225/I226) and I217–I219. Real-hardware check of the r8169 driver: RTL8168H done 2026-12-06, RTL8125 open.
 
 ## Phase 8: Userland (ADR 0017)
 
@@ -280,7 +280,7 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
 - [x] **Network round 9 (2026-12-05)**: ground truth and variant matrix for the RTL8168H (ADR 0025 addendum 8): receive buffers filled with 0xA5 and every completion classified, non-intact ones dumped, chip-owned buffers with data logged; a landing zone of armed descriptors behind the ring; register dump in `ethtool -d` form; variants V0-V8 (RxConfig, 16 KiB buffers, minimal start, 1024 entries, memory above 256 MiB, Linux register values) run 4 s each when blaster frames are seen, the first passing one is kept, otherwise receive stays off; `rx_blaster.py --loop`, status line and log save every 5 s, VICE Network → Receive test. QEMU covers the blaster and `--loop` on virtio only (no RTL8168 model). Owner log 10 (2026-12-05): the same V0 settings fail at boot (data in other buffers) and pass after a re-start in the matrix (2008/2008, 7 laps); V3-V8 pass, V1 degrades, V2 reproduces the fault and runs past EOR into the landing zone. After the matrix: DHCP lease, 35,507/35,509 frames intact. At boot the chip was started before ASPM/L1SS were switched off (ADR 0025 addendum 9).
 - [x] **Network round 10 (2026-12-05)**: r8169 switches ASPM/L1 substates off before the first chip start (was after; ADR 0025 addendum 10); variant matrix only with `cmdline: r8169.matrix`. Owner result (2026-12-05): **not fixed**, see the black-screen entry below.
 - [~] **Network/WiC64 review (`docs/issues/network-wic64-review.md`, 2026-12-05)**, worked in the order of its section 1:
-  - **W1 + C1 + C2 (RTL8168H, ADR 0025 addendum 11), built, NOT verified on LAPTOP-VEGA:**
+  - **W1 + C1 + C2 (RTL8168H, ADR 0025 addendum 11): verified on LAPTOP-VEGA 2026-12-06 (owner test results below the review list):**
     - restart until healthy: an untouched completion, a landing-zone hit or a dirty guard stops the chip and requests a full restart with new rings; at most 3 per boot, then `net: off`. Before, the first violation stopped the chip for good;
     - the stack restarts DHCP when the restart count changes;
     - old rings are quarantined (never freed);
@@ -340,14 +340,21 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - after the clock step, an armed boot logs `watchdog: active, ...` or `watchdog: inactive, no TSC frequency (N Hz)`;
     - the stall screen's timeline says 0 ms means "before the clock was calibrated", and the same line goes to the log.
     - Tests: every boot case requires `watchdog: active`; `ktest-time-*` checks the 1 kHz threshold; `watchdog-stall-uefi` requires the timeline line (`smp 0, fb+acpi 0, clock 0, apic 164, ...`). The inactive branch is untested, because QEMU always gives a TSC frequency.
-  - **Not done:** M5 (threads, optional, large) and N8 (smoltcp minimum RTO), which waits until W1 is healthy on LAPTOP-VEGA.
-  - **Owner test pending (W1 + W2, LAPTOP-VEGA, build `3329567` or later):**
-    - Image: run `cargo xtask build` first (test runs don't refresh it), then write `out/viceboot-mbr.img` to the stick. Windows sees its files, for `limine.conf` and `/logs/kernel.log`.
-    - **W1:** cable in. Four boots: one normal, then one each with `cmdline: r8169.boot=twice`, `r8169.boot=link` and `r8169.boot=linux`. Each boot runs at least 70 s; keep `/logs/kernel.log` from each. What to read:
-      - `r8169.health: ... healthy: ...`: the receive fault is gone in that start mode;
-      - `r8169.restart: ... chip stopped, restart N of ...` and `... restart N done ...`: a fault and an automatic restart. The question is whether the network worked after it;
-      - `r8169.order:` (with `link`): when the chip was started.
-    - **W2:** a photo of VICE's System info page with the `net.ip:` line, next to what the WiC64 reports as its IP. Without a network it must now report `0.0.0.0`, not a made-up `192.168.x.y` (V1).
+  - **Not done:** M5 (threads, optional, large) and N8 (smoltcp minimum RTO), which waited for W1 and can start now.
+  - **Owner test W1 + W2 (LAPTOP-VEGA, build `3329567`, 2026-12-06), logs and photos in `docs/hardware/logs-2026-12-06/`:**
+    - **W1, start modes** (cable in, one boot each unless noted):
+      - plain (default then), 3 boots: the second received frame (ring slot 1, the router's DHCP reply) came back with a good status and an untouched buffer, 3 of 3, same descriptor value. One automatic restart each, lease about 100 ms later, before READY, no further fault. **These three logs are not kept** (the owner replaced them in the folder); the numbers are from the analysis that day.
+      - `linux`: the same fault, one restart, lease at 984 ms. `link`: the same fault after 1 s of link, one restart, lease at 1993 ms (after READY).
+      - `twice`, 6 boots (5 of them at least 2.5 min): **no fault, 0 restarts**, lease at 882-888 ms. With `rx_blaster.py --loop`: 79,575 of 79,575 stream frames intact, none missing, **312 ring laps**, no landing-zone hit, no descriptor-unavailable or FIFO-overflow event.
+      - So the first start after the firmware is bad at the second frame, and any second start is clean. Cause unknown.
+    - **W2:** with the cable, the WiC64 and the Network menu both show 192.168.178.122 from the DHCP server; one boot without the cable: the WiC64 shows `0.0.0.0` (V1). The owner reports the WiC64 software worked in all three start modes.
+    - Seen, not acted on: interrupt status bit `0x4000` is set by the time of the first status read, before our first start (`link` boot), so it comes from the firmware's state; the old 64-frame health line came before a ring lap.
+  - **Follow-up (ADR 0025 addendum 12)**, built, **not verified on the laptop yet**:
+    - `twice` is the default start on the 8168H family; other Realtek chips keep `plain` (untested). `r8169.boot=plain` restores the old start; `r8169.order:` names the mode and where it came from. Automatic restarts stay.
+    - `r8169.health` only after the ring has wrapped (ring size + 1 intact completions, not 64).
+    - `blaster-size` counter labelled with its sizes: it counts 3 of the blaster's 4 frame sizes (the 64-byte one is skipped), so 59,682 of 79,575 was correct.
+    - Docs: `docs/usb-stick.md`, CLAUDE.md command words. No QEMU test can cover it (no RTL8168 model).
+    - Owner check: one normal boot without a `cmdline:` word, at least 4-5 min (or with the blaster): `r8169.order: ... (start mode twice, default for this chip)`, no `r8169.restart`, then `r8169.health: ... the ring of 256 wrapped ... 0 restarts`.
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.
@@ -371,7 +378,7 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - the cause of the black screen (not reproduced since `f109d4f`; if it comes back, the display state is in `kernel.log`, provided the machine runs for 70 s);
   - **Owner test 3 (2026-12-05, `f109d4f`):** 20 of 20 boots reached the C64 (10 with, 10 without the cable). Issue closed.
   - VT-d hypothesis (owner): the iGPU's unit had translation already off in the newest log and in the log of a confirmed black boot, so `iommu::init` did nothing there. Kept as a precaution: translation on an iGPU-only unit is no longer switched off, and the display state is dumped right after `iommu::init` (ADR 0027 addendum 2).
-    - the RTL8168H receive fault.
+    - the RTL8168H receive fault: worked around 2026-12-06 (two starts at boot, ADR 0025 addendum 12), cause unknown.
 - [x] **Network round 7 (LAPTOP-VEGA kernel.log 6, 2026-12-04)**: the RTL8168H ignores the end-of-ring bit of our 64-entry ring and writes statuses and frames past it (DMA to address 0, VICE crash). Rings now 256 entries = one page as Linux (ADR 0025 addendum 6). qemu 129/129. Owner test pending.
 - [x] **Network round 6 (LAPTOP-VEGA kernel.log 5, 2026-12-04)**: chip keeps buffer addresses; data/status shifted between neighbouring frames; multicast reception off, trace fixed (completions only), past-ring-end check (ADR 0025 addendum 5). qemu 129/129. Owner test pending.
 - [x] **Network round 5 (LAPTOP-VEGA kernel.log 4, 2026-12-04)**: not the caches (stale 0, late 0, never 58 of 64): the chip completes descriptors without writing their data. Raw trace of the first 80 completions (where the data goes), address rewritten on refill (ADR 0025 addendum 4). qemu 129/129 (no emulator has this chip). Owner test pending.
@@ -410,6 +417,8 @@ Toolchain gaps found while checking: `cc65` (ca65/ld65) is needed for the ROM so
 - Secure Boot state: unknown (the check needs admin).
 
 ## Known failures
+
+- (open) `ktest-vice-{bios,uefi}`: the `-sounddev dummy` frame-rate check (50.125 ± 0.25 frames/s) fails now and then; earlier full runs measured 50.41-50.48 (`ktest-vice-bios`, see Phase 10 / VICE features). 2026-12-06 (ADR 0025 addendum 12 change, which QEMU never runs: no RTL8168 model): `ktest-vice-uefi` 49.768 in the full suite (139/140), then 50.515 alone. A/B afterwards, 3 runs each: with the change 50.129 / 50.048 / 50.053, base `cb29b58` 50.111 / 50.334 / 50.060 (plus one base run at 49.984), all PASS. Not caused by the change; the dummy sound device's pacing varies by up to ±0.4 frames/s between runs. To fix: the measurement or the tolerance (not done).
 
 - (open, 2026-12-02) `ktest-audio-bios` failed once in a full QEMU run: "gap of 294.6 ms between the tones, want ~200 ms" in QEMU's HD Audio recording. The next two runs of the case passed (gaps 164.0 and 170.6 ms). No VICE or menu code is involved; suspected: host load during the full suite stretching QEMU's audio timing. Watching it.
 - (open, 2026-12-01) `ktest-storage-uefi` timed out once in a full QEMU run: the USB mass-storage fixtures (after AHCI and NVMe, which passed) didn't finish within 60 s. Not reproduced in the next 3 runs of the case (8.3–8.5 s each). Cause unknown; watching it. Log of the failed run: `out/test/qemu-ktest-storage-uefi.log` at the time (not kept).

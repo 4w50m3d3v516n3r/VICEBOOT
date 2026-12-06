@@ -12,8 +12,8 @@ Scope: `kernel/src/net/*`, `kernel/src/user/sock.rs`, the socket part of `kernel
 
 | # | What | Why it matters | Size |
 |---|---|---|---|
-| W1 | **The RTL8168H receive fault is why WiC64 fails on LAPTOP-VEGA** (section 2) | Nothing above the driver can work while ~94 % of received frames are empty | open |
-| W2 | Check whether the WiC64's "IP" is real | Without a lease, VICE invents `192.168.x.y` | 1 photo |
+| W1 | **The RTL8168H receive fault is why WiC64 fails on LAPTOP-VEGA** (section 2) | Nothing above the driver can work while ~94 % of received frames are empty | open → **worked around 2026-12-06**: the 8168H starts twice by default, clean in 6 of 6 owner boots incl. 312 ring laps; cause unknown (ADR 0025 addendum 12) |
+| W2 | Check whether the WiC64's "IP" is real | Without a lease, VICE invents `192.168.x.y` | 1 photo → **done 2026-12-06**: the WiC64 shows the DHCP address with the cable, `0.0.0.0` without (owner photos) |
 | N1 | Frames silently dropped when the NIC's send ring is busy | Lost ACKs, DNS queries and segments; gets worse with M1 | S |
 | N2 | `ioctl(FIONREAD)` on sockets returns `ENOTTY` | WiC64 command 0x30 (TCP available) always answers "NETWORK ERROR" | S |
 | N3 | TCP sockets have no timeout and no keep-alive | Dead connections hang forever; lingering sockets never end | S |

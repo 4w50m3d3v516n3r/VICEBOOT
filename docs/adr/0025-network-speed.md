@@ -408,3 +408,43 @@ Decisions:
 Owner test: boot normally and with each mode. Per boot, `r8169.restart` lines (or none) and
 `r8169.health` say whether the boot start worked. The default stays `plain` with automatic
 restarts until a mode proves itself.
+
+## Addendum 2026-12-06 (12): the 8168H starts twice by default; healthy means a wrapped ring
+
+Owner tests on LAPTOP-VEGA (RTL8168H, XID 0x541), build `3329567`, cable in, logs in
+`docs/hardware/logs-2026-12-06/`:
+
+| Start mode | Boots | Result |
+|---|---|---|
+| `plain` | 3 | The second received frame (ring slot 1, 594 bytes with CRC, the router's DHCP reply) completed with a good status and an untouched buffer, in 3 of 3 boots, with the same descriptor value (`opts1 0x34044252`). One automatic restart each; lease about 100 ms later, before VICE's READY. No further fault in 35-154 frames. These three logs were replaced in the folder by the owner and are not kept; the numbers are from the analysis on 2026-12-06. |
+| `linux` | 1 | The same fault in slot 1, one restart, lease at 984 ms. |
+| `link` | 1 | Started at 1890 ms after 1 s of link: the same fault, one restart, lease at 1993 ms (after READY). |
+| `twice` | 6 | No fault, 0 restarts, lease at 882-888 ms. One boot with `rx_blaster.py --loop`: 79,884 frames, the stream's 79,575 frames (sequence 6757-86331) all intact, none missing, 312 ring laps, no landing-zone hit, no descriptor-unavailable or FIFO-overflow event. |
+
+Conclusion: on this chip the first start after the firmware hands it over is bad at the second
+frame, whatever the link state and with or without Linux's FIFO drain and 8168H steps; any
+second start is clean, whether it is the automatic restart or `twice`. The cause is not known.
+The fault at the end of the first lap (addenda 6, 9) did not occur after a second start (312
+laps). Every boot reached the C64; the WiC64 got the address of the DHCP server (owner photos,
+review W2).
+
+Decisions:
+1. **`twice` is the default on the 8168H family** (the driver's `h` chips, XID 0x541 and
+   0x6c0). Other Realtek chips keep `plain` until one is tested; nothing shows that they need
+   it. `r8169.boot=plain|twice|link|linux` overrides it, and `r8169.order:` says which mode ran
+   and whether it came from the command line. The automatic restarts (addendum 11) stay as the
+   safety net. `link` and `linux` stay for comparison but are not candidates: each showed the
+   fault.
+2. **`r8169.health` waits for a wrapped ring**: the first intact completion of the second lap
+   (ring size + 1 intact completions since the start), not 64. 64 was below one lap, so the line
+   could appear before the lap-end fault had had a chance to happen. `check_zone` runs before
+   every completion, so a status written behind the ring stops the chip before the line can be
+   logged. On a quiet network the line now comes after several minutes (about 120 frames in
+   2 minutes on the owner's LAN).
+3. **`blaster-size` is labelled with its sizes** (346/1046/1518 bytes with CRC). The blaster
+   sends four sizes in turn; the fourth (18-byte payload) is a 64-byte minimum frame like ARP
+   and is not counted, so the counter is 3/4 of the stream (59,682 of 79,575 in the blaster
+   run). The counter was right, its label was misleading.
+
+Not verified: the new default and the new health line on the laptop (no QEMU model of the
+chip); any other Realtek chip (DESKTOP-ORION's RTL8125 has not run VICEBOOT).
