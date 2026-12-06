@@ -17,6 +17,7 @@ pub mod virtio;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use spin::Mutex;
 
@@ -115,6 +116,83 @@ pub fn init() {
 }
 
 /// Timer tick (boot CPU, 1 kHz).
+
+/// Review M1: the network is polled in the tick of an I/O CPU, not in CPU
+/// 0's (VICE's): CPU 2, CPU 1 on two-core machines (CPU 1 carries the boot
+/// watchdog, C5), CPU 0 on one core. If that CPU stops polling, CPU 0
+/// takes over after 50 of its own ticks (counted, not timed: a clock read
+/// can be a VM exit).
+pub fn io_cpu() -> usize {
+    // Tests only: `test.net.iocpu=<n>` picks the I/O CPU (one that does not
+    // exist checks CPU 0's takeover).
+    static FORCED: spin::Once<Option<usize>> = spin::Once::new();
+    if let Some(n) = *FORCED.call_once(|| crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("test.net.iocpu=")).and_then(|v| v.parse().ok())) {
+        return n;
+    }
+    let online = |i: usize| crate::percpu::cpu(i).is_some_and(|c| c.online.load(Ordering::Relaxed));
+    match crate::percpu::count() {
+        n if n >= 3 && online(2) => 2,
+        2 if online(1) => 1,
+        _ => 0,
+    }
+}
+
+static POLLS: AtomicU64 = AtomicU64::new(0);
+/// Polls by the I/O CPU only: what CPU 0 watches (its own takeover polls
+/// must not count as the I/O CPU being alive).
+static IO_POLLS: AtomicU64 = AtomicU64::new(0);
+static POLLED_BY: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// CPU 0's view: the I/O CPU's poll count at its last look, and how many of its ticks
+/// have passed without a change.
+static SEEN: AtomicU64 = AtomicU64::new(0);
+static STALE: AtomicU64 = AtomicU64::new(0);
+static TOOK_OVER: AtomicBool = AtomicBool::new(false);
+
+/// From every CPU's timer tick.
+pub fn tick(cpu: usize) {
+    let io = io_cpu();
+    if cpu == io {
+        IO_POLLS.fetch_add(1, Ordering::Relaxed);
+        poll_on(cpu);
+    } else if cpu == 0 {
+        let n = IO_POLLS.load(Ordering::Relaxed);
+        if n != SEEN.swap(n, Ordering::Relaxed) {
+            STALE.store(0, Ordering::Relaxed);
+        } else if STALE.fetch_add(1, Ordering::Relaxed) >= 50 {
+            if !TOOK_OVER.swap(true, Ordering::Relaxed) {
+                kprintln!("net: CPU {io} stopped polling the network; CPU 0 takes over");
+            }
+            poll_on(0);
+        }
+    }
+}
+
+/// Longest single poll, in TSC cycles (rdtsc: no VM exit).
+static LONGEST_TSC: AtomicU64 = AtomicU64::new(0);
+
+/// Longest single network poll so far, in microseconds.
+pub fn longest_poll_us() -> u64 {
+    LONGEST_TSC.load(Ordering::Relaxed) * 1_000_000 / crate::time::tsc_hz().max(1)
+}
+
+/// As `longest_poll_us`, and starts over (to measure a window).
+pub fn take_longest_poll_us() -> u64 {
+    LONGEST_TSC.swap(0, Ordering::Relaxed) * 1_000_000 / crate::time::tsc_hz().max(1)
+}
+
+fn poll_on(cpu: usize) {
+    POLLED_BY.store(cpu, Ordering::Relaxed);
+    POLLS.fetch_add(1, Ordering::Relaxed);
+    let t0 = crate::time::rdtsc();
+    poll();
+    LONGEST_TSC.fetch_max(crate::time::rdtsc().wrapping_sub(t0), Ordering::Relaxed);
+}
+
+/// (the CPU that polled last, polls so far): for tests and the report.
+pub fn poll_stats() -> (Option<usize>, u64) {
+    let c = POLLED_BY.load(Ordering::Relaxed);
+    ((c != usize::MAX).then_some(c), POLLS.load(Ordering::Relaxed))
+}
 pub fn poll() {
     stack::poll_from_tick();
     // Receive diagnostics and the variant matrix (ADR 0025 addendum 8).
@@ -122,6 +200,8 @@ pub fn poll() {
 }
 
 pub fn report() {
+    let (cpu, polls) = poll_stats();
+    kprintln!("net.poll: CPU {} (I/O CPU {}), {polls} polls, longest {} us", cpu.map_or("-".into(), |c| alloc::format!("{c}")), io_cpu(), longest_poll_us());
     let off = off_reason();
     let devs = devices();
     if devs.is_empty() && off.is_none() {

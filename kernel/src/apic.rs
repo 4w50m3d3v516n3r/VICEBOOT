@@ -267,9 +267,10 @@ fn timer_tick(_v: u8) {
             crate::audio::poll();
             // ADR 0027: display state after VICE's first frame.
             crate::igpu::poll();
-            // Network: move packets, run DHCP and TCP timers.
-            crate::net::poll();
         }
+        // Network: move packets, run DHCP and TCP timers, on the I/O CPU
+        // (review M1: CPU 2, or 1, or 0; `net::io_cpu`).
+        crate::net::tick(p.index);
         // Boot watchdog: on CPU 1, so it fires while CPU 0 hangs with
         // interrupts off (the only CPU on single-core machines).
         if p.index == if crate::percpu::count() > 1 { 1 } else { 0 } {

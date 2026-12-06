@@ -1318,11 +1318,17 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             // Phase 7: each NIC model on QEMU user-mode NAT, with the host side
             // (server for the guest, echo client through a port forward).
             let static_img = make_images_with(&exe, &dir, "ktest-net-static", Some("net=static:10.0.2.15/24,10.0.2.2"))?;
-            let cases = NET_MODELS.iter().map(|&(fw, m)| (fw, m, false)).chain([(Fw::Uefi, "virtio-net-pci", true)]);
-            for (fw, model, is_static) in cases {
+            // Review M1: the I/O CPU never polls (CPU 99): CPU 0 must take over.
+            let fallback_img = make_images_with(&exe, &dir, "ktest-net-iocpu-fallback", Some("test.net.iocpu=99"))?;
+            let cases = NET_MODELS.iter().map(|&(fw, m)| (fw, m, "")).chain([(Fw::Uefi, "virtio-net-pci", "static"), (Fw::Uefi, "virtio-net-pci", "iocpu-fallback")]);
+            for (fw, model, variant) in cases {
                 let (fw, model) = (&fw, &model);
-                let name = if is_static { format!("ktest-net-static-{}", fw_tag(*fw)) } else { format!("ktest-net-{}-{}", model.replace("-pci", ""), fw_tag(*fw)) };
-                let img = if is_static { &static_img.img } else { &t.img };
+                let name = if variant.is_empty() { format!("ktest-net-{}-{}", model.replace("-pci", ""), fw_tag(*fw)) } else { format!("ktest-net-{variant}-{}", fw_tag(*fw)) };
+                let img = match variant {
+                    "static" => &static_img.img,
+                    "iocpu-fallback" => &fallback_img.img,
+                    _ => &t.img,
+                };
                 if !selected(&name) {
                     continue;
                 }
@@ -1334,7 +1340,11 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                     devs.splice(0..0, ["-device", "qemu-xhci,id=xhci"]);
                 }
                 let nonce = host.nonce.clone();
-                let must: &[&str] = if is_static { &["net: echo test done", "(static)"] } else { &["net: echo test done"] };
+                let must: &[&str] = match variant {
+                    "static" => &["net: echo test done", "(static)"],
+                    "iocpu-fallback" => &["net: echo test done", "net: CPU 99 stopped polling the network; CPU 0 takes over"],
+                    _ => &["net: echo test done"],
+                };
                 let mut r = run_qemu_case_full(name, *fw, Media::Img, img, Expect::UnitTests, &devs, must, &[])?;
                 let res = host.finish();
                 let log = std::fs::read_to_string(qemu::log_path(&r.name)).unwrap_or_default();

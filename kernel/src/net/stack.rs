@@ -144,7 +144,8 @@ fn note_tcp_segment(f: &[u8]) {
 /// The peer's last segment on this connection: (it was a reset, when it came
 /// in ms of `time::now_ns`). `None`: nothing seen from it.
 pub fn tcp_peer_last(peer: Ipv4Address, peer_port: u16, local_port: u16) -> Option<(bool, u64)> {
-    TCP_SEEN.lock().get(&(u32::from_be_bytes(peer.octets()), peer_port, local_port)).copied()
+    // Interrupts off: the receive path in a tick on this CPU takes it too.
+    crate::memory::critical(|| TCP_SEEN.lock().get(&(u32::from_be_bytes(peer.octets()), peer_port, local_port)).copied())
 }
 
 /// Tests only: drop every received frame while on (a peer that went silent
@@ -298,8 +299,11 @@ const LINK_CHECK_MS: u64 = 100;
 /// (a cable reseated, a driver restart) keep it.
 const LINK_GRACE_MS: u64 = 5000;
 
+/// The stack's clock (ms is all smoltcp needs): `fast_now_ns`, which is
+/// the TSC when it is trusted and otherwise kept by CPU 0's tick, so a poll
+/// does not read the PM timer (a VM exit each) several times (review M1).
 fn now_ms() -> u64 {
-    time::now_ns() / 1_000_000
+    time::fast_now_ns() / 1_000_000
 }
 
 fn dhcp_socket() -> dhcpv4::Socket<'static> {
@@ -317,7 +321,7 @@ fn dhcp_socket() -> dhcpv4::Socket<'static> {
 static STACK: Mutex<Option<Stack>> = Mutex::new(None);
 
 pub fn now() -> Instant {
-    Instant::from_millis((time::now_ns() / 1_000_000) as i64)
+    Instant::from_millis(now_ms() as i64)
 }
 
 /// `net=static:A.B.C.D/P,G.G.G.G[,D.D.D.D…]` from the kernel command line:

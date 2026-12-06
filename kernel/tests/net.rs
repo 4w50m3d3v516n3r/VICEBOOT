@@ -167,3 +167,24 @@ fn echo_server_for_the_host() {
     assert!(total >= 65536, "no echo session of 64 KiB (best {total} bytes)");
     kprintln!("net: echo test done");
 }
+
+/// Review M1: the network is polled on the I/O CPU (CPU 2 with QEMU's four
+/// CPUs), not on CPU 0, and polling goes on.
+#[test_case]
+fn polled_on_the_io_cpu() {
+    // `test.net.iocpu=99` (ktest-net-iocpu-fallback): no such CPU, CPU 0
+    // takes over.
+    let want = if net::io_cpu() < kernel::percpu::count() { net::io_cpu() } else { 0 };
+    if kernel::percpu::count() >= 3 && !kernel::boot::info().cmdline.contains("test.net.iocpu=") {
+        assert_eq!(want, 2);
+    }
+    let (_, before) = net::poll_stats();
+    let t = time::now_ns();
+    while time::now_ns() - t < 200_000_000 {
+        kernel::cpu::idle();
+    }
+    let (cpu, after) = net::poll_stats();
+    assert_eq!(cpu, Some(want), "network polled on CPU {cpu:?}, want {want}");
+    assert!(after - before >= 100, "only {} polls in 200 ms", after - before);
+    kprintln!("net: polled on CPU {want}, {} polls in 200 ms", after - before);
+}

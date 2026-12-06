@@ -210,3 +210,58 @@ The test's first version polled with `POLLOUT` in the events, which is ready all
 printed a snapshot taken before the FIN arrived, so its "Linux" value (`0x4`) checked nothing.
 Found by running the binary on Linux by hand. Now it waits for the change with only the
 changing event (or `events = 0` for HUP/ERR), then takes one snapshot with the full set.
+
+## M1 (with C5): the network is polled on an I/O CPU
+
+Before: `net::poll()` ran in CPU 0's timer tick, the CPU that runs VICE. Its work (driver
+receive, smoltcp, DHCP and TCP timers, r8169 restarts with their waits) came out of VICE's
+time. In `ktest-smp-pmtimer` CPU 0 was the only CPU that lost timer ticks (68-100 per 100 ms
+while the others got 98-102; PROGRESS, intermittent).
+
+Decision:
+- `net::tick(cpu)` runs in every CPU's tick, and polls only on `net::io_cpu()`: CPU 2; CPU 1
+  on two-core machines (CPU 1 carries the boot watchdog, so CPU 2 when there is one, C5);
+  CPU 0 on one core; a CPU that is not online yet does not count.
+- USB, the serial pump, audio and the iGPU stay on CPU 0 (the review keeps USB there:
+  `logsave` relies on it).
+- The stack already allowed this: the tick uses `try_lock`, syscalls `lock`.
+- Fallback: CPU 0 watches the I/O CPU's own poll count. If it has not changed for 50 of
+  CPU 0's ticks (counted, not timed: a clock read can be a VM exit), CPU 0 polls on every
+  tick, logged once (`net: CPU n stopped polling the network; CPU 0 takes over`), until the
+  I/O CPU polls again.
+- Found while checking the locks: `tcp_peer_last` (N3) took `TCP_SEEN` with interrupts on,
+  and the receive path in a tick on the same CPU takes it too, so a tick in that window would
+  deadlock. It now takes the lock with interrupts off.
+- The network report gains `net.poll: CPU c (I/O CPU i), n polls`.
+
+Tests:
+- `ktest-net-*` (`polled_on_the_io_cpu`): CPU 2 polls, 201 polls in 200 ms.
+- `ktest-net-iocpu-fallback-uefi` (`test.net.iocpu=99`, a CPU that never polls): CPU 0 takes
+  over at the full rate (201 polls in 200 ms), and every network test passes. Its first run
+  found a bug: CPU 0 counted its own takeover polls as the I/O CPU being alive, and so polled
+  only every 51 ticks. Fixed by watching only the I/O CPU's polls.
+
+### M1, measured: what took CPU 0's ticks
+
+`ktest-smp-pmtimer` (4 CPUs, clock on QEMU's PM timer, every CPU busy-waiting on it). Ticks per
+CPU in 100 ms, 6 isolated runs per row:
+
+| State | CPU 0 | CPU 2 | Longest network poll | Failed |
+|---|---|---|---|---|
+| Before (555b754) | 84-105 | 98-101 | not measured | 2 of 6 |
+| N1-N7, poll on CPU 0 | 68-100 | 98-101 | not measured | 1 of 6 |
+| M1, poll on CPU 2 | 98-104 | 83-100 | not measured | 1 of 6 |
+| M1, with the poll timed | 100-102 | 89-100 | 0.9-4.7 ms | 0 of 6 |
+| M1 + stack on `fast_now_ns` | 91-103 | 97-101 | 15-29 µs | 0 of 6 |
+
+The lost ticks moved with the network poll from CPU 0 to CPU 2, and they matched the longest
+poll in the window (89 ticks with 4.7 ms, 100 with 0.9 ms). A poll with no traffic took
+milliseconds because each of its clock reads was a PM-timer port read: a VM exit that is
+serialised in QEMU, and the test has all four CPUs reading that port.
+
+The stack's clock is now `time::fast_now_ns()`. That is the TSC when it is trusted. Otherwise it
+is kept by CPU 0's tick and re-synced, with 1 ms resolution, which is all smoltcp's
+millisecond `Instant` uses. The longest poll fell from milliseconds to 15-29 µs.
+
+CPU 0 still dips sometimes (91-95; the limit is 85). Its own tick does PM-timer and port I/O
+(clock resync, USB, serial pump) under the same contention. Not fixed; tracked in PROGRESS.

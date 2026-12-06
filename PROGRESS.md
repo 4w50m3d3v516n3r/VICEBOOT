@@ -162,6 +162,7 @@ Open / not yet verified:
 - **Intermittent:** `ktest-smp-pmtimer-uefi` (4 CPUs reading QEMU's PM timer concurrently) failed twice in full-suite runs, with different symptoms (84 ticks / 100 ms, later 198 ticks / 100 ms). 10/10 isolated runs and the following full run passed. The test now measures each window with three clocks (APIC ticks, now_ns, raw TSC), so the next occurrence shows which one is off. Suspected: host load on the nested KVM (QEMU serialises PM-timer reads in userspace), not yet proven.
   - 2026-12-05, third occurrence (full run after N4): CPU 0 got 84 ticks in 100 ms, CPUs 1-3 got 97-100, and all three clocks agree on 100 ms (now_ns 100.010 ms, TSC 100 ms). So the clocks are fine: CPU 0 missed timer interrupts. CPU 0's tick also polls the network, and a DHCP frame was being received and logged to serial at that moment. That points to review item M1 (network polling off CPU 0); not proven yet.
   - Not a regression from the review work: 6 isolated runs each, same command. Before N1-N4 (555b754): 2 of 6 failed; CPU 0 got 104/84/86/105/96/84 ticks, CPUs 1-3 98-102. After N4: 1 of 6 failed; CPU 0 got 90/93/91/68/100/100. Only CPU 0 loses ticks, and it is the CPU whose tick polls USB, serial, audio, iGPU and the network. To be revisited with M1.
+  - 2026-12-06, after M1: the lost ticks followed the network poll to CPU 2 and matched its longest poll in the window (PM-timer clock reads, a VM exit each). With the stack on `fast_now_ns` the longest poll is 15-29 µs, and 6 of 6 runs pass (table in ADR 0028, M1). CPU 0 still dips to 91-95 ticks sometimes (limit 85): its own tick does PM-timer and port I/O (clock resync, USB, serial) under the test's contention. Watch it.
 
 ## Phase 4: Storage (ADR 0012)
 
@@ -307,6 +308,12 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - poll bits as Linux's `tcp_poll` sets them: a peer half-close is `POLLIN | POLLRDHUP` (no `POLLHUP`), `POLLHUP` only when both sides are closed, `POLLERR` for an unreported error;
     - `select` follows the same mask.
     - Test: `sockets.c` 2d/5b, identical to Linux (refused `0x1d` -> `0x15` after `SO_ERROR`, half-close `0x2005`, both closed `0x2015`).
+  - **M1 + C5 (ADR 0028)**, done:
+    - the network is polled in CPU 2's tick (CPU 1 on two cores, CPU 0 on one), not on VICE's CPU 0;
+    - CPU 0 takes over if the I/O CPU stops polling for 50 ticks;
+    - the stack's clock is `fast_now_ns` (no PM-timer read per poll), and the longest poll fell from 0.9-4.7 ms to 15-29 µs;
+    - found on the way: a same-CPU deadlock window on `TCP_SEEN` (N3), fixed.
+    - Tests: `polled_on_the_io_cpu` in `ktest-net-*` (CPU 2, 201 polls in 200 ms); `ktest-net-iocpu-fallback-uefi` (CPU 0 takes over at full rate; its first run found a takeover bug).
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.
