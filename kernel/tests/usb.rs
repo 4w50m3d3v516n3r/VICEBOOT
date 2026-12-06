@@ -119,3 +119,42 @@ fn malformed_descriptors_are_rejected_safely() {
     assert!(c.interfaces.is_empty());
     assert_eq!(parse_string(&[8, 3, b'Q', 0, b'E', 0, b'M', 0]).as_deref(), Some("QEM"));
 }
+
+/// The storage test hang of 2026-12-06: `xhci::wait` held the completion
+/// table on the boot CPU when the 1 kHz timer's `usb::poll` wanted it, and
+/// the CPU waited for itself. The table is now an `IrqMutex`: interrupts are
+/// off while it is held, and the timer catches up after.
+#[test_case]
+fn timer_polling_while_the_completion_table_is_held() {
+    assert_eq!(kernel::percpu::current().index, 0, "must run on the CPU whose timer polls USB");
+    assert!(x86_64::instructions::interrupts::are_enabled(), "the test needs the timer running");
+    let x = usb::controllers()[0];
+    let (code, on) = x.noop_while_completions_held(20).expect("No-Op command");
+    assert_eq!(code, xhci::CC_SUCCESS);
+    assert!(!on, "interrupts were on while the completion table was held");
+    assert!(x86_64::instructions::interrupts::are_enabled(), "interrupts not back on after the lock");
+    kprintln!("usb: No-Op completed after holding the completion table for 20 ms with interrupts off");
+}
+
+#[test_case]
+fn irq_mutex_turns_interrupts_off_and_back_on() {
+    use kernel::sync::IrqMutex;
+    use x86_64::instructions::interrupts;
+    static M: IrqMutex<u32> = IrqMutex::new(0);
+    assert!(interrupts::are_enabled());
+    {
+        let mut g = M.lock();
+        *g += 1;
+        assert!(!interrupts::are_enabled());
+        assert!(M.try_lock().is_none());
+        assert!(!interrupts::are_enabled(), "a failed try_lock turned interrupts on");
+    }
+    assert!(interrupts::are_enabled());
+    // Taken where interrupts are already off: stays off after.
+    interrupts::without_interrupts(|| {
+        drop(M.lock());
+        assert!(!interrupts::are_enabled());
+    });
+    assert!(interrupts::are_enabled());
+    assert_eq!(*M.lock(), 1);
+}

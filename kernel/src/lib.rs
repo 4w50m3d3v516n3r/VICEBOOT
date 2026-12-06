@@ -39,6 +39,7 @@ pub mod random;
 pub mod rtc;
 pub mod serial;
 pub mod smp;
+pub mod sync;
 pub mod testing;
 pub mod time;
 pub mod usb;

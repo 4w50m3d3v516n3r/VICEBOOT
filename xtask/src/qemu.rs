@@ -159,6 +159,7 @@ pub fn run_headless(
     let mut qmp: Option<Qmp> = None;
     let mut next_interaction = 0;
     let mut interaction_error: Option<String> = None;
+    let mut hang_report: Option<String> = None;
     let (exit_code, timed_out) = loop {
         if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
             break (st.code(), false);
@@ -170,6 +171,13 @@ pub fn run_headless(
             break (st.code(), false);
         }
         if start.elapsed() > timeout {
+            // Where the guest hangs, before it is gone.
+            let report = match qmp.take() {
+                Some(q) => Ok(q),
+                None => Qmp::connect(&sock, Duration::from_secs(5)),
+            }
+            .map(|mut q| q.cpu_report());
+            hang_report = Some(report.unwrap_or_else(|e| format!("no CPU report: {e}\n")));
             let _ = child.kill();
             let _ = child.wait();
             break (None, true);
@@ -220,7 +228,10 @@ pub fn run_headless(
     };
     let elapsed = start.elapsed();
     let _ = std::fs::remove_file(&sock);
-    let log = std::fs::read_to_string(&live).unwrap_or_default();
+    let mut log = std::fs::read_to_string(&live).unwrap_or_default();
+    if let Some(r) = hang_report {
+        log += &format!("\nxtask: timed out after {} s; the CPUs when it was stopped (resolve with addr2line -f -C -e <test executable>):\n{r}", timeout.as_secs());
+    }
     std::fs::write(serial_log, &log).map_err(|e| format!("write {}: {e}", serial_log.display()))?;
     Ok(Outcome { exit_code, timed_out, log, elapsed, screenshot: shot, interactions_done: next_interaction, interaction_error })
 }

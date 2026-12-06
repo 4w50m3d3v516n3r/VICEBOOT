@@ -22,6 +22,7 @@ use spin::Mutex;
 
 use super::desc::{self, ConfigDesc, DeviceDesc};
 use crate::dma::DmaBuf;
+use crate::sync::IrqMutex;
 use crate::memory::paging::map_mmio;
 use crate::pci::{self, Bar};
 use crate::{kprintln, time};
@@ -39,6 +40,7 @@ const TRB_EVALUATE_CTX: u32 = 13;
 const TRB_RESET_EP: u32 = 14;
 const TRB_SET_TR_DEQUEUE: u32 = 16;
 const TRB_STOP_EP: u32 = 15;
+const TRB_NOOP_CMD: u32 = 23;
 const EV_TRANSFER: u32 = 32;
 const EV_COMMAND: u32 = 33;
 const EV_PORT: u32 = 34;
@@ -258,10 +260,13 @@ pub struct Controller {
     _dcbaa: DmaBuf,
     _scratch: Vec<DmaBuf>,
     cmd: Mutex<Ring>,
-    events: Mutex<EventRing>,
+    // The boot CPU's timer interrupt runs `process_events`, which takes these
+    // three (and calls HID handlers): `IrqMutex`, or a CPU holding one when
+    // its timer fires waits for itself (storage test hang, 2026-12-06).
+    events: IrqMutex<EventRing>,
     /// TRB physical address → (completion code, slot, residual length).
-    done: Mutex<BTreeMap<u64, (u8, u8, u32)>>,
-    slots: Mutex<BTreeMap<u8, Slot>>,
+    done: IrqMutex<BTreeMap<u64, (u8, u8, u32)>>,
+    slots: IrqMutex<BTreeMap<u8, Slot>>,
     pub devices: Mutex<Vec<UsbDevice>>,
     pub handoff: &'static str,
 }
@@ -344,6 +349,29 @@ impl Controller {
             return Err(UsbError::Completion(code));
         }
         Ok(slot)
+    }
+
+    /// For tests: queues a No-Op command and holds the completion table for
+    /// `ms` with whatever interrupt state its lock gives, so the No-Op's
+    /// completion event arrives while the boot CPU's 1 kHz timer keeps
+    /// calling `process_events`, which needs that table. Then waits for the
+    /// No-Op; returns its completion code and whether interrupts were on
+    /// while the table was held. A lock that leaves them on hangs here: the
+    /// storage test hang of 2026-12-06 (`sync::IrqMutex`).
+    pub fn noop_while_completions_held(&'static self, ms: u64) -> Result<(u8, bool)> {
+        let (trb, on) = {
+            let _held = self.done.lock();
+            let on = x86_64::instructions::interrupts::are_enabled();
+            let trb = self.cmd.lock().push(0, 0, TRB_NOOP_CMD << 10);
+            self.doorbell(0, 0);
+            let end = time::now_ns() + ms * 1_000_000;
+            while time::now_ns() < end {
+                core::hint::spin_loop();
+            }
+            (trb, on)
+        };
+        let (code, _, _) = self.wait(trb, 1000)?;
+        Ok((code, on))
     }
 
     // ------------------------------------------------------------ contexts
@@ -993,9 +1021,9 @@ pub fn init_controller(dev: &'static pci::Device) -> core::result::Result<&'stat
         _dcbaa: dcbaa,
         _scratch: scratch,
         cmd: Mutex::new(cmd),
-        events: Mutex::new(events),
-        done: Mutex::new(BTreeMap::new()),
-        slots: Mutex::new(BTreeMap::new()),
+        events: IrqMutex::new(events),
+        done: IrqMutex::new(BTreeMap::new()),
+        slots: IrqMutex::new(BTreeMap::new()),
         devices: Mutex::new(Vec::new()),
         handoff,
     }));

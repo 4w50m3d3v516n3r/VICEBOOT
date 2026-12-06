@@ -12,6 +12,7 @@ use spin::Mutex;
 use super::hidparse::{self, Field, ReportDescriptor};
 use super::xhci::{CC_SHORT_PACKET, CC_SUCCESS, Controller};
 use crate::input::{self, Event, Source};
+use crate::sync::IrqMutex;
 use crate::kprintln;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +45,8 @@ struct Hid {
     pad: input::PadState,
 }
 
-static HIDS: Mutex<Vec<Hid>> = Mutex::new(Vec::new());
+// Taken by `on_report` in the timer interrupt: `IrqMutex` (see sync.rs).
+static HIDS: IrqMutex<Vec<Hid>> = IrqMutex::new(Vec::new());
 static NEXT_PAD: Mutex<u8> = Mutex::new(0);
 
 fn ctrl_index(c: &Controller) -> usize {

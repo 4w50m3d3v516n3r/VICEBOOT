@@ -75,4 +75,87 @@ impl Qmp {
     pub fn quit(&mut self) -> R<()> {
         self.execute("quit", json!({})).map(|_| ())
     }
+
+    /// A human monitor command (HMP) through QMP, run with `cpu` as the
+    /// monitor's current CPU; returns its text output.
+    pub fn hmp(&mut self, cpu: usize, line: &str) -> R<String> {
+        let v = self.execute("human-monitor-command", json!({ "command-line": line, "cpu-index": cpu }))?;
+        Ok(v.as_str().unwrap_or_default().to_string())
+    }
+
+    /// Where every CPU is: the guest is stopped, then per CPU RIP, RSP, RBP,
+    /// RFLAGS.IF and the return addresses along the frame-pointer chain (the
+    /// kernel is built with frame pointers; an interrupt handler's frame
+    /// leads on to the code it interrupted). For a guest that hangs: resolve
+    /// the addresses with `addr2line -f -C -e <test executable>`.
+    pub fn cpu_report(&mut self) -> String {
+        let _ = self.execute("stop", json!({}));
+        let cpus = self.execute("query-cpus-fast", json!({})).ok().and_then(|v| v.as_array().map(|a| a.len())).unwrap_or(1);
+        let mut out = String::new();
+        for cpu in 0..cpus {
+            let regs = match self.hmp(cpu, "info registers") {
+                Ok(r) => r,
+                Err(e) => {
+                    out += &format!("cpu {cpu}: {e}\n");
+                    continue;
+                }
+            };
+            let (Some(rip), Some(rsp), Some(mut rbp), Some(rfl)) = (reg(&regs, "RIP"), reg(&regs, "RSP"), reg(&regs, "RBP"), reg(&regs, "RFL")) else {
+                out += &format!("cpu {cpu}: registers not readable\n");
+                continue;
+            };
+            let mut frames = Vec::new();
+            for _ in 0..24 {
+                if rbp == 0 || rbp % 8 != 0 {
+                    break;
+                }
+                let Some((next, ret)) = self.hmp(cpu, &format!("x/2gx {rbp:#x}")).ok().and_then(|t| two_words(&t)) else { break };
+                if ret == 0 {
+                    break;
+                }
+                frames.push(ret);
+                if next <= rbp {
+                    break;
+                }
+                rbp = next;
+            }
+            let frames: Vec<String> = frames.iter().map(|a| format!("{a:#x}")).collect();
+            out += &format!("cpu {cpu}: rip {rip:#x} rsp {rsp:#x} interrupts {} return addresses [{}]\n", if rfl & 0x200 != 0 { "on" } else { "off" }, frames.join(" "));
+        }
+        out
+    }
+}
+
+/// `NAME=<hex>` from HMP `info registers`.
+fn reg(text: &str, name: &str) -> Option<u64> {
+    let key = format!("{name}=");
+    let at = text.match_indices(&key).find(|(i, _)| *i == 0 || !text.as_bytes()[i - 1].is_ascii_alphanumeric())?.0;
+    let hex: String = text[at + key.len()..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+    u64::from_str_radix(&hex, 16).ok()
+}
+
+/// The two 64-bit words of HMP `x/2gx`: `ffff8000001fe8a0: 0x... 0x...`.
+fn two_words(text: &str) -> Option<(u64, u64)> {
+    let (_, rest) = text.lines().next()?.split_once(": ")?;
+    let mut w = rest.split_whitespace().map(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16));
+    Some((w.next()?.ok()?, w.next()?.ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registers_and_memory_words_from_hmp_text() {
+        let regs = "RAX=0000000000000001 RBX=0000000000000002 RCX=0000000000000003 RDX=0000000000000004\n\
+                    RSI=0000000000000005 RDI=0000000000000006 RBP=ffff8000001fe8a0 RSP=ffff8000001fe880\n\
+                    RIP=ffffffff80012345 RFL=00000246 [---Z-P-] CPL=0 II=0 A20=1 SMM=0 HLT=0\n";
+        assert_eq!(reg(regs, "RIP"), Some(0xffffffff80012345));
+        assert_eq!(reg(regs, "RBP"), Some(0xffff8000001fe8a0));
+        assert_eq!(reg(regs, "RSP"), Some(0xffff8000001fe880));
+        assert_eq!(reg(regs, "RFL"), Some(0x246));
+        assert_eq!(reg(regs, "R8"), None);
+        assert_eq!(two_words("ffff8000001fe8a0: 0xffff8000001fe8f0 0xffffffff80023456\r\n"), Some((0xffff8000001fe8f0, 0xffffffff80023456)));
+        assert_eq!(two_words("garbage"), None);
+    }
 }
