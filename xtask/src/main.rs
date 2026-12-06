@@ -1516,13 +1516,20 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
         }
         if test == "wic64" {
             // WiC64 (docs/vice-features.md §2): the C64 program against the host side.
+            // Review T1: DNS goes to the host's responder (`test.net.dns`, port 53 needs root).
+            let dns_cmdline = format!("test.net.dns=10.0.2.2:{}", wic64test::DNS_PORT);
+            let mut wic64_img = None;
             for fw in [Fw::Bios, Fw::Uefi] {
                 let name = format!("ktest-wic64-{}", fw_tag(fw));
                 if !selected(&name) {
                     continue;
                 }
+                if wic64_img.is_none() {
+                    wic64_img = Some(make_images_with(&exe, &dir, "ktest-wic64", Some(&dns_cmdline))?.img);
+                }
+                let img = wic64_img.as_ref().unwrap();
                 let host = wic64test::Wic64Host::start().map_err(|e| format!("WiC64 host side: {e}"))?;
-                let mut r = run_qemu_case_full(name, fw, Media::Img, &t.img, Expect::UnitTests, &[], &[], &[])?;
+                let mut r = run_qemu_case_full(name, fw, Media::Img, img, Expect::UnitTests, &[], &["net: test hook: DNS queries go to 10.0.2.2:"], &[])?;
                 let served = host.finish();
                 let log = std::fs::read_to_string(qemu::log_path(&r.name)).unwrap_or_default();
                 if let Some(code) = log.lines().find_map(|l| l.strip_prefix("wic64: exit ")).and_then(|r| r.split_whitespace().next()).and_then(|c| c.parse::<i64>().ok()) {
@@ -1534,6 +1541,14 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                     Err(e) => {
                         r.ok = false;
                         r.detail = format!("{}; {e}", r.detail);
+                    }
+                }
+                // Review T1: two GETs by host name, one A query (curl's DNS cache, M4).
+                match wic64test::a_queries(&served) {
+                    1 => r.detail = format!("{}; 1 DNS lookup for 2 GETs by name", r.detail),
+                    n => {
+                        r.ok = false;
+                        r.detail = format!("{}; {n} A queries for {} (want 1)", r.detail, wic64test::HOST_NAME);
                     }
                 }
                 r.detail = format!("{}; host side: {served}", r.detail);

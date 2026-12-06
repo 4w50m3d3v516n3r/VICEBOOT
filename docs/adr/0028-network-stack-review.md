@@ -315,3 +315,44 @@ Test: `ktest-wic64-offline-uefi`, an image with `cmdline: nonet`.
 - The online kernel test skips under `nonet`, and the offline one skips otherwise.
 - Negative control: without the patch VICE logs `generated internal IP: 192.168.216.252`, the
   program exits 23 (step 2, reply differs), and the case fails.
+
+## T1: WiC64 tests with a host name, `!`, a redirect, a big reply, 0x30
+
+Before: every WiC64 test URL was an IP literal. Name lookups, default-server expansion,
+redirects, replies over 16 KiB and command 0x30 (TCP available, which depends on N2's
+FIONREAD) were never exercised.
+
+The DNS problem: the host side needs to answer for a test name. QEMU's NAT forwards the guest's
+DNS to the host's resolver, which cannot be given extra names. A responder on the host's
+port 53 needs root (WSL: `ip_unprivileged_port_start` = 1024, no passwordless sudo).
+
+Decision: kernel test hook `test.net.dns=A:P` (`kernel/src/net/udp.rs`, like `txbusy` and the
+black hole).
+- A UDP datagram to a nameserver from the configuration on port 53 goes to A:P instead.
+- A:P's replies arrive as if from the first nameserver's port 53, which musl's resolver
+  checks.
+- The real path is unchanged: musl's resolver, the kernel's sockets, a DNS packet on the wire,
+  and curl's lookup and cache.
+- The hook logs `net: test hook: DNS queries go to ...`, which the case requires.
+
+Rejected:
+- An internet-gated variant: it depends on the network and a third-party name.
+- An `/etc/hosts` entry: no DNS on the wire, and curl's DNS cache would not be tested the
+  same way.
+
+Test: `ktest-wic64-*` (image with `test.net.dns=10.0.2.2:47034`). The host side has a DNS
+responder for `wic64-host.test` (unit-tested), and the HTTP server gains new paths. New C64
+program steps:
+- 11/12: GET `http://wic64-host.test:47031/named` twice. xtask requires exactly one A query:
+  curl's DNS cache, M4.
+- 13: GET `!bang`, expanded from `-wic64server`.
+- 14: GET `/redirect`: a 302 to `/target`, followed.
+- 15: GET `/big`: 20000 bytes. The C64 receives without storing (its buffer at $C000 holds
+  16 KiB) and checks the length, an 8-bit sum and an XOR.
+- 16: 0x30 after the echo arrived must report 14 bytes.
+
+Result: all steps pass on BIOS and UEFI; host side: 1 A query and 3 HTTP connections.
+- Negative control without patch 0002: 2 A queries and 7 connections, and the case fails.
+  It also takes 14.6 s instead of 8–10 s.
+- With the patch, `!bang` opens a new connection after the named ones because
+  `MAX_PARALLEL` = 1 keeps one cached connection. Expected; not changed.

@@ -83,6 +83,15 @@ impl Asm {
     pub fn ora_zp(&mut self, a: u8) -> &mut Self {
         self.op(&[0x05, a])
     }
+    pub fn eor_zp(&mut self, a: u8) -> &mut Self {
+        self.op(&[0x45, a])
+    }
+    pub fn adc_zp(&mut self, a: u8) -> &mut Self {
+        self.op(&[0x65, a])
+    }
+    pub fn clc(&mut self) -> &mut Self {
+        self.op(&[0x18])
+    }
     pub fn and_imm(&mut self, v: u8) -> &mut Self {
         self.op(&[0x29, v])
     }

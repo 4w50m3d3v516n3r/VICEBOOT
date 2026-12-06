@@ -35,6 +35,30 @@ fn ephemeral() -> u16 {
     *p
 }
 
+/// Test hook `test.net.dns=A:P` (review T1): DNS queries to a nameserver of
+/// the configuration (port 53) go to A:P instead, and A:P's replies arrive
+/// as if from the first nameserver's port 53, which is what musl's resolver
+/// checks. The test's DNS responder cannot listen on port 53 without root.
+fn dns_redirect() -> Option<(Ipv4Address, u16)> {
+    static R: spin::Once<Option<(Ipv4Address, u16)>> = spin::Once::new();
+    *R.call_once(|| {
+        let w = crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("test.net.dns="))?;
+        let (a, p) = w.split_once(':')?;
+        let r = (a.parse().ok()?, p.parse().ok()?);
+        crate::kprintln!("net: test hook: DNS queries go to {}:{} (test.net.dns)", r.0, r.1);
+        Some(r)
+    })
+}
+
+/// The nameservers `/etc/resolv.conf` lists (the gateway when none is configured).
+fn nameservers() -> alloc::vec::Vec<Ipv4Address> {
+    match stack::config() {
+        Some(c) if !c.dns.is_empty() => c.dns,
+        Some(c) => c.gateway.into_iter().collect(),
+        None => alloc::vec::Vec::new(),
+    }
+}
+
 impl UdpSocket {
     /// Binds to `port` (0 = any free one).
     pub fn bind(port: u16) -> Result<UdpSocket, UdpError> {
@@ -51,6 +75,10 @@ impl UdpSocket {
     }
 
     pub fn send_to(&self, data: &[u8], addr: Ipv4Address, port: u16) -> Result<(), UdpError> {
+        let (addr, port) = match dns_redirect() {
+            Some(to) if port == 53 && nameservers().contains(&addr) => to,
+            _ => (addr, port),
+        };
         stack::with(|s| {
             if s.iface.ipv4_addr().is_none() {
                 return Err(UdpError::NoAddress);
@@ -86,6 +114,17 @@ impl UdpSocket {
     }
 
     fn take(&self, buf: &mut [u8], peek: bool) -> Result<Option<(usize, Ipv4Address, u16)>, UdpError> {
+        let got = self.take_raw(buf, peek)?;
+        Ok(match (got, dns_redirect()) {
+            (Some((n, a, p)), Some(to)) if (a, p) == to => match nameservers().first() {
+                Some(&ns) => Some((n, ns, 53)),
+                None => Some((n, a, p)),
+            },
+            (got, _) => got,
+        })
+    }
+
+    fn take_raw(&self, buf: &mut [u8], peek: bool) -> Result<Option<(usize, Ipv4Address, u16)>, UdpError> {
         stack::with(|s| {
             let sock = s.sockets.get_mut::<udp::Socket>(self.h);
             let copy = |d: &[u8], ep: IpEndpoint, buf: &mut [u8]| {
