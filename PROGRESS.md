@@ -340,6 +340,14 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - after the clock step, an armed boot logs `watchdog: active, ...` or `watchdog: inactive, no TSC frequency (N Hz)`;
     - the stall screen's timeline says 0 ms means "before the clock was calibrated", and the same line goes to the log.
     - Tests: every boot case requires `watchdog: active`; `ktest-time-*` checks the 1 kHz threshold; `watchdog-stall-uefi` requires the timeline line (`smp 0, fb+acpi 0, clock 0, apic 164, ...`). The inactive branch is untested, because QEMU always gives a TSC frequency.
+  - **Not done:** M5 (threads, optional, large) and N8 (smoltcp minimum RTO), which waits until W1 is healthy on LAPTOP-VEGA.
+  - **Owner test pending (W1 + W2, LAPTOP-VEGA, build `3329567` or later):**
+    - Image: run `cargo xtask build` first (test runs don't refresh it), then write `out/viceboot-mbr.img` to the stick. Windows sees its files, for `limine.conf` and `/logs/kernel.log`.
+    - **W1:** cable in. Four boots: one normal, then one each with `cmdline: r8169.boot=twice`, `r8169.boot=link` and `r8169.boot=linux`. Each boot runs at least 70 s; keep `/logs/kernel.log` from each. What to read:
+      - `r8169.health: ... healthy: ...`: the receive fault is gone in that start mode;
+      - `r8169.restart: ... chip stopped, restart N of ...` and `... restart N done ...`: a fault and an automatic restart. The question is whether the network worked after it;
+      - `r8169.order:` (with `link`): when the chip was started.
+    - **W2:** a photo of VICE's System info page with the `net.ip:` line, next to what the WiC64 reports as its IP. Without a network it must now report `0.0.0.0`, not a made-up `192.168.x.y` (V1).
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.
