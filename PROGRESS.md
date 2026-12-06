@@ -190,7 +190,7 @@ Open / not yet verified:
 
 ## Phase 6: Audio (ADR 0015)
 
-- [ ] **6b USB Audio Class 1/2** (moved into Step 1 by ADR 0010: the only sound path on laptops like LAPTOP-VEGA). Needs isochronous transfers in the xHCI driver. Not started; planned after Phase 7. (The first Phase 6 write-up wrongly called it "later": corrected 2026-12-01.)
+- [ ] **6b USB Audio Class 1/2**, low priority (corrected 2026-12-06): ADR 0010 moved it into Step 1 as "the only sound path on laptops like LAPTOP-VEGA". That no longer holds: LAPTOP-VEGA has sound through HD Audio since ADR 0024 (its Intel audio DSP driven as plain HDA, ALC257 codec). USB Audio Class now only matters for PCs without an HDA codec (e.g. laptops whose codec sits behind SoundWire). Needs isochronous transfers in the xHCI driver. Not started.
 
 - [x] `shared/hda`: verbs, connection lists (ranges; length counts entries), output path planning over the widget graph (all analog line-out/speaker/headphone pins, DFS through mixers/selectors, loop-safe, no selector conflicts), setup verbs (power, stream tag, format, selects, amps at 0 dB, pin out/HP, EAPD), stream formats, sine generator without libm. 7 host tests with modelled codecs.
 - [x] Kernel HDA driver: reset, CORB/RIRB (polled; RIRBSTS cleared after each response, QEMU stops otherwise), codec/AFG/widget discovery, one 48 kHz 16-bit stereo output stream with a 32 KiB ring. Ring management: 40 ms latency limit, zero invariant (never stale audio after an underrun), underrun recovery past the FIFO, counters. 1 kHz tick tracks the position.
@@ -391,7 +391,8 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
 - [x] **Network round 2 (owner 2026-12-04: still no DHCP on LAPTOP-VEGA)**: r8169 takes the chip from its firmware as Linux `rtl_hw_init_8168g` (clears out-of-band `MCU` bit 7, shared FIFO ready), packet filter reset; `net.diag`/`net.stack` counters; kernel log saved to `/logs/kernel.log` (ADR 0025 addendum, test `boot-kernel-log-uefi`). qemu 129/129. Owner test pending: if DHCP still fails, `kernel.log` shows whether frames are sent and received.
 - [x] **F5 host mouse in C64 mode** (2026-12-03): kernel `VB_IOC_MOUSE` reports the mouse in C64 mode while VICE's `Mouse` resource is on (overlay `mousedrv.c`), `mouse_move`/buttons/wheel into VICE; menu Joysticks and gamepads → *PC mouse as C64 mouse*; `smp::spawn_on` for tests. `ktest-vicemedia`: 1351 on port 1 moved and clicked from CPU 1 while a C64 program waits (exit 51 after 2004 ms; negative control with `+mouse`: cycle limit, fails as it should). Not tested: NEOS/Amiga/ST/Micromys, paddles, real mice (PS/2 and USB feed the same queue). Open: light pen/gun.
 - [ ] Next (agreed order, docs/vice-features.md §7): light pen (F5 rest); drive ROMs 1571/1581 with D71/D81 tests and the virtual file-system drive; Ethernet cartridges (F6, raw frames); F4 time zone/RTC, F7 sampler, FunMP3, MIDI, hardware SIDs. Small leftovers: Burst mode mod menu (`burstmod_menu`), PNG screenshots (libpng), long menu labels cut off.
-- [ ] Owner checks pending: MBR stick on LAPTOP-VEGA with a new build (files in `disks` visible, settings saved), a real WiC64 program.
+- [ ] Owner checks pending: MBR stick on LAPTOP-VEGA with a new build (files in `disks` visible, settings saved).
+- [x] Owner check, real WiC64 programs on LAPTOP-VEGA: done 2026-12-06. The owner reports that WiC64 programs ran in all three start modes tested (`linux`, `link`, `twice`), cable in (W1/W2 owner test above).
 
 Phases 11–12: not started.
 
