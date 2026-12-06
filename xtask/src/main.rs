@@ -37,7 +37,7 @@ cargo xtask <command>
   test qemu                         headless QEMU suite (BIOS+UEFI, disk image + ISO, kernel tests)
   test vbox                         VirtualBox acceptance suite (BIOS+EFI, disk image + ISO)
   test all                          everything that runs without real hardware
-    test ... --only <text>          only cases whose name contains <text> (e.g. --only ktest-time)
+    test ... --only <text>[,<text>] only cases whose name contains one of the texts (e.g. --only ktest-time)
 ";
 
 static FILTER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -52,9 +52,9 @@ fn set_filter(rest: &[&str]) -> R<()> {
     Ok(())
 }
 
-/// Whether a case is selected by `--only`.
+/// Whether a case is selected by `--only` (comma-separated: any of them).
 fn selected(name: &str) -> bool {
-    FILTER.get().and_then(|f| f.as_deref()).is_none_or(|f| name.contains(f))
+    FILTER.get().and_then(|f| f.as_deref()).is_none_or(|f| f.split(',').any(|t| !t.is_empty() && name.contains(t)))
 }
 
 /// Placeholder for a case skipped by `--only` (dropped from the report).

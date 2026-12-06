@@ -92,19 +92,35 @@ fn play(freq: u32, ms: u64) -> u64 {
     done
 }
 
+fn cpu_ticks() -> alloc::vec::Vec<u64> {
+    (0..kernel::percpu::count()).map(|i| kernel::percpu::cpu(i).map_or(0, |c| c.ticks.load(core::sync::atomic::Ordering::Relaxed))).collect()
+}
+
 #[test_case]
 fn tones_gap_and_underrun_handling() {
     let s0 = audio::stats().unwrap();
     kprintln!("audio: tone sequence: 1000 Hz 1500 ms, gap 200 ms, 2000 Hz 1000 ms, amplitude {AMPLITUDE}");
+    let ticks0 = cpu_ticks();
     play(1000, 1500);
     let s1 = audio::stats().unwrap();
+    let g1 = kernel::time::now_ns();
     // Let the queue drain and starve: one underrun, played as silence.
     play(0, 200);
     let s2 = audio::stats().unwrap();
+    let g2 = kernel::time::now_ns();
+    kprintln!(
+        "audio: gap: {} us guest time, DMA played {} frames ({} us at {} Hz) in it",
+        (g2 - g1) / 1000,
+        s2.frames_played - s1.frames_played,
+        (s2.frames_played - s1.frames_played) * 1_000_000 / s2.rate as u64,
+        s2.rate
+    );
     play(2000, 1000);
     let s3 = audio::stats().unwrap();
     play(0, 300);
     let s4 = audio::stats().unwrap();
+    let ticks: alloc::vec::Vec<u64> = cpu_ticks().iter().zip(&ticks0).map(|(a, b)| a - b).collect();
+    kprintln!("audio: timer ticks during the tone sequence per CPU {ticks:?}");
     kprintln!(
         "audio: written {} frames, underruns {} (tones) {} (gap) {} (end), max queued {} frames (limit {})",
         s4.frames_written - s0.frames_written,

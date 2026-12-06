@@ -415,6 +415,12 @@ pub static FRAME50_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::Atomi
 /// The longest time between two frames, and the frame that ended it.
 pub static MAX_GAP_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 pub static MAX_GAP_FRAME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// Present time (`now_ns`) of the first `FRAME_TIMES` frames (tests: the
+/// frame timeline of a timed run).
+pub const FRAME_TIMES: usize = 320;
+pub static FRAME_NS: [core::sync::atomic::AtomicU64; FRAME_TIMES] = [const { core::sync::atomic::AtomicU64::new(0) }; FRAME_TIMES];
+/// The most `fast_now_ns` (what VICE reads) was behind `now_ns` at a present.
+pub static FAST_LAG_MAX_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// Forget the frame statistics (tests).
 pub fn reset_frame_stats() {
@@ -425,6 +431,10 @@ pub fn reset_frame_stats() {
     FRAME50_NS.store(0, Relaxed);
     MAX_GAP_NS.store(0, Relaxed);
     MAX_GAP_FRAME.store(0, Relaxed);
+    FAST_LAG_MAX_NS.store(0, Relaxed);
+    for t in &FRAME_NS {
+        t.store(0, Relaxed);
+    }
 }
 
 fn present(arg: u64) -> R {
@@ -453,6 +463,10 @@ fn present(arg: u64) -> R {
     use core::sync::atomic::Ordering::Relaxed;
     let now = crate::time::now_ns();
     let n = FRAMES.fetch_add(1, Relaxed);
+    if let Some(t) = FRAME_NS.get(n as usize) {
+        t.store(now, Relaxed);
+    }
+    FAST_LAG_MAX_NS.fetch_max(now.saturating_sub(crate::time::fast_now_ns()), Relaxed);
     if n == 0 {
         FIRST_FRAME_NS.store(now, Relaxed);
     } else {

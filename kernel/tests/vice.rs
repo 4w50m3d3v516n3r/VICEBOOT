@@ -57,7 +57,12 @@ fn real_time_run(sounddev: &str) -> (u64, f64, String) {
     user::sys::reset_call_stats();
     user::dev::NULL_UNDERRUNS.store(0, Ordering::Relaxed);
     // PAL: 985248 cycles per second; at the limit VICE exits with 1.
+    let ticks0 = cpu_ticks();
+    let t0 = kernel::time::now_ns();
     let (e, log) = run_vice(&["-default", "+vbfastboot", "-limitcycles", "4926240", "-sounddev", sounddev], &[]);
+    let run_ms = (kernel::time::now_ns() - t0) / 1_000_000;
+    let ticks: Vec<u64> = cpu_ticks().iter().zip(&ticks0).map(|(a, b)| a - b).collect();
+    kprintln!("vice: -sounddev {sounddev}: timer ticks in {run_ms} ms per CPU {ticks:?} (TSC trusted: {})", kernel::time::tsc_trusted());
     assert!(log.contains("cycle limit reached"), "x64sc did not run to the cycle limit (exit {})", e.code);
     assert_eq!(e.code, 1, "exit status after the cycle limit");
     let frames = user::dev::FRAMES.load(Ordering::Relaxed);
@@ -74,6 +79,7 @@ fn real_time_run(sounddev: &str) -> (u64, f64, String) {
         user::dev::MAX_GAP_FRAME.load(Ordering::Relaxed)
     );
     kprintln!("vice: -sounddev {sounddev}: null sink ran empty {} times", user::dev::NULL_UNDERRUNS.load(Ordering::Relaxed));
+    frame_timeline(sounddev, frames);
     for (nr, n, ns) in user::sys::call_stats().into_iter().take(8) {
         kprintln!("vice: syscall {nr:>3}: {n:>7} calls, {:>6} ms, {} ns each", ns / 1_000_000, ns / n);
     }
@@ -90,6 +96,34 @@ fn real_time_run(sounddev: &str) -> (u64, f64, String) {
         );
     }
     (frames, fps, log)
+}
+
+fn cpu_ticks() -> Vec<u64> {
+    (0..kernel::percpu::count()).map(|i| kernel::percpu::cpu(i).map_or(0, |c| c.ticks.load(Ordering::Relaxed))).collect()
+}
+
+/// Frames from 50 on against an ideal 50.125 Hz timeline that starts at
+/// frame 50: how late or early each one came, the end offset, gaps > 30 ms,
+/// and the most the fast clock (what VICE reads) lagged behind `now_ns`.
+fn frame_timeline(sounddev: &str, frames: u64) {
+    let n = (frames as usize).min(user::dev::FRAME_TIMES);
+    let t: Vec<i64> = (0..n).map(|k| user::dev::FRAME_NS[k].load(Ordering::Relaxed) as i64).collect();
+    if n <= 51 {
+        return;
+    }
+    let period = 1e9 / 50.125;
+    let off = |k: usize| t[k] - t[50] - ((k - 50) as f64 * period) as i64;
+    let (late_k, late) = (50..n).map(|k| (k, off(k))).max_by_key(|x| x.1).unwrap();
+    let (early_k, early) = (50..n).map(|k| (k, off(k))).min_by_key(|x| x.1).unwrap();
+    let gaps: Vec<(usize, i64)> = (51..n).map(|k| (k, (t[k] - t[k - 1]) / 1_000_000)).filter(|g| g.1 > 30).collect();
+    kprintln!(
+        "vice: -sounddev {sounddev}: timeline from frame 50: end {:+} ms (frame {}), latest {:+} ms (frame {late_k}), earliest {:+} ms (frame {early_k}); gaps > 30 ms {gaps:?}; fast clock lag max {} us",
+        off(n - 1) / 1_000_000,
+        n - 1,
+        late / 1_000_000,
+        early / 1_000_000,
+        user::dev::FAST_LAG_MAX_NS.load(Ordering::Relaxed) / 1000
+    );
 }
 
 #[test_case]
