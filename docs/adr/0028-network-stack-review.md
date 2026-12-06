@@ -295,3 +295,23 @@ Test: `ktest-wic64-*`.
 
 Not covered by a test yet: DNS cache hits (needs host names; T1) and TLS session resumption
 (`openssl s_server -WWW` closes after each request).
+
+## V1: the WiC64 reports 0.0.0.0 without a network
+
+Before: when `getlocalip()` found no route (patch 0001) and curl's connection to the default
+server failed too, VICE made up `192.168.x.y`. C64 software then showed an address that looked
+like a working network, and it differed from the kernel's `net.ip:`.
+
+Decision: VICE patch `vice-port/patches/0003-wic64-no-network-ip.patch`. The last resort
+reports `0.0.0.0`, as a real WiC64 does without a connection.
+- Only that branch changes. With a route or a working curl connection the address is as
+  before, so upstream behaviour changes only where it was made up. This is the guard the
+  review asked for, and it needs no VICEBOOT `#ifdef`.
+- The curl fallback stays. On VICEBOOT without an address it fails at once: the offline run
+  below took 933 ms for VICE start, both requests and exit.
+
+Test: `ktest-wic64-offline-uefi`, an image with `cmdline: nonet`.
+- `wic64-offline.prg` asks for the version and the IP and expects `0.0.0.0`.
+- The online kernel test skips under `nonet`, and the offline one skips otherwise.
+- Negative control: without the patch VICE logs `generated internal IP: 192.168.216.252`, the
+  program exits 23 (step 2, reply differs), and the case fails.

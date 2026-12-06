@@ -322,6 +322,9 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
   - **M4 (ADR 0028)**, done:
     - VICE patch `vice-port/patches/0002-wic64-curl-share.patch`: one curl share handle (DNS cache, TLS sessions, connections) and curl initialised once.
     - Test: the WiC64 C64 program fetches `/hello` twice, and the keep-alive host server must see both GETs on one connection (`2 GETs over one connection`). Without the patch the case fails (connections 1 and 2).
+  - **V1 (ADR 0028)**, done:
+    - VICE patch `vice-port/patches/0003-wic64-no-network-ip.patch`: without a route and without a curl connection the WiC64 reports `0.0.0.0`, not a random `192.168.x.y`.
+    - Test: `ktest-wic64-offline-uefi` (`nonet`, `wic64-offline.prg`), passing in 933 ms. Without the patch it fails (exit 23, VICE logged `192.168.216.252`).
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.

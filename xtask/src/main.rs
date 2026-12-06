@@ -1539,6 +1539,20 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 r.detail = format!("{}; host side: {served}", r.detail);
                 results.push(r);
             }
+            // Review V1: without a network the WiC64 reports 0.0.0.0.
+            let name = "ktest-wic64-offline-uefi".to_string();
+            if selected(&name) {
+                let offline = make_images_with(&exe, &dir, "ktest-wic64-offline", Some("nonet"))?;
+                let mut r = run_qemu_case_full(name, Fw::Uefi, Media::Img, &offline.img, Expect::UnitTests, &[], &["wic64: offline: version, IP 0.0.0.0: passed"], &[])?;
+                let log = std::fs::read_to_string(qemu::log_path(&r.name)).unwrap_or_default();
+                if let Some(code) = log.lines().find_map(|l| l.strip_prefix("wic64: exit ")).and_then(|r| r.split_whitespace().next()).and_then(|c| c.parse::<i64>().ok()) {
+                    r.detail = format!("{}; {}", r.detail, wic64test::explain(code));
+                }
+                if let Some(l) = log.lines().find(|l| l.starts_with("wic64: exit ")) {
+                    r.detail = format!("{}; {l}", r.detail);
+                }
+                results.push(r);
+            }
             continue;
         }
         if test == "vicemedia" {

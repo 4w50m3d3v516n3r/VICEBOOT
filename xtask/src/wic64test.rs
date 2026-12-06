@@ -40,7 +40,7 @@ pub const PASS: u8 = 42;
 /// The steps, for reports: (step number, what it checks).
 pub const STEPS: &[(u8, &str)] = &[
     (1, "get version string (0x00)"),
-    (2, "get IP address (0x06) = 10.0.2.15"),
+    (2, "get IP address (0x06) = 10.0.2.15 (offline: 0.0.0.0)"),
     (3, "HTTP GET (0x01) http://10.0.2.2:47031/hello"),
     (4, "HTTPS GET (0x01) https://10.0.2.2:47032/hello"),
     (5, "TCP open (0x21) 10.0.2.2:47033"),
@@ -86,10 +86,20 @@ fn request(cmd: u8, payload: &[u8]) -> Vec<u8> {
 
 /// The test program as a PRG (BASIC stub + code).
 pub fn program() -> Vec<u8> {
+    build(false)
+}
+
+/// The test program for a machine without a network (`wic64-offline.prg`).
+pub fn offline_program() -> Vec<u8> {
+    build(true)
+}
+
+fn build(offline: bool) -> Vec<u8> {
     let http = format!("http://{HOST}:{HTTP_PORT}/hello");
     let https = format!("https://{HOST}:{HTTPS_PORT}/hello");
     let tcp = format!("{HOST}:{TCP_ECHO_PORT}");
-    let mut ip = GUEST_IP.as_bytes().to_vec();
+    // Offline (review V1, `nonet`): only version and IP, and the IP must be 0.0.0.0.
+    let mut ip = if offline { b"0.0.0.0".to_vec() } else { GUEST_IP.as_bytes().to_vec() };
     ip.push(0);
     // (step, request, expected reply prefix or None for "not empty", allow empty)
     let mut data: Vec<(String, Vec<u8>)> = Vec::new();
@@ -130,28 +140,31 @@ pub fn program() -> Vec<u8> {
     nonempty(&mut a, 1);
     exchange(&mut a, &mut data, 2, request(0x06, &[]));
     expect(&mut a, &mut data, 2, &ip);
-    exchange(&mut a, &mut data, 3, request(0x01, http.as_bytes()));
-    expect(&mut a, &mut data, 3, HTTP_BODY.as_bytes());
-    // Review M4: the same URL again; the host side checks it came over the
-    // same connection (`same_connection`).
-    exchange(&mut a, &mut data, 10, request(0x01, http.as_bytes()));
-    expect(&mut a, &mut data, 10, HTTP_BODY.as_bytes());
-    exchange(&mut a, &mut data, 4, request(0x01, https.as_bytes()));
-    expect(&mut a, &mut data, 4, HTTPS_BODY.as_bytes());
-    exchange(&mut a, &mut data, 5, request(0x21, tcp.as_bytes()));
-    exchange(&mut a, &mut data, 6, request(0x23, TCP_TEXT.as_bytes()));
-    // Step 7: poll TCP read until the echo is there.
-    a.lda_imm(200).sta_zp(TRIES);
-    a.label("poll7");
-    exchange(&mut a, &mut data, 7, request(0x22, &[]));
-    a.lda_zp(LEN).ora_zp(LEN + 1).bne("got7");
-    a.dec_zp(TRIES).bne("poll7");
-    a.lda_imm(74).jmp("fail");
-    a.label("got7");
-    expect(&mut a, &mut data, 7, TCP_TEXT.as_bytes());
-    exchange(&mut a, &mut data, 8, request(0x2E, &[]));
-    exchange(&mut a, &mut data, 9, request(0x15, &[]));
-    nonempty(&mut a, 9);
+    // Online only: HTTP, HTTPS, TCP and time need the host side.
+    if !offline {
+        exchange(&mut a, &mut data, 3, request(0x01, http.as_bytes()));
+        expect(&mut a, &mut data, 3, HTTP_BODY.as_bytes());
+        // Review M4: the same URL again; the host side checks it came over the
+        // same connection (`same_connection`).
+        exchange(&mut a, &mut data, 10, request(0x01, http.as_bytes()));
+        expect(&mut a, &mut data, 10, HTTP_BODY.as_bytes());
+        exchange(&mut a, &mut data, 4, request(0x01, https.as_bytes()));
+        expect(&mut a, &mut data, 4, HTTPS_BODY.as_bytes());
+        exchange(&mut a, &mut data, 5, request(0x21, tcp.as_bytes()));
+        exchange(&mut a, &mut data, 6, request(0x23, TCP_TEXT.as_bytes()));
+        // Step 7: poll TCP read until the echo is there.
+        a.lda_imm(200).sta_zp(TRIES);
+        a.label("poll7");
+        exchange(&mut a, &mut data, 7, request(0x22, &[]));
+        a.lda_zp(LEN).ora_zp(LEN + 1).bne("got7");
+        a.dec_zp(TRIES).bne("poll7");
+        a.lda_imm(74).jmp("fail");
+        a.label("got7");
+        expect(&mut a, &mut data, 7, TCP_TEXT.as_bytes());
+        exchange(&mut a, &mut data, 8, request(0x2E, &[]));
+        exchange(&mut a, &mut data, 9, request(0x15, &[]));
+        nonempty(&mut a, 9);
+    }
     a.lda_imm(PASS).jmp("fail");
 
     // fail: A = exit status.
@@ -365,6 +378,11 @@ mod tests {
         assert_eq!(&p[..2], &[0x01, 0x08]);
         assert!(p.len() < 0x0800);
         assert!(p.windows(HTTP_BODY.len()).any(|w| w == HTTP_BODY.as_bytes()));
+        // Offline: version and IP only, and the IP it expects is 0.0.0.0.
+        let o = offline_program();
+        assert!(o.len() < p.len());
+        assert!(o.windows(8).any(|w| w == b"0.0.0.0\0"));
+        assert!(!o.windows(HTTP_BODY.len()).any(|w| w == HTTP_BODY.as_bytes()));
     }
 
     #[test]

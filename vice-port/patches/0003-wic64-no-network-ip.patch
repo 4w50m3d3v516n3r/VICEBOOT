@@ -1,0 +1,30 @@
+WiC64: report 0.0.0.0 without a network, not a random address
+
+When getlocalip() finds no route and the connection to the default server
+fails too, it made up "192.168.x.y". C64 programs then show an address
+that looks like a working network. A real WiC64 without a connection
+reports 0.0.0.0; this does the same.
+
+Only the last resort changes: with a route, or when the curl connection
+works, the address is the same as before.
+
+Applied by xtask (vice-port/patches/, docs/adr/0028-network-stack-review.md
+V1). Upstreamable; GPL-2.0-or-later like the file.
+
+--- a/src/userport/userport_wic64.c
++++ b/src/userport/userport_wic64.c
+@@ -2750,10 +2750,10 @@
+         /* if the connection was successful, libcurl will return the local ip */
+         snprintf(str, 16, "%s", ip);
+     } else {
+-        /* as a last resort, just produce a random 'local' IP */
+-        snprintf(str, 16, "192.168.%u.%u",
+-            lib_unsigned_rand(1, 254),
+-            lib_unsigned_rand(1, 254));
++        /* No route and no connection: report what a real WiC64 reports
++           without a network, not a made-up address that looks like a
++           working one. */
++        snprintf(str, 16, "0.0.0.0");
+     }
+ 
+     /* always cleanup */
