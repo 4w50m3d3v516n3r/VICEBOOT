@@ -341,7 +341,7 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - the stall screen's timeline says 0 ms means "before the clock was calibrated", and the same line goes to the log.
     - Tests: every boot case requires `watchdog: active`; `ktest-time-*` checks the 1 kHz threshold; `watchdog-stall-uefi` requires the timeline line (`smp 0, fb+acpi 0, clock 0, apic 164, ...`). The inactive branch is untested, because QEMU always gives a TSC frequency.
   - **Not done:** M5 (threads, optional, large) and N8 (smoltcp minimum RTO), which waited for W1 and can start now.
-  - **Owner test W1 + W2 (LAPTOP-VEGA, build `3329567`, 2026-12-06), logs and photos in `docs/hardware/logs-2026-12-06/`:**
+  - **Owner test W1 + W2 (LAPTOP-VEGA, build `3329567`, 2026-12-06), logs and photos kept by the owner, not in git:**
     - **W1, start modes** (cable in, one boot each unless noted):
       - plain (default then), 3 boots: the second received frame (ring slot 1, the router's DHCP reply) came back with a good status and an untouched buffer, 3 of 3, same descriptor value. One automatic restart each, lease about 100 ms later, before READY, no further fault. **These three logs are not kept** (the owner replaced them in the folder); the numbers are from the analysis that day.
       - `linux`: the same fault, one restart, lease at 984 ms. `link`: the same fault after 1 s of link, one restart, lease at 1993 ms (after READY).
@@ -349,12 +349,12 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
       - So the first start after the firmware is bad at the second frame, and any second start is clean. Cause unknown.
     - **W2:** with the cable, the WiC64 and the Network menu both show 192.168.178.122 from the DHCP server; one boot without the cable: the WiC64 shows `0.0.0.0` (V1). The owner reports the WiC64 software worked in all three start modes.
     - Seen, not acted on: interrupt status bit `0x4000` is set by the time of the first status read, before our first start (`link` boot), so it comes from the firmware's state; the old 64-frame health line came before a ring lap.
-  - **Follow-up (ADR 0025 addendum 12)**, built, **not verified on the laptop yet**:
+  - **Follow-up (ADR 0025 addendum 12)**, verified on LAPTOP-VEGA (build `38ed44d`, 2026-12-06):
     - `twice` is the default start on the 8168H family; other Realtek chips keep `plain` (untested). `r8169.boot=plain` restores the old start; `r8169.order:` names the mode and where it came from. Automatic restarts stay.
     - `r8169.health` only after the ring has wrapped (ring size + 1 intact completions, not 64).
     - `blaster-size` counter labelled with its sizes: it counts 3 of the blaster's 4 frame sizes (the 64-byte one is skipped), so 59,682 of 79,575 was correct.
     - Docs: `docs/usb-stick.md`, CLAUDE.md command words. No QEMU test can cover it (no RTL8168 model).
-    - Owner check: one normal boot without a `cmdline:` word, at least 4-5 min (or with the blaster): `r8169.order: ... (start mode twice, default for this chip)`, no `r8169.restart`, then `r8169.health: ... the ring of 256 wrapped ... 0 restarts`.
+    - Owner check passed: one boot without a `cmdline:` word (`boot.cmdline:` empty), about 4.5 min, quiet LAN, cable in: `r8169.order: r8169-0 (start mode twice, default for this chip)`, DHCP lease at 883 ms, no `r8169.restart`, 258 frames received with 0 untouched / zeroed / partial / bad status and 0 landing-zone hits, `r8169.health: ... the ring of 256 wrapped, 257 intact completions ... (start mode twice, 0 restarts)` after about 4 min (saved at 255,986 ms). Interrupt status `0x4000` showed up again (`0x4085` from 60 s on), as noted above. Log kept by the owner, not in git.
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.
@@ -422,6 +422,7 @@ Toolchain gaps found while checking: `cc65` (ca65/ld65) is needed for the ROM so
 
 - (open, 2026-12-02) `ktest-audio-bios` failed once in a full QEMU run: "gap of 294.6 ms between the tones, want ~200 ms" in QEMU's HD Audio recording. The next two runs of the case passed (gaps 164.0 and 170.6 ms). No VICE or menu code is involved; suspected: host load during the full suite stretching QEMU's audio timing. Watching it.
 - (open, 2026-12-01) `ktest-storage-uefi` timed out once in a full QEMU run: the USB mass-storage fixtures (after AHCI and NVMe, which passed) didn't finish within 60 s. Not reproduced in the next 3 runs of the case (8.3–8.5 s each). Cause unknown; watching it. Log of the failed run: `out/test/qemu-ktest-storage-uefi.log` at the time (not kept).
+  - Again 2026-12-06 (full run before a docs-only commit, after `38ed44d`), same place: the log ends after `VBTEST-NVME4K ok`. The USB disks were enumerated and their partitions read at boot, so the stall is in the first USB fixture's read/write test; nothing is logged for the remaining ~50 s. Passed in the next 3 runs of the case alone (8.0 / 7.2 / 6.4 s). Log kept as `out/test/qemu-ktest-storage-uefi-timeout-2026-12-06.log` (git-ignored). Note: a USB bulk transfer times out after 10 s (`usb/msc.rs`), and a timeout that is stopped cleanly logs nothing, so the log can't tell a hang from several silent timeouts. Logging each timeout would settle that the next time it happens (not done).
 
 - (resolved 2026-11-30) WSL2 did not start. History:
   - 2026-11-30 01:37 reboot: the hypervisor now runs (`HypervisorPresent=True`), but the VirtualMachinePlatform install was **not applied**. CBS.log: "Deferring startup processing at users request … requiring shutdown processing", and `RebootPending` is still set, so `vmcompute.exe` (Host Compute Service) is missing and WSL keeps failing with `HCS_E_SERVICE_NOT_AVAILABLE`. Fix: a clean Start-menu restart so servicing runs (SETUP.md §1).
