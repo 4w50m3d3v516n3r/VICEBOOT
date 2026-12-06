@@ -251,7 +251,8 @@ fn cap_region(dev: &pci::Device, off: u16) -> Result<(Mmio, u32), String> {
 }
 
 fn init_device(n: usize, dev: &'static pci::Device) -> Result<VirtioNet, String> {
-    dev.write32(0x04, dev.read32(0x04) | 0x6);
+    // Memory space only; bus mastering comes after reset and queues (review C3).
+    dev.set_command(0x2, 0x4);
     let (mut common, mut notify, mut device_cfg, mut mult) = (None, None, None, 0u32);
     for (id, off) in dev.capability_offsets() {
         if id != 0x09 {
@@ -302,6 +303,9 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<VirtioNet, String>
         rx.offer(i);
     }
     tx.free = (0..tx.size).collect();
+    // Queues set up: now bus mastering, before DRIVER_OK lets the device use them.
+    let cmd = dev.set_command(0x4, 0);
+    kprintln!("virtio{n}: reset, queues set up, then bus master on (PCI command {cmd:#06x})");
     c.w8(C_STATUS, STATUS_ACK | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK);
     rx.kick();
     let mut mac = [0u8; 6];

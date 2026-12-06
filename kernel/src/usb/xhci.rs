@@ -906,7 +906,7 @@ pub fn init_controller(dev: &'static pci::Device) -> core::result::Result<&'stat
         return Err("BAR0 not assigned");
     }
     // Memory space + bus master.
-    dev.write32(0x04, dev.read32(0x04) | 0x6);
+    dev.set_command(0x6, 0); // memory space + bus master (status half untouched: review C3)
     let base = map_mmio(addr, size.max(0x1000));
     let cap = Mmio(base);
     let caplen = cap.r32(0) & 0xFF;

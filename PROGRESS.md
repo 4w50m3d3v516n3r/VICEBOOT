@@ -329,6 +329,13 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - The WiC64 test gains a host name (DNS cache: two GETs, one A query), a `!` URL, a 302 redirect, a 20000-byte reply (length and checksums on the C64) and 0x30 = 14 after the echo.
     - DNS reaches a host responder through the kernel test hook `test.net.dns=A:P`, because port 53 needs root.
     - Without patch 0002 the case fails: 2 A queries, 7 connections.
+  - **C3 (ADR 0028)**, done:
+    - e1000, virtio and rtl8139 switch bus mastering on only after reset and rings, with a log line that the net cases require. e1000 switches it off again on its error paths.
+    - PCI command writes go through `set_command`, which writes only the command half, also in AHCI, NVMe and xHCI.
+    - Found on the way: `ktest-ps2-bios` lost the mouse wheel 4 times in about 22 runs (wheel 0 after exactly 16 AUX bytes, then the 5 s timeout).
+      - Cause: QEMU's PS/2 queue holds 16 bytes, which is 4 IntelliMouse packets. The test injected the wheel as the fifth event, so it found the queue full and stayed pending until an input event that never came.
+      - Fix in the test: the wheel is injected only after the four packets are read (second handshake `VICEBOOT-INPUT-READY: wheel`, both wheel events in one QMP command). Result: 10 of 10 runs passed, 20 AUX bytes each.
+      - It started showing up while C3 was in the tree. A link to C3 is not proven: the comparison runs without C3 most likely still had it built in.
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.

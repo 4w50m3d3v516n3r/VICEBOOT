@@ -356,3 +356,27 @@ Result: all steps pass on BIOS and UEFI; host side: 1 A query and 3 HTTP connect
   It also takes 14.6 s instead of 8–10 s.
 - With the patch, `!bang` opens a new connection after the named ones because
   `MAX_PARALLEL` = 1 keeps one cached connection. Expected; not changed.
+
+## C3: bus mastering after reset and rings in every NIC driver; command writes masked
+
+Before:
+- e1000, virtio and rtl8139 set memory space and bus master (`| 0x6`) as their first step,
+  before the reset and the rings. A chip that a PXE ROM left running could DMA to its old
+  addresses in that window.
+- They wrote `read32(0x04) | 0x6` back, and so did AHCI, NVMe and xHCI. That write includes
+  the status half, whose error bits are write-1-to-clear.
+
+Decision:
+- `pci::Device::command()` and `set_command(set, clear)` write only the command half.
+- The NIC drivers get r8169's order: memory space only at first, bus master explicitly off;
+  then reset and rings (e1000: both ring addresses; virtio: the queues, before DRIVER_OK;
+  rtl8139: RBSTART); then bus master on. Each logs
+  `…: reset, rings/queues/buffers …, then bus master on (PCI command 0x….)`.
+- e1000 switches bus mastering off again on its two error paths, which free the rings.
+- AHCI, NVMe and xHCI only get the masked write. Their init order is unchanged: they are not
+  network devices, and `quiesce_network` does not touch them.
+
+Test: every `ktest-net-*` case for these drivers requires its order line. All 12 net cases
+pass, and the log shows PCI command `0x0007`. QEMU drops DMA while bus mastering is off, so
+traffic proves it gets switched on. The order itself is the code's structure: no QEMU test
+can see a DMA in the old window.

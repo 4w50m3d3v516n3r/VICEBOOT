@@ -161,7 +161,8 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<Rtl8139, String> {
     let Some(Bar::Memory { addr, .. }) = dev.bars.iter().copied().find(|b| matches!(b, Bar::Memory { .. })) else {
         return Err("no memory BAR".into());
     };
-    dev.write32(0x04, dev.read32(0x04) | 0x6);
+    // Memory space only; bus mastering comes after reset and buffers (review C3).
+    dev.set_command(0x2, 0x4);
     let r = Regs(map_mmio(addr, 0x100));
     r.w8(CONFIG1, 0); // power on
     r.w8(CR, CR_RST);
@@ -175,6 +176,8 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<Rtl8139, String> {
     let rx = DmaBuf::new(RX_ALLOC, 4096, true).ok_or("no memory below 4 GiB")?;
     let tx = DmaBuf::new(4 * TX_SLOT, 4096, true).ok_or("no memory below 4 GiB")?;
     r.w32(RBSTART, rx.phys() as u32);
+    let cmd = dev.set_command(0x4, 0);
+    kprintln!("rtl8139-{n}: reset, buffers at {:#x}/{:#x}, then bus master on (PCI command {cmd:#06x})", rx.phys(), tx.phys());
     r.w16(IMR, 0);
     r.w8(CR, CR_RE | CR_TE);
     // Accept broadcast, multicast, own MAC; WRAP; 8 KiB ring; unlimited DMA burst; no FIFO threshold.

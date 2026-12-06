@@ -142,6 +142,17 @@ impl Device {
     pub fn write32(&self, off: u16, v: u32) {
         write32(self.bus, self.dev, self.func, off, v)
     }
+    /// The PCI command register (bit 1 memory space, bit 2 bus master).
+    pub fn command(&self) -> u16 {
+        self.read32(0x04) as u16
+    }
+    /// Sets and clears command bits. Only the command half is written back:
+    /// the status half (upper 16 bits) is write-1-to-clear (review C3).
+    pub fn set_command(&self, set: u16, clear: u16) -> u16 {
+        let v = (self.command() | set) & !clear;
+        self.write32(0x04, v as u32);
+        v
+    }
     pub fn class_name(&self) -> &'static str {
         class_name(self.class, self.subclass, self.prog_if)
     }

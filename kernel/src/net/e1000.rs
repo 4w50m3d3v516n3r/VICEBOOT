@@ -242,7 +242,8 @@ fn init_device(n: usize, dev: &'static pci::Device, f: Family, chip: &str) -> Re
     if addr == 0 {
         return Err("BAR0 not assigned".into());
     }
-    dev.write32(0x04, dev.read32(0x04) | 0x6);
+    // Memory space only; bus mastering comes after reset and rings (review C3).
+    dev.set_command(0x2, 0x4);
     let r = Regs(map_mmio(addr, size.max(0x20000)));
     // Interrupts off, reset, interrupts off again (reset re-enables nothing, but be sure).
     r.w(IMC, u32::MAX);
@@ -288,30 +289,41 @@ fn init_device(n: usize, dev: &'static pci::Device, f: Family, chip: &str) -> Re
     for i in 0..N {
         rx.write_u64(i * 16, rx_bufs.phys() + (i * BUF) as u64);
     }
-    // Receive.
+    // Ring addresses first, then bus mastering (review C3, as r8169): a chip a
+    // PXE ROM left running cannot DMA to stale addresses meanwhile.
     r.w(RDBAL, rx.phys() as u32);
     r.w(RDBAH, (rx.phys() >> 32) as u32);
     r.w(RDLEN, (N * 16) as u32);
     r.w(RDH, 0);
+    r.w(TDBAL, tx.phys() as u32);
+    r.w(TDBAH, (tx.phys() >> 32) as u32);
+    r.w(TDLEN, (N * 16) as u32);
+    r.w(TDH, 0);
+    r.w(TDT, 0);
+    let cmd = dev.set_command(0x4, 0);
+    kprintln!("e1000-{n}: reset, rings at {:#x}/{:#x}, then bus master on (PCI command {cmd:#06x})", rx.phys(), tx.phys());
+    // Before an error return: no DMA into the rings that are freed.
+    let stop = || {
+        r.w(RCTL, 0);
+        r.w(TCTL, TCTL_PSP);
+        dev.set_command(0, 0x4);
+    };
+    // Receive.
     if f == Family::Igb {
         r.w(SRRCTL, 2 | 1 << 25); // 2 KiB buffers, advanced one-buffer descriptors
         r.w(RXDCTL, r.r(RXDCTL) | QUEUE_ENABLE);
         if !wait(10, || r.r(RXDCTL) & QUEUE_ENABLE != 0) {
+            stop();
             return Err("receive queue does not enable".into());
         }
     }
     r.w(RDT, (N - 1) as u32);
     r.w(RCTL, RCTL_EN | RCTL_BAM | RCTL_SECRC); // 2 KiB buffers (BSIZE 00)
     // Transmit.
-    r.w(TDBAL, tx.phys() as u32);
-    r.w(TDBAH, (tx.phys() >> 32) as u32);
-    r.w(TDLEN, (N * 16) as u32);
-    r.w(TDH, 0);
-    r.w(TDT, 0);
     if f == Family::Igb {
         r.w(TXDCTL, r.r(TXDCTL) | QUEUE_ENABLE);
         if !wait(10, || r.r(TXDCTL) & QUEUE_ENABLE != 0) {
-            r.w(RCTL, 0); // receive was on: off before the rings are freed
+            stop(); // receive was on: off before the rings are freed
             return Err("transmit queue does not enable".into());
         }
     }

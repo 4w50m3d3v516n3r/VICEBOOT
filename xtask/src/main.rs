@@ -1083,9 +1083,20 @@ fn interactions_for(test: &str) -> Vec<qemu::Interaction> {
                     ev(json!({"type": "rel", "data": {"axis": "y", "value": 10}})),
                     ev(json!({"type": "btn", "data": {"down": true, "button": "left"}})),
                     ev(json!({"type": "btn", "data": {"down": false, "button": "left"}})),
-                    ev(json!({"type": "btn", "data": {"down": true, "button": "wheel-up"}})),
-                    ev(json!({"type": "btn", "data": {"down": false, "button": "wheel-up"}})),
                 ],
+            },
+            // After the guest read the four packets above (QEMU's PS/2 queue holds 16 bytes).
+            qemu::Interaction {
+                when: "VICEBOOT-INPUT-READY: wheel",
+                // One command: the guest finishes on the first wheel packet, and QEMU may be
+                // gone before a second command.
+                commands: vec![(
+                    "input-send-event",
+                    json!({ "events": [
+                        {"type": "btn", "data": {"down": true, "button": "wheel-up"}},
+                        {"type": "btn", "data": {"down": false, "button": "wheel-up"}},
+                    ] }),
+                )],
             },
         ],
         "hid" => {
@@ -1345,7 +1356,15 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                     "iocpu-fallback" => &["net: echo test done", "net: CPU 99 stopped polling the network; CPU 0 takes over"],
                     _ => &["net: echo test done"],
                 };
-                let mut r = run_qemu_case_full(name, *fw, Media::Img, img, Expect::UnitTests, &devs, must, &[])?;
+                // Review C3: the PCI drivers switch bus mastering on after reset and rings.
+                let order = match *model {
+                    "virtio-net-pci" => Some("virtio0: reset, queues set up, then bus master on"),
+                    "e1000" | "e1000e" | "igb" => Some("e1000-0: reset, rings at "),
+                    "rtl8139" => Some("rtl8139-0: reset, buffers at "),
+                    _ => None,
+                };
+                let must: Vec<&str> = must.iter().copied().chain(order).collect();
+                let mut r = run_qemu_case_full(name, *fw, Media::Img, img, Expect::UnitTests, &devs, &must, &[])?;
                 let res = host.finish();
                 let log = std::fs::read_to_string(qemu::log_path(&r.name)).unwrap_or_default();
                 let mut problems = Vec::new();

@@ -63,14 +63,20 @@ fn injected_keys_arrive_as_hid_usages() {
 #[test_case]
 fn injected_mouse_motion_buttons_and_wheel_arrive() {
     input::clear();
+    let (aux0, t0) = (ps2::AUX_BYTES.load(core::sync::atomic::Ordering::Relaxed), time::now_ns());
     kprintln!("VICEBOOT-INPUT-READY: mouse");
     let escape = |e: &Event| matches!(e, Event::Key { usage: 0x29, .. });
-    let ev = collect(|v| v.iter().any(|e| matches!(e, Event::MouseWheel { .. }) || escape(e)));
+    let mut ev = collect(|v| v.iter().any(|e| matches!(e, Event::MouseButton { down: false, .. }) || escape(e)));
     if ev.iter().any(escape) {
         // The host can't inject mouse events (VirtualBox) and says so with Escape.
         kprintln!("REPORT-ONLY: mouse injection not available on this host; mouse found = {}", ps2::info().mouse);
         return;
     }
+    // The wheel only once the four packets above are read: QEMU's PS/2 queue
+    // holds 16 bytes, and an event that finds it full stays pending until the
+    // next one, which never comes (the wheel was lost 4 times in ~22 runs).
+    kprintln!("VICEBOOT-INPUT-READY: wheel");
+    ev.extend(collect(|v| v.iter().any(|e| matches!(e, Event::MouseWheel { .. }))));
     let (dx, dy) = ev.iter().fold((0, 0), |(x, y), e| match e {
         Event::MouseMove { dx, dy, .. } => (x + dx, y + dy),
         _ => (x, y),
@@ -78,7 +84,11 @@ fn injected_mouse_motion_buttons_and_wheel_arrive() {
     let buttons: Vec<(u8, bool)> =
         ev.iter().filter_map(|e| if let Event::MouseButton { button, down, .. } = e { Some((*button, *down)) } else { None }).collect();
     let wheel: i32 = ev.iter().map(|e| if let Event::MouseWheel { delta, .. } = e { *delta } else { 0 }).sum();
-    kprintln!("ps2 mouse: moved ({dx}, {dy}), buttons {buttons:?}, wheel {wheel}");
+    let aux = ps2::AUX_BYTES.load(core::sync::atomic::Ordering::Relaxed) - aux0;
+    kprintln!("ps2 mouse: moved ({dx}, {dy}), buttons {buttons:?}, wheel {wheel}; {aux} AUX bytes in {} ms", (time::now_ns() - t0) / 1_000_000);
+    if wheel != 1 {
+        kprintln!("ps2 mouse: events {ev:?}");
+    }
     assert_eq!((dx, dy), (20, 10), "motion (+y = down)");
     assert_eq!(buttons, [(0, true), (0, false)]);
     assert_eq!(wheel, 1, "wheel up = +1");

@@ -266,7 +266,7 @@ fn init_controller(n: usize, dev: &'static pci::Device) -> core::result::Result<
     if addr == 0 {
         return Err("BAR0 not assigned".into());
     }
-    dev.write32(0x04, dev.read32(0x04) | 0x6);
+    dev.set_command(0x6, 0); // memory space + bus master (status half untouched: review C3)
     let regs = Regs(map_mmio(addr, size.max(0x2000)));
     let cap = regs.r64(REG_CAP);
     let mqes = (cap & 0xFFFF) as u16 + 1;

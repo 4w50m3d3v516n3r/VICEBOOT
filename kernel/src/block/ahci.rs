@@ -380,7 +380,7 @@ fn init_controller(ctrl: usize, dev: &'static pci::Device) -> core::result::Resu
     if addr == 0 {
         return Err("BAR5 not assigned".into());
     }
-    dev.write32(0x04, dev.read32(0x04) | 0x6); // memory space + bus master
+    dev.set_command(0x6, 0); // memory space + bus master (status half untouched: review C3)
     let hba = Regs(map_mmio(addr, size.max(0x1100)));
     // BIOS/OS handoff (CAP2.BOH): ask for ownership, wait for the BIOS to let go.
     if hba.r(CAP2) & 1 != 0 {
