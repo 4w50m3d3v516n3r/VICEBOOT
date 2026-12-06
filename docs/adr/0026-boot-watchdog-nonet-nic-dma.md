@@ -80,3 +80,27 @@ the NIC must not be able to corrupt memory.
 - A watchdog on the boot CPU itself: useless for the case that matters (interrupts off).
 - An NMI-based watchdog (local APIC NMI from another CPU, dump CPU 0's state): more information,
   but more risk; drawing the log first is enough to name the step.
+
+## Addendum 1 (2026-12-06): the watchdog's clock without a trusted TSC
+
+The VirtualBox acceptance run after Phase 10 (the first since the watchdog) had
+the stall screen on 4 of 5 normal boots, although VICE came up. The watchdog
+timed itself in TSC ticks by the calibrated frequency whenever that was at
+least 1 kHz, also when the kernel had rejected the TSC as unstable. VirtualBox
+on Hyper-V calibrates its TSC to anything from 6 MHz to 2.5 GHz from boot to
+boot (6342 kHz in the failing BIOS run): one real second counted as minutes.
+A real PC with a broken TSC would have shown the same.
+
+Now, without a trusted TSC, the watchdog counts its own CPU's timer ticks
+(1 kHz, calibrated against the reference timer), anchored once to the
+reference clock at its first tick. Reading the PM timer on every tick would
+cost a VM exit per millisecond (100 µs each on VirtualBox); the tick count
+costs nothing, keeps running while CPU 0 hangs, and a lost tick only makes
+the watchdog fire later. Steps before `clock` aren't counted, so it fires up
+to that much (normally < 2 s) later. The step timeline uses the reference
+clock; the 50 ms lock waits use a TSC or reference-clock deadline.
+
+Test: `watchdog-bad-tsc-uefi` boots with `test.tsc.khz=6000` (a new test word
+that replaces the measured frequency with a wrong, untrusted one) and must
+reach READY with no stall screen for 10 s after it; `watchdog-stall-uefi`
+(untrusted TSC in QEMU, so now tick-counted) must still fire at 8000 ms.

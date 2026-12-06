@@ -850,6 +850,35 @@ fn failover_case(fw: Fw, img: &Path) -> R<CaseResult> {
 
 /// `nonet` (ADR 0026): with a virtio NIC attached, no network device is
 /// registered, the network says it is off, and VICE still reaches READY.
+/// A wrong, untrusted TSC frequency (`test.tsc.khz=6000`): the boot must
+/// reach READY without the stall screen, the watchdog counting timer ticks.
+fn bad_tsc_case(fw: Fw, img: &Path) -> R<CaseResult> {
+    let name = format!("watchdog-bad-tsc-{}", fw_tag(fw));
+    let r = qemu::run_session(fw, img, &qemu::log_path(&name), Duration::from_secs(40), &name, &[], "vice.ready: READY", |_| {
+        // VICE's first frame came; give a mistimed watchdog its chance anyway.
+        std::thread::sleep(Duration::from_secs(10));
+        Ok(())
+    });
+    let log = match r {
+        Ok((log, Ok(()))) => log,
+        Ok((_, Err(e))) | Err(e) => return Ok(CaseResult { suite: "qemu", name, ok: false, detail: e }),
+    };
+    let mut problems = Vec::new();
+    for want in ["tsc=6000 kHz", "untrusted: test.tsc.khz", "watchdog: active, ", "counted in timer ticks", "vice.ready: READY"] {
+        if !log.contains(want) {
+            problems.push(format!("log lacks {want:?}"));
+        }
+    }
+    if log.contains("VICEBOOT: boot stalled") {
+        problems.push("the watchdog fired on a normal boot".into());
+    }
+    Ok(if problems.is_empty() {
+        CaseResult { suite: "qemu", name, ok: true, detail: format!("no stall screen 10 s after READY; {}", log.lines().find(|l| l.starts_with("vice.ready:")).unwrap_or("")) }
+    } else {
+        CaseResult { suite: "qemu", name, ok: false, detail: problems.join("; ") }
+    })
+}
+
 fn nonet_case(fw: Fw, img: &Path) -> R<CaseResult> {
     let name = format!("nonet-{}", fw_tag(fw));
     if !selected(&name) {
@@ -1249,6 +1278,12 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
     if selected("net-failover-uefi") {
         let w = make_images_with(&k, &dir, "net-failover", None)?;
         results.push(failover_case(Fw::Uefi, &w.img)?);
+    }
+    // VirtualBox's TSC calibrates to nonsense (6 MHz on a 2.5 GHz CPU); the
+    // watchdog timed itself by it and fired over healthy boots. Same here:
+    if selected("watchdog-bad-tsc-uefi") {
+        let w = make_images_with(&k, &dir, "watchdog-bad-tsc", Some("test.tsc.khz=6000"))?;
+        results.push(bad_tsc_case(Fw::Uefi, &w.img)?);
     }
     if selected("nonet-uefi") {
         let w = make_images_with(&k, &dir, "nonet", Some("nonet"))?;
@@ -1964,6 +1999,14 @@ fn vbox_suite(results: &mut Vec<CaseResult>) -> R<()> {
         // fixture disks are QEMU-only (and checked only there).
         if test == "usernet" {
             SKIPPED.lock().unwrap().push((name, "needs QEMU's user-mode NAT and the WSL host side; ktest-net covers VirtualBox's network"));
+            continue;
+        }
+        if test == "vicedevices" || test == "wic64" {
+            SKIPPED.lock().unwrap().push((name, "needs the host-side servers (RS232 / WiC64 HTTP and DNS) that only the QEMU harness starts; ktest-net covers VirtualBox's network"));
+            continue;
+        }
+        if test == "drives" {
+            SKIPPED.lock().unwrap().push((name, "needs the QEMU-only fixtures (MYDISK user partition on a copy of the image, a second PC disk)"));
             continue;
         }
         if test == "testprogs" {

@@ -174,6 +174,11 @@ pub fn tsc_invariant() -> bool {
 }
 
 /// Whether the TSC drives `now_ns`, and why (or why not).
+/// The reference clock is set up (`time::init` ran): `now_ns` may be called.
+pub fn ready() -> bool {
+    REF.get().is_some()
+}
+
 pub fn tsc_trusted() -> bool {
     TSC_TRUSTED.load(Ordering::Relaxed)
 }
@@ -297,7 +302,15 @@ pub fn init() -> Result<(), &'static str> {
     let mut m = [measure_tsc_hz(20), measure_tsc_hz(20), measure_tsc_hz(20)];
     m.sort_unstable();
     let long = measure_tsc_hz(100);
-    let (trusted, verdict) = trust_tsc(invariant, &m, long);
+    let (mut trusted, mut verdict) = trust_tsc(invariant, &m, long);
+    // Test hook: `test.tsc.khz=<n>` replaces the measurement with a wrong,
+    // untrusted frequency, as VirtualBox on Hyper-V presents (22 MHz to
+    // 2.5 GHz from boot to boot): nothing may time itself by it.
+    if let Some(khz) = crate::boot::info().cmdline.split_whitespace().find_map(|w| w.strip_prefix("test.tsc.khz=")).and_then(|v| v.parse::<u64>().ok()) {
+        m[1] = khz * 1000;
+        trusted = false;
+        verdict = "untrusted: test.tsc.khz on the command line";
+    }
     TSC_HZ.store(m[1], Ordering::Relaxed);
     REF_BASE.store(ref_ticks(), Ordering::Relaxed);
     TSC_BASE.store(rdtsc(), Ordering::Relaxed);

@@ -82,10 +82,54 @@ pub fn enter(step: &'static str) {
     }
 }
 
-/// The watchdog measures time in TSC ticks per millisecond: it works from
-/// 1 kHz up (review C4). Below that it never fires, and says so once.
+/// With a trusted TSC the watchdog measures time in TSC ticks per
+/// millisecond: it works from 1 kHz up (review C4). Below that it never
+/// fires, and says so once.
+///
+/// Without a trusted TSC the measured frequency means nothing (VirtualBox
+/// on Hyper-V: 22 MHz to 2.5 GHz from boot to boot on the same PC; with
+/// 6 MHz, one real second counted as minutes and the stall screen came up
+/// over a healthy boot). Then it counts its own CPU's timer ticks, anchored
+/// once to the reference clock ([`since_start_by_ticks`]): no timer-device
+/// read per tick, still running while CPU 0 hangs, and a lost tick only
+/// makes it fire later.
 pub fn active(tsc_hz: u64) -> bool {
     tsc_hz >= 1000
+}
+
+/// Watchdog CPU's tick count and the reference clock (ms) at its first tick.
+static ANCHOR_MS: AtomicU64 = AtomicU64::new(u64::MAX);
+static ANCHOR_TICKS: AtomicU64 = AtomicU64::new(0);
+
+/// Milliseconds since the clock was calibrated, by the calling CPU's timer
+/// ticks (only the watchdog CPU calls this). Steps before `clock` are not
+/// counted: the watchdog then fires that much later (normally < 2 s).
+fn since_start_by_ticks() -> u64 {
+    let t = crate::percpu::current().ticks.load(Ordering::Relaxed);
+    if ANCHOR_MS.load(Ordering::Relaxed) == u64::MAX {
+        ANCHOR_TICKS.store(t, Ordering::Relaxed);
+        ANCHOR_MS.store(crate::time::now_ns() / 1_000_000, Ordering::Relaxed);
+    }
+    ANCHOR_MS.load(Ordering::Relaxed) + t.saturating_sub(ANCHOR_TICKS.load(Ordering::Relaxed)) * 1000 / crate::apic::TIMER_HZ
+}
+
+/// A deadline `ms` from now that can be checked in an interrupt without a
+/// lock: TSC-based when trusted, otherwise by the reference clock
+/// (`now_ns` is lock-free).
+struct Deadline(u64, bool);
+
+impl Deadline {
+    fn in_ms(ms: u64) -> Self {
+        if crate::time::tsc_trusted() {
+            Deadline(crate::time::rdtsc() + crate::time::tsc_hz() / 1000 * ms, true)
+        } else {
+            Deadline(crate::time::now_ns() + ms * 1_000_000, false)
+        }
+    }
+
+    fn passed(&self) -> bool {
+        if self.1 { crate::time::rdtsc() > self.0 } else { crate::time::now_ns() > self.0 }
+    }
 }
 
 /// The clock is calibrated (`clock` step): an armed boot logs whether the
@@ -95,17 +139,17 @@ pub fn clock_ready() {
         return;
     }
     let hz = crate::time::tsc_hz();
-    if active(hz) {
+    if !crate::time::tsc_trusted() {
+        crate::kprintln!(
+            "watchdog: active, stall screen if VICE shows no frame {LIMIT_MS} ms after the clock was calibrated (TSC not trusted: counted in timer ticks)"
+        );
+    } else if active(hz) {
         crate::kprintln!(
             "watchdog: active, stall screen if VICE shows no frame {LIMIT_MS} ms after the kernel start (steps before `clock` are timed 0 ms)"
         );
     } else {
         crate::kprintln!("watchdog: inactive, no TSC frequency ({hz} Hz): a stalled boot stays a black screen");
     }
-}
-
-fn wait_tsc(ms: u64) -> u64 {
-    crate::time::rdtsc() + crate::time::tsc_hz() / 1000 * ms
 }
 
 /// CPU 1's (or the only CPU's) timer tick.
@@ -117,12 +161,16 @@ pub fn tick() {
         ARMED.store(false, Ordering::Relaxed);
         return;
     }
-    let hz = crate::time::tsc_hz();
-    if !active(hz) {
-        return;
-    }
+    let since_ms = if crate::time::tsc_trusted() {
+        let hz = crate::time::tsc_hz();
+        if !active(hz) {
+            return;
+        }
+        crate::time::rdtsc().saturating_sub(crate::start_tsc()) / (hz / 1000)
+    } else {
+        since_start_by_ticks()
+    };
     let limit = LIMIT_MS + EXTRA_MS.load(Ordering::Relaxed);
-    let since_ms = crate::time::rdtsc().saturating_sub(crate::start_tsc()) / (hz / 1000);
     if since_ms < limit || FIRED.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -131,12 +179,12 @@ pub fn tick() {
 
 fn fire(since_ms: u64) {
     let (done, current) = {
-        let end = wait_tsc(50);
+        let end = Deadline::in_ms(50);
         loop {
             if let Some(s) = STEPS.try_lock() {
                 break *s;
             }
-            if crate::time::rdtsc() > end {
+            if end.passed() {
                 break ("unknown", "unknown");
             }
             core::hint::spin_loop();
@@ -252,7 +300,15 @@ fn draw(title: &str, since_ms: u64) {
     });
 }
 
+/// For the step timeline (boot CPU, not in an interrupt): 0 before the
+/// clock is calibrated, then the TSC if trusted, else the reference clock.
 fn since_start_ms() -> u64 {
+    if !crate::time::ready() {
+        return 0;
+    }
+    if !crate::time::tsc_trusted() {
+        return crate::time::now_ns() / 1_000_000;
+    }
     let hz = crate::time::tsc_hz();
     if !active(hz) {
         return 0;
@@ -263,12 +319,12 @@ fn since_start_ms() -> u64 {
 /// `steps (ms): smp 0, fb+acpi 3, ...` without the heap, or nothing if the
 /// timeline lock is held.
 fn write_timeline(w: &mut impl Write) {
-    let end = wait_tsc(50);
+    let end = Deadline::in_ms(50);
     let t = loop {
         if let Some(t) = TIMELINE.try_lock() {
             break t;
         }
-        if crate::time::rdtsc() > end {
+        if end.passed() {
             return;
         }
         core::hint::spin_loop();
