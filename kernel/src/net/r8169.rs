@@ -18,6 +18,14 @@
 //! its ring; and a variant matrix (`VARIANTS`) re-initialises the chip with
 //! different settings while `tools/rx_blaster.py --loop` sends (command-line
 //! word `r8169.matrix` only).
+//!
+//! Review M3 (ADR 0028): the full checks cost a 2 KiB fill and a scan of
+//! every frame, so they run only with `r8169.diag` (or `r8169.matrix`):
+//! whole-buffer fill and `classify`, the once-a-second sweep of the landing
+//! zone and guard areas, the stray-buffer scan. Always on: the descriptor
+//! status checks, zone descriptor 0 before every completion, and a 16-byte
+//! 0xA5 head per buffer (`classify_head`), which is what the automatic
+//! restart needs to see a completion whose buffer was never written.
 
 use alloc::format;
 use alloc::string::String;
@@ -434,6 +442,17 @@ const ZONE_PAGES: usize = 15;
 /// What the receive buffers are filled with before the chip gets them.
 const FILL: u8 = 0xA5;
 const FILL64: u64 = 0xA5A5_A5A5_A5A5_A5A5;
+/// Without `r8169.diag`: bytes at the start of each receive buffer filled
+/// with 0xA5 and checked on every completion. A frame's first 16 bytes
+/// (two MAC addresses, EtherType, 2 more) are never all 0xA5 or all zero.
+const HEAD: usize = 16;
+/// Full receive diagnostics: command-line word `r8169.diag` or
+/// `r8169.matrix` (review M3).
+static DIAG: AtomicBool = AtomicBool::new(false);
+
+fn diag_on() -> bool {
+    DIAG.load(Ordering::Relaxed)
+}
 /// Non-intact completions logged in detail (per boot; plus 2 per variant).
 const LOG_NONINTACT: u32 = 8;
 /// Completions of blaster frame sizes (346/1046/1518 bytes with CRC) that
@@ -536,6 +555,21 @@ pub fn classify(data: &[u8], mac: [u8; 6]) -> Class {
     if dst_ok && src_ok && et_ok && tail_ok { Class::Intact } else { Class::Partial }
 }
 
+/// Without `r8169.diag`: only the first `HEAD` bytes, which are 0xA5 again
+/// after every completion. Untouched and zeroed as `classify`; anything else
+/// counts as intact (`classify` also checks the addresses, the EtherType and
+/// the end of the frame, so it can say `Partial`).
+pub fn classify_head(data: &[u8]) -> Class {
+    let h = &data[..data.len().min(HEAD)];
+    if !h.is_empty() && h.iter().all(|&b| b == FILL) {
+        Class::Untouched
+    } else if !h.is_empty() && h.iter().all(|&b| b == 0) {
+        Class::Zeroed
+    } else {
+        Class::Intact
+    }
+}
+
 fn hex(b: &[u8]) -> String {
     let mut s = String::with_capacity(b.len() * 3);
     for (i, x) in b.iter().enumerate() {
@@ -623,7 +657,15 @@ impl Rings {
         let tx = alloc(tx_ring_bytes + PAGE, v.high)?;
         let tx_bufs = alloc(v.n * TX_BUF, v.high)?;
         fill(sink.virt(), sink_len);
-        fill(rx_bufs.virt(), (v.n + 2) * v.buf);
+        if diag_on() {
+            fill(rx_bufs.virt(), (v.n + 2) * v.buf);
+        } else {
+            // Only the heads (`classify_head`); the guard buffers are
+            // checked by the `r8169.diag` sweep only.
+            for i in 0..v.n {
+                fill(rx_bufs.virt().wrapping_add((i + 1) * v.buf), HEAD);
+            }
+        }
         for i in 0..v.n {
             rx.write_u64(i * 16 + 8, rx_bufs.phys() + ((i + 1) * v.buf) as u64);
             rx.write_u32(i * 16 + 4, 0);
@@ -1137,8 +1179,11 @@ impl R8169 {
             hex(&data[..data.len().min(64)])
         );
         if nr == LOG_NONINTACT {
-            let n = self.stray(r, 16);
-            kprintln!("r8169.stray: {} V{}: {n} chip-owned buffers hold data", self.name, r.v.k);
+            // Needs whole buffers of 0xA5 (`r8169.diag`).
+            if diag_on() {
+                let n = self.stray(r, 16);
+                kprintln!("r8169.stray: {} V{}: {n} chip-owned buffers hold data", self.name, r.v.k);
+            }
             crate::logsave::request();
         }
     }
@@ -1168,7 +1213,7 @@ impl R8169 {
             let p = r.rx_bufs.virt().wrapping_add(r.buf_at(i));
             // SAFETY: slot i owns v.buf bytes; the chip handed it back.
             let data = unsafe { core::slice::from_raw_parts(p, len.min(r.v.buf)) };
-            let class = classify(data, self.mac);
+            let class = if diag_on() { classify(data, self.mac) } else { classify_head(data) };
             r.st.completions += 1;
             if matches!(len, 346 | 1046 | 1518) {
                 r.st.blaster += 1;
@@ -1226,7 +1271,7 @@ impl R8169 {
             let deliver = status_ok && class == Class::Intact;
             let n = if deliver { (len - 4).min(out.len()) } else { 0 };
             out[..n].copy_from_slice(&data[..n]);
-            fill(p, r.v.buf);
+            fill(p, if diag_on() { r.v.buf } else { HEAD });
             // Linux rtl8169_mark_to_asic: opts2 cleared, then ownership back.
             r.rx.write_u32(d + 4, 0);
             core::sync::atomic::fence(Ordering::Release);
@@ -1374,9 +1419,10 @@ impl NetDevice for R8169 {
         };
         let c = self.counters();
         format!(
-            "{}{}frames rx {} (untouched {}, zeroed {}, partial {}, bad status {}; blaster-size 346/1046/1518 {}) tx {} (ring full {}); {ring}; landing-zone hits {}; descriptor unavailable {} FIFO overflow {}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} CPlusCmd {:#06x} MCU {:#04x} MISC {:#010x}; {}",
+            "{}{}{}frames rx {} (untouched {}, zeroed {}, partial {}, bad status {}; blaster-size 346/1046/1518 {}) tx {} (ring full {}); {ring}; landing-zone hits {}; descriptor unavailable {} FIFO overflow {}; interrupt status seen {:#06x}; PHYstatus {:#04x} ChipCmd {:#04x} RxConfig {:#010x} CPlusCmd {:#06x} MCU {:#04x} MISC {:#010x}; {}",
             if self.rx_off.load(Ordering::Relaxed) { "RECEIVE OFF; " } else { "" },
             if self.in_matrix.load(Ordering::Relaxed) { "variant matrix running; " } else { "" },
+            if diag_on() { "" } else { "16-byte head checks (no r8169.diag: partial not counted, no sweep); " },
             c.intact,
             c.untouched,
             c.zeroed,
@@ -1445,6 +1491,9 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
         None => (default_mode, "default for this chip"),
     };
     let chip = Chip { linux: mode == "linux", ..chip };
+    // Before the first rings are made: they are filled for the checks in use.
+    DIAG.store(crate::boot::cmdline_has("r8169.diag") || crate::boot::cmdline_has("r8169.matrix"), Ordering::Relaxed);
+    let checks = if diag_on() { "full (r8169.diag)" } else { "16-byte head, zone descriptor 0 (r8169.diag: full)" };
     let deferred = mode == "link";
     if deferred {
         WORK.store(true, Ordering::Relaxed);
@@ -1470,7 +1519,7 @@ fn init_device(n: usize, dev: &'static pci::Device) -> Result<R8169, String> {
     };
     // The start order, for a photo of the debug screen (ADR 0026).
     kprintln!(
-        "r8169.order: r8169-{n} (start mode {mode}, {mode_from}): 1 PCI command {cmd0:#06x} -> {cmd1:#06x} (bus master off), 2 ChipCmd {chip_cmd0:#04x} -> receive/transmit off, 3 ASPM/L1SS off, 4 {}",
+        "r8169.order: r8169-{n} (start mode {mode}, {mode_from}), receive checks {checks}: 1 PCI command {cmd0:#06x} -> {cmd1:#06x} (bus master off), 2 ChipCmd {chip_cmd0:#04x} -> receive/transmit off, 3 ASPM/L1SS off, 4 {}",
         setup.join(", ")
     );
     let mut mac = [0u8; 6];
@@ -1563,8 +1612,9 @@ fn passes(st: &Stats) -> bool {
     st.completions > 0 && st.intact * 100 >= st.completions * 99 && st.laps >= 2 && st.zone_hits == 0
 }
 
-/// Timer tick (boot CPU): landing-zone sweep once a second, the matrix
-/// trigger, and the matrix itself.
+/// Timer tick (I/O CPU): requested restarts, with `r8169.diag` the
+/// landing-zone and guard sweep once a second, the matrix trigger, and the
+/// matrix itself.
 pub fn poll() {
     let now = time::fast_now_ns() / 1_000_000;
     // Requested restarts and deferred starts (ADR 0025 addendum 11).
@@ -1586,11 +1636,13 @@ pub fn poll() {
     if now.saturating_sub(LAST_SLOW_MS.load(Ordering::Relaxed)) >= 1000 {
         LAST_SLOW_MS.store(now, Ordering::Relaxed);
         let Some(devs) = DEVICES.try_lock().map(|g| g.clone()) else { return };
-        for d in &devs {
-            if let Some(mut g) = d.rings.try_lock()
-                && let Some(r) = g.as_mut()
-            {
-                d.sweep(r);
+        if diag_on() {
+            for d in &devs {
+                if let Some(mut g) = d.rings.try_lock()
+                    && let Some(r) = g.as_mut()
+                {
+                    d.sweep(r);
+                }
             }
         }
         if let Some(mut m) = MATRIX.try_lock()

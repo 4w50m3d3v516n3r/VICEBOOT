@@ -159,7 +159,7 @@ and room to poll faster (e.g. a 4 kHz tick on the I/O CPU only) if WiC64 TCP lat
 matters. Test: the blaster at 500 frames/s while VICE plays a SID; no clicks, `ktest-vice`
 frame rate unchanged under `ktest-net` load.
 
-**M3 (later): diagnostics out of the hot path.** Once W1 is fixed, keep the 0xA5 fill, classify,
+**M3 (later): diagnostics out of the hot path.** **Done 2026-12-06** (ADR 0028 M3): full checks only with `r8169.diag`; a 16-byte head check and zone descriptor 0 stay on for the automatic restart. Once W1 is fixed, keep the 0xA5 fill, classify,
 landing-zone check and per-second sweep behind a command-line word (`r8169.diag`). Keep the
 cheap status checks always.
 

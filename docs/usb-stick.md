@@ -199,6 +199,14 @@ the `boot.cmdline:` line before keeping the log:
 
 A boot whose log has `r8169.health: ... (... 0 restarts)` started cleanly the first time.
 
+**Full receive checks (`r8169.diag`).** By default the driver checks only the first 16 bytes of
+each received buffer and one descriptor behind the ring. That is enough for the automatic restart,
+and costs almost nothing. For a fault hunt, add `r8169.diag` to the `cmdline:` line (it can be
+combined with an `r8169.boot=` word). Then every buffer is filled with a pattern and every frame is
+checked whole (`partial` counted), and once a second the area behind the ring and the guard
+buffers are checked. `r8169.order:` says which checks run: `receive checks full (r8169.diag)` or
+`receive checks 16-byte head, ...`. `r8169.matrix` turns the full checks on by itself.
+
 ## Debug mode: kernel log on screen
 
 Real PCs have no serial port. To see the kernel log on screen, write

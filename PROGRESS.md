@@ -344,6 +344,8 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - `kernel/vendor/smoltcp-0.14.0/` is the published crate, used through `[patch.crates-io]`; `diff -r` against `smoltcp-0.14.0.crate` shows only `RTTE_MIN_RTO` 1000 → 200 plus a comment (`kernel/vendor/README.md`). Initial RTO (1 s), doubling and the 60 s maximum unchanged.
     - Test `ktest-tcprto` (BIOS + UEFI, no NIC): client and server socket over an in-memory Ethernet loopback that drops chosen segments, simulated 1 ms clock. Resend gaps [200] for one loss, [200, 400] for two. Against the unchanged crate the same test measured [1000] and [1000, 2000] and failed.
     - Not verified: a real loss on LAPTOP-VEGA.
+  - **M3 (ADR 0028)**, done 2026-12-06, built, **not verified on LAPTOP-VEGA yet**: full r8169 receive diagnostics (whole-buffer 0xA5 fill, `classify`, landing-zone and guard sweep, stray scan) only with `r8169.diag` (or `r8169.matrix`). By default a 16-byte 0xA5 head per buffer (`classify_head`) and zone descriptor 0 before every completion stay on: the automatic restart's two triggers. `r8169.order:` names the checks. QEMU network cases 12/12 unchanged (no RTL8168 model in QEMU); `ktest-net` checks `classify_head` against `classify`.
+    - Owner check: one normal boot (expect `receive checks 16-byte head`, DHCP, `r8169.health`), one with `cmdline: r8169.diag` (expect `receive checks full (r8169.diag)`), both with 0 untouched.
   - **Not done:** M5 (threads, optional, large).
   - **Owner test W1 + W2 (LAPTOP-VEGA, build `3329567`, 2026-12-06), logs and photos kept by the owner, not in git:**
     - **W1, start modes** (cable in, one boot each unless noted):

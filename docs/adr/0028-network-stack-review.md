@@ -271,6 +271,46 @@ millisecond `Instant` uses. The longest poll fell from milliseconds to 15-29 µs
 CPU 0 still dips sometimes (91-95; the limit is 85). Its own tick does PM-timer and port I/O
 (clock resync, USB, serial pump) under the same contention. Not fixed; tracked in PROGRESS.
 
+## M3: full receive diagnostics only with `r8169.diag`
+
+Before: every RTL8168/8125 receive buffer was filled with 0xA5 (2 KiB) and every frame scanned
+whole by `classify`, the landing zone (all descriptors) and the guard buffers were swept once a
+second, and the stray scan ran after the 8th non-intact frame. That was the round 9 fault hunt
+(ADR 0025 addendum 8); with W1 worked around (addendum 12) it is cost on every frame.
+
+Decision:
+- With the command-line word `r8169.diag` (also turned on by `r8169.matrix`): all of the above,
+  as before.
+- Without it:
+  - every buffer gets a 16-byte 0xA5 head (`HEAD`), refilled after each completion;
+  - `classify_head` looks only at those 16 bytes: still 0xA5 = untouched, all zero = zeroed,
+    otherwise intact. A frame's first 16 bytes (two MAC addresses, the EtherType) are never all
+    0xA5 or all zero.
+  - Zone descriptor 0 is still checked before every completion: a single descriptor read.
+  - No sweep, no guard check, no stray scan; `partial` is not counted.
+- Always on: the descriptor status checks (`bad status`), interrupt status, `net.diag` counters,
+  the automatic restart (ADR 0025 addendum 11) and the health line.
+- `r8169.order:` says `receive checks full (r8169.diag)` or `receive checks 16-byte head, zone
+  descriptor 0 (r8169.diag: full)`; `net.diag` says when only head checks run.
+
+Deviation from the review's list: the review put the landing-zone check behind `r8169.diag`. Its
+per-completion part, zone descriptor 0, stays on. It is the automatic restart's trigger for the
+8168H's other fault, statuses written behind the ring at the end of a lap (addenda 6, 9), and
+costs one descriptor read. The full zone sweep is behind `r8169.diag`.
+
+Why the head and not nothing: the restart's other trigger is a completion with a good status whose
+buffer was never written (the boot-start fault, addendum 11). Without some fill pattern that is
+indistinguishable from a frame.
+
+Test: `ktest-net` (all NIC cases) checks `classify_head` against `classify`:
+- a frame, an untouched buffer and a zeroed one: both say the same;
+- a buffer with only its head written: `classify` says partial, `classify_head` intact. That is
+  the documented loss of precision without `r8169.diag`.
+
+QEMU has no RTL8168, so the driver path itself is not run there; the QEMU network cases are
+unchanged (12/12, same echo times). Not verified: a boot on LAPTOP-VEGA with and without
+`r8169.diag`.
+
 ## M4: VICE, one curl share handle
 
 Before: every WiC64 HTTP GET created a new multi handle, resolved the name, opened a new TCP

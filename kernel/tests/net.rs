@@ -188,3 +188,34 @@ fn polled_on_the_io_cpu() {
     assert!(after - before >= 100, "only {} polls in 200 ms", after - before);
     kprintln!("net: polled on CPU {want}, {} polls in 200 ms", after - before);
 }
+
+/// Review M3: without `r8169.diag` the Realtek driver checks only a 16-byte
+/// 0xA5 head per receive buffer. It must still see a buffer the chip never
+/// wrote (the automatic restart's trigger) and a zeroed one, and agree with
+/// the full `classify` on those. (Pure logic: QEMU has no RTL8168.)
+#[test_case]
+fn r8169_head_check_agrees_with_the_full_check() {
+    use kernel::net::r8169::{Class, classify, classify_head};
+    let mac = [0x40, 0xc2, 0xba, 0xce, 0xdf, 0x77];
+    let mut frame = vec![0u8; 64];
+    frame[..6].copy_from_slice(&[0xff; 6]);
+    frame[6..12].copy_from_slice(&[0x02, 0, 0, 0, 0, 1]);
+    frame[12..14].copy_from_slice(&[0x08, 0x06]);
+    frame[60..].copy_from_slice(&[1, 2, 3, 4]);
+    let untouched = vec![0xA5u8; 346];
+    let zeroed = vec![0u8; 64];
+    // A head written, the rest still 0xA5 (what a partly written buffer
+    // looks like without r8169.diag): the head check calls it intact.
+    let mut head_only = vec![0xA5u8; 64];
+    head_only[..16].copy_from_slice(&frame[..16]);
+    for (name, data, full, head) in [
+        ("frame", &frame, Class::Intact, Class::Intact),
+        ("untouched", &untouched, Class::Untouched, Class::Untouched),
+        ("zeroed", &zeroed, Class::Zeroed, Class::Zeroed),
+        ("head only", &head_only, Class::Partial, Class::Intact),
+    ] {
+        assert_eq!(classify(data, mac), full, "{name}: classify");
+        assert_eq!(classify_head(data), head, "{name}: classify_head");
+    }
+    assert_eq!(classify_head(&[0xA5; 8]), Class::Untouched, "short buffer");
+}
