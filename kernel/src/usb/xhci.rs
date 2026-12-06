@@ -765,10 +765,13 @@ impl Controller {
             Ok(v) => v,
             Err(e) => {
                 // The caller frees or reuses its buffer after an error: the
-                // TD must not stay queued.
-                if !self.abort_queued(slot_id, dci) {
-                    kprintln!("usb: slot {slot_id} endpoint {dci}: bulk transfer timed out and could not be stopped");
-                }
+                // TD must not stay queued. Logged either way, so a silent
+                // stretch in a log is a hang, not a run of timeouts.
+                let stopped = self.abort_queued(slot_id, dci);
+                kprintln!(
+                    "usb: slot {slot_id} endpoint {dci}: bulk transfer of {len} B timed out after {timeout_ms} ms ({})",
+                    if stopped { "stopped" } else { "could not be stopped" }
+                );
                 return Err(e);
             }
         };
