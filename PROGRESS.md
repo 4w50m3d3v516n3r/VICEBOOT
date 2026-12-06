@@ -340,7 +340,11 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
     - after the clock step, an armed boot logs `watchdog: active, ...` or `watchdog: inactive, no TSC frequency (N Hz)`;
     - the stall screen's timeline says 0 ms means "before the clock was calibrated", and the same line goes to the log.
     - Tests: every boot case requires `watchdog: active`; `ktest-time-*` checks the 1 kHz threshold; `watchdog-stall-uefi` requires the timeline line (`smp 0, fb+acpi 0, clock 0, apic 164, ...`). The inactive branch is untested, because QEMU always gives a TSC frequency.
-  - **Not done:** M5 (threads, optional, large) and N8 (smoltcp minimum RTO), which waited for W1 and can start now.
+  - **N8 (ADR 0029)**, done 2026-12-06: smoltcp's minimum TCP retransmission timeout is 200 ms (Linux's) instead of 1 s.
+    - `kernel/vendor/smoltcp-0.14.0/` is the published crate, used through `[patch.crates-io]`; `diff -r` against `smoltcp-0.14.0.crate` shows only `RTTE_MIN_RTO` 1000 → 200 plus a comment (`kernel/vendor/README.md`). Initial RTO (1 s), doubling and the 60 s maximum unchanged.
+    - Test `ktest-tcprto` (BIOS + UEFI, no NIC): client and server socket over an in-memory Ethernet loopback that drops chosen segments, simulated 1 ms clock. Resend gaps [200] for one loss, [200, 400] for two. Against the unchanged crate the same test measured [1000] and [1000, 2000] and failed.
+    - Not verified: a real loss on LAPTOP-VEGA.
+  - **Not done:** M5 (threads, optional, large).
   - **Owner test W1 + W2 (LAPTOP-VEGA, build `3329567`, 2026-12-06), logs and photos kept by the owner, not in git:**
     - **W1, start modes** (cable in, one boot each unless noted):
       - plain (default then), 3 boots: the second received frame (ring slot 1, the router's DHCP reply) came back with a good status and an untouched buffer, 3 of 3, same descriptor value. One automatic restart each, lease about 100 ms later, before READY, no further fault. **These three logs are not kept** (the owner replaced them in the folder); the numbers are from the analysis that day.

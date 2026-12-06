@@ -211,6 +211,11 @@ printed a snapshot taken before the FIN arrived, so its "Linux" value (`0x4`) ch
 Found by running the binary on Linux by hand. Now it waits for the change with only the
 changing event (or `events = 0` for HUP/ERR), then takes one snapshot with the full set.
 
+## N8: minimum retransmission timeout 200 ms
+
+In its own ADR, because it changes a third-party crate: ADR 0029 (smoltcp vendored with
+`RTTE_MIN_RTO` 200 ms instead of 1 s, test `ktest-tcprto`).
+
 ## M1 (with C5): the network is polled on an I/O CPU
 
 Before: `net::poll()` ran in CPU 0's timer tick, the CPU that runs VICE. Its work (driver

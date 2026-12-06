@@ -38,6 +38,11 @@ font8x8 = { version = "=0.3.1", default-features = false }
 # Kernel heap; we wrap it in our own lock and grow it on demand (memory/heap.rs).
 linked_list_allocator = { version = "=0.10.6", default-features = false }
 
+# smoltcp 0.14.0 as published, with one constant changed: the minimum TCP
+# retransmission timeout is 200 ms instead of 1 s (ADR 0029, vendor/README.md).
+[patch.crates-io]
+smoltcp = { path = "vendor/smoltcp-0.14.0" }
+
 [features]
 # Only for the harness self-check: the kernel fails on purpose, so
 # `xtask test qemu` can prove that a failure really turns the test red.

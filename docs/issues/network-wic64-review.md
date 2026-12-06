@@ -128,7 +128,7 @@ so `poll` reports `POLLHUP` while we can still send. Linux reports `POLLIN` (+ `
 `0x2000` if asked) for a half-close and `POLLHUP` only when both directions are closed or the
 connection is reset. Also report `POLLERR` (`8`) for a reset or failed connection.
 
-**N8 (after W1): minimum RTO.** smoltcp's 1 s minimum retransmission timeout is a constant.
+**N8 (after W1): minimum RTO.** **Done 2026-12-06** (ADR 0029, `ktest-tcprto`): smoltcp vendored in `kernel/vendor/` with a 200 ms minimum. smoltcp's 1 s minimum retransmission timeout is a constant.
 Linux uses 200 ms. A one-line patch of the pinned crate (`vendor/` or `[patch.crates-io]`, ADR
 for the deviation) makes single losses cost 0.2 s instead of 1 s. Worth it only once the NIC is
 healthy; it doesn't fix W1.
