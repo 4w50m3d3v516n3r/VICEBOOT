@@ -82,6 +82,28 @@ pub fn enter(step: &'static str) {
     }
 }
 
+/// The watchdog measures time in TSC ticks per millisecond: it works from
+/// 1 kHz up (review C4). Below that it never fires, and says so once.
+pub fn active(tsc_hz: u64) -> bool {
+    tsc_hz >= 1000
+}
+
+/// The clock is calibrated (`clock` step): an armed boot logs whether the
+/// watchdog can work. Steps entered before this point are timed 0 ms.
+pub fn clock_ready() {
+    if !ARMED.load(Ordering::SeqCst) {
+        return;
+    }
+    let hz = crate::time::tsc_hz();
+    if active(hz) {
+        crate::kprintln!(
+            "watchdog: active, stall screen if VICE shows no frame {LIMIT_MS} ms after the kernel start (steps before `clock` are timed 0 ms)"
+        );
+    } else {
+        crate::kprintln!("watchdog: inactive, no TSC frequency ({hz} Hz): a stalled boot stays a black screen");
+    }
+}
+
 fn wait_tsc(ms: u64) -> u64 {
     crate::time::rdtsc() + crate::time::tsc_hz() / 1000 * ms
 }
@@ -96,11 +118,11 @@ pub fn tick() {
         return;
     }
     let hz = crate::time::tsc_hz();
-    if hz == 0 {
+    if !active(hz) {
         return;
     }
     let limit = LIMIT_MS + EXTRA_MS.load(Ordering::Relaxed);
-    let since_ms = crate::time::rdtsc().saturating_sub(crate::start_tsc()) / (hz / 1000).max(1);
+    let since_ms = crate::time::rdtsc().saturating_sub(crate::start_tsc()) / (hz / 1000);
     if since_ms < limit || FIRED.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -120,15 +142,22 @@ fn fire(since_ms: u64) {
             core::hint::spin_loop();
         }
     };
-    let mut title = Title { buf: [0; 96], len: 0 };
+    let mut title = Buf::<96> { buf: [0; 96], len: 0 };
     let _ = write!(title, "VICEBOOT: boot stalled after step {done} (in {current})");
     draw(title.as_str(), since_ms);
     let drawn = crate::panic_screen::verify_drawn_title(title.as_str());
+    // The timeline as on the screen, for the log (checked by the stall test).
+    let mut steps = Buf::<640> { buf: [0; 640], len: 0 };
+    write_timeline(&mut steps);
+    if steps.len == 0 {
+        let _ = writeln!(steps, "step timeline locked, not shown");
+    }
     crate::serial::try_print(
         format_args!(
-            "{} at {since_ms} ms, no VICE frame yet{}\nwatchdog: stall screen {} on {}x{}\n",
+            "{} at {since_ms} ms, no VICE frame yet{}\nwatchdog: {}watchdog: stall screen {} on {}x{}\n",
             title.as_str(),
             if crate::user::dev::FRAMES.load(Ordering::Relaxed) == 0 { "" } else { " (one came meanwhile)" },
+            steps.as_str(),
             if drawn { "drawn" } else { "NOT drawn (no framebuffer?)" },
             FB.get().map_or(0, |f| f.width),
             FB.get().map_or(0, |f| f.height)
@@ -137,19 +166,19 @@ fn fire(since_ms: u64) {
     );
 }
 
-/// A title without the heap.
-struct Title {
-    buf: [u8; 96],
+/// Text without the heap (the title, the timeline for serial).
+struct Buf<const N: usize> {
+    buf: [u8; N],
     len: usize,
 }
 
-impl Title {
+impl<const N: usize> Buf<N> {
     fn as_str(&self) -> &str {
         core::str::from_utf8(&self.buf[..self.len]).unwrap_or("VICEBOOT: boot stalled")
     }
 }
 
-impl Write for Title {
+impl<const N: usize> Write for Buf<N> {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
         for &b in s.as_bytes() {
             if self.len < self.buf.len() {
@@ -225,7 +254,7 @@ fn draw(title: &str, since_ms: u64) {
 
 fn since_start_ms() -> u64 {
     let hz = crate::time::tsc_hz();
-    if hz < 1000 {
+    if !active(hz) {
         return 0;
     }
     crate::time::rdtsc().saturating_sub(crate::start_tsc()) / (hz / 1000)
@@ -244,7 +273,7 @@ fn write_timeline(w: &mut impl Write) {
         }
         core::hint::spin_loop();
     };
-    let _ = write!(w, "Steps started at (ms):");
+    let _ = write!(w, "Steps started at (ms, 0 = before the clock was calibrated):");
     for (step, ms) in &t.0[..t.1] {
         let _ = write!(w, " {step} {ms},");
     }

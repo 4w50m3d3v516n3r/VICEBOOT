@@ -336,6 +336,10 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
       - Cause: QEMU's PS/2 queue holds 16 bytes, which is 4 IntelliMouse packets. The test injected the wheel as the fifth event, so it found the queue full and stayed pending until an input event that never came.
       - Fix in the test: the wheel is injected only after the four packets are read (second handshake `VICEBOOT-INPUT-READY: wheel`, both wheel events in one QMP command). Result: 10 of 10 runs passed, 20 AUX bytes each.
       - It started showing up while C3 was in the tree. A link to C3 is not proven: the comparison runs without C3 most likely still had it built in.
+  - **C4 (ADR 0028)**, done:
+    - after the clock step, an armed boot logs `watchdog: active, ...` or `watchdog: inactive, no TSC frequency (N Hz)`;
+    - the stall screen's timeline says 0 ms means "before the clock was calibrated", and the same line goes to the log.
+    - Tests: every boot case requires `watchdog: active`; `ktest-time-*` checks the 1 kHz threshold; `watchdog-stall-uefi` requires the timeline line (`smp 0, fb+acpi 0, clock 0, apic 164, ...`). The inactive branch is untested, because QEMU always gives a TSC frequency.
 - [x] **Black screen on LAPTOP-VEGA (issue `docs/issues/black-screen-laptop-vega.md`, 2026-12-05): closed, not reproduced since `f109d4f`, cause unknown**:
   - Owner test 1: black screen **with and without** the cable, so the network is not the cause.
   - The kernel log of a black boot (cable in) shows a healthy system: VICE's first frame at 822 ms, `READY` at 1347 ms, then VICE ran for 3 minutes behind a black panel. That is a display problem, not a boot stall.

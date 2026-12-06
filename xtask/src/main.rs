@@ -253,6 +253,10 @@ fn check_log(log: &str, fw: Fw, expect: Expect) -> Result<(), String> {
             if log.contains("VICEBOOT: boot stalled") {
                 return Err("the boot watchdog fired on a normal boot".into());
             }
+            // Review C4: the watchdog says whether it can work.
+            if !log.contains("watchdog: active, ") {
+                return Err("no `watchdog: active, ...` line (the boot watchdog can't measure time)".into());
+            }
             if !has("VICEBOOT-RESULT: PASS") {
                 return Err("no `VICEBOOT-RESULT: PASS`".into());
             }
@@ -759,7 +763,14 @@ fn watchdog_case(fw: Fw, img: &Path) -> R<CaseResult> {
         Err(e) => return Ok(CaseResult { suite: "qemu", name, ok: false, detail: e }),
     };
     let mut problems = Vec::new();
-    for want in ["watchdog.test: stalling in step net with interrupts off", "VICEBOOT: boot stalled after step audio (in net) at ", "watchdog: stall screen drawn"] {
+    for want in [
+        "watchdog: active, ",
+        "watchdog.test: stalling in step net with interrupts off",
+        "VICEBOOT: boot stalled after step audio (in net) at ",
+        // Review C4: the screen's timeline says what 0 ms means.
+        "watchdog: Steps started at (ms, 0 = before the clock was calibrated): smp 0, fb+acpi 0, clock 0, apic ",
+        "watchdog: stall screen drawn",
+    ] {
         if !log.contains(want) {
             problems.push(format!("log lacks {want:?}"));
         }

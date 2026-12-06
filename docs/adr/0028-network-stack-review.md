@@ -380,3 +380,30 @@ Test: every `ktest-net-*` case for these drivers requires its order line. All 12
 pass, and the log shows PCI command `0x0007`. QEMU drops DMA while bus mastering is off, so
 traffic proves it gets switched on. The order itself is the code's structure: no QEMU test
 can see a DMA in the old window.
+
+## C4: the watchdog says when it can't work
+
+Before: the boot watchdog (ADR 0026) measures time with the TSC. `tick()` returned early while
+`tsc_hz()` was 0, and `since_start_ms()` returned 0 below 1 kHz. A machine whose TSC frequency
+stayed unknown never got a stall screen, and nothing in the log said so. Steps entered before
+the clock is calibrated (`smp`, `fb+acpi`, `clock`) show 0 ms in the stall screen's timeline,
+which looks like a measurement.
+
+Decision:
+- One rule, `watchdog::active(hz)`: the watchdog works at 1 kHz or more. `tick()` and
+  `since_start_ms()` both use it.
+- After `time::init()`, an armed boot logs one line: `watchdog: active, ...` with the limit,
+  or `watchdog: inactive, no TSC frequency (N Hz)`.
+- The timeline on the stall screen says that 0 means "before the clock was calibrated".
+
+Not done: a fallback clock for the watchdog. `time::init()` panics when it finds no reference
+clock, and a TSC below 1 kHz has not been seen. The log line is enough to tell the case apart.
+
+Test:
+- Every boot case requires `watchdog: active, ...`.
+- `ktest-time-*` checks the threshold (0 and 999 Hz inactive, 1000 Hz active) and that the
+  calibrated TSC passes it.
+- When the watchdog fires, it also logs the timeline as the screen shows it. `watchdog-stall-uefi`
+  requires `watchdog: Steps started at (ms, 0 = before the clock was calibrated): smp 0,
+  fb+acpi 0, clock 0, apic ...`.
+- The inactive branch has no QEMU test: QEMU always gives a calibrated TSC.

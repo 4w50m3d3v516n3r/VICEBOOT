@@ -38,6 +38,16 @@ fn tsc_frequency_is_plausible_and_matches_limine() {
     }
 }
 
+/// Review C4: the boot watchdog works from 1 kHz of TSC up, and the
+/// calibrated TSC is far above that.
+#[test_case]
+fn watchdog_needs_a_tsc_of_at_least_1_khz() {
+    assert!(!kernel::watchdog::active(0));
+    assert!(!kernel::watchdog::active(999));
+    assert!(kernel::watchdog::active(1000));
+    assert!(kernel::watchdog::active(time::tsc_hz()), "TSC {} Hz: the watchdog would be inactive", time::tsc_hz());
+}
+
 /// A wait must never be shorter than asked (by the independent reference
 /// counter). An upper bound can't be asserted: the host may deschedule a VM.
 #[test_case]

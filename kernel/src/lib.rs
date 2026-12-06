@@ -130,6 +130,7 @@ pub fn init() {
         // No clock means no emulation timing; nothing sensible can run.
         panic!("no usable clock: {e}");
     }
+    watchdog::clock_ready();
     step("clock");
     // Enables interrupts.
     watchdog::enter("apic");
