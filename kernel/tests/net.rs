@@ -54,13 +54,63 @@ fn device_found_with_link() {
 }
 
 #[test_case]
+fn network_conf_is_parsed_or_rejected() {
+    use kernel::net::netconf::{Setting, parse};
+    let ip = Ipv4Address::new;
+    let p = parse("# menu
+MODE=static
+address = 192.168.1.50/24
+gateway=192.168.1.1
+dns=192.168.1.1, 1.1.1.1
+hostname=c64
+").unwrap();
+    assert_eq!(
+        p.setting,
+        Setting::Static {
+            address: smoltcp::wire::Ipv4Cidr::new(ip(192, 168, 1, 50), 24),
+            gateway: Some(ip(192, 168, 1, 1)),
+            dns: alloc::vec![ip(192, 168, 1, 1), ip(1, 1, 1, 1)]
+        }
+    );
+    assert_eq!(p.unknown, alloc::vec![alloc::string::String::from("hostname")]);
+    // DHCP keeps the static values in the file without using them.
+    assert_eq!(parse("mode=dhcp
+address=10.0.0.9/8
+").unwrap().setting, Setting::Dhcp);
+    assert_eq!(
+        parse("mode=static
+address=10.0.0.9/8
+gateway=
+").unwrap().setting,
+        Setting::Static { address: smoltcp::wire::Ipv4Cidr::new(ip(10, 0, 0, 9), 8), gateway: None, dns: alloc::vec![] }
+    );
+    for bad in ["", "address=10.0.0.9/8", "mode=auto", "mode=static", "mode=static
+address=10.0.0.9", "mode=static
+address=10.0.0.300/8", "mode=static
+address=10.0.0.9/33", "mode=static
+address=10.0.0.9/8
+gateway=x", "mode=static
+address=10.0.0.9/8
+dns=1.1.1", "just text"] {
+        assert!(parse(bad).is_err(), "accepted {bad:?}");
+    }
+    kprintln!("net: network.conf parser: 3 good files, 10 bad ones rejected");
+}
+
+#[test_case]
 fn dhcp_lease() {
     wait_for_address();
     let c = net::stack::config().unwrap();
     let a = c.address.unwrap();
     kprintln!("net: address {a} ({}) gateway {:?} dns {:?} after {} ms", c.source, c.gateway, c.dns, c.configured_ms.unwrap_or(0));
-    // `net=static:` on the command line (the static-IP case) instead of DHCP.
-    let want = if kernel::boot::info().cmdline.contains("net=static:") { "static" } else { "dhcp" };
+    // `net=static:` on the command line (the static-IP case) instead of DHCP;
+    // `test.net.want=` when /config/network.conf decides (netconf cases).
+    let cmdline = &kernel::boot::info().cmdline;
+    let want = match cmdline.split_whitespace().find_map(|w| w.strip_prefix("test.net.want=")) {
+        Some(w) => w,
+        None if cmdline.contains("net=static:") => "static",
+        None => "dhcp",
+    };
     assert_eq!(c.source, want);
     // QEMU slirp and VirtualBox NAT both hand out 10.0.2.15/24 via 10.0.2.2.
     assert_eq!(a.prefix_len(), 24);

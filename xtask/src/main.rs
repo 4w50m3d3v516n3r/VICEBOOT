@@ -354,9 +354,11 @@ fn vice_text_monitor_case(name: &str, fw: Fw, img: &Path, port: u16) -> CaseResu
         std::thread::sleep(Duration::from_secs(2));
         key(q, "f12")?;
         std::thread::sleep(Duration::from_secs(1));
-        // Main menu row 9 = Network; three rows down = Telnet monitor
-        // (text rows and titles are skipped); F12 closes the menu.
-        for k in ["down"; 9].into_iter().chain(["ret", "down", "down", "down", "ret", "f12"]) {
+        // Main menu row 9 = Network; eight rows down = Telnet monitor (IP
+        // address, Address from, Static address, Gateway, DNS servers, Save,
+        // Binary monitor, Monitor address; separators and titles are
+        // skipped); F12 closes the menu.
+        for k in ["down"; 9].into_iter().chain(["ret"]).chain(["down"; 8]).chain(["ret", "f12"]) {
             key(q, k)?;
         }
         let addr = format!("127.0.0.1:{port}");
@@ -850,6 +852,24 @@ fn failover_case(fw: Fw, img: &Path) -> R<CaseResult> {
 
 /// `nonet` (ADR 0026): with a virtio NIC attached, no network device is
 /// registered, the network says it is off, and VICE still reaches READY.
+/// Writes `data` to `path` (e.g. `config/network.conf`) on the boot
+/// partition of a built image (FAT32 from sector 2048), with mtools.
+fn seed_boot_file(img: &Path, path: &str, data: &[u8]) -> R<()> {
+    let part = format!("{}@@{}", img.display(), 2048 * 512);
+    let tmp = cache().join("seed-boot-file.tmp");
+    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    if let Some((dir, _)) = path.rsplit_once('/') {
+        // `-D s`: skip when the folder exists (mmd asks on the terminal
+        // otherwise, and a test run hangs there); stdin closed for the same reason.
+        let _ = std::process::Command::new("mmd").env("MTOOLS_SKIP_CHECK", "1").args(["-D", "s", "-i", &part, &format!("::/{dir}")]).stdin(std::process::Stdio::null()).output();
+    }
+    let o = std::process::Command::new("mcopy").env("MTOOLS_SKIP_CHECK", "1").args(["-o", "-i", &part]).arg(&tmp).stdin(std::process::Stdio::null()).arg(format!("::/{path}")).output().map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        return Err(format!("mcopy {path}: {}", String::from_utf8_lossy(&o.stderr)));
+    }
+    Ok(())
+}
+
 /// A wrong, untrusted TSC frequency (`test.tsc.khz=6000`): the boot must
 /// reach READY without the stall screen, the watchdog counting timer ticks.
 fn bad_tsc_case(fw: Fw, img: &Path) -> R<CaseResult> {
@@ -1377,13 +1397,37 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
             let static_img = make_images_with(&exe, &dir, "ktest-net-static", Some("net=static:10.0.2.15/24,10.0.2.2"))?;
             // Review M1: the I/O CPU never polls (CPU 99): CPU 0 must take over.
             let fallback_img = make_images_with(&exe, &dir, "ktest-net-iocpu-fallback", Some("test.net.iocpu=99"))?;
-            let cases = NET_MODELS.iter().map(|&(fw, m)| (fw, m, "")).chain([(Fw::Uefi, "virtio-net-pci", "static"), (Fw::Uefi, "virtio-net-pci", "iocpu-fallback")]);
+            // Phase 10: /config/network.conf as the settings menu writes it,
+            // read at boot. The DHCP file carries a static address that must
+            // not be used.
+            let conf_static_img = make_images_with(&exe, &dir, "ktest-net-conf-static", Some("test.net.want=static"))?;
+            seed_boot_file(&conf_static_img.img, "config/network.conf", b"# VICEBOOT network settings
+mode=static
+address=10.0.2.15/24
+gateway=10.0.2.2
+dns=10.0.2.3
+")?;
+            let conf_dhcp_img = make_images_with(&exe, &dir, "ktest-net-conf-dhcp", Some("test.net.want=dhcp"))?;
+            seed_boot_file(&conf_dhcp_img.img, "config/network.conf", b"# VICEBOOT network settings
+mode=dhcp
+address=10.0.2.99/24
+gateway=10.0.2.2
+dns=10.0.2.3
+")?;
+            let cases = NET_MODELS.iter().map(|&(fw, m)| (fw, m, "")).chain([
+                (Fw::Uefi, "virtio-net-pci", "static"),
+                (Fw::Uefi, "virtio-net-pci", "iocpu-fallback"),
+                (Fw::Uefi, "virtio-net-pci", "conf-static"),
+                (Fw::Bios, "virtio-net-pci", "conf-dhcp"),
+            ]);
             for (fw, model, variant) in cases {
                 let (fw, model) = (&fw, &model);
                 let name = if variant.is_empty() { format!("ktest-net-{}-{}", model.replace("-pci", ""), fw_tag(*fw)) } else { format!("ktest-net-{variant}-{}", fw_tag(*fw)) };
                 let img = match variant {
                     "static" => &static_img.img,
                     "iocpu-fallback" => &fallback_img.img,
+                    "conf-static" => &conf_static_img.img,
+                    "conf-dhcp" => &conf_dhcp_img.img,
                     _ => &t.img,
                 };
                 if !selected(&name) {
@@ -1400,6 +1444,8 @@ fn qemu_suite(results: &mut Vec<CaseResult>) -> R<()> {
                 let must: &[&str] = match variant {
                     "static" => &["net: echo test done", "(static)"],
                     "iocpu-fallback" => &["net: echo test done", "net: CPU 99 stopped polling the network; CPU 0 takes over"],
+                    "conf-static" => &["net: echo test done", "net.conf: static 10.0.2.15/24 gateway Some(10.0.2.2) dns [10.0.2.3] from /config/network.conf", "(static)"],
+                    "conf-dhcp" => &["net: echo test done", "net.conf: DHCP from /config/network.conf", "(dhcp)"],
                     _ => &["net: echo test done"],
                 };
                 // Review C3: the PCI drivers switch bus mastering on after reset and rings.

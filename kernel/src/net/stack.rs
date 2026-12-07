@@ -499,7 +499,28 @@ pub fn init() {
         restarts: 0,
         next_link_check: 0,
     };
-    match static_from_cmdline() {
+    // `net=static:` on the command line, else /config/network.conf (the
+    // settings menu), else DHCP.
+    let setting = match static_from_cmdline() {
+        Some(s) => {
+            if crate::fs::read(super::netconf::PATH).is_ok() {
+                kprintln!("net.conf: net=static: on the command line wins over {}", super::netconf::PATH);
+            }
+            Some(s)
+        }
+        None => match super::netconf::load() {
+            Some(super::netconf::Setting::Static { address, gateway, dns }) => {
+                kprintln!("net.conf: static {address} gateway {gateway:?} dns {dns:?} from {}", super::netconf::PATH);
+                Some((address, gateway, dns))
+            }
+            Some(super::netconf::Setting::Dhcp) => {
+                kprintln!("net.conf: DHCP from {}", super::netconf::PATH);
+                None
+            }
+            None => None,
+        },
+    };
+    match setting {
         Some((addr, gw, dns)) => {
             st.iface.update_ip_addrs(|a| {
                 let _ = a.push(IpCidr::Ipv4(addr));

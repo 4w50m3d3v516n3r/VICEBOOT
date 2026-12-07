@@ -327,6 +327,53 @@ fn settings_menu_save_item() {
     let _ = fs::remove(&rc);
 }
 
+/// Phase 10: Network → Address from / Static address / Gateway / DNS
+/// servers → Save network settings writes /config/network.conf as the
+/// kernel reads it at the next start; an invalid entry is refused.
+#[test_case]
+fn settings_menu_writes_the_network_settings() {
+    use kernel::net::netconf::{self, Setting};
+    let _ = fs::remove(netconf::PATH);
+    // Main menu: Network is the 10th section. In it: IP address, Address
+    // from, Static address, Gateway, DNS servers, Save network settings.
+    let network = format!("{}RET", "DOWN,".repeat(9));
+    let script = format!(
+        "{network},DOWN,RET,DOWN,RET,T:10.0.2.15/24,RET,DOWN,RET,T:10.0.2.300,RET,RET,RET,T:10.0.2.2,RET,DOWN,RET,T:10.0.2.3 1.1.1.1,RET,DOWN,RET,DUMP,RET,DUMP"
+    );
+    let (_, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", &script], &[]);
+    let rows: Vec<&str> = log.lines().filter(|r| r.starts_with("VBUI|")).collect();
+    for r in rows.iter().filter(|r| r.contains("ddress") || r.contains("ateway") || r.contains("DNS") || r.contains("aved") || r.contains("valid")) {
+        kprintln!("{r}");
+    }
+    assert!(log.contains("VICEBOOT: network settings saved to /config/network.conf (mode=static)"), "not saved");
+    assert!(rows.iter().any(|r| r.contains("Saved to /config/network.conf")), "no confirmation on the screen");
+    let text = String::from_utf8(fs::read(netconf::PATH).expect("network.conf written")).unwrap();
+    kprintln!("vice: network.conf:
+{text}");
+    let p = netconf::parse(&text).unwrap_or_else(|e| panic!("the kernel can't read what the menu wrote ({e}):
+{text}"));
+    let ip = smoltcp::wire::Ipv4Address::new;
+    // 10.0.2.300 was refused, so the gateway is the one typed after it.
+    assert_eq!(
+        p.setting,
+        Setting::Static {
+            address: smoltcp::wire::Ipv4Cidr::new(ip(10, 0, 2, 15), 24),
+            gateway: Some(ip(10, 0, 2, 2)),
+            dns: alloc::vec![ip(10, 0, 2, 3), ip(1, 1, 1, 1)]
+        }
+    );
+    assert!(p.unknown.is_empty(), "unknown keys {:?}", p.unknown);
+    // The menu reads the file back: switching to DHCP keeps the static values.
+    let (_, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", &format!("{network},DOWN,RET,DUMP,DOWN,DOWN,DOWN,DOWN,RET,RET")], &[]);
+    let rows: Vec<&str> = log.lines().filter(|r| r.starts_with("VBUI|")).collect();
+    assert!(rows.iter().any(|r| r.contains("Static address") && r.contains("10.0.2.15/24")), "the menu did not read the file back");
+    let text = String::from_utf8(fs::read(netconf::PATH).expect("network.conf")).unwrap();
+    assert!(text.contains("mode=dhcp") && text.contains("address=10.0.2.15/24"), "after switching to DHCP:
+{text}");
+    assert_eq!(netconf::parse(&text).unwrap().setting, Setting::Dhcp);
+    let _ = fs::remove(netconf::PATH);
+}
+
 /// The settings menu's system info reads the boot report from the kernel log
 /// history: it must survive any amount of later output (it once did not:
 /// late in a test run the 64 KiB ring had dropped it).

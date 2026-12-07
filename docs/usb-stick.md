@@ -159,6 +159,31 @@ If the screen stays black longer than ~10 s, either VICE runs but the panel show
 Intel display state is then in `/logs/kernel.log`, lines starting with `igpu`; ADR 0027), or
 the boot stopped before the CPUs' timers run (very early).
 
+## Network settings: DHCP or a fixed address
+
+By default VICEBOOT gets its address from your router (DHCP). For a fixed
+address, open the settings menu (F12) → *Network*:
+
+- *Address from*: RETURN switches between `DHCP` and `static`.
+- *Static address* (with the network size, e.g. `192.168.1.50/24`),
+  *Gateway* (your router, e.g. `192.168.1.1`), *DNS servers* (up to four,
+  separated by spaces). An entry that isn't a valid address is refused.
+- *Save network settings* writes them to `config
+etwork.conf` on the stick
+  (the file can also be edited in Windows). They are used from the **next
+  start**.
+
+```text
+mode=static
+address=192.168.1.50/24
+gateway=192.168.1.1
+dns=192.168.1.1 1.1.1.1
+```
+
+`mode=dhcp` keeps the other lines but doesn't use them. If the file can't be
+used, the kernel log says why (`net.conf: ... not used`) and DHCP runs. A
+`net=static:...` word in `limine.conf` (for tests) wins over the file.
+
 ## Network off: `nonet`
 
 `nonet` on the kernel command line starts VICEBOOT without any network: no network chip is

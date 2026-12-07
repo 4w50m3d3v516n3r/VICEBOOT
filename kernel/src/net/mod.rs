@@ -6,6 +6,7 @@
 //! polled from the 1 kHz timer tick (and by any socket call).
 
 pub mod e1000;
+pub mod netconf;
 pub mod r8169;
 pub mod rtl8139;
 pub mod rxtest;

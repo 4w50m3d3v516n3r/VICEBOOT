@@ -823,9 +823,209 @@ static UI_MENU_CALLBACK(rxtest_callback)
     return NULL;
 }
 
+/* Phase 10: the network settings, written to /config/network.conf and read
+   by the kernel at the next start (kernel/src/net/netconf.rs, which checks
+   them again). A net=static: word in limine.conf still wins. */
+#define VB_NETCONF "/config/network.conf"
+static int net_static;            /* 0 = DHCP */
+static char net_addr[24], net_gw[16], net_dns[64];
+static int net_loaded;
+
+static char *strip(char *s)
+{
+    char *e;
+
+    while (*s == ' ' || *s == '\t') {
+        s++;
+    }
+    e = s + strlen(s);
+    while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' || e[-1] == '\n')) {
+        *--e = 0;
+    }
+    return s;
+}
+
+static int same_word(const char *a, const char *b)
+{
+    while (*a && *b && (*a | 0x20) == (*b | 0x20)) {
+        a++;
+        b++;
+    }
+    return *a == 0 && *b == 0;
+}
+
+static void copy_field(char *dst, size_t size, const char *src)
+{
+    strncpy(dst, src, size - 1);
+    dst[size - 1] = 0;
+}
+
+static void netconf_load(void)
+{
+    FILE *f;
+    char line[160];
+
+    if (net_loaded) {
+        return;
+    }
+    net_loaded = 1;
+    f = fopen(VB_NETCONF, "r");
+    if (f == NULL) {
+        return;
+    }
+    while (fgets(line, sizeof line, f) != NULL) {
+        char *c = strchr(line, '#'), *v, *k;
+        if (c != NULL) {
+            *c = 0;
+        }
+        v = strchr(line, '=');
+        if (v == NULL) {
+            continue;
+        }
+        *v++ = 0;
+        k = strip(line);
+        v = strip(v);
+        if (same_word(k, "mode")) {
+            net_static = same_word(v, "static");
+        } else if (same_word(k, "address")) {
+            copy_field(net_addr, sizeof net_addr, v);
+        } else if (same_word(k, "gateway")) {
+            copy_field(net_gw, sizeof net_gw, v);
+        } else if (same_word(k, "dns")) {
+            copy_field(net_dns, sizeof net_dns, v);
+        }
+    }
+    fclose(f);
+}
+
+/* A.B.C.D with each part 0-255; with_prefix: then /1../32. */
+static int valid_ip(const char *s, int with_prefix)
+{
+    unsigned int a, b, c, d, p;
+    char rest;
+
+    if (with_prefix) {
+        return sscanf(s, "%u.%u.%u.%u/%u%c", &a, &b, &c, &d, &p, &rest) == 5
+               && a < 256 && b < 256 && c < 256 && d < 256 && p >= 1 && p <= 32;
+    }
+    return sscanf(s, "%u.%u.%u.%u%c", &a, &b, &c, &d, &rest) == 4 && a < 256 && b < 256 && c < 256 && d < 256;
+}
+
+/* Up to four servers, separated by spaces or commas. */
+static int valid_dns(const char *s)
+{
+    char buf[sizeof net_dns], *t;
+    int n = 0;
+
+    copy_field(buf, sizeof buf, s);
+    for (t = strtok(buf, " ,"); t != NULL; t = strtok(NULL, " ,")) {
+        if (!valid_ip(t, 0) || ++n > 4) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static UI_MENU_CALLBACK(netmode_callback)
+{
+    netconf_load();
+    if (activated) {
+        net_static = !net_static;
+        return NULL;
+    }
+    return net_static ? "static" : "DHCP";
+}
+
+/* One text field: edit it, keep it only if valid (empty is allowed for
+   the gateway and DNS). */
+static const char *net_field(int activated, char *field, size_t size, const char *title, const char *hint,
+                             int (*valid)(const char *))
+{
+    netconf_load();
+    if (activated) {
+        char *v = sdl_ui_text_input_dialog(title, field);
+        if (v != NULL) {
+            char *t = strip(v);
+            if (valid(t)) {
+                copy_field(field, size, t);
+            } else {
+                char *msg = util_concat("\"", t, "\" is not valid. ", hint, NULL);
+                message_box(title, msg, MESSAGE_OK);
+                lib_free(msg);
+            }
+            lib_free(v);
+        }
+        return NULL;
+    }
+    return field[0] ? field : "-";
+}
+
+static int valid_addr(const char *s) { return valid_ip(s, 1); }
+static int valid_gw(const char *s) { return s[0] == 0 || valid_ip(s, 0); }
+static int valid_dns_or_empty(const char *s) { return s[0] == 0 || valid_dns(s); }
+
+static UI_MENU_CALLBACK(netaddr_callback)
+{
+    return net_field(activated, net_addr, sizeof net_addr, "Static address", "Example: 192.168.1.50/24", valid_addr);
+}
+
+static UI_MENU_CALLBACK(netgw_callback)
+{
+    return net_field(activated, net_gw, sizeof net_gw, "Gateway", "Example: 192.168.1.1 (or empty)", valid_gw);
+}
+
+static UI_MENU_CALLBACK(netdns_callback)
+{
+    return net_field(activated, net_dns, sizeof net_dns, "DNS servers", "Example: 192.168.1.1 1.1.1.1 (or empty)", valid_dns_or_empty);
+}
+
+/* Returns 0 when written; then "network settings saved" is in the log. */
+int vbui_save_network(void)
+{
+    const char *tmp = VB_NETCONF ".tmp";
+    FILE *f = fopen(tmp, "w");
+    int ok;
+
+    if (f == NULL) {
+        log_error(LOG_DEFAULT, "VICEBOOT: can't write %s: %s", tmp, strerror(errno));
+        return -1;
+    }
+    fprintf(f, "# VICEBOOT network settings (settings menu: Network). Read at start.\n");
+    fprintf(f, "mode=%s\naddress=%s\ngateway=%s\ndns=%s\n", net_static ? "static" : "dhcp", net_addr, net_gw, net_dns);
+    ok = fclose(f) == 0;
+    if (!ok || rename(tmp, VB_NETCONF) != 0) {
+        log_error(LOG_DEFAULT, "VICEBOOT: saving %s failed: %s", VB_NETCONF, strerror(errno));
+        unlink(tmp);
+        return -1;
+    }
+    log_message(LOG_DEFAULT, "VICEBOOT: network settings saved to %s (mode=%s)", VB_NETCONF, net_static ? "static" : "dhcp");
+    return 0;
+}
+
+static UI_MENU_CALLBACK(netsave_callback)
+{
+    netconf_load();
+    if (activated) {
+        if (net_static && !valid_ip(net_addr, 1)) {
+            message_box("Network settings", "Enter a static address first (e.g. 192.168.1.50/24), or choose DHCP.", MESSAGE_OK);
+        } else if (vbui_save_network() == 0) {
+            message_box("Network settings",
+                        config_in_ram() ? "Saved to " VB_NETCONF ". No writable boot drive: kept only until power-off."
+                                        : "Saved to " VB_NETCONF ". Used from the next start.", MESSAGE_OK);
+        } else {
+            message_box("Network settings", "Could not save " VB_NETCONF ". See the VICE log (System info).", MESSAGE_OK);
+        }
+    }
+    return NULL;
+}
+
 static const ui_menu_entry_t network_menu_vb[] = {
     { .string = "IP address", .type = MENU_ENTRY_OTHER, .callback = ip_callback },
-    { .string = "DHCP or static: limine.conf", .type = MENU_ENTRY_TEXT },
+    { .string = "Address from", .type = MENU_ENTRY_OTHER, .callback = netmode_callback },
+    { .string = "Static address", .type = MENU_ENTRY_OTHER, .callback = netaddr_callback },
+    { .string = "Gateway", .type = MENU_ENTRY_OTHER, .callback = netgw_callback },
+    { .string = "DNS servers", .type = MENU_ENTRY_OTHER, .callback = netdns_callback },
+    DIALOG("Save network settings", netsave_callback),
     SDL_MENU_ITEM_SEPARATOR,
     SDL_MENU_ITEM_TITLE("Development"),
     TOGGLE("Binary monitor", BinaryMonitorServer),
