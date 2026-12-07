@@ -34,6 +34,23 @@ fn collect(done: impl Fn(&[Event]) -> bool) -> Vec<Event> {
     v
 }
 
+/// Lets input from the previous test's injections arrive, then drops it:
+/// waits until no event came for 300 ms (at most 2 s). A full parallel run
+/// (2026-12-07) had an absolute report at 0,0 land after the tablet test's
+/// `input::clear()`, before the harness sent the tablet's position; on a busy
+/// host a report from the step before can come that late.
+fn settle() {
+    let end = time::now_ns() + 2_000_000_000;
+    let mut quiet_since = time::now_ns();
+    while time::now_ns() < end && time::now_ns() - quiet_since < 300_000_000 {
+        if input::pop().is_some() {
+            quiet_since = time::now_ns();
+        }
+        cpu::idle();
+    }
+    input::clear();
+}
+
 fn usb_source(e: &Event) -> bool {
     matches!(
         e,
@@ -57,7 +74,7 @@ fn hid_interfaces_classified() {
 
 #[test_case]
 fn usb_keyboard_reports_become_key_events() {
-    input::clear();
+    settle();
     kprintln!("VICEBOOT-INPUT-READY: usb-keys");
     // Shift down, A down/up, Shift up, Up down/up, right Ctrl down/up.
     let ev = collect(|v| v.iter().filter(|e| matches!(e, Event::Key { usage: 0xE4, down: false, .. })).count() == 1);
@@ -69,7 +86,7 @@ fn usb_keyboard_reports_become_key_events() {
 
 #[test_case]
 fn usb_mouse_reports_become_motion_buttons_and_wheel() {
-    input::clear();
+    settle();
     kprintln!("VICEBOOT-INPUT-READY: usb-mouse");
     let ev = collect(|v| v.iter().any(|e| matches!(e, Event::MouseWheel { .. })));
     let (dx, dy) = ev.iter().fold((0, 0), |(x, y), e| if let Event::MouseMove { dx, dy, .. } = e { (x + dx, y + dy) } else { (x, y) });
@@ -85,7 +102,7 @@ fn usb_mouse_reports_become_motion_buttons_and_wheel() {
 
 #[test_case]
 fn usb_tablet_reports_absolute_positions() {
-    input::clear();
+    settle();
     kprintln!("VICEBOOT-INPUT-READY: usb-tablet");
     let ev = collect(|v| v.iter().any(|e| matches!(e, Event::MouseAbs { .. })));
     let (x, y, mx, my) = ev
