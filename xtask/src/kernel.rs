@@ -24,6 +24,10 @@ fn feature_args(c: &mut Command, features: &[&str]) {
 
 /// Build the kernel ELF, return its path.
 pub fn build(release: bool, features: &[&str]) -> R<PathBuf> {
+    crate::timing::time(crate::timing::Phase::KernelBuild, "kernel", || build_now(release, features))
+}
+
+fn build_now(release: bool, features: &[&str]) -> R<PathBuf> {
     let (mut c, target_dir) = cargo(features);
     c.arg("build");
     if release {
@@ -41,6 +45,10 @@ pub fn build(release: bool, features: &[&str]) -> R<PathBuf> {
 /// Build the kernel's test binaries (`cargo test --no-run`, one per file in
 /// kernel/tests/), return (name, path) pairs.
 pub fn build_tests() -> R<Vec<(String, PathBuf)>> {
+    crate::timing::time(crate::timing::Phase::KernelBuild, "kernel tests", build_tests_now)
+}
+
+fn build_tests_now() -> R<Vec<(String, PathBuf)>> {
     let (mut c, _) = cargo(&[]);
     c.args(["test", "--no-run", "--message-format=json-render-diagnostics"]);
     c.stderr(std::process::Stdio::inherit());

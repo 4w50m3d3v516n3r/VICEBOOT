@@ -160,6 +160,8 @@ pub fn run_headless(
     let mut next_interaction = 0;
     let mut interaction_error: Option<String> = None;
     let mut hang_report: Option<String> = None;
+    // Timing: when the result line first showed up.
+    let mut result_seen: Option<Instant> = None;
     let (exit_code, timed_out) = loop {
         if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
             break (st.code(), false);
@@ -181,6 +183,9 @@ pub fn run_headless(
             let _ = child.kill();
             let _ = child.wait();
             break (None, true);
+        }
+        if result_seen.is_none() && std::fs::read_to_string(&live).is_ok_and(|l| result_line(&l).is_some()) {
+            result_seen = Some(Instant::now());
         }
         if next_interaction < interactions.len() && interaction_error.is_none() {
             let log = std::fs::read_to_string(&live).unwrap_or_default();
@@ -227,6 +232,7 @@ pub fn run_headless(
         std::thread::sleep(Duration::from_millis(50));
     };
     let elapsed = start.elapsed();
+    crate::timing::record(crate::timing::Phase::Qemu, start, result_seen.map(|t| t.elapsed()));
     let _ = std::fs::remove_file(&sock);
     let mut log = std::fs::read_to_string(&live).unwrap_or_default();
     if let Some(r) = hang_report {
@@ -290,6 +296,7 @@ pub fn run_session<T>(
     }
     let _ = child.kill();
     let _ = child.wait();
+    crate::timing::record(crate::timing::Phase::Qemu, start, None);
     let _ = std::fs::remove_file(&sock);
     let log = std::fs::read_to_string(&live).unwrap_or_default();
     std::fs::write(serial_log, &log).map_err(|e| format!("write {}: {e}", serial_log.display()))?;
@@ -310,9 +317,9 @@ pub fn run_interactive(fw: Fw, media: Media, image: &Path) -> R<()> {
 }
 
 pub fn log_path(name: &str) -> PathBuf {
-    crate::util::out().join("test").join(format!("qemu-{name}.log"))
+    crate::util::test_dir().join(format!("qemu-{name}.log"))
 }
 
 pub fn png_path(name: &str) -> PathBuf {
-    crate::util::out().join("test").join(format!("qemu-{name}.png"))
+    crate::util::test_dir().join(format!("qemu-{name}.png"))
 }

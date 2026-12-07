@@ -448,7 +448,10 @@ pub fn esp_disk(out: &Path, mib: u64, label: &str) -> R<()> {
 /// write it into `disk` at byte `offset`.
 fn fat_volume_into(disk: &Path, offset: u64, sectors: u64, label: &str, files: &[(&str, Vec<u8>)]) -> R<()> {
     mkdirs(&cache())?;
-    let vol = cache().join(format!("uservol-{label}.fat"));
+    // Unique per call: test cases build their disks at the same time.
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let vol = cache().join(format!("uservol-{label}-{}-{n}.fat", std::process::id()));
     let _ = std::fs::remove_file(&vol);
     std::fs::File::create(&vol).and_then(|f| f.set_len(sectors * SECTOR)).map_err(|e| e.to_string())?;
     run(Command::new("mkfs.fat").args(["-F", "32", "-n", label, "-S", "512", "-s", "1"]).arg(&vol))?;
@@ -457,7 +460,7 @@ fn fat_volume_into(disk: &Path, offset: u64, sectors: u64, label: &str, files: &
         cmd.env("MTOOLS_SKIP_CHECK", "1");
         cmd
     };
-    let src = cache().join(format!("uservol-{label}.file"));
+    let src = cache().join(format!("uservol-{label}-{}-{n}.file", std::process::id()));
     let mut made = std::collections::BTreeSet::new();
     for (name, data) in files {
         let parts: Vec<&str> = name.split('/').collect();

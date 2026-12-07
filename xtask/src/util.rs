@@ -22,6 +22,13 @@ pub fn out() -> PathBuf {
     root().join("out")
 }
 
+/// Where QEMU test runs keep their images, logs and screenshots: the WSL
+/// disk (writes to /mnt/f go over 9P and through Windows' virus scanner).
+/// out/test gets report.md and the files of failed cases.
+pub fn test_dir() -> PathBuf {
+    cache().join("test")
+}
+
 pub fn require_linux() -> R<()> {
     if cfg!(target_os = "linux") {
         Ok(())
