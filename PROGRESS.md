@@ -444,6 +444,7 @@ Owner request: measure, then speed up without weakening a test. `report.md` now 
 
 ## Known failures
 
+- (fixed, 2026-12-07) **`net-failover-uefi`** failed once in the full run before the first push: "lease on an unexpected device", the lease line read as `net: dhcp lease 10.0.2.15/24 gateway Some(10.0.2.2) dns [1`. The harness (`qemu::run_session`) started the session as soon as the marker text was in the serial log, before the guest had written the rest of the line, and the case read that line once. Harness race, not a network bug: the session now starts only when the marker's line is complete (all session markers end with a newline).
 - (open, 2026-12-06) **VirtualBox acceptance rerun** (first since before Phase 10), VirtualBox 7.2.22: 38/47, 9 failures, 4 skipped. Its TSC calibrated to 22 MHz–2.5 GHz from boot to boot this time (6.3 MHz once); the kernel rejected it every time and ran on the PM timer.
   - **Fixed: the boot watchdog fired on 4 of 5 normal boots** (`boot-{bios,efi}-img`, `boot-efi-iso`, `boot-efi-usb-hid`; VICE came up anyway). It timed itself by the untrusted TSC frequency. Now timer ticks (ADR 0026 addendum 1, test `watchdog-bad-tsc-uefi`); rerun on VirtualBox: 5/5 boot cases pass.
   - **Now skipped on VirtualBox, with the reason in the report:** `ktest-vicedevices`, `ktest-wic64` (need the host-side servers only the QEMU harness starts), `ktest-drives` (needs the QEMU-only MYDISK and PC-disk fixtures; on VirtualBox its file browser test ran without them and printed nothing for 85 s instead of failing: not investigated).

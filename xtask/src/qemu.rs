@@ -281,7 +281,10 @@ pub fn run_session<T>(
             break Err(format!("no `{marker}` within {} s", timeout.as_secs()));
         }
         let log = std::fs::read_to_string(&live).unwrap_or_default();
-        if log.contains(marker) {
+        // Only once the marker's line is complete: a session that reads the
+        // log right away must not see half a line (net-failover once saw
+        // "net: dhcp lease ... dns [1" without its device).
+        if log.find(marker).is_some_and(|i| log[i..].contains('\n')) {
             break Qmp::connect(&sock, Duration::from_secs(5)).and_then(|mut q| {
                 let r = session(&mut q);
                 let _ = q.quit();
