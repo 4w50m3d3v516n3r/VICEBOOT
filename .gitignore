@@ -11,6 +11,14 @@
 !/roms/README.md
 # VICE's release tarball ships ROM images in data/ (C64, DRIVES, PET, PRINTER, ...)
 /vice/data/**/*.bin
+# ...and six without an extension (C128 language KERNALs, PET German chargen, SuperCPU ROM);
+# removed from the history on 2026-12-07 (ADR 0033)
+/vice/data/C128/kernalfi
+/vice/data/C128/kernalfr
+/vice/data/C128/kernalit
+/vice/data/C128/kernalno
+/vice/data/PET/chargen.de
+/vice/data/SCPU64/scpu64
 
 # --- Reference material with unclear redistribution license (SPEC §1 / CLAUDE.md rule 4) ---
 # Kept locally as read-only inputs; not committed until the license is clear (QUESTIONS.md Q4).

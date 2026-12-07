@@ -253,7 +253,7 @@ CPU in 100 ms, 6 isolated runs per row:
 
 | State | CPU 0 | CPU 2 | Longest network poll | Failed |
 |---|---|---|---|---|
-| Before (555b754) | 84-105 | 98-101 | not measured | 2 of 6 |
+| Before (525479c) | 84-105 | 98-101 | not measured | 2 of 6 |
 | N1-N7, poll on CPU 0 | 68-100 | 98-101 | not measured | 1 of 6 |
 | M1, poll on CPU 2 | 98-104 | 83-100 | not measured | 1 of 6 |
 | M1, with the poll timed | 100-102 | 89-100 | 0.9-4.7 ms | 0 of 6 |

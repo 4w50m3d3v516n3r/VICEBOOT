@@ -1,6 +1,6 @@
 # Issue: black screen on LAPTOP-VEGA after picking the stick (owner report, 2026-12-05)
 
-Status: **closed 2026-12-05: not reproduced since `f109d4f`, cause unknown** (owner test 3: 20 of 20 boots reached the C64, 10 with and 10 without the cable). See "Resolution" at the end, ADR 0026, ADR 0027 addenda 1-2, `PROGRESS.md`.
+Status: **closed 2026-12-05: not reproduced since `68379d1`, cause unknown** (owner test 3: 20 of 20 boots reached the C64, 10 with and 10 without the cable). See "Resolution" at the end, ADR 0026, ADR 0027 addenda 1-2, `PROGRESS.md`.
 Follow CLAUDE.md as always: no fake progress, ADR (or addendum) for the decisions below, failures
 stay visible in `PROGRESS.md`.
 
@@ -86,12 +86,12 @@ attached: no net device registered, VICE reaches READY.
 
 ## Resolution (2026-12-05)
 
-- Owner test 1, round 10 build `fc56b21`: black with and without the cable. The log of a black boot
+- Owner test 1, round 10 build `5b2acf3`: black with and without the cable. The log of a black boot
   shows VICE running for 3 minutes, so it was a display problem, not a stall and not the NIC.
-- Owner tests 2 and 3, build `f109d4f`: 2 boots, then 20 of 20 (10 with, 10 without the cable),
+- Owner tests 2 and 3, build `68379d1`: 2 boots, then 20 of 20 (10 with, 10 without the cable),
   all reached the C64.
 - Ruled out by register state: PSR and FBC (off at boot), panel power and backlight (on, 100%).
-- VT-d hypothesis: switching translation off on the iGPU's unit (code since `afa8310`, after the
+- VT-d hypothesis: switching translation off on the iGPU's unit (code since `a1870b0`, after the
   last good boots on 11-30 to 12-02). In every log we have, translation on that unit was already
   off, and `iommu::init` did nothing to it. That includes a confirmed black boot (the 14:57 log
   of owner test 1). That boot argues against the hypothesis, but logs from other black boots do

@@ -411,7 +411,7 @@ restarts until a mode proves itself.
 
 ## Addendum 2026-12-06 (12): the 8168H starts twice by default; healthy means a wrapped ring
 
-Owner tests on LAPTOP-VEGA (RTL8168H, XID 0x541), build `3329567`, cable in (logs kept by the owner,
+Owner tests on LAPTOP-VEGA (RTL8168H, XID 0x541), build `bb41cba`, cable in (logs kept by the owner,
 not in git):
 
 | Start mode | Boots | Result |
@@ -446,7 +446,7 @@ Decisions:
    and is not counted, so the counter is 3/4 of the stream (59,682 of 79,575 in the blaster
    run). The counter was right, its label was misleading.
 
-Verified on LAPTOP-VEGA (build `38ed44d`, one boot of about 4.5 minutes, no `cmdline:` word, quiet
+Verified on LAPTOP-VEGA (build `52c432e`, one boot of about 4.5 minutes, no `cmdline:` word, quiet
 LAN): start mode twice by default, no restart, 258 frames with 0 untouched/zeroed/partial and
 0 landing-zone hits, the health line after the ring wrapped (257 intact completions, about
 4 minutes). No QEMU test can cover it (no model of the chip). Not verified: any other Realtek

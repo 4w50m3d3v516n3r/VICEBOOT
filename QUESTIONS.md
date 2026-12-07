@@ -23,7 +23,13 @@ Your NIC is an RTL8125 (`10ec:8125`), not one of the RTL8139/8169/8111 the spec 
 8125 is close to the 8169 family but needs its own init path. Should it go into the Phase 7 scope
 (it's the only wired NIC on this PC)? Otherwise this PC has no network under VICEBOOT unless you use a USB NIC.
 
-## Q4: Git remote and visibility
+## Q4 (ANSWERED 2026-12-07: private GitHub remote, branch `main`, ADR 0033): Git remote and visibility
+
+Still open from it (Q4a): the remote's first commit has an MIT `LICENSE` at the root, while ADR 0004 says
+the OS crates are GPL-2.0-or-later (the image combines them with VICE, GPL-2.0-or-later) and `vice/` is
+GPL-2.0 (`vice/COPYING`). Which license should the root `LICENSE` state, and for which folders?
+The material without a clear license below stays git-ignored until you say otherwise.
+
 
 Should the repo stay local, or will it go to a (private/public) remote? This affects the
 licensing ADR (GPL-2.0 combined work) and how strict we have to be with ROMs and the mist64 sources.

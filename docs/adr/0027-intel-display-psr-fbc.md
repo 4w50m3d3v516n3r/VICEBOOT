@@ -70,7 +70,7 @@ every QEMU boot log). The real test is LAPTOP-VEGA, `igpu` lines in `/logs/kerne
 
 ## Addendum 1 (2026-12-05): owner test with this build. The PSR/FBC hypothesis is wrong
 
-LAPTOP-VEGA with the `f109d4f` build: the owner reports that it booted to the C64, both normally and
+LAPTOP-VEGA with the `68379d1` build: the owner reports that it booted to the C64, both normally and
 with `cmdline: igpu.keep`. The saved log is from the `igpu.keep` boot. Its display state at boot
 is normal:
 - pipe A running (frame counter moving), plane 1 on;
@@ -95,10 +95,10 @@ the framebuffer (frame counter, plane, panel, backlight). PSR/FBC off stays as a
 
 ## Addendum 2 (2026-12-05): 20 good boots; VT-d on the iGPU's unit left alone
 
-Owner test 3 (`f109d4f`): 20 of 20 boots reached the C64 (10 with, 10 without the cable). The
-issue is closed as "not reproduced since `f109d4f`, cause unknown".
+Owner test 3 (`68379d1`): 20 of 20 boots reached the C64 (10 with, 10 without the cable). The
+issue is closed as "not reproduced since `68379d1`, cause unknown".
 
-The owner's remaining candidate was `iommu::init` (since `afa8310`, 2026-12-04, after the last
+The owner's remaining candidate was `iommu::init` (since `a1870b0`, 2026-12-04, after the last
 good boots). It switches translation off on every VT-d unit, including the one whose only device
 is the iGPU. If the firmware sometimes leaves translation on there, switching it off under a
 running GOP display could blank the panel while VICE keeps running.
