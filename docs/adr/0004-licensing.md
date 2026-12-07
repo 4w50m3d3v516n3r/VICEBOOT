@@ -24,3 +24,13 @@ Status: accepted, 2026-11-30 (Phase 0). The public/private question is open (QUE
   `xtask` will gain a `source-bundle` step before the first public release (Phase 12).
 - ROMs are supplied by the user in `roms/`. A public image ships **without ROMs**. Whether
   VICE's bundled ROMs may be redistributed within an image is a legal question for the owner (to be added to QUESTIONS.md before Phase 9).
+
+## Addendum 1 (2026-12-07): root `LICENSE`
+
+The GitHub repo (ADR 0033) started with an MIT `LICENSE` at the root, which contradicted decision 1.
+Owner decision: GPL. The root `LICENSE` is now the GNU GPL version 2 text
+(https://www.gnu.org/licenses/gpl-2.0.txt, fetched 2026-12-07; it differs from `vice/COPYING` only in
+FSF's address and wording updates). It covers our code under `GPL-2.0-or-later`, as every
+`Cargo.toml` already declares; `vice/` keeps VICE's own `COPYING`, vendored third-party code
+(`kernel/vendor/`) keeps its own license files. Decision 2 (the Step 2 SDK may be licensed
+separately) is unchanged.

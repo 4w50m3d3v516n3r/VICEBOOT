@@ -37,5 +37,6 @@ commit (`c602f59`, an MIT `LICENSE`).
 
 - Hashes from before 2026-12-07 in old notes, logs or messages no longer exist in the repo
   (they are in the backup bundle).
-- The root `LICENSE` (MIT) conflicts with ADR 0004 (OS crates GPL-2.0-or-later) and with `vice/`
-  (GPL-2.0): open question QUESTIONS.md Q4a.
+- The root `LICENSE` (MIT) conflicted with ADR 0004 (OS crates GPL-2.0-or-later) and with `vice/`
+  (GPL-2.0); the owner chose GPL, the root `LICENSE` is the GPL v2 text since (ADR 0004
+  addendum 1).

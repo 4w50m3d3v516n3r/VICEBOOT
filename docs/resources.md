@@ -86,3 +86,9 @@ GPL-2.0, compatible with our GPL-2.0 VICE port anyway).
 | smoltcp 0.14.0 crate, vendored | https://static.crates.io/crates/smoltcp/smoltcp-0.14.0.crate (HTTP 200, 2026-12-06, sha256 `b6f8b28ad56c6e35524a37dd492af5d1a47e31e1a4d175cd12f89c075f01980f`, same as the cargo cache) | 0BSD (`LICENSE-0BSD.txt` in the crate) | `kernel/vendor/smoltcp-0.14.0/`, unchanged except `RTTE_MIN_RTO` 1000 → 200 ms (ADR 0029) |
 | musl 1.2.5 `res_msend.c`, `resolvconf.c` | the pinned musl tarball (ADR 0017) | MIT | Resolver timeout 5 s / 2 attempts, `options timeout:/attempts:`, 127.0.0.1 without a nameserver |
 | RFC 8439 "ChaCha20 and Poly1305 for IETF Protocols" | https://www.rfc-editor.org/rfc/rfc8439 (HTTP 200, read 2026-12-05) | IETF Trust, BCP 78 (document); the algorithm is free to implement | `shared/chacha` written from the section 2.3 description (no code copied); the section 2.3.2 and A.1 #1 block vectors are data in its host tests (ADR 0028 N6) |
+
+## Project license, checked 2026-12-07
+
+| What | Source | License | Used for |
+|---|---|---|---|
+| GNU General Public License, version 2 (text) | https://www.gnu.org/licenses/gpl-2.0.txt (fetched 2026-12-07, 338 lines) | verbatim copying allowed (FSF) | root `LICENSE` (ADR 0004 addendum 1) |

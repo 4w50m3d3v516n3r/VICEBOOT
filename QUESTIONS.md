@@ -25,9 +25,8 @@ Your NIC is an RTL8125 (`10ec:8125`), not one of the RTL8139/8169/8111 the spec 
 
 ## Q4 (ANSWERED 2026-12-07: private GitHub remote, branch `main`, ADR 0033): Git remote and visibility
 
-Still open from it (Q4a): the remote's first commit has an MIT `LICENSE` at the root, while ADR 0004 says
-the OS crates are GPL-2.0-or-later (the image combines them with VICE, GPL-2.0-or-later) and `vice/` is
-GPL-2.0 (`vice/COPYING`). Which license should the root `LICENSE` state, and for which folders?
+Q4a (ANSWERED 2026-12-07: GPL): the remote's first commit had an MIT `LICENSE` at the root, which
+contradicted ADR 0004; the root `LICENSE` is now the GPL v2 text (ADR 0004 addendum 1).
 The material without a clear license below stays git-ignored until you say otherwise.
 
 
