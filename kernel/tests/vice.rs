@@ -181,18 +181,28 @@ fn the_clock_is_monotonic_and_smooth() {
     assert!(gap < 50_000_000, "the clock (or this CPU) stalled for {gap} ns");
     // The fast clock user programs read (no timer device access without a
     // usable TSC): monotonic and never far from the precise one.
-    let (mut last, mut worst, mut back) = (kernel::time::fast_now_ns(), 0i64, 0u64);
+    // Each fast reading is bracketed by two precise ones; a bracket longer
+    // than 200 us means the vCPU was descheduled in between (the host runs
+    // other QEMUs): that sample says nothing about the clock and is skipped.
+    // (2026-12-11: an unbracketed sample measured an 8.3 ms host pause.)
+    let (mut last, mut worst, mut back) = (kernel::time::fast_now_ns(), 0u64, 0u64);
     let end = kernel::time::now_ns() + 2_000_000_000;
-    let mut reads = 0u64;
+    let (mut reads, mut skipped) = (0u64, 0u64);
     while kernel::time::now_ns() < end {
+        let p0 = kernel::time::now_ns();
         let f = kernel::time::fast_now_ns();
-        let p = kernel::time::now_ns() as i64;
+        let p1 = kernel::time::now_ns();
         back = back.max(last.saturating_sub(f));
-        worst = worst.max((p - f as i64).abs());
         last = f;
+        if p1 - p0 > 200_000 {
+            skipped += 1;
+            continue;
+        }
+        worst = worst.max(p0.saturating_sub(f).max(f.saturating_sub(p1)));
         reads += 1;
     }
-    kprintln!("vice: fast clock: {reads} comparisons, largest distance to the precise clock {} us, step back {back} ns", worst / 1000);
+    kprintln!("vice: fast clock: {reads} comparisons ({skipped} interrupted, skipped), largest distance to the precise clock {} us, step back {back} ns", worst / 1000);
+    assert!(reads > 1000, "only {reads} uninterrupted comparisons");
     assert_eq!(back, 0, "the fast clock went backwards");
     assert!(worst < 5_000_000, "the fast clock is {worst} ns away from the precise one");
 }
