@@ -210,7 +210,17 @@ pub fn listen(fd: u64, backlog: u64) -> R {
     let backlog = (backlog as usize).clamp(1, 4);
     let mut pool = Vec::new();
     for _ in 0..backlog {
-        pool.push(TcpSocket::listen(port).map_err(|_| ENETDOWN)?);
+        match TcpSocket::listen(port) {
+            Ok(s) => pool.push(s),
+            // No network card (or `nonet`): listen anyway, as Linux does with
+            // only loopback. Nothing can connect, so `accept` never returns a
+            // connection and poll never reports the socket readable. VICE's
+            // monitors then start without errors on such a PC; failing here
+            // left a saved "monitor on" unusable there, with an error at every
+            // start (ADR 0034).
+            Err(crate::net::tcp::TcpError::NoNetwork) => break,
+            Err(_) => return Err(ENETDOWN),
+        }
     }
     t.state = TcpState::Listening { port, pool, backlog };
     Ok(0)

@@ -17,10 +17,13 @@
  *                 device (0 line out, 1 speaker, 2 headphones) in bits 17:16.
  *                 ioctl VB_IOC_KLOG(struct vb_buf *): the newest kernel log
  *                 text (system info, log viewer); returns its length.
+ *                 ioctl VB_IOC_NET_STATE: VB_NET_NONE / _OFF / _PRESENT
+ *                 (ADR 0034: notice on a PC without a network card).
  *   /dev/vbinput  read(): struct vb_event records, non-blocking (0 = none).
  *                 ioctl VB_IOC_INPUT_MODE(0 = C64, 1 = settings UI): in UI
  *                 mode every key arrives as VB_EV_HOSTKEY with its character,
- *                 and the mouse is reported (ADR 0019).
+ *                 and the mouse is reported (the menu itself uses only the
+ *                 keyboard, ADR 0019 addendum 1).
  *                 ioctl VB_IOC_KEYMAP(VB_KEYMAP_* | layout << 8).
  *                 ioctl VB_IOC_JOYMAP(1 = first pad on control port 1).
  *                 ioctl VB_IOC_MOUSE(1 = mouse events in C64 mode too, for
@@ -50,6 +53,15 @@
 #define VB_IOC_JOYMAP         0x56420022u
 #define VB_IOC_MOUSE          0x56420023u  /* 1 = mouse events in C64 mode too (VICE "Mouse") */
 #define VB_IOC_KLOG           0x56420030u
+#define VB_IOC_NET_STATE      0x56420031u
+
+/* VB_IOC_NET_STATE */
+#define VB_NET_NONE           0   /* no network card found */
+#define VB_NET_OFF            1   /* switched off: nonet, or a driver stopped its chip */
+#define VB_NET_PRESENT        2
+
+/* video.c: VB_IOC_NET_STATE, asked once; -1 when not on VICEBOOT. */
+int vb_net_state(void);
 
 #define VB_KEYMAP_POSITIONAL  0u
 #define VB_KEYMAP_SYMBOLIC    1u

@@ -255,6 +255,23 @@ pub fn run_session<T>(
     marker: &str,
     session: impl FnOnce(&mut Qmp) -> R<T>,
 ) -> R<(String, R<T>)> {
+    run_session_on(fw, Media::Img, image, serial_log, timeout, tag, extra, marker, session)
+}
+
+/// `run_session` on `media`: `Media::ImgWritable` keeps what the guest
+/// wrote (its logs on the boot partition) in `image`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_session_on<T>(
+    fw: Fw,
+    media: Media,
+    image: &Path,
+    serial_log: &Path,
+    timeout: Duration,
+    tag: &str,
+    extra: &[&str],
+    marker: &str,
+    session: impl FnOnce(&mut Qmp) -> R<T>,
+) -> R<(String, R<T>)> {
     if let Some(d) = serial_log.parent() {
         mkdirs(d)?;
     }
@@ -264,7 +281,7 @@ pub fn run_session<T>(
     let sock = cache().join(format!("qmp-{tag}.sock"));
     let _ = std::fs::remove_file(&sock);
     let mut c = Command::new("qemu-system-x86_64");
-    base_args(&mut c, fw, Media::Img, image, tag, extra.contains(&"-accel"))?;
+    base_args(&mut c, fw, media, image, tag, extra.contains(&"-accel"))?;
     c.args(extra);
     c.args(["-display", "none", "-monitor", "none"]);
     c.arg("-serial").arg(format!("file:{}", live.display()));

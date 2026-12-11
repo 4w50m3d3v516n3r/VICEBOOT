@@ -747,6 +747,17 @@ static UI_MENU_CALLBACK(ip_callback)
     char *log, *p, *best = NULL;
     int n;
 
+    /* ADR 0034: say so when there is no network card, and why that matters */
+    if (vb_net_state() == VB_NET_NONE || vb_net_state() == VB_NET_OFF) {
+        if (activated) {
+            message_box("Network", vb_net_state() == VB_NET_NONE
+                        ? "No network card was detected. WiC64, RS232 over TCP and the monitors over the network can't reach anything. Everything else works."
+                        : "The network is switched off (see System info). WiC64, RS232 over TCP and the monitors over the network can't reach anything.",
+                        MESSAGE_OK);
+            return NULL;
+        }
+        return vb_net_state() == VB_NET_NONE ? "no network card" : "network off";
+    }
     if (activated) {
         return NULL;
     }

@@ -31,7 +31,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "cmdline.h"
@@ -85,6 +87,137 @@ static void vb_dump_last_frame(void)
     fwrite(hdr, sizeof hdr, 1, f);
     fwrite(vb_frame, sizeof(uint32_t), (size_t)vb_w * vb_h, f);
     fclose(f);
+}
+
+/* ADR 0034: a PC without a network card. The kernel says whether there is
+ * one (VB_IOC_NET_STATE); without one, a short notice shows in the bottom
+ * border for the first seconds, outside the menu. It is drawn into the frame
+ * only for the present ioctl and taken out again right after, so VICE's own
+ * frame (and the frame dumps the tests compare with Linux) stay unchanged. */
+#define NOTICE_SECONDS 10
+extern uint8_t mem_chargen_rom[];
+static int vb_netstate = -2;  /* -2 not asked yet, -1 not on VICEBOOT */
+static long long vb_notice_until;
+static uint32_t *vb_notice_saved;
+static size_t vb_notice_saved_size;
+static unsigned int vb_notice_x, vb_notice_y, vb_notice_w, vb_notice_h;
+
+int vb_net_state(void)
+{
+    int fd;
+
+    if (vb_netstate == -2) {
+        fd = open(VB_DEV_VIDEO, O_RDWR);
+        vb_netstate = fd < 0 ? -1 : ioctl(fd, VB_IOC_NET_STATE, 0UL);
+        if (fd >= 0) {
+            close(fd);
+        }
+        if (vb_netstate < 0 || vb_netstate > VB_NET_PRESENT) {
+            vb_netstate = -1;
+        }
+    }
+    return vb_netstate;
+}
+
+static long long vb_now_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static uint32_t vb_palette_rgb(video_canvas_t *canvas, unsigned int n, uint32_t fallback)
+{
+    const palette_t *pal = canvas->palette;
+
+    if (pal == NULL || pal->entries == NULL || n >= pal->num_entries) {
+        return fallback;
+    }
+    return (uint32_t)pal->entries[n].red << 16 | (uint32_t)pal->entries[n].green << 8 | pal->entries[n].blue;
+}
+
+/* Draws the notice into vb_frame, saving what it covers; 1 if drawn. */
+static int vb_notice_draw(video_canvas_t *canvas)
+{
+    static const char *const lines[2] = {
+        "No network card detected:",
+        "WiC64, RS232/TCP, monitors won't work.",
+    };
+    unsigned int sx, sy, cols, row, col, line, bit, i, j;
+    uint32_t fg[2], bg;
+    long long now;
+
+    if (vb_net_state() != VB_NET_NONE && vb_net_state() != VB_NET_OFF) {
+        return 0;
+    }
+    now = vb_now_ms();
+    if (vb_notice_until == 0) {
+        vb_notice_until = now + NOTICE_SECONDS * 1000;
+        log_message(LOG_DEFAULT, "VICEBOOT: %s: WiC64, RS232 over TCP and the network monitors can't reach anything (notice shown for %d s)",
+                    vb_net_state() == VB_NET_NONE ? "no network card detected" : "network switched off", NOTICE_SECONDS);
+    }
+    if (now >= vb_notice_until || vbui_is_open()) {
+        return 0;
+    }
+    sx = canvas->videoconfig->scalex ? canvas->videoconfig->scalex : 1;
+    sy = canvas->videoconfig->scaley ? canvas->videoconfig->scaley : 1;
+    cols = 0;
+    for (i = 0; i < 2; i++) {
+        if (strlen(lines[i]) > cols) {
+            cols = (unsigned int)strlen(lines[i]);
+        }
+    }
+    /* one character of space around the text */
+    vb_notice_w = (cols + 2) * 8 * sx;
+    vb_notice_h = (2 * 8 + 8) * sy;
+    if (vb_notice_w > vb_w || vb_notice_h + 4 * sy > vb_h) {
+        return 0;
+    }
+    vb_notice_x = (vb_w - vb_notice_w) / 2;
+    vb_notice_y = vb_h - vb_notice_h - 4 * sy;
+    if ((size_t)vb_notice_w * vb_notice_h > vb_notice_saved_size) {
+        vb_notice_saved_size = (size_t)vb_notice_w * vb_notice_h;
+        vb_notice_saved = lib_realloc(vb_notice_saved, vb_notice_saved_size * sizeof(uint32_t));
+    }
+    bg = vb_palette_rgb(canvas, 0, 0x000000);         /* black */
+    fg[0] = vb_palette_rgb(canvas, 7, 0xffff55);      /* yellow */
+    fg[1] = vb_palette_rgb(canvas, 1, 0xffffff);      /* white */
+    for (j = 0; j < vb_notice_h; j++) {
+        uint32_t *p = vb_frame + (size_t)(vb_notice_y + j) * vb_w + vb_notice_x;
+        memcpy(vb_notice_saved + (size_t)j * vb_notice_w, p, vb_notice_w * sizeof(uint32_t));
+        for (i = 0; i < vb_notice_w; i++) {
+            p[i] = bg;
+        }
+    }
+    for (row = 0; row < 2; row++) {
+        unsigned int len = (unsigned int)strlen(lines[row]);
+        unsigned int x0 = vb_notice_x + ((cols - len) / 2 + 1) * 8 * sx;
+        unsigned int y0 = vb_notice_y + (4 + row * 8) * sy;
+        for (col = 0; col < len; col++) {
+            const uint8_t *glyph = &mem_chargen_rom[0x800 + (vbui_ascii_to_sc((unsigned char)lines[row][col]) & 0x7f) * 8];
+            for (line = 0; line < 8 * sy; line++) {
+                uint32_t *p = vb_frame + (size_t)(y0 + line) * vb_w + x0 + col * 8 * sx;
+                uint8_t bits = glyph[line / sy];
+                for (bit = 0; bit < 8 * sx; bit++) {
+                    if (bits & (0x80 >> (bit / sx))) {
+                        p[bit] = fg[row];
+                    }
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+static void vb_notice_restore(void)
+{
+    unsigned int j;
+
+    for (j = 0; j < vb_notice_h; j++) {
+        memcpy(vb_frame + (size_t)(vb_notice_y + j) * vb_w + vb_notice_x,
+               vb_notice_saved + (size_t)j * vb_notice_w, vb_notice_w * sizeof(uint32_t));
+    }
 }
 
 /* READY detection (boot time, boot tests): BASIC's prompt in the default
@@ -262,6 +395,7 @@ void video_canvas_refresh(struct video_canvas_s *canvas,
                           unsigned int w, unsigned int h)
 {
     struct vb_present p;
+    int notice;
 
     if (canvas == NULL || canvas->draw_buffer == NULL || canvas->videoconfig == NULL) {
         return;
@@ -296,7 +430,11 @@ void video_canvas_refresh(struct video_canvas_s *canvas,
         if (canvas->geometry != NULL && canvas->geometry->pixel_aspect_ratio < 0.8f) {
             p.flags |= VB_PRESENT_NTSC;
         }
+        notice = vb_notice_draw(canvas);
         ioctl(vb_video_fd, VB_IOC_PRESENT, &p);
+        if (notice) {
+            vb_notice_restore();
+        }
     }
     if (vb_frames++ == 0) {
         log_message(LOG_DEFAULT, "VICEBOOT: first frame (%ux%u)", vb_w, vb_h);

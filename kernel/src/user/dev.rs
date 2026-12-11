@@ -48,6 +48,10 @@ pub const VB_IOC_JOYMAP: u64 = 0x5642_0022;
 pub const VB_IOC_MOUSE: u64 = 0x5642_0023;
 /// /dev/vbvideo: arg = &struct { u64 buf; u64 len }: copies the newest kernel log text, returns its length.
 pub const VB_IOC_KLOG: u64 = 0x5642_0030;
+/// /dev/vbvideo: the network: 0 = no network card found, 1 = switched off
+/// (`nonet`, or a driver stopped its chip), 2 = a network card is in use.
+/// VICE shows a notice without one (ADR 0034).
+pub const VB_IOC_NET_STATE: u64 = 0x5642_0031;
 
 const VB_EV_KEY: u8 = 1;
 const VB_EV_RESTORE: u8 = 2;
@@ -543,6 +547,17 @@ fn after_present() {
     }
 }
 
+/// VB_IOC_NET_STATE's answer.
+fn net_state() -> i64 {
+    if crate::net::off_reason().is_some() {
+        1
+    } else if crate::net::stack::config().is_some() {
+        2
+    } else {
+        0
+    }
+}
+
 pub fn ioctl(d: Dev, req: u64, arg: u64) -> R {
     match (d, req) {
         (Dev::Video, VB_IOC_PRESENT) => {
@@ -558,6 +573,7 @@ pub fn ioctl(d: Dev, req: u64, arg: u64) -> R {
             ubuf_mut(buf, n as u64)?.copy_from_slice(&text[text.len() - n..]);
             Ok(n as i64)
         }
+        (Dev::Video, VB_IOC_NET_STATE) => Ok(net_state()),
         (Dev::Input, VB_IOC_INPUT_MODE) => {
             XLATE.lock().set_ui(arg != 0);
             Ok(0)

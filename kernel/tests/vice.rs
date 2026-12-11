@@ -374,6 +374,27 @@ fn settings_menu_writes_the_network_settings() {
     let _ = fs::remove(netconf::PATH);
 }
 
+/// ADR 0034: Network → IP address says when there is no network card, and
+/// Enter on it explains what doesn't work then. QEMU runs this with a
+/// network card, the VirtualBox suite without one.
+#[test_case]
+fn settings_menu_shows_the_network_card_state() {
+    let present = kernel::net::off_reason().is_none() && kernel::net::stack::config().is_some();
+    let network = format!("{}RET", "DOWN,".repeat(9));
+    let (e, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", &format!("{network},DUMP,RET,DUMP,RET")], &[]);
+    assert!(log.contains("VICEBOOT: UI script done"), "script did not finish (exit {})", e.code);
+    let rows: Vec<&str> = log.lines().filter(|r| r.starts_with("VBUI|")).collect();
+    let ip_row = rows.iter().find(|r| r.contains("IP address")).copied().unwrap_or("");
+    kprintln!("vice: network card {}: {ip_row}", if present { "present" } else { "absent" });
+    if present {
+        assert!(!ip_row.contains("no network card") && !ip_row.contains("network off"), "network card present, but `{ip_row}`");
+        assert!(!rows.iter().any(|r| r.contains("No network card was detected")), "the explanation showed with a network card");
+    } else {
+        assert!(ip_row.contains("no network card") || ip_row.contains("network off"), "no network card, but `{ip_row}`");
+        assert!(rows.iter().any(|r| r.contains("WiC64")), "Enter on the IP address row did not explain what doesn't work");
+    }
+}
+
 /// The settings menu's system info reads the boot report from the kernel log
 /// history: it must survive any amount of later output (it once did not:
 /// late in a test run the 64 KiB ring had dropped it).

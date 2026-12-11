@@ -187,6 +187,41 @@ pub fn check_vice_screen(png: &Path, log: &str, reference: &[u8]) -> R<String> {
 /// as the kernel scales it; with `skip_cursor` the C64 cursor cell below
 /// READY. is left out. Returns the number of pixels compared.
 pub fn check_vice_frame(png: &Path, log: &str, reference: &[u8], skip_cursor: bool) -> R<usize> {
+    let (compared, diffs) = vice_frame_diffs(png, log, reference, skip_cursor)?;
+    match diffs.first() {
+        None => Ok(compared),
+        Some(&(x, y, _, _, got, wantc)) => Err(format!("{} pixels differ from VICE's Linux frame; first at ({x},{y}): got {got:?}, want {wantc:?}", diffs.len())),
+    }
+}
+
+/// ADR 0034: VICE's start screen with the "no network card" notice. Every
+/// pixel must be as on Linux except in the notice's rows (frame rows
+/// `fh - 28 .. fh - 4`: two text lines in a 24-row box, 4 rows above the
+/// frame's bottom edge, video.c `vb_notice_draw`), and those rows must show
+/// the notice's yellow first line and white second line.
+pub fn check_vice_notice(png: &Path, log: &str, reference: &[u8]) -> R<String> {
+    let (_, diffs) = vice_frame_diffs(png, log, reference, true)?;
+    if diffs.is_empty() {
+        return Err("no notice: the screen is VICE's start screen as on Linux".into());
+    }
+    let fh = u32::from_le_bytes(reference[12..16].try_into().unwrap());
+    let band = fh.saturating_sub(28)..fh.saturating_sub(4);
+    if let Some(&(x, y, fx, fy, got, wantc)) = diffs.iter().find(|d| !band.contains(&d.3)) {
+        return Err(format!("pixel ({x},{y}) (frame {fx},{fy}) outside the notice's rows {band:?} differs from Linux: got {got:?}, want {wantc:?}"));
+    }
+    let yellow = diffs.iter().filter(|d| d.4.0 > 160 && d.4.1 > 160 && d.4.2 < 150).count();
+    let white = diffs.iter().filter(|d| d.4.0 > 200 && d.4.1 > 200 && d.4.2 > 200).count();
+    if yellow == 0 || white == 0 {
+        return Err(format!("the notice's rows differ from Linux but show no yellow ({yellow}) and white ({white}) text pixels"));
+    }
+    Ok(format!("notice in frame rows {band:?} ({} pixels, {yellow} yellow, {white} white), the rest as on Linux", diffs.len()))
+}
+
+/// Compares a screenshot with `reference` as the kernel scales it; returns
+/// the number of pixels compared and the differing ones as (screen x, y,
+/// frame x, y, got, want).
+#[allow(clippy::type_complexity)]
+fn vice_frame_diffs(png: &Path, log: &str, reference: &[u8], skip_cursor: bool) -> R<(usize, Vec<(u32, u32, u32, u32, Rgb, Rgb)>)> {
     let line = log.lines().filter_map(|l| l.split_once("vice: screen ").map(|(_, r)| r)).last().ok_or("no `vice: screen` line (READY not reached?)")?;
     let w: Vec<&str> = line.split_whitespace().collect();
     let pair = |s: &str, sep: char| -> R<(u32, u32)> {
@@ -218,26 +253,23 @@ pub fn check_vice_frame(png: &Path, log: &str, reference: &[u8], skip_cursor: bo
     // VICE's PAL emulation blends neighbouring pixels, so the cursor also
     // tints the pixels next to its cell: 2 pixels of margin.
     let cursor = |fx: u32, fy: u32| (30..42).contains(&fx) && (35 + 6 * 8 - 2..35 + 7 * 8 + 2).contains(&fy);
-    let (mut bad, mut first, mut compared) = (0usize, None, 0usize);
+    let (mut diffs, mut compared) = (Vec::new(), 0usize);
     for y in 0..sh {
         for x in 0..sw {
             let inside = x >= l.out.x && x < l.out.x + l.out.w && y >= l.out.y && y < l.out.y + l.out.h;
-            if skip_cursor && inside && cursor(l.xmap[(x - l.out.x) as usize], (y - l.out.y) / l.sy) {
+            let (fx, fy) = if inside { (l.xmap[(x - l.out.x) as usize], (y - l.out.y) / l.sy) } else { (u32::MAX, u32::MAX) };
+            if skip_cursor && inside && cursor(fx, fy) {
                 continue;
             }
             compared += 1;
             let p = want[(y * sw + x) as usize];
             let wantc = Rgb((p >> 16) as u8, (p >> 8) as u8, p as u8);
             if img.at(x, y) != wantc {
-                bad += 1;
-                first.get_or_insert((x, y, img.at(x, y), wantc));
+                diffs.push((x, y, fx, fy, img.at(x, y), wantc));
             }
         }
     }
-    match first {
-        None => Ok(compared),
-        Some((x, y, got, wantc)) => Err(format!("{bad} pixels differ from VICE's Linux frame; first at ({x},{y}): got {got:?}, want {wantc:?}")),
-    }
+    Ok((compared, diffs))
 }
 
 #[cfg(test)]

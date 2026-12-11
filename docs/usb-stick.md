@@ -168,8 +168,7 @@ address, open the settings menu (F12) → *Network*:
 - *Static address* (with the network size, e.g. `192.168.1.50/24`),
   *Gateway* (your router, e.g. `192.168.1.1`), *DNS servers* (up to four,
   separated by spaces). An entry that isn't a valid address is refused.
-- *Save network settings* writes them to `config
-etwork.conf` on the stick
+- *Save network settings* writes them to `config\network.conf` on the stick
   (the file can also be edited in Windows). They are used from the **next
   start**.
 
@@ -184,12 +183,29 @@ dns=192.168.1.1 1.1.1.1
 used, the kernel log says why (`net.conf: ... not used`) and DHCP runs. A
 `net=static:...` word in `limine.conf` (for tests) wins over the file.
 
+## A PC without a network card
+
+VICEBOOT does not need a network card: everything except the network features works without one.
+If it finds no network card it supports (or none at all), VICE shows two lines in the bottom border
+for the first 10 seconds:
+
+```text
+No network card detected:
+WiC64, RS232/TCP, monitors won't work.
+```
+
+These are the features that need the network: WiC64, RS232 over TCP (modem/BBS), and VICE's
+binary and telnet monitors. They stay switched on as set, so they work again on a PC with a network
+card. The Network menu's *IP address* shows `no network card`; RETURN on it gives the same
+explanation. VICE's log has the line `VICEBOOT: no network card detected`.
+
 ## Network off: `nonet`
 
 `nonet` on the kernel command line starts VICEBOOT without any network: no network chip is
 touched (only its bus mastering is switched off, so nothing it was left doing by the firmware can
 write to memory), no DHCP. VICE starts as usual. System info shows `net: off: nonet on the command
-line`, the Network menu's IP address shows `off`, and WiC64 programs find no IP address.
+line`, the Network menu's IP address shows `network off`, and WiC64 programs find no IP address.
+VICE shows the same notice as without a network card (below).
 
 To set it on the MBR stick (`viceboot-mbr.img`, Windows shows its files): open
 `X:\boot\limine\limine.conf` (X = the stick's drive letter) in Notepad and add a line

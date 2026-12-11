@@ -1028,9 +1028,14 @@ fn seed_boot_file_now(img: &Path, path: &str, data: &[u8]) -> R<()> {
     let tmp = cache().join("seed-boot-file.tmp");
     std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
     if let Some((dir, _)) = path.rsplit_once('/') {
-        // `-D s`: skip when the folder exists (mmd asks on the terminal
-        // otherwise, and a test run hangs there); stdin closed for the same reason.
-        let _ = std::process::Command::new("mmd").env("MTOOLS_SKIP_CHECK", "1").args(["-D", "s", "-i", &part, &format!("::/{dir}")]).stdin(std::process::Stdio::null()).output();
+        // Each level in turn (mmd makes only the last one). `-D s`: skip when
+        // the folder exists (mmd asks on the terminal otherwise, and a test
+        // run hangs there); stdin closed for the same reason.
+        let mut at = String::new();
+        for level in dir.split('/') {
+            at = if at.is_empty() { level.to_string() } else { format!("{at}/{level}") };
+            let _ = std::process::Command::new("mmd").env("MTOOLS_SKIP_CHECK", "1").args(["-D", "s", "-i", &part, &format!("::/{at}")]).stdin(std::process::Stdio::null()).output();
+        }
     }
     let o = std::process::Command::new("mcopy").env("MTOOLS_SKIP_CHECK", "1").args(["-o", "-i", &part]).arg(&tmp).stdin(std::process::Stdio::null()).arg(format!("::/{path}")).output().map_err(|e| e.to_string())?;
     if !o.status.success() {
@@ -1092,6 +1097,103 @@ fn nonet_case(fw: Fw, img: &Path) -> R<CaseResult> {
     }
     Ok(if problems.is_empty() {
         CaseResult { suite: "qemu", name, ok: true, detail: format!("{}; {}", log.lines().find(|l| l.starts_with("net: off:")).unwrap_or(""), log.lines().find(|l| l.starts_with("vice.ready:")).unwrap_or("")) }
+    } else {
+        CaseResult { suite: "qemu", name, ok: false, detail: problems.join("; ") }
+    })
+}
+
+/// Takes screenshots of a running session until `check` accepts one (frames
+/// arrive at 50 Hz, the guest may be busy), for up to `secs` seconds.
+fn settle_screen(q: &mut qmp::Qmp, png: &Path, live_log: &Path, secs: u64, check: &dyn Fn(&Path, &str) -> R<String>) -> R<String> {
+    let until = Instant::now() + Duration::from_secs(secs);
+    loop {
+        q.screendump_png(png)?;
+        let log = std::fs::read_to_string(live_log).unwrap_or_default();
+        match check(png, &log) {
+            Ok(s) => return Ok(s),
+            Err(e) if Instant::now() > until => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(300)),
+        }
+    }
+}
+
+/// ADR 0034: a PC without a network card. QEMU without any (`-nic none`),
+/// and a saved `vicerc` with VICE's telnet monitor switched on. VICE must
+/// show the "no network card" notice in the bottom border (everything else
+/// as on Linux), then the start screen exactly as on Linux once the notice's
+/// 10 s are over. Its log (read from the disk afterwards) must say why, and
+/// the saved settings must be in use (`SidModel=0`). The monitors' `listen`
+/// itself is checked by `ktest-user-nonic-uefi` (listen.c): VICE reports a
+/// failed one before its log file is open.
+fn nonic_case(fw: Fw, img: &Path) -> R<CaseResult> {
+    let name = format!("nonic-{}", fw_tag(fw));
+    if !selected(&name) {
+        return Ok(skipped(name));
+    }
+    let fail = |name: String, detail: String| Ok(CaseResult { suite: "qemu", name, ok: false, detail });
+    let start = match vice_reference() {
+        Ok(f) => f,
+        Err(e) => return fail(name, e),
+    };
+    let disk = util::test_dir().join(format!("{name}-rw.img"));
+    timing::time(Phase::ImageOther, &name, || util::copy(img, &disk))?;
+    seed_boot_file(&disk, "config/vice/.config/vice/vicerc", b"[Version]\nConfigVersion=3.10\n\n[C64SC]\nMonitorServer=1\nSidModel=0\n")?;
+    let live = cache().join("serial").join(format!("{name}.log"));
+    let (notice_png, after_png) = (qemu::png_path(&name), qemu::png_path(&format!("{name}-after")));
+    let r = qemu::run_session_on(fw, Media::ImgWritable, &disk, &qemu::log_path(&name), Duration::from_secs(60), &name, &["-nic", "none"], "vice.ready: READY", |q| {
+        let t0 = Instant::now();
+        let notice = settle_screen(q, &notice_png, &live, 4, &|p, l| screenshot::check_vice_notice(p, l, &start)).map_err(|e| format!("notice: {e} ({})", notice_png.display()))?;
+        let gone = settle_screen(q, &after_png, &live, 15, &|p, l| screenshot::check_vice_screen(p, l, &start)).map_err(|e| format!("after the notice: {e} ({})", after_png.display()))?;
+        let detail = format!("{notice}; {:.1} s after READY: {gone}", t0.elapsed().as_secs_f64());
+        // The kernel's write cache reaches the disk with its log saves; the
+        // first scheduled one (15 s after boot) comes after the notice's line.
+        let until = Instant::now() + Duration::from_secs(25);
+        while !std::fs::read_to_string(&live).unwrap_or_default().contains("(scheduled)") {
+            if Instant::now() > until {
+                return Err("no scheduled kernel log save (it writes vice.log to the disk too)".into());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        Ok(detail)
+    });
+    let (log, screens) = match r {
+        Ok((log, s)) => (log, s),
+        Err(e) => return fail(name, e),
+    };
+    let mut problems = Vec::new();
+    if let Err(e) = &screens {
+        problems.push(e.clone());
+    }
+    for want in ["net.ip: none (no network device)", "vice.ready: READY"] {
+        if !log.contains(want) {
+            problems.push(format!("kernel log lacks {want:?}"));
+        }
+    }
+    let part = format!("{}@@{}", disk.display(), 2048 * 512);
+    let read = std::process::Command::new("mtype").env("MTOOLS_SKIP_CHECK", "1").args(["-i", &part, "::/logs/vice.log"]).output().map_err(|e| e.to_string())?;
+    let vlog = String::from_utf8_lossy(&read.stdout).into_owned();
+    let _ = std::fs::write(qemu::log_path(&format!("{name}-vice")), &vlog);
+    if !read.status.success() {
+        problems.push(format!("no /logs/vice.log on the disk: {}", String::from_utf8_lossy(&read.stderr).trim()));
+    } else {
+        if !vlog.contains("VICEBOOT: no network card detected") {
+            problems.push("vice.log lacks \"VICEBOOT: no network card detected\"".into());
+        }
+        // The SID model is logged after the log file is open (8580 is the
+        // default): the saved settings were read.
+        if !vlog.contains("reSID: MOS6581") {
+            problems.push(format!("the saved settings were not used (vicerc has SidModel=0, vice.log: {:?})", vlog.lines().find(|l| l.contains("reSID:")).unwrap_or("no reSID line")));
+        }
+        for unwanted in ["listen() failed", "could not initialize listening socket", "Cannot assign value", "Network is down"] {
+            if let Some(l) = vlog.lines().find(|l| l.contains(unwanted)) {
+                problems.push(format!("vice.log has {l:?}"));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&disk);
+    Ok(if problems.is_empty() {
+        CaseResult { suite: "qemu", name, ok: true, detail: format!("{}; vice.log: reason logged, saved settings in use (MOS6581)", screens.unwrap_or_default()) }
     } else {
         CaseResult { suite: "qemu", name, ok: false, detail: problems.join("; ") }
     })
@@ -1595,6 +1697,10 @@ fn qemu_suite(results: &mut Results, parallel: usize) -> R<()> {
         let w = im.variant(&k, "viceboot", "watchdog-bad-tsc", Some("test.tsc.khz=6000"))?;
         jobs.push(job("watchdog-bad-tsc-uefi", vec![w.clone()], move || bad_tsc_case(Fw::Uefi, &w)));
     }
+    if selected("nonic-uefi") {
+        let w = im.base(&k, "viceboot")?;
+        jobs.push(job("nonic-uefi", vec![w.clone()], move || nonic_case(Fw::Uefi, &w)));
+    }
     if selected("nonet-uefi") {
         let w = im.variant(&k, "viceboot", "nonet", Some("nonet"))?;
         jobs.push(job("nonet-uefi", vec![w.clone()], move || nonet_case(Fw::Uefi, &w)));
@@ -1869,6 +1975,12 @@ fn qemu_suite(results: &mut Results, parallel: usize) -> R<()> {
             }
             Ok(())
         };
+        if test == "user" {
+            // ADR 0034: no network card at all (QEMU's default NIC removed):
+            // the programs must still behave as on Linux (listen.c: a server
+            // socket without a network).
+            extra("ktest-user-nonic-uefi".into(), &["-nic", "none"], &[])?;
+        }
         if test == "apic" {
             // Both local APIC access modes (Phase 2d). Without x2APIC in CPUID: MMIO xAPIC.
             extra("ktest-apic-xapic-uefi".into(), &["-cpu", "qemu64,-x2apic"], &["apic: mode=xapic"])?;
@@ -2485,16 +2597,16 @@ const AREAS: &[(&str, &[&str], &[&str])] = &[
     (
         "net",
         &["kernel/src/net/", "userland/nettests/", "xtask/src/nethost.rs", "xtask/src/sockhost.rs", "tools/rx_blaster.py"],
-        &["ktest-net-", "ktest-usernet", "ktest-tcprto", "net-failover", "nonet-", "ktest-rxtest", "boot-kernel-log", "ktest-wic64"],
+        &["ktest-net-", "ktest-usernet", "ktest-tcprto", "net-failover", "nonet-", "nonic-", "ktest-rxtest", "boot-kernel-log", "ktest-wic64"],
     ),
     ("usb", &["kernel/src/usb/"], &["ktest-usb-", "ktest-hid-", "ktest-storage-", "boot-bios-usb", "boot-uefi-usb", "ktest-net-usb-net"]),
     ("audio", &["kernel/src/audio/", "shared/hda/", "xtask/src/wav.rs"], &["ktest-audio", "vice-audio-menu", "debug-console-", "ktest-vicemedia"]),
     (
         "vice",
         &["vice-port/", "vice/", "kernel/src/vicerun.rs", "xtask/src/vice.rs", "xtask/src/c64media.rs", "xtask/src/testprogs.rs", "xtask/src/vicemon.rs", "xtask/src/wic64test.rs", "xtask/src/screenshot.rs"],
-        &["ktest-vice", "vice-", "ktest-wic64", "ktest-testprogs", "debug-console-vice", "harness-rejects-wrong-screenshot"],
+        &["ktest-vice", "vice-", "ktest-wic64", "ktest-testprogs", "debug-console-vice", "harness-rejects-wrong-screenshot", "nonic-"],
     ),
-    ("user", &["kernel/src/user/", "userland/", "xtask/src/userland.rs", "xtask/src/musl.rs", "xtask/src/cxx.rs"], &["ktest-user-", "ktest-usernet", "ktest-vicerun", "ktest-vice-"]),
+    ("user", &["kernel/src/user/", "userland/", "xtask/src/userland.rs", "xtask/src/musl.rs", "xtask/src/cxx.rs"], &["ktest-user-", "ktest-usernet", "ktest-vicerun", "ktest-vice-", "nonic-"]),
     (
         "fs",
         &["kernel/src/fs/", "kernel/src/block/", "kernel/src/logsave.rs", "kernel/src/klog.rs", "shared/fat32/", "shared/gpt/", "shared/ustar/", "xtask/src/image.rs"],
