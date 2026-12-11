@@ -275,7 +275,7 @@ Open / not yet verified:
 - Pushed 2026-12-11 (`a38939d`, tag `v0.1.0`); **draft** GitHub release `v0.1.0` with both zips and SHA256SUMS (uploaded digests match).
 - [x] Owner hardware test 2026-12-11 (draft release image): works without ROMs (the instruction screen) and with the ROMs from VICE for Windows (owner: "Works"; PC not stated).
 - Screenshots from the test suite in `docs/images/`, shown in README.md, README.de.md and docs/usb-stick.md.
-- [ ] Publish the draft release (owner).
+- [x] Release `v0.1.0` published 2026-12-11 (owner): https://github.com/4w50m3d3v516n3r/VICEBOOT/releases/tag/v0.1.0 (private repository: visible to people with access).
 
 ## VICE features (owner goal 2026-12-02: as many of VICE's original features as possible; WiC64 first)
 
