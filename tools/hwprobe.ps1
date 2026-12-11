@@ -18,7 +18,8 @@ $bb  = Get-CimInstance Win32_BaseBoard
 $bios = Get-CimInstance Win32_BIOS
 $sb = try { if (Confirm-SecureBootUEFI) { 'ON' } else { 'off' } } catch { 'unknown (run as admin)' }
 
-"# Hardware probe: $($env:COMPUTERNAME)"
+# Not the computer name: these reports go into the repository (docs/hardware/).
+"# Hardware probe: <give this PC a made-up name>"
 ""
 "| Item | Value |"
 "|---|---|"
