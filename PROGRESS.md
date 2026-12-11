@@ -270,7 +270,9 @@ Open / not yet verified:
 - [x] README.md (English) and README.de.md (German): what it is, status, writing the stick, **getting the ROMs from VICE for Windows** step by step, booting, keys, folders, troubleshooting, building, licence.
 - [x] Tests: `release-noroms-uefi`, `release-damaged-uefi`, `release-vicewin-usb-uefi` (the `C64` + `DRIVES` folders as the README says, from a USB stick: 24 ROMs, screen as on Linux), `release-wholefolder-bios` (the whole VICE folder), host `romset` (4 tests incl. "whole VICE folder: no other machine's ROM taken") and the guard's tests in `host-xtask`. `test quick` 104/104.
 - Full `test qemu` 2026-12-11: 151/152; `ktest-vice-uefi` failed once in the parallel phase: "the fast clock is 8334940 ns away from the precise one" (limit 5 ms; alone 6/6 PASS at ~1 ms). Cause: the test read the fast clock, then the precise one, so a host pause between the reads counted as clock error. Fixed in the test: each fast reading is bracketed by two precise ones, interrupted brackets (> 200 us) are skipped and counted; `--only ktest-vice` 9/9 with 2-4 skipped samples per run.
-- [ ] `test vbox`, owner hardware test of the release image with ROMs copied in Windows, GitHub release (owner approval).
+- `test vbox` 2026-12-11: 42/43 (10 skipped with reasons); `ktest-time-efi` failed once ("3 RTC seconds took 2152 ms by apic timer": VirtualBox dropping timer interrupts under load, the known VirtualBox-only issue above), rerun alone PASS. Not pursued (VirtualBox is not the main target).
+- Release images rebuilt from `a4cfe8d`: `out/release/v0.1.0/` (two zips of 5.7 MiB, no ROM inside).
+- [ ] Owner hardware test of the release image with ROMs copied in Windows, GitHub release (owner approval).
 
 ## VICE features (owner goal 2026-12-02: as many of VICE's original features as possible; WiC64 first)
 
