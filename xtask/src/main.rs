@@ -2371,7 +2371,12 @@ fn vbox_suite(results: &mut Results) -> R<()> {
                             problems.push("no screenshot".into());
                             String::new()
                         }
-                        Some(p) => match vice_reference().and_then(|r| screenshot::check_vice_screen(p, &o.log, &r)) {
+                        // The VMs have no network card (`--nic1 none`): for its first
+                        // 10 s VICE shows the "no network card" notice (ADR 0034), so
+                        // the screen is VICE's Linux start screen with or without it.
+                        Some(p) => match vice_reference().and_then(|r| {
+                            screenshot::check_vice_notice(p, &o.log, &r).or_else(|notice| screenshot::check_vice_screen(p, &o.log, &r).map_err(|plain| format!("{plain} (with the notice: {notice})")))
+                        }) {
                             Ok(s) => s,
                             Err(e) => {
                                 problems.push(e);
