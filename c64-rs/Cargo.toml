@@ -3,14 +3,21 @@
 # llvm-mos-sdk, installed by `cargo xtask`). Licence: MIT OR Apache-2.0
 # (ADR 0004 addendum 2), unlike the GPL OS around it.
 [workspace]
-resolver = "2"
-members = ["c64-test", "tests"]
+# Resolver 3 picks dependency versions that still build with rust-mos 1.87.
+resolver = "3"
+members = ["c64-sys", "c64-test", "tests"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.87"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/4w50m3d3v516n3r/VICEBOOT"
+
+[workspace.dependencies]
+bitflags = { version = "2", default-features = false }
+c64-sys = { path = "c64-sys" }
+c64-test = { path = "c64-test" }
 
 # rust-mos needs LTO (the target requires it) and panic=abort.
 [profile.dev]

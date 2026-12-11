@@ -19,9 +19,11 @@ fn logs_to_the_host() {
 }
 
 fn memory_is_writable() {
-    let p = 0xC000 as *mut u8;
+    // The cassette buffer ($033C-$03FB); $C000-$CFFF holds the llvm-mos
+    // soft stack (it grows down from $D000).
+    let p = 0x033C as *mut u8;
     for v in [0x00u8, 0x55, 0xAA, 0xFF] {
-        // SAFETY: $C000 is free RAM the program doesn't use.
+        // SAFETY: the cassette buffer, free while no tape is used.
         unsafe {
             core::ptr::write_volatile(p, v);
             assert_eq!(core::ptr::read_volatile(p), v);

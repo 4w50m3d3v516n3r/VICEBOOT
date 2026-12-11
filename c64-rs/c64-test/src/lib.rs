@@ -90,8 +90,35 @@ macro_rules! log {
     }};
 }
 
-/// Text on the C64 screen (screen codes of the upper-case character set),
-/// from the top-left corner, wrapping at 40 columns.
+/// Asks the runner to check, after the program ended, that the SID got
+/// exactly these writes (register offset 0–$1F, value), in this order and
+/// one right after the other. VICE records every SID write
+/// (`-sounddev dump`); the SID's registers are write-only, so this is the
+/// only way to see what reached them. Call it right before the writes.
+pub fn expect_sid_writes(writes: &[(u8, u8)]) {
+    log!("expect-sid:");
+    for (r, v) in writes {
+        log!(" {}={}", r, v);
+    }
+    log!("\n");
+}
+
+/// Busy-waits `n` PAL frames, measured by the raster line passing 0
+/// (no dependency on interrupts or timers).
+pub fn wait_frames(n: u16) {
+    for _ in 0..n {
+        // Raster line, bit 8 in $D011 bit 7: wait for line >= 256 then < 256.
+        // SAFETY: VIC registers.
+        unsafe {
+            while read_volatile(0xD011 as *const u8) & 0x80 == 0 {}
+            while read_volatile(0xD011 as *const u8) & 0x80 != 0 {}
+        }
+    }
+}
+
+/// Text on the C64 screen (screen codes of the lower/upper-case character
+/// set, which the llvm-mos start-up selects), from the top-left corner,
+/// wrapping at 40 columns.
 struct Screen {
     at: u16,
 }
@@ -107,8 +134,9 @@ impl Write for Screen {
                 break;
             }
             let code = match c {
-                b'@'..=b'_' => c - 0x40,
+                b'A'..=b'Z' => c,
                 b'a'..=b'z' => c - 0x60,
+                b'@' | b'['..=b'_' => c - 0x40,
                 0x20..=0x3F => c,
                 _ => b'?',
             };

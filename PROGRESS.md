@@ -430,9 +430,21 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   log, RAM) and the positive control `c64rs-harness_fail` (must exit 2 with the assertion message,
   file and line in the log). Both PASS. Found: `-userportdevice 1` before the printer options opens
   the output with the defaults and writes nothing. Test programs are ~21 KB (core::fmt).
-- [ ] **S1 `c64-sys`**: VIC-II, SID, CIA 1/2, CPU port, colour RAM, memory map; typed volatile
-  registers. First read mos-hardware (Apache-2.0, incomplete) and decide: depend, contribute or
-  diverge (ADR).
+- [x] **S1 `c64-sys`** (ADR 0037): VIC-II, SID, CIA 1/2, CPU port, colour RAM, memory map as
+  typed `const` registers (one `lda`/`sta` absolute each, checked in the disassembly; `bitflags` 2
+  the only dependency). mos-hardware doesn't build with our toolchain in any configuration (0.4.0:
+  9 errors after two pins; main: build script fails), and needs `unsafe` per write: own crate.
+  Tests: `c64rs-sys_reg` (3), `sys_vic` (12: read-back, raster latch, light pen via CIA 1 PB4,
+  sprite collisions), `sys_sid` (7: write-only registers through VICE's SID dump `-sounddev dump`
+  with 9 checks, OSC3/ENV3 waveforms and envelope), `sys_cia` (8: timers, chained timer, TOD clock
+  and alarm, serial port, interrupt mask, timer read vs. a naive read the check catches),
+  `sys_cpu` (6: BASIC/char ROM banking, RAM under ROM, DDR pull-up, colour RAM, ROM vectors);
+  `c64rs-api-tested`: 102 of 102 public items named in a test; new positive control
+  `c64rs-harness_sidfail`. All PASS. Findings: **rust-mos has no inline `asm!`** (6502 code must
+  come as `.s` files through a build script, S3); compiled Rust polls every ~100–130 cycles, so
+  `wait_line` is 0–2 lines late (documented; exact timing in asm); the llvm-mos start-up banks BASIC
+  out ($01 = $36) and selects lower case ($D018 = $17). Test programs are 11–44 KB (core::fmt);
+  per-crate size report comes with `cargo-c64` (S4).
 - [ ] **S2 `c64-kernal`**: every jump-table routine $FF81–$FFF3 with register/flag conventions,
   vectors $0314–$0333, documented BASIC entry points; generated from c64ref, checked against
   `c64-rom-src/`.

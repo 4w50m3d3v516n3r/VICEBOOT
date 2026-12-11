@@ -1,0 +1,11 @@
+[package]
+name = "c64-sys"
+description = "C64 hardware registers: VIC-II, SID, CIA 1/2, CPU port, colour RAM, memory map; typed, volatile, zero-cost"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bitflags.workspace = true
