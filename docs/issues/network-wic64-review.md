@@ -6,7 +6,7 @@ test, failures stay visible in `PROGRESS.md`.
 
 Scope: `kernel/src/net/*`, `kernel/src/user/sock.rs`, the socket part of `kernel/src/user/sys.rs`,
 `vice/src/userport/userport_wic64.c` with `vice-port/patches/0001-wic64-local-ip.patch`,
-`xtask/src/wic64test.rs`, and commit `68379d1` (section 7). Line numbers are from `68379d1`.
+`xtask/src/wic64test.rs`, and commit `8f29da8` (section 7). Line numbers are from `8f29da8`.
 
 ## 1. Summary, in the order to work
 
@@ -208,7 +208,7 @@ real WiC64 reports without a connection) instead of the curl fallback and the ra
   lease; the stack must move to the second and get a new lease.
 - M1: the audio/frame-rate check under network load described above.
 
-## 7. Review of commit 68379d1
+## 7. Review of commit 8f29da8
 
 Black screen on LAPTOP-VEGA: boot watchdog, nonet, NIC DMA containment, Intel PSR/FBC off.
 

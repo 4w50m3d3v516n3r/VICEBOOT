@@ -62,7 +62,7 @@ a safe case.
 - Long waits: a drive can take seconds (seek, directory, error recovery).
   Bulk IN uses a per-command timeout (protocol-defined or ≥ 10 s) and the
   existing abort path; a timeout returns an error to the caller and logs one
-  line (as the mass-storage timeouts do since e5c1cc7), never hangs the
+  line (as the mass-storage timeouts do since f5c14b2), never hangs the
   kernel. Locks taken from the timer path follow ADR 0030.
 - Firmware check at attach: read the version/capabilities the device reports;
   refuse firmware older than the version OpenCBM requires *(verify)*, with a
