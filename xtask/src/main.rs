@@ -2310,6 +2310,11 @@ fn vbox_keys_for(case: &str) -> Vec<vbox::KeyInjection> {
 
 /// Cases deliberately not run on a platform, listed in the report (not counted as passed).
 static SKIPPED: std::sync::Mutex<Vec<(String, &'static str)>> = std::sync::Mutex::new(Vec::new());
+/// Owner decision 2026-12-11: VirtualBox is not the main target, so its known
+/// VirtualBox-only failures are not run there (PROGRESS "Known failures"):
+/// `ktest-net-virtio-net-efi` (host side's replies get lost now and then) and
+/// `ktest-vicemedia-efi` (the 1351 mouse test sees no movement). Both run in QEMU.
+const VBOX_NOT_MAIN_TARGET: &str = "known VirtualBox-only failure; VirtualBox is not the main target (owner, 2026-12-11); runs in QEMU";
 
 /// VirtualBox cases that hung before Limine ran (no serial output at all) and were retried once.
 static VBOX_RETRIES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -2444,6 +2449,10 @@ fn vbox_suite(results: &mut Results) -> R<()> {
                 if !selected(&name) {
                     continue;
                 }
+                if tag == "virtio-net" {
+                    SKIPPED.lock().unwrap().push((name, VBOX_NOT_MAIN_TARGET));
+                    continue;
+                }
                 eprintln!("xtask: vbox {name} ...");
                 let host = nethost::start_with(Duration::from_secs(90), nethost::Client::Windows).map_err(|e| format!("net host side: {e}"))?;
                 let natpf = format!("echo,tcp,127.0.0.1,{},,7", host.echo_port);
@@ -2488,6 +2497,10 @@ fn vbox_suite(results: &mut Results) -> R<()> {
         }
         if test == "vicedevices" || test == "wic64" {
             SKIPPED.lock().unwrap().push((name, "needs the host-side servers (RS232 / WiC64 HTTP and DNS) that only the QEMU harness starts; ktest-net covers VirtualBox's network"));
+            continue;
+        }
+        if test == "vicemedia" {
+            SKIPPED.lock().unwrap().push((name, VBOX_NOT_MAIN_TARGET));
             continue;
         }
         if test == "drives" {
