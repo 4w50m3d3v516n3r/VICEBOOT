@@ -1,11 +1,11 @@
 /*
- * vbui_input.c - VICEBOOT settings UI: keyboard, joystick and mouse input
- * (Phase 10, ADR 0019).
+ * vbui_input.c - VICEBOOT settings UI: keyboard input (Phase 10, ADR 0019).
  *
  * While the menu is open /dev/vbinput is in UI mode: every key arrives as a
  * host key (HID usage, modifiers, the character it types in the configured
- * layout), the mouse is reported, gamepads keep sending joystick bits.
- * Navigation keys and joystick directions repeat while held.
+ * layout). The menu is driven by the keyboard only (ADR 0019 addendum 1):
+ * mouse and gamepad events are read and dropped. Navigation keys repeat
+ * while held.
  *
  * Tests replay a key script instead (-vbuiscript, see vbui_script_set()).
  *
@@ -34,7 +34,6 @@ extern int vbui_menu_key_usage; /* vbui_main.c */
 
 #define REPEAT_DELAY_MS 400
 #define REPEAT_RATE_MS  70
-#define MOUSE_STEP      24   /* mouse counts per menu line */
 
 static int ui_mode;
 
@@ -45,10 +44,8 @@ static unsigned int kq_head, kq_tail;
 
 /* Auto-repeat: the key held, and when it fires next. */
 static vbui_key_t rep_key;
-static int rep_usage = -1;   /* keyboard usage, or -2 for the joystick */
+static int rep_usage = -1;   /* keyboard usage of the held key */
 static long long rep_next;
-static unsigned int joy_bits;
-static int mouse_acc;
 
 static long long now_ms(void)
 {
@@ -104,7 +101,6 @@ static vbui_key_kind_t usage_kind(int usage)
 static void decode(const struct vb_event *e)
 {
     vbui_key_kind_t k;
-    unsigned int changed, pressed;
 
     switch (e->type) {
         case VB_EV_HOSTKEY:
@@ -123,45 +119,6 @@ static void decode(const struct vb_event *e)
                 if (k != VBK_SELECT && k != VBK_BACK && k != VBK_EXIT && k != VBK_HELP) {
                     start_repeat(k, 0, e->a);
                 }
-            }
-            return;
-        case VB_EV_JOY:
-            changed = e->value ^ joy_bits;
-            pressed = changed & e->value;
-            joy_bits = e->value;
-            if (pressed & VB_JOY_FIRE) {
-                push(VBK_SELECT, 0, -1);
-            }
-            k = (pressed & VB_JOY_UP) ? VBK_UP : (pressed & VB_JOY_DOWN) ? VBK_DOWN :
-                (pressed & VB_JOY_LEFT) ? VBK_LEFT : (pressed & VB_JOY_RIGHT) ? VBK_RIGHT : VBK_NONE;
-            if (k != VBK_NONE) {
-                push(k, 0, -1);
-                start_repeat(k, 0, -2);
-            } else if (rep_usage == -2 && !(joy_bits & (VB_JOY_UP | VB_JOY_DOWN | VB_JOY_LEFT | VB_JOY_RIGHT))) {
-                rep_usage = -1;
-            }
-            return;
-        case VB_EV_MOUSE:
-            mouse_acc += (int16_t)(e->value >> 16);
-            while (mouse_acc <= -MOUSE_STEP) {
-                push(VBK_UP, 0, -1);
-                mouse_acc += MOUSE_STEP;
-            }
-            while (mouse_acc >= MOUSE_STEP) {
-                push(VBK_DOWN, 0, -1);
-                mouse_acc -= MOUSE_STEP;
-            }
-            return;
-        case VB_EV_MOUSEBUTTON:
-            if (e->c) {
-                push(e->a == 0 ? VBK_SELECT : VBK_BACK, 0, -1);
-            }
-            return;
-        case VB_EV_WHEEL:
-            if ((int32_t)e->value > 0) {
-                push(VBK_UP, 0, -1);
-            } else if ((int32_t)e->value < 0) {
-                push(VBK_DOWN, 0, -1);
             }
             return;
         default:
@@ -200,8 +157,6 @@ void vbui_input_open(void)
     ui_mode = 1;
     kq_head = kq_tail = 0;
     rep_usage = -1;
-    joy_bits = 0;
-    mouse_acc = 0;
 }
 
 void vbui_input_close(void)

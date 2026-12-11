@@ -89,3 +89,12 @@ VICEBOOT runs VICE with its headless UI (ADR 0018), not the SDL UI.
   cannot call VICE's resource and attach functions without an IPC layer. Rejected.
 - **80-column mode**: optional in the SPEC; not built. Long file names scroll in the 40-column
   browser.
+
+## Addendum 1 (2026-12-11): keyboard only
+
+Owner decision: the menu does not need mouse or joystick navigation. SPEC §5 Phase 10 asks for
+keyboard, joystick and mouse; the owner dropped the last two. The menu's input code
+(`vbui_input.c`) handled them but was never tested; it now reads and drops mouse and gamepad
+events while the menu is open, so they can't reach the C64 either. The kernel's UI input mode is
+unchanged (it still reports the mouse; the input echo image and the C64 mouse emulation use the
+same events).
