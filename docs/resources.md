@@ -67,6 +67,20 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | https://linusakesson.net/software/spindle/ | 200 (→ v3.php) | Step 2 |
 | https://csdb.dk | 200 | Step 2 |
 
+## Step 2: C64 Rust SDK (ADR 0036), checked 2026-12-11
+
+| What | Source | License | Used for |
+|---|---|---|---|
+| rust-mos 1.87.0-dev | https://github.com/mrk-its/rust-mos (fork of rust-lang/rust; last commit 2025-03-10), release `rust-mos-ubuntu-24.04` (2025-03-11): `rust-1.87.0-dev-x86_64-unknown-linux-gnu.tar.gz` (178583271 bytes, SHA-256 `72ccb3c8…6d36`), `rust-src-1.87.0-dev.tar.gz` (6863960 bytes, `2133c551…baf6`); no checksums published, ours pinned in `xtask/src/mos.rs` | Apache-2.0 / MIT | Rust compiler with the target `mos-unknown-none` (LLVM 20) |
+| compiler-builtins for MOS | https://github.com/mrk-its/compiler-builtins branch `mos-0.1.148` (commit `4505c7df`, pinned in rust-src's `library/Cargo.lock`) | MIT / Apache-2.0 | Fetched by `-Zbuild-std`; compiled into every program |
+| llvm-mos-sdk v23.4.0 | https://github.com/llvm-mos/llvm-mos-sdk/releases/download/v23.4.0/llvm-mos-linux.tar.xz (2026-10-26, SHA-256 `0b1dbc8a…00c1` as published) | Apache-2.0 WITH LLVM-exception (llvm-mos); SDK libraries per its LICENSE | `mos-c64-clang` (linker, C64 link script, BASIC `SYS` header, crt0, libc) |
+| `mrkits/rust-mos` Docker image | https://hub.docker.com/r/mrkits/rust-mos (only `latest`, updated 2–3 years ago) | — | **Not used** (older than the prebuilt release) |
+| Rust upstream platform support | https://doc.rust-lang.org/nightly/rustc/platform-support.html | — | No 6502 target upstream (checked 2026-12-11) |
+| mos-hardware | https://github.com/mlund/mos-hardware (crate `mos-hardware`, last commit 2025-08-22; README: "hardware registers are currently incomplete") | Apache-2.0 | To evaluate for `c64-sys` (SPEC §6: depend, contribute or explain) |
+| c64ref | https://github.com/mist64/c64ref (`src/kernal/`, `src/c64disasm/`, `src/c64mem/` text data) | BSD-2-Clause | KERNAL/BASIC/memory-map data for `c64-kernal` |
+| c64lib common, chipset, text, copper64 | https://github.com/c64lib/common, /chipset, /text, /copper64 (KickAssembler libraries; latest 0.5.0 / 0.5.0 / 0.5.0 / 0.6.0) | MIT (all four) | To be ported (`c64lib-*`, SPEC §6) |
+| VICE debug cartridge, userport printer | `vice/src/c64/cart/debugcart.c`, `vice/src/printerdrv/interface-userport.c` (VICE 3.10) | GPL-2.0-or-later (VICE) | Test exit codes (`$D7FF`) and test log (CIA 2 port B + PA2 strobe; `-userportdevice 1` must come after the printer options) |
+
 ## HD Audio reference (ADR 0023, 0024), checked 2026-12-03
 
 Read for register values and the order of Intel-specific steps only; no code copied (Linux is

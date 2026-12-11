@@ -25,6 +25,8 @@ mod wic64test;
 mod timing;
 mod runner;
 mod release;
+mod mos;
+mod c64rs;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -44,7 +46,7 @@ cargo xtask <command>
   test all                          everything that runs without real hardware
   test quick [--area <a>[,<a>]]     host tests, boot-uefi-img, boot-bios-usb-mbr, plus the cases of the
                                     areas a change touches (default: derived from `git status`);
-                                    areas: net usb audio vice user fs time video input core
+                                    areas: net usb audio vice user fs time video input core c64
     test ... --only <text>[,<text>] only cases whose name contains one of the texts (e.g. --only ktest-time)
     test ... --jobs <n>             QEMU cases at a time (default 3); timing-sensitive cases always run alone
 ";
@@ -2819,6 +2821,7 @@ fn cmd_quick(mut o: TestOpts) -> R<()> {
 /// Areas for `test quick`: (name, source paths it covers, case-name texts).
 /// `core` is for kernel files no other area claims.
 const AREAS: &[(&str, &[&str], &[&str])] = &[
+    ("c64", &["c64-rs/", "xtask/src/mos.rs", "xtask/src/c64rs.rs"], &["c64rs-"]),
     (
         "net",
         &["kernel/src/net/", "userland/nettests/", "xtask/src/nethost.rs", "xtask/src/sockhost.rs", "tools/rx_blaster.py"],
@@ -2928,6 +2931,8 @@ fn cmd_test(o: &TestOpts, do_qemu: bool, do_vbox: bool) -> R<()> {
     }
     // Host unit tests of the shared crates (pattern, keymap): fast, run with every suite.
     host_suite(&mut results);
+    // The c64-rs test programs in x64sc (Step 2, ADR 0036).
+    c64rs::suite(&mut results);
     if do_qemu {
         if let Err(e) = qemu_suite(&mut results, o.jobs.unwrap_or(3)) {
             errors.push(format!("qemu suite aborted: {e}"));

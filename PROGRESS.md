@@ -414,6 +414,42 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
 
 Phases 11–12: not started.
 
+## Step 2: C64 Rust SDK `c64-rs/` (SPEC §6), started 2026-12-11 (ADR 0036)
+
+Owner decision 2026-12-11: start Step 2 now. **Step 1 is not finished**: Phase 11 (USB bridges,
+ADR 0031 draft), Phase 12, 6b and 7f stay open above. SDK licence MIT OR Apache-2.0 (ADR 0004
+addendum 2); network-deployment acceptance in QEMU (automated) + once on the owner's real PC.
+
+- [x] **S0 Toolchain and test harness.** rust-mos 1.87.0-dev (prebuilt, 2025-03; no newer exists) +
+  llvm-mos-sdk v23.4.0, installed by `xtask/src/mos.rs` (SHA-256 pinned). `c64-rs/` workspace
+  (target `mos-unknown-none`, linker `mos-c64-clang`, `build-std = core`). `c64-test`: test list,
+  log through the userport printer (CIA 2 port B + PA2 strobe → text file), exit code through the
+  debug cartridge, failure message on the C64 screen. `xtask/src/c64rs.rs` builds
+  `c64-rs/tests/src/bin/*.rs` and runs each `.prg` in our x64sc on Linux (`-warp -debugcart
+  -limitcycles 20000000`): cases `c64rs-harness` (3 tests: 16/32-bit arithmetic, formatting into the
+  log, RAM) and the positive control `c64rs-harness_fail` (must exit 2 with the assertion message,
+  file and line in the log). Both PASS. Found: `-userportdevice 1` before the printer options opens
+  the output with the defaults and writes nothing. Test programs are ~21 KB (core::fmt).
+- [ ] **S1 `c64-sys`**: VIC-II, SID, CIA 1/2, CPU port, colour RAM, memory map; typed volatile
+  registers. First read mos-hardware (Apache-2.0, incomplete) and decide: depend, contribute or
+  diverge (ADR).
+- [ ] **S2 `c64-kernal`**: every jump-table routine $FF81–$FFF3 with register/flag conventions,
+  vectors $0314–$0333, documented BASIC entry points; generated from c64ref, checked against
+  `c64-rom-src/`.
+- [ ] **S3 `c64-mem`, `c64-irq`**: `$01` configurations, banking with IRQ/NMI safety, VIC banks,
+  zero-page allocator, arenas, memory-map report; raster IRQs, chaining, stable raster
+  (hand-written 6502 with cycle counts).
+- [ ] **S4 `cargo-c64`**: new/build (PRG, own D64 writer)/run (`--local`; network to VICEBOOT via
+  the binary monitor)/debug/test. Open point: SPEC wants a "Developer mode" with the binary monitor
+  **off** by default; VICEBOOT has it **on** by default since ADR 0019.
+- [ ] **S5 c64lib port** (common, chipset, text, copper64) with `docs/c64lib-coverage.md` at 100 %.
+- [ ] **S6 `c64-gfx`, `c64-sound`.**
+- [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
+- [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
+  locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
+- [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
+  over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
+
 ## Input check against SPEC §1 (2026-11-30)
 
 | SPEC expects | Found | Status |

@@ -1,0 +1,28 @@
+# c64-rs: the Rust SDK for the C64 (Step 2, SPEC §6, ADR 0036). Its own workspace:
+# everything here builds for the 6502 (target mos-unknown-none, rust-mos 1.87 +
+# llvm-mos-sdk, installed by `cargo xtask`). Licence: MIT OR Apache-2.0
+# (ADR 0004 addendum 2), unlike the GPL OS around it.
+[workspace]
+resolver = "2"
+members = ["c64-test", "tests"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/4w50m3d3v516n3r/VICEBOOT"
+
+# rust-mos needs LTO (the target requires it) and panic=abort.
+[profile.dev]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = false

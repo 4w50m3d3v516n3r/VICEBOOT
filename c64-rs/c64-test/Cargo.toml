@@ -1,0 +1,7 @@
+[package]
+name = "c64-test"
+description = "Test harness for c64-rs programs running in VICE (-debugcart exit code, userport printer log)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true

@@ -4,8 +4,8 @@ Host: Windows 11 Pro (build 26300), Intel i5-13400F, 128 GB RAM, VirtualBox 7.2.
 Build environment: **WSL2, Ubuntu 24.04 LTS**, as SPEC §4 requires.
 VirtualBox stays on Windows and gets called from WSL as `VBoxManage.exe`.
 
-This file covers **Step 1 (the OS)**. Step 2 tools (rust-mos/Docker, Kick Assembler,
-crunchers) are listed in §7 and are **not needed yet**.
+This file covers **Step 1 (the OS)**. Step 2 (the C64 Rust SDK, `c64-rs/`) needs nothing
+installed by hand: see §7.
 
 Every command block can be copied and pasted as it is. Where a block needs an
 **Administrator** PowerShell, the heading says so.
@@ -231,14 +231,23 @@ wsl -d Ubuntu-24.04 --cd /mnt/f/src/c64power -- cargo xtask test all
 The first `cargo` call installs the pinned nightly from `rust-toolchain.toml`. The first build
 downloads Limine and checks it against the pinned SHA-256.
 
-## 7. Later (Step 2, nothing to install now)
+## 7. Step 2: the C64 Rust SDK (`c64-rs/`, ADR 0036)
 
-| Tool | Note |
-|---|---|
-| Docker Engine inside WSL (`docker.io`), for the pinned `mrkits/rust-mos` image | Docker Desktop also works; I'll decide when Step 2 starts |
-| Java | Already installed (Temurin 21.0.1), enough for Kick Assembler |
-| Host VICE `x64sc` | You have GTK3 VICE **3.8** at `F:\bin\GTK3VICE-3.8-win64`. For CI we'll build VICE **3.10** headless from `vice/` inside WSL, so host and VICEBOOT run the same version |
-| Exomizer, TSCrunch, ZX0, cc1541, 64tass/ACME | Built from source by the build tool, pinned versions |
+Nothing to install by hand. The first `cargo xtask test quick --area c64` (or any suite that runs
+the `c64rs-*` cases) downloads and installs, into `~/.cache/viceboot/mos/` in WSL:
+
+| Tool | Version | Note |
+|---|---|---|
+| rust-mos (Rust with the 6502 target `mos-unknown-none`) | 1.87.0-dev, prebuilt `rust-mos-ubuntu-24.04` release (2025-03-11) | `rust` + `rust-src` archives, SHA-256 pinned in `xtask/src/mos.rs` |
+| llvm-mos SDK (clang, lld, `mos-c64-clang`) | v23.4.0 | SHA-256 as published |
+| Host VICE `x64sc` | 3.10, our own build | The binary VICEBOOT runs, started on Linux for the tests |
+
+The first build of the test programs compiles Rust's `core` for the 6502 (about 9 minutes);
+later builds reuse it (`~/.cache/viceboot/c64rs-target`). No Docker: the `mrkits/rust-mos`
+image is older than the prebuilt release.
+
+Later in Step 2 (not needed yet): Exomizer, TSCrunch, ZX0 (crunchers), built from source by the
+build tool with pinned versions.
 
 ## 8. Real hardware (Phase 1+, nothing to do now)
 

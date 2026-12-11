@@ -34,3 +34,11 @@ FSF's address and wording updates). It covers our code under `GPL-2.0-or-later`,
 `Cargo.toml` already declares; `vice/` keeps VICE's own `COPYING`, vendored third-party code
 (`kernel/vendor/`) keeps its own license files. Decision 2 (the Step 2 SDK may be licensed
 separately) is unchanged.
+
+## Addendum 2 (2026-12-11): the Step 2 SDK is MIT OR Apache-2.0
+
+Owner decision (ADR 0036): everything under `c64-rs/` is licensed **MIT OR Apache-2.0**, with
+`c64-rs/LICENSE-MIT` and `c64-rs/LICENSE-APACHE`. Programs built with the SDK link its code into
+their `.prg`; under the GPL they would all have to be GPL. The OS (kernel, xtask, userland,
+`shared/`, the VICE port) stays GPL-2.0-or-later. Code taken from mos-hardware (Apache-2.0),
+c64lib (MIT) or c64ref (BSD-2-Clause) keeps its notices.

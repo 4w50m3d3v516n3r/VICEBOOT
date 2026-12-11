@@ -1,0 +1,9 @@
+[build]
+target = "mos-unknown-none"
+
+[target.mos-unknown-none]
+# The llvm-mos SDK's C64 driver: link script, BASIC SYS header, crt0, libc.
+linker = "mos-c64-clang"
+
+[unstable]
+build-std = ["core"]

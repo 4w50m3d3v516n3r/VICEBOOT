@@ -1,0 +1,10 @@
+[package]
+name = "c64-tests"
+description = "The c64-rs test programs: one .prg per area, run by `cargo xtask test` in x64sc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+c64-test = { path = "../c64-test" }

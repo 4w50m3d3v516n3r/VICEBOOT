@@ -136,7 +136,7 @@ pub fn zlib() -> R<PathBuf> {
 }
 
 /// Downloads `url` into `cache/<dl>/` once and checks its SHA-256.
-fn fetch_pinned(dl: &str, url: &str, sha256: &str) -> R<PathBuf> {
+pub fn fetch_pinned(dl: &str, url: &str, sha256: &str) -> R<PathBuf> {
     let dir = cache().join(dl);
     mkdirs(&dir)?;
     let name = url.rsplit('/').next().ok_or("bad url")?;
