@@ -349,3 +349,30 @@ pub fn check_stall_screen(png: &Path, log: &str) -> R<String> {
     }
     Ok(format!("stall screen: title {title_text} text px on the red bar, {body_text} px of log text, {fw}x{fh}"))
 }
+
+/// The kernel's message screen (`vicerun::message_screen`): a red title bar
+/// over a blue screen with white text. Returns the number of text rows in
+/// the body (rows of white pixels separated by blue ones).
+pub fn check_message_screen(png: &Path) -> R<usize> {
+    let img = Image::load_png(png)?;
+    let (red, blue, white) = (Rgb(0x96, 0x28, 0x2E), Rgb(0x27, 0x24, 0xC4), Rgb(0xFF, 0xFF, 0xFF));
+    let row_has = |y: u32, c: Rgb| (0..img.width).any(|x| img.at(x, y) == c);
+    let row_all = |y: u32, c: Rgb| (0..img.width).all(|x| { let p = img.at(x, y); p == c || p == white });
+    if !row_all(0, red) || !row_has(0, red) {
+        return Err("no red title bar at the top".into());
+    }
+    let body = (0..img.height).find(|&y| !row_has(y, red)).ok_or("the whole screen is red")?;
+    if !(body..img.height).all(|y| row_all(y, blue)) {
+        return Err("the body has colours other than blue and white".into());
+    }
+    let mut rows = 0;
+    let mut in_text = false;
+    for y in body..img.height {
+        let t = row_has(y, white);
+        if t && !in_text {
+            rows += 1;
+        }
+        in_text = t;
+    }
+    Ok(rows)
+}

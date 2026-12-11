@@ -223,8 +223,12 @@ impl Fb {
 
     /// Draw one character cell (font8x8, ASCII 0x00-0x7F; others as '?') at pixel (x, y).
     pub fn draw_char(&self, x: u32, y: u32, ch: char, fg: Rgb, bg: Rgb, scale: u32) {
-        let idx = if (ch as u32) < 128 { ch as usize } else { b'?' as usize };
-        let glyph = font8x8::legacy::BASIC_LEGACY[idx];
+        // ASCII, and Latin-1 (umlauts for the German ROM instructions, ADR 0035).
+        let glyph = match ch as u32 {
+            c @ 0..=127 => font8x8::legacy::BASIC_LEGACY[c as usize],
+            c @ 0xA0..=0xFF => font8x8::legacy::LATIN_LEGACY[(c - 0xA0) as usize],
+            _ => font8x8::legacy::BASIC_LEGACY[b'?' as usize],
+        };
         for (row, bits) in glyph.iter().enumerate() {
             for col in 0..GLYPH {
                 let on = bits & (1 << col) != 0; // bit 0 = leftmost pixel

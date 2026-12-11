@@ -67,8 +67,11 @@ All three are the same kernel; only `cmdline:` in `limine.conf` differs (none, `
 `video-test`). `cargo xtask build` makes all three. (`cmdline: test-pattern` brings back the
 Phase 1 test pattern instead of VICE.)
 
-**The images contain the C64 ROMs from `roms/`. Use them on your own machines only; never publish
-or share them** (the ROMs are copyrighted, ADR 0004).
+**The images `cargo xtask build` makes contain the C64 ROMs from `roms/`. Use them on your own
+machines only; never publish or share them** (the ROMs are copyrighted, ADR 0004). The release
+images (`cargo xtask release <version>`, ADR 0035) contain no ROMs: copy the `C64` and `DRIVES`
+folders of VICE for Windows into the stick's `roms` folder (README.md, step 2). That works with
+the development images too.
 
 ### The C64 test picture (`viceboot-video.img`)
 

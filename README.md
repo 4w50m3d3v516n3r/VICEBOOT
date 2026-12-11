@@ -1,0 +1,208 @@
+# VICEBOOT
+
+**A PC that boots straight into a Commodore 64.** VICEBOOT is a small operating system for
+x86-64 PCs that starts the [VICE](https://vice-emu.sourceforge.io) C64 emulator (x64sc) directly
+from a USB stick: no Windows, no Linux, no installation. About two seconds after power-on you see
+`READY.` and can type on the PC keyboard as on a C64.
+
+*Deutsche Fassung: [README.de.md](README.de.md)*
+
+> **Important: VICEBOOT does not include the Commodore ROMs.** You copy them yourself from the
+> free VICE download for Windows onto the stick. That takes about five minutes and is described
+> step by step in [step 2](#step-2-copy-the-c64-roms-from-vice-for-windows-onto-the-stick).
+
+## Status
+
+This is an early release (`v0.1.0`). It works on the PCs it was tested on, but many PCs have not
+been tried yet.
+
+Works today:
+
+- boots on UEFI PCs and on old-style BIOS PCs (CSM), from a USB stick;
+- VICE x64sc in real time with sound (Intel HD Audio), PC keyboard, USB gamepads as joysticks,
+  USB mouse as 1351 mouse;
+- the settings menu on **F12**, in C64 style: drives, cartridges, joysticks, video, sound,
+  machine model, network, snapshots, a file browser that starts programs and disk images;
+- settings, snapshots, saved disks, printer output and logs are stored on the stick;
+- network over Ethernet (Intel, Realtek, virtio, USB adapters with CDC ECM): WiC64, RS232 over TCP,
+  VICE's remote monitor.
+
+Not yet: real C64 hardware on USB (floppy drives, cartridges), Wi-Fi, USB sound cards.
+Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
+
+## What you need
+
+- A 64-bit PC (x86-64) whose firmware can boot from USB. **Secure Boot must be off.**
+- A USB stick of at least 256 MB. **Writing VICEBOOT erases everything on it.**
+- A Windows PC to prepare the stick (Linux works too, see below).
+- An Ethernet cable if you want network features (optional).
+
+## Quick start
+
+1. Download `viceboot-v0.1.0.zip` from the release page and unpack it.
+2. Write `viceboot-v0.1.0.img` to the USB stick with [Rufus](https://rufus.ie).
+3. Download VICE for Windows and copy its folders `C64` and `DRIVES` into the folder `roms` on
+   the stick.
+4. Boot the PC from the stick.
+
+The steps in detail:
+
+## Step 1: Write the image to the USB stick
+
+1. Download `viceboot-v0.1.0.zip` from the release page (*Assets*) and unpack it
+   (right-click → *Extract All*). It contains `viceboot-v0.1.0.img`.
+2. Download Rufus from <https://rufus.ie> (the portable version is fine) and start it.
+3. *Device*: select your USB stick. Check the drive letter and size carefully: this drive will
+   be erased.
+4. *Boot selection*: **SELECT** → `viceboot-v0.1.0.img`. If Rufus asks how to write the image,
+   choose **"Write in DD Image mode"**.
+5. **START**, confirm the warning, wait until Rufus says *READY*.
+
+Instead of Rufus you can use [balenaEtcher](https://etcher.balena.io) ("Flash from file" → the
+`.img` → the stick → "Flash!"). On Linux: `sudo dd if=viceboot-v0.1.0.img of=/dev/sdX bs=4M
+conv=fsync status=progress` (`/dev/sdX` is the whole stick, not a partition).
+
+Afterwards Windows shows the stick as a drive named **VICEBOOT**. Open it: you see the folders
+`boot`, `EFI`, `roms`, `config`, `disks`, `logs`, `output` and a few text files. The `roms`
+folder is still empty.
+
+## Step 2: Copy the C64 ROMs from VICE for Windows onto the stick
+
+A C64 needs three programs from Commodore's ROM chips: the **KERNAL**, **BASIC** and the
+**character set**. The 1541 floppy drive needs its own ROM. These files are copyrighted
+(Commodore, today Cloanto), so VICEBOOT cannot ship them. VICE for Windows comes with all of
+them, and you copy them from there.
+
+1. **Download VICE for Windows.** Open <https://vice-emu.sourceforge.io>, go to *Download* →
+   *Binary distributions* → *Windows* and download **VICE 3.10 (64bit GTK3)**: the file
+   `GTK3VICE-3.10-win64.zip` (about 47 MB). The SDL2 version (`SDL2VICE-3.10-win64.zip`) works
+   just as well.
+2. **Unpack it.** Right-click the zip → *Extract All* → *Extract*. You get a folder
+   `GTK3VICE-3.10-win64`.
+3. **Open that folder.** It contains, among others, the folders `bin`, `C64`, `DRIVES`, `C128`,
+   `VIC20` ... You need only **`C64`** and **`DRIVES`**.
+4. **Copy both folders into the folder `roms` on the stick.** Select `C64` and `DRIVES`
+   (Ctrl-click), *Copy*, open the stick's `roms` folder, *Paste*.
+5. **Check:** on the stick you now have
+
+   ```text
+   VICEBOOT (stick)
+   └── roms
+       ├── C64
+       │   ├── basic-901226-01.bin
+       │   ├── chargen-901225-01.bin
+       │   ├── kernal-901227-03.bin
+       │   └── ... (more files: palettes, keyboard maps, other ROM versions)
+       └── DRIVES
+           ├── dos1541-325302-01+901229-05.bin
+           ├── dos1541ii-251968-03.bin
+           └── ... (other drives)
+   ```
+
+6. **Eject the stick safely** (Explorer: right-click the drive → *Eject*), so that Windows finishes
+   writing.
+
+Good to know:
+
+- You can copy the whole folder `GTK3VICE-3.10-win64` into `roms` instead: VICEBOOT finds the
+  ROMs in sub-folders too. Copying single files also works: the three C64 files and
+  `dos1541-325302-01+901229-05.bin` directly into `roms` are enough.
+- VICEBOOT recognises the ROMs by their **content** (checksum), not by their name. A file with
+  a VICE ROM's name but different content (another revision, a damaged copy) is not used, and
+  the start screen names it.
+- The other files in these folders (palettes, keyboard maps, ...) are ignored; VICEBOOT has its own.
+- Your own ROMs (for example JiffyDOS) work too: put them into `roms\C64` or `roms\DRIVES` and
+  select them in F12 → *Machine* → *ROM files*.
+- The ROMs are read from the stick at every start. The stick needs no other change.
+- Other sources: the VICE source archive `vice-3.10.tar.gz` contains the same files in
+  `data/C64` and `data/DRIVES`. Some Linux distributions' VICE packages come **without** ROMs.
+
+**If the ROMs are missing**, VICEBOOT shows a blue screen *VICEBOOT: CANNOT START VICE* that names
+the missing files and repeats these steps in English and German. Copy the folders, then start
+the PC from the stick again.
+
+## Step 3: Boot the PC from the stick
+
+1. Plug in the stick (and the Ethernet cable if you like) and switch the PC on.
+2. Open the boot menu: usually **F12**, **F11**, **F8** or **Esc** right after power-on (it
+   depends on the PC). Choose the USB stick (on UEFI PCs the entry starting with *UEFI:*).
+3. If the PC refuses: enter the firmware setup (usually **Del** or **F2**) and switch **Secure
+   Boot off**. Old PCs without UEFI need *CSM* / *Legacy boot* on.
+
+After about two seconds you see the C64 start screen with `READY.`.
+
+If the PC has no network card that VICEBOOT supports, two lines appear at the bottom for 10 seconds:
+*No network card detected: WiC64, RS232/TCP, monitors won't work.* Everything else works normally.
+
+## Using VICEBOOT
+
+| PC key | C64 / VICEBOOT |
+|---|---|
+| **F12** | settings menu (cursor keys, Return, Esc = back) |
+| Esc | RUN/STOP |
+| Page Up | RESTORE |
+| Left Ctrl | C= (Commodore key) |
+| Tab | CTRL |
+| Home | CLR/HOME |
+| Backspace | INST/DEL |
+| F1–F8 | F1–F8 |
+
+The keys work by **position** (the key next to `1` is always the C64 `←`), as C64 games expect.
+F12 → *Keyboard* switches to a symbolic mapping (a key types what is printed on it) and between US
+and German keyboards. The full table: [docs/keymap.md](docs/keymap.md).
+
+- **Joysticks:** USB gamepads are C64 joysticks; the first one is in control port 2 (most games
+  use port 2). F12 → *Joysticks and gamepads* swaps the ports.
+- **Your C64 programs:** copy `.d64`, `.prg`, `.t64`, `.crt` ... into the folder `disks` on the
+  stick. Start them with F12 → *File browser (autostart)*.
+- **Saving:** settings changed in the menu are saved when you close it (F12 → *Save settings*
+  saves at once). Snapshots, saved disks and printer output also go to the stick.
+- **Switching off:** just switch the PC off. Wait a few seconds after saving something.
+- **Network:** with an Ethernet cable VICEBOOT gets an address from your router (DHCP). A fixed
+  address can be set in F12 → *Network*.
+
+### The folders on the stick
+
+| Folder | What's in it |
+|---|---|
+| `roms` | the Commodore ROMs you copied (step 2) |
+| `disks` | your C64 files; disks and files the C64 saves |
+| `config` | settings (`vice\.config\vice\vicerc`, `network.conf`), snapshots |
+| `logs` | `vice.log`, `kernel.log`, `crash.txt` (please send them with a bug report) |
+| `output` | printer output |
+| `boot`, `EFI` | the system itself: **don't change** |
+
+## When something doesn't work
+
+- **Blue screen "CANNOT START VICE":** the ROMs are missing or damaged. See
+  [step 2](#step-2-copy-the-c64-roms-from-vice-for-windows-onto-the-stick).
+- **The PC doesn't start from the stick:** Secure Boot must be off; pick the stick in the boot
+  menu; try the other entry (UEFI / non-UEFI) of the same stick.
+- **Black screen:** after 8 seconds VICEBOOT shows a blue screen "boot stalled" with details; take a
+  photo. The release also contains `viceboot-v0.1.0-debug.zip`: the same system, but it shows its
+  log on screen while starting. Write that image the same way (and copy the ROMs again).
+- **Bug reports:** the files in `logs` on the stick, the PC model and a photo of the screen help
+  most.
+
+More details for real PCs: [docs/usb-stick.md](docs/usb-stick.md).
+
+## Building from source
+
+VICEBOOT is built on Windows 11 with WSL2 (Ubuntu 24.04): [SETUP.md](SETUP.md). Put the ROM
+files into `roms/` (see [roms/README.md](roms/README.md)) for development images, then
+`cargo xtask build`. `cargo xtask release v0.1.0` makes the release images **without** ROMs, and
+`cargo xtask test qemu` runs the test suite. Design decisions are in [docs/adr/](docs/adr/),
+progress in [PROGRESS.md](PROGRESS.md).
+
+## License
+
+VICEBOOT is free software under the GNU General Public License, version 2 or later
+([LICENSE](LICENSE)). It contains VICE (GPL-2.0-or-later) and other free software; their licenses
+are in `THIRD-PARTY-NOTICES.txt` on the stick.
+
+The Commodore 64 ROMs are **not** part of VICEBOOT and are not covered by its license. They are
+copyrighted by their owners (Commodore, today Cloanto). VICEBOOT only reads the files you copied
+onto your own stick.
+
+Commodore and Commodore 64 are trademarks of their respective owners. VICEBOOT is not affiliated
+with them or with the VICE team.

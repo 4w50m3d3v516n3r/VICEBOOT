@@ -24,6 +24,7 @@ mod asm6502;
 mod wic64test;
 mod timing;
 mod runner;
+mod release;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -37,6 +38,7 @@ cargo xtask <command>
 
   build [--release]                 kernel + images -> out/viceboot.img, out/viceboot.iso
   qemu [--bios|--uefi] [--iso]      build, then run interactively (default: --uefi, disk image)
+  release <vX.Y.Z>                  release images without ROMs -> out/release/<version>/ (zips, SHA256SUMS)
   test qemu                         headless QEMU suite (BIOS+UEFI, disk image + ISO, kernel tests)
   test vbox                         VirtualBox acceptance suite (BIOS+EFI, disk image + ISO)
   test all                          everything that runs without real hardware
@@ -90,6 +92,7 @@ fn main() {
     let r = match a.as_slice() {
         ["build", rest @ ..] => cmd_build(rest.contains(&"--release")).map(|_| ()),
         ["qemu", rest @ ..] => cmd_qemu(rest),
+        ["release", version] => release::cmd_release(version),
         ["test", "qemu", rest @ ..] => parse_test_opts(rest).and_then(|o| cmd_test(&o, true, false)),
         ["test", "vbox", rest @ ..] => parse_test_opts(rest).and_then(|o| cmd_test(&o, false, true)),
         ["test", "all", rest @ ..] => parse_test_opts(rest).and_then(|o| cmd_test(&o, true, true)),
@@ -1044,6 +1047,165 @@ fn seed_boot_file_now(img: &Path, path: &str, data: &[u8]) -> R<()> {
     Ok(())
 }
 
+/// Copies the local folder `from` into `to` (e.g. `roms`) on the boot
+/// partition, with everything below it (`mcopy -s`).
+fn seed_boot_dir(img: &Path, from: &Path, to: &str) -> R<()> {
+    let part = format!("{}@@{}", img.display(), 2048 * 512);
+    let _ = std::process::Command::new("mmd").env("MTOOLS_SKIP_CHECK", "1").args(["-D", "s", "-i", &part, &format!("::/{to}")]).stdin(std::process::Stdio::null()).output();
+    let o = std::process::Command::new("mcopy")
+        .env("MTOOLS_SKIP_CHECK", "1")
+        .args(["-s", "-o", "-i", &part])
+        .arg(from)
+        .arg(format!("::/{to}/"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        return Err(format!("mcopy -s {}: {}", from.display(), String::from_utf8_lossy(&o.stderr)));
+    }
+    Ok(())
+}
+
+/// A file from the boot partition of a disk image (`None` if it isn't there).
+fn boot_file(img: &Path, path: &str) -> Option<Vec<u8>> {
+    let part = format!("{}@@{}", img.display(), 2048 * 512);
+    let o = std::process::Command::new("mtype").env("MTOOLS_SKIP_CHECK", "1").args(["-i", &part, &format!("::/{path}")]).stdin(std::process::Stdio::null()).output().ok()?;
+    o.status.success().then_some(o.stdout)
+}
+
+/// VICE for Windows' folder layout, made from `vice/data` (the zip's
+/// `GTK3VICE-3.10-win64` has the same machine folders, copied from
+/// `data/` by `make-bindist_win32.sh`), without the Makefiles. Returns the
+/// folder, staged once per run.
+fn vice_windows_folder() -> R<PathBuf> {
+    let top = util::test_dir().join("vicewin").join("GTK3VICE-3.10-win64");
+    let _ = std::fs::remove_dir_all(&top);
+    let data = util::root().join("vice/data");
+    for m in std::fs::read_dir(&data).map_err(|e| e.to_string())?.flatten().filter(|e| e.path().is_dir()) {
+        let to = top.join(m.file_name());
+        util::mkdirs(&to)?;
+        for f in std::fs::read_dir(m.path()).map_err(|e| e.to_string())?.flatten().filter(|e| e.path().is_file()) {
+            if !f.file_name().to_string_lossy().starts_with("Makefile") {
+                std::fs::copy(f.path(), to.join(f.file_name())).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(top)
+}
+
+/// The ROMs `romset` recognises in VICE's C64 and DRIVES folders.
+fn vice_rom_count() -> usize {
+    ["C64", "DRIVES"]
+        .iter()
+        .flat_map(|d| std::fs::read_dir(util::root().join("vice/data").join(d)).into_iter().flatten().flatten())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".bin"))
+        .count()
+}
+
+/// ADR 0035, the release image (no ROMs) as downloaded: VICE can't start,
+/// the message screen says why and how to add the ROMs, the kernel log
+/// reaches the stick, and the stick has the read-me files and the `roms`
+/// folder the README talks about. `seed` puts files into `roms` first:
+/// then `want` lists the log lines (`roms: ...`) that must appear.
+fn release_message_case(name: &str, img: &Path, seed: &[(&str, Vec<u8>)], want: &[String]) -> R<CaseResult> {
+    let name = name.to_string();
+    let fail = |name: String, detail: String| Ok(CaseResult { suite: "qemu", name, ok: false, detail });
+    let disk = util::test_dir().join(format!("{name}-rw.img"));
+    timing::time(Phase::ImageOther, &name, || util::copy(img, &disk))?;
+    for (path, data) in seed {
+        seed_boot_file(&disk, path, data)?;
+    }
+    let png = qemu::png_path(&name);
+    let r = qemu::run_session_on(Fw::Uefi, Media::ImgWritable, &disk, &qemu::log_path(&name), Duration::from_secs(40), &name, &[], "VICEBOOT-HOLD", |q| {
+        q.screendump_png(&png)?;
+        screenshot::check_message_screen(&png)
+    });
+    let (log, screen) = match r {
+        Ok(x) => x,
+        Err(e) => return fail(name, e),
+    };
+    let mut problems = Vec::new();
+    match &screen {
+        // Title, then the body: "Missing", 4 English and 4 German lines,
+        // instructions wrapped over two lines each, the details line.
+        Ok(rows) if *rows >= 14 => {}
+        Ok(rows) => problems.push(format!("message screen has {rows} text rows, want >= 14 ({})", png.display())),
+        Err(e) => problems.push(format!("message screen: {e} ({})", png.display())),
+    }
+    let mut must: Vec<String> = vec!["vice: cannot start".into(), "klog: saving to /logs/kernel.log".into()];
+    must.extend(want.iter().cloned());
+    for w in &must {
+        if !log.contains(w.as_str()) {
+            problems.push(format!("kernel log lacks {w:?}"));
+        }
+    }
+    if log.contains("vice.ready: READY") {
+        problems.push("VICE started".into());
+    }
+    match boot_file(&disk, "logs/kernel.log") {
+        Some(k) if String::from_utf8_lossy(&k).contains("roms: /vol/boot/roms") => {}
+        Some(_) => problems.push("/logs/kernel.log on the stick lacks the roms: lines".into()),
+        None => problems.push("no /logs/kernel.log on the stick".into()),
+    }
+    for f in ["README.txt", "LIESMICH.txt", "LICENSE.txt", "THIRD-PARTY-NOTICES.txt", "VERSION.txt", "roms/LIES-MICH_READ-ME.txt"] {
+        if boot_file(&disk, f).is_none_or(|d| d.len() < 10) {
+            problems.push(format!("the stick lacks {f}"));
+        }
+    }
+    let _ = std::fs::remove_file(&disk);
+    Ok(if problems.is_empty() {
+        CaseResult { suite: "qemu", name, ok: true, detail: format!("message screen ({} text rows), roms: lines in the saved kernel.log, read-me files on the stick", screen.unwrap_or(0)) }
+    } else {
+        CaseResult { suite: "qemu", name, ok: false, detail: problems.join("; ") }
+    })
+}
+
+/// ADR 0035: the release image with ROMs copied as the README says, from
+/// VICE for Windows' folder: `copy` is what goes into `roms` (the folders
+/// C64 and DRIVES, or the whole GTK3VICE-3.10-win64). VICE must start with
+/// the screen identical to x64sc on Linux, every ROM recognised.
+fn release_roms_case(name: &str, fw: Fw, media: Media, img: &Path, copy: &[PathBuf]) -> R<CaseResult> {
+    let name = name.to_string();
+    let fail = |name: String, detail: String| Ok(CaseResult { suite: "qemu", name, ok: false, detail });
+    let start = match vice_reference() {
+        Ok(f) => f,
+        Err(e) => return fail(name, e),
+    };
+    let disk = util::test_dir().join(format!("{name}-rw.img"));
+    timing::time(Phase::ImageOther, &name, || util::copy(img, &disk))?;
+    for c in copy {
+        timing::time(Phase::ImageOther, &name, || seed_boot_dir(&disk, c, "roms"))?;
+    }
+    let live = cache().join("serial").join(format!("{name}.log"));
+    let png = qemu::png_path(&name);
+    let r = qemu::run_session_on(fw, media, &disk, &qemu::log_path(&name), Duration::from_secs(60), &name, &[], "vice.ready: READY", |q| {
+        settle_screen(q, &png, &live, 10, &|p, l| screenshot::check_vice_screen(p, l, &start)).map_err(|e| format!("{e} ({})", png.display()))
+    });
+    let _ = std::fs::remove_file(&disk);
+    let (log, screen) = match r {
+        Ok(x) => x,
+        Err(e) => return fail(name, e),
+    };
+    let mut problems = Vec::new();
+    if let Err(e) = &screen {
+        problems.push(e.clone());
+    }
+    let n = vice_rom_count();
+    for w in [format!("{n} VICE ROMs recognised, 0 other ROM files, 0 damaged; missing for x64sc: none"), "roms: recognised: ".into()] {
+        if !log.contains(&w) {
+            problems.push(format!("kernel log lacks {w:?} (has {:?})", log.lines().find(|l| l.contains("roms: /vol")).unwrap_or("no roms: line")));
+        }
+    }
+    if let Some(l) = log.lines().find(|l| l.contains("roms: no 1541 ROM") || l.contains("not the original")) {
+        problems.push(format!("kernel log has {l:?}"));
+    }
+    Ok(if problems.is_empty() {
+        CaseResult { suite: "qemu", name, ok: true, detail: format!("{n} ROMs from the stick; {}", screen.unwrap_or_default()) }
+    } else {
+        CaseResult { suite: "qemu", name, ok: false, detail: problems.join("; ") }
+    })
+}
+
 /// A wrong, untrusted TSC frequency (`test.tsc.khz=6000`): the boot must
 /// reach READY without the stall screen, the watchdog counting timer ticks.
 fn bad_tsc_case(fw: Fw, img: &Path) -> R<CaseResult> {
@@ -1700,6 +1862,51 @@ fn qemu_suite(results: &mut Results, parallel: usize) -> R<()> {
     if selected("nonic-uefi") {
         let w = im.base(&k, "viceboot")?;
         jobs.push(job("nonic-uefi", vec![w.clone()], move || nonic_case(Fw::Uefi, &w)));
+    }
+    // ADR 0035: the release image (no ROMs), with and without the ROMs
+    // copied onto the stick as README.md says.
+    let release_cases = ["release-noroms-uefi", "release-damaged-uefi", "release-vicewin-usb-uefi", "release-wholefolder-bios"];
+    if release_cases.iter().any(|n| selected(n)) {
+        let rel = timing::time(Phase::ImageOther, "release", || release::build_images(&k, &im.dir, "release-test", "test"))?;
+        let img = rel.img;
+        if selected("release-noroms-uefi") {
+            let w = img.clone();
+            let want = vec![
+                "roms: /vol/boot/roms searched: 0 VICE ROMs recognised, 0 other ROM files, 0 damaged; missing for x64sc: kernal-901227-03.bin basic-901226-01.bin chargen-901225-01.bin".to_string(),
+                "roms: no 1541 ROM".to_string(),
+            ];
+            jobs.push(job("release-noroms-uefi", vec![img.clone()], move || release_message_case("release-noroms-uefi", &w, &[], &want)));
+        }
+        if selected("release-damaged-uefi") {
+            let w = img.clone();
+            let rom = |n: &str| std::fs::read(util::root().join("vice/data").join(n)).map_err(|e| format!("{n}: {e}"));
+            let mut kernal = rom("C64/kernal-901227-03.bin")?;
+            kernal[0x1000] ^= 0x01; // one bit off
+            let seed = vec![
+                ("roms/basic-901226-01.bin", rom("C64/basic-901226-01.bin")?),
+                ("roms/chargen-901225-01.bin", rom("C64/chargen-901225-01.bin")?),
+                ("roms/kernal-901227-03.bin", kernal),
+            ];
+            let want = vec![
+                "roms: /vol/boot/roms/kernal-901227-03.bin: not the original kernal-901227-03.bin".to_string(),
+                "2 VICE ROMs recognised, 0 other ROM files, 1 damaged; missing for x64sc: kernal-901227-03.bin".to_string(),
+            ];
+            jobs.push(job("release-damaged-uefi", vec![img.clone()], move || {
+                let seed: Vec<(&str, Vec<u8>)> = seed.into_iter().collect();
+                release_message_case("release-damaged-uefi", &w, &seed, &want)
+            }));
+        }
+        if selected("release-vicewin-usb-uefi") || selected("release-wholefolder-bios") {
+            let top = vice_windows_folder()?;
+            if selected("release-vicewin-usb-uefi") {
+                let (w, copy) = (img.clone(), vec![top.join("C64"), top.join("DRIVES")]);
+                jobs.push(job("release-vicewin-usb-uefi", vec![img.clone()], move || release_roms_case("release-vicewin-usb-uefi", Fw::Uefi, Media::UsbStick, &w, &copy)));
+            }
+            if selected("release-wholefolder-bios") {
+                let (w, copy) = (img.clone(), vec![top.clone()]);
+                jobs.push(job("release-wholefolder-bios", vec![img.clone()], move || release_roms_case("release-wholefolder-bios", Fw::Bios, Media::ImgWritable, &w, &copy)));
+            }
+        }
     }
     if selected("nonet-uefi") {
         let w = im.variant(&k, "viceboot", "nonet", Some("nonet"))?;
@@ -2621,8 +2828,8 @@ const AREAS: &[(&str, &[&str], &[&str])] = &[
     ("audio", &["kernel/src/audio/", "shared/hda/", "xtask/src/wav.rs"], &["ktest-audio", "vice-audio-menu", "debug-console-", "ktest-vicemedia"]),
     (
         "vice",
-        &["vice-port/", "vice/", "kernel/src/vicerun.rs", "xtask/src/vice.rs", "xtask/src/c64media.rs", "xtask/src/testprogs.rs", "xtask/src/vicemon.rs", "xtask/src/wic64test.rs", "xtask/src/screenshot.rs"],
-        &["ktest-vice", "vice-", "ktest-wic64", "ktest-testprogs", "debug-console-vice", "harness-rejects-wrong-screenshot", "nonic-"],
+        &["vice-port/", "vice/", "kernel/src/vicerun.rs", "kernel/src/romset.rs", "shared/romset/", "xtask/src/release.rs", "README", "xtask/src/vice.rs", "xtask/src/c64media.rs", "xtask/src/testprogs.rs", "xtask/src/vicemon.rs", "xtask/src/wic64test.rs", "xtask/src/screenshot.rs"],
+        &["ktest-vice", "vice-", "ktest-wic64", "ktest-testprogs", "debug-console-vice", "harness-rejects-wrong-screenshot", "nonic-", "release-"],
     ),
     ("user", &["kernel/src/user/", "userland/", "xtask/src/userland.rs", "xtask/src/musl.rs", "xtask/src/cxx.rs"], &["ktest-user-", "ktest-usernet", "ktest-vicerun", "ktest-vice-", "nonic-"]),
     (
@@ -2685,7 +2892,7 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Results) {
-    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "xtask"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "romset", "xtask"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;

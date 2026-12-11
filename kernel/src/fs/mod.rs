@@ -547,12 +547,12 @@ pub fn report() {
         None => kprintln!("fs.ramdisk: {} files, {} KiB, mounted at /", r.files, r.bytes / 1024),
         Some(p) => kprintln!("fs.ramdisk: none ({p})"),
     }
-    let roms: Vec<String> = read_dir("/roms").map(|v| v.into_iter().map(|e| e.name).collect()).unwrap_or_default();
-    if roms.is_empty() {
-        kprintln!("fs.roms: none");
-    } else {
-        kprintln!("fs.roms: {}", roms.join(" "));
-    }
+    // The ROMs VICE sees: built into the ramdisk (development images) and
+    // copied from the stick's `roms` folder (ADR 0035; empty until VICE's
+    // start has looked).
+    let count = |d: &str| read_dir(d).map(|v| v.iter().filter(|e| e.name.ends_with(".bin")).count()).unwrap_or(0);
+    let stick = if crate::romset::searched() { alloc::format!("{} + {}", count("/romset/C64"), count("/romset/DRIVES")) } else { "not searched yet".into() };
+    kprintln!("fs.roms: built in {} + {}, from the stick {stick} (C64 + drives)", count("/vice/C64"), count("/vice/DRIVES"));
     for (at, kind) in mounts() {
         kprintln!("fs.mount: {at} {kind}");
     }

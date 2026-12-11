@@ -1,7 +1,13 @@
 # roms/ (git-ignored except this file)
 
 ROM images are copyrighted (Commodore, today Cloanto) and are **never committed**.
-`cargo xtask build` takes them from here and puts them on the image's `/roms`.
+`cargo xtask build` and the test suites take them from here and put them into the image's
+ramdisk (`/vice/C64`, `/vice/DRIVES`): **development images, never publish them.**
+
+Release images (`cargo xtask release <version>`) carry no ROMs. Their users copy the `C64` and
+`DRIVES` folders of VICE for Windows into the folder `roms` **on the stick**, and the kernel
+loads them from there (ADR 0035, `README.md` step 2). That works with development images too: ROMs
+on the stick come after the built-in ones.
 
 Expected files (names as used by VICE 3.10):
 
@@ -27,5 +33,5 @@ CMD FD-2000/FD-4000 and CMD HD (`dos2000`, `dos4000`, `dosCMDHD`), the parallel-
 variants (SpeedDOS, Dolphin DOS, ProfDOS…), JiffyDOS. They work once their files are put
 here (owner's own copies). 1551 (Plus/4) and 1571CR (C128) are not needed by x64sc.
 
-The build checks every file against the known checksums of the original Commodore
-revisions (the list goes into `docs/resources.md` in Phase 0).
+The names, sizes and SHA-1 checksums of these files (VICE 3.10) are in `shared/romset`; the
+kernel recognises the ROMs on the stick by them.

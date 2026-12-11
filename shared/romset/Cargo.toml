@@ -1,0 +1,9 @@
+[package]
+name = "romset"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "The Commodore ROM files VICE 3.10 uses, recognised by SHA-1, and where VICE looks for them (ADR 0035)."
+
+[dependencies]

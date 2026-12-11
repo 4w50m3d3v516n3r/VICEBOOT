@@ -170,6 +170,29 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
     Ok(roms)
 }
 
+/// The ramdisk of a release image (ADR 0035): the `/selftest` fixture, VICE
+/// and its data files, and nothing else: no ROMs, no test programs, no
+/// reference frames (rendered with the ROMs).
+pub fn write_ramdisk_release(path: &Path) -> R<()> {
+    let mut w = ustar::Writer::new();
+    let wr = |e: ustar::WriteError| format!("ramdisk: {e:?}");
+    w.dir("selftest").map_err(wr)?;
+    for (n, &(name, len)) in testpattern::RAMDISK_FIXTURE.iter().enumerate() {
+        let data: Vec<u8> = (0..len).map(|i| testpattern::ramdisk_fixture_byte(n, i)).collect();
+        w.file(name, &data).map_err(wr)?;
+    }
+    w.dir("bin").map_err(wr)?;
+    let x64sc = crate::vice::x64sc()?;
+    w.file("bin/x64sc", &std::fs::read(&x64sc).map_err(|e| format!("read {}: {e}", x64sc.display()))?).map_err(wr)?;
+    w.dir("vice").map_err(wr)?;
+    w.dir("vice/C64").map_err(wr)?;
+    w.dir("vice/DRIVES").map_err(wr)?;
+    for (name, data) in crate::vice::data_files_without_roms()? {
+        w.file(&format!("vice/{name}"), &data).map_err(wr)?;
+    }
+    std::fs::write(path, w.finish()).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
 pub fn build_img(p: &Payload, out: &Path) -> R<()> {
     build_img_as(p, out, false)
 }

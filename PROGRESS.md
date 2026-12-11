@@ -263,6 +263,14 @@ Open / not yet verified:
 - [x] Owner test on the real PC (2026-12-02): the menu works; feedback: no visible way to save the settings (they were only saved silently when the menu closed after a change). Added to the main menu: **Save settings** (confirmation with the file path; warns when /config is only in RAM), **Save settings on exit** (on by default), **Load saved settings**. Test: `ktest-vice` `settings_menu_save_item` (on-exit off → nothing saved; Save settings → saved and confirmed).
 - Results 2026-12-02: QEMU suite 115/115 (new: `vice-settings-menu-{bios,uefi}`, three menu tests in `ktest-vice`); after the save items 114/115 (`ktest-audio-bios` flake, see Known failures; passes on rerun). VirtualBox not rerun for Phase 10 yet.
 
+## Release v0.1.0 (owner request 2026-12-11, ADR 0035), in progress
+
+- [x] ROMs from the stick: the kernel copies every VICE ROM it finds in the stick's `roms` folder (recognised by SHA-1, `shared/romset`) into `/romset`; VICE gets `-directory /vice:/romset`. Damaged copies are named; without the C64 ROMs a message screen explains the three steps (English + German) and the kernel log is saved to the stick. `fs.roms:` now counts built-in and stick ROMs.
+- [x] `cargo xtask release <version>`: images without ROMs (normal + debug, MBR), README.txt/LIESMICH.txt/LICENSE.txt/THIRD-PARTY-NOTICES.txt/VERSION.txt and `roms\LIES-MICH_READ-ME.txt` on the stick, zips + SHA256SUMS in `out/release/<version>/`; every image searched for pieces of every ROM (guard with positive-control tests). `v0.1.0`: two zips of 5.7 MiB.
+- [x] README.md (English) and README.de.md (German): what it is, status, writing the stick, **getting the ROMs from VICE for Windows** step by step, booting, keys, folders, troubleshooting, building, licence.
+- [x] Tests: `release-noroms-uefi`, `release-damaged-uefi`, `release-vicewin-usb-uefi` (the `C64` + `DRIVES` folders as the README says, from a USB stick: 24 ROMs, screen as on Linux), `release-wholefolder-bios` (the whole VICE folder), host `romset` (4 tests incl. "whole VICE folder: no other machine's ROM taken") and the guard's tests in `host-xtask`. `test quick` 104/104.
+- [ ] Full `test qemu` and `test vbox`, owner hardware test of the release image with ROMs copied in Windows, GitHub release (owner approval).
+
 ## VICE features (owner goal 2026-12-02: as many of VICE's original features as possible; WiC64 first)
 
 Audit and work list: `docs/vice-features.md` (order agreed with the owner).

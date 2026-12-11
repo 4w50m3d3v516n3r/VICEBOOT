@@ -55,5 +55,5 @@ fn vice_options_leave_the_monitor_to_the_settings() {
     let a = vicerun::args().join(" ");
     assert!(!a.contains("binarymonitor"), "{a}");
     assert!(a.contains("-sounddev viceboot"), "{a}");
-    assert!(a.ends_with("-directory /vice"), "-directory must come last: {a}");
+    assert!(a.ends_with("-directory /vice:/romset"), "-directory must come last, with the stick's ROMs (ADR 0035): {a}");
 }

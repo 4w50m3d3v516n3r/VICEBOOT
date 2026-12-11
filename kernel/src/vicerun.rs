@@ -25,7 +25,10 @@ const ERROR_SCREEN_MS: u64 = 5000;
 pub fn message_screen(title: &str, body: &str) {
     use crate::panic_screen::{BG, FG, TITLE_BG};
     let Some(fb) = FB.get() else { return };
-    let scale = crate::console::scale_for(fb);
+    // Large letters only if the longest line fits (1024 pixels wide: 64
+    // columns at scale 2; the ROM instructions are 70 wide).
+    let widest = body.lines().chain([title]).map(|l| l.chars().count() as u32).max().unwrap_or(0) + 2;
+    let scale = if widest * GLYPH * 2 <= fb.width { crate::console::scale_for(fb) } else { 1 };
     let th = GLYPH * scale * 3;
     fb.fill(BG);
     fb.fill_rect(0, 0, fb.width, th, TITLE_BG);
@@ -54,13 +57,11 @@ fn check() -> Result<(), String> {
     if fs::metadata("/bin/x64sc").is_err() {
         return Err("/bin/x64sc is missing from the ramdisk.".into());
     }
-    let c64: Vec<String> = fs::read_dir("/vice/C64").map(|v| v.into_iter().map(|e| e.name).collect()).unwrap_or_default();
-    for (what, prefix) in [("KERNAL", "kernal-"), ("BASIC", "basic-"), ("character", "chargen-")] {
-        if !c64.iter().any(|n| n.starts_with(prefix)) {
-            return Err(format!(
-                "The C64 {what} ROM is missing.\n\nVICEBOOT does not include the Commodore ROMs. Put them into roms/\nwhen building the image (see roms/README.md): kernal-901227-03.bin,\nbasic-901226-01.bin, chargen-901225-01.bin and a 1541 ROM."
-            ));
-        }
+    // The ROMs: built into the ramdisk (development images) or from the
+    // stick's `roms` folder (ADR 0035).
+    let r = crate::romset::load();
+    if !r.missing.is_empty() {
+        return Err(crate::romset::missing_text(&r));
     }
     Ok(())
 }
@@ -76,8 +77,10 @@ pub fn args() -> Vec<&'static str> {
         // The binary monitor for development tools (SPEC §5: TCP port 6502) is
         // on by default on VICEBOOT (overlay ui.c), not forced here: the
         // settings menu can turn it off and that is saved (ADR 0019).
+        // VICE's own data (and the ROMs of development images), then the ROMs
+        // from the stick's `roms` folder (ADR 0035).
         "-directory",
-        "/vice",
+        "/vice:/romset",
     ]
 }
 
@@ -175,6 +178,10 @@ pub fn run_forever() -> ! {
         kprintln!("vice: cannot start: {}", e.lines().next().unwrap_or(""));
         crate::watchdog::disarm();
         message_screen("VICEBOOT: CANNOT START VICE", &e);
+        // The `roms:` lines onto the stick, for a bug report (no process
+        // runs, so no system call saves it later).
+        crate::logsave::enable();
+        crate::logsave::save("VICE cannot start");
         crate::exit::announce_pass_hold();
         loop {
             crate::cpu::idle();

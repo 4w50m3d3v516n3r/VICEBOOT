@@ -538,10 +538,22 @@ pub fn x64sc() -> R<PathBuf> {
 /// files, and the ROMs from `roms/` under the names VICE looks for by default
 /// (C64 ROMs in `C64/`, drive ROMs in `DRIVES/`). Paths are relative to it.
 pub fn data_files() -> R<Vec<(String, Vec<u8>)>> {
+    data_files_with(true)
+}
+
+/// `data_files` without any ROM: what a release image carries (ADR 0035).
+pub fn data_files_without_roms() -> R<Vec<(String, Vec<u8>)>> {
+    data_files_with(false)
+}
+
+fn data_files_with(roms: bool) -> R<Vec<(String, Vec<u8>)>> {
     let read = |p: &Path| std::fs::read(p).map_err(|e| format!("read {}: {e}", p.display()));
     let mut v = Vec::new();
     for f in DATA_C64 {
         v.push((format!("C64/{f}"), read(&root().join("vice/data/C64").join(f))?));
+    }
+    if !roms {
+        return Ok(v);
     }
     if let Ok(rd) = std::fs::read_dir(root().join("roms")) {
         let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();

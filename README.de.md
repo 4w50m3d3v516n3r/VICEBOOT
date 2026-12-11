@@ -1,0 +1,217 @@
+# VICEBOOT
+
+**Ein PC, der direkt als Commodore 64 startet.** VICEBOOT ist ein kleines Betriebssystem für
+x86-64-PCs, das den C64-Emulator [VICE](https://vice-emu.sourceforge.io) (x64sc) direkt von einem
+USB-Stick startet: kein Windows, kein Linux, keine Installation. Etwa zwei Sekunden nach dem
+Einschalten erscheint `READY.`, und Sie tippen auf der PC-Tastatur wie auf einem C64.
+
+*English version: [README.md](README.md)*
+
+> **Wichtig: VICEBOOT enthält die Commodore-ROMs nicht.** Sie kopieren sie selbst aus dem
+> kostenlosen VICE-Download für Windows auf den Stick. Das dauert etwa fünf Minuten und ist in
+> [Schritt 2](#schritt-2-die-c64-roms-aus-vice-für-windows-auf-den-stick-kopieren) Schritt für
+> Schritt beschrieben.
+
+## Stand
+
+Dies ist eine frühe Version (`v0.1.0`). Sie läuft auf den PCs, auf denen sie getestet wurde, viele
+PCs sind aber noch nicht ausprobiert.
+
+Was heute funktioniert:
+
+- startet auf UEFI-PCs und auf PCs mit klassischem BIOS (CSM) von einem USB-Stick;
+- VICE x64sc in Echtzeit mit Ton (Intel HD Audio), PC-Tastatur, USB-Gamepads als Joysticks,
+  USB-Maus als 1351-Maus;
+- das Einstellungsmenü auf **F12** im C64-Stil: Laufwerke, Module, Joysticks, Bild, Ton,
+  C64-Modell, Netzwerk, Snapshots und ein Datei-Browser, der Programme und Disk-Images startet;
+- Einstellungen, Snapshots, gespeicherte Disks, Druckerausgaben und Protokolle landen auf dem
+  Stick;
+- Netzwerk über Ethernet (Intel, Realtek, virtio, USB-Adapter mit CDC ECM): WiC64, RS232 über
+  TCP, VICEs Fern-Monitor.
+
+Noch nicht: echte C64-Hardware über USB (Diskettenlaufwerke, Module), WLAN, USB-Soundkarten.
+Getestete Rechner: [docs/hardware-compat.md](docs/hardware-compat.md).
+
+## Was Sie brauchen
+
+- Einen 64-Bit-PC (x86-64), dessen Firmware von USB starten kann. **Secure Boot muss aus sein.**
+- Einen USB-Stick mit mindestens 256 MB. **Beim Schreiben von VICEBOOT wird alles darauf
+  gelöscht.**
+- Einen Windows-PC, um den Stick vorzubereiten (Linux geht auch, siehe unten).
+- Ein Netzwerkkabel, falls Sie Netzwerkfunktionen nutzen möchten (optional).
+
+## Kurzfassung
+
+1. `viceboot-v0.1.0.zip` von der Release-Seite laden und entpacken.
+2. `viceboot-v0.1.0.img` mit [Rufus](https://rufus.ie) auf den USB-Stick schreiben.
+3. VICE für Windows laden und dessen Ordner `C64` und `DRIVES` in den Ordner `roms` auf dem Stick
+   kopieren.
+4. Den PC vom Stick starten.
+
+Die Schritte im Einzelnen:
+
+## Schritt 1: Das Image auf den USB-Stick schreiben
+
+1. `viceboot-v0.1.0.zip` von der Release-Seite (*Assets*) herunterladen und entpacken
+   (Rechtsklick → *Alle extrahieren*). Darin ist `viceboot-v0.1.0.img`.
+2. Rufus von <https://rufus.ie> laden (die portable Version genügt) und starten.
+3. *Laufwerk*: Ihren USB-Stick auswählen. Laufwerksbuchstaben und Größe genau prüfen: dieses
+   Laufwerk wird gelöscht.
+4. *Startart*: **AUSWAHL** → `viceboot-v0.1.0.img`. Fragt Rufus, wie das Image geschrieben werden
+   soll, **„Im DD-Abbild-Modus schreiben“** wählen.
+5. **START**, die Warnung bestätigen und warten, bis Rufus *BEREIT* meldet.
+
+Statt Rufus geht auch [balenaEtcher](https://etcher.balena.io) („Flash from file“ → die `.img` →
+der Stick → „Flash!“). Unter Linux: `sudo dd if=viceboot-v0.1.0.img of=/dev/sdX bs=4M
+conv=fsync status=progress` (`/dev/sdX` ist der ganze Stick, keine Partition).
+
+Danach zeigt Windows den Stick als Laufwerk **VICEBOOT**. Öffnen Sie es: Sie sehen die Ordner
+`boot`, `EFI`, `roms`, `config`, `disks`, `logs`, `output` und einige Textdateien. Der Ordner
+`roms` ist noch leer.
+
+## Schritt 2: Die C64-ROMs aus VICE für Windows auf den Stick kopieren
+
+Ein C64 braucht drei Programme aus Commodores ROM-Chips: den **KERNAL**, das **BASIC** und den
+**Zeichensatz**. Das Diskettenlaufwerk 1541 braucht ein eigenes ROM. Diese Dateien sind
+urheberrechtlich geschützt (Commodore, heute Cloanto), deshalb darf VICEBOOT sie nicht
+mitliefern. VICE für Windows bringt sie alle mit, und Sie kopieren sie von dort.
+
+1. **VICE für Windows herunterladen.** <https://vice-emu.sourceforge.io> öffnen, *Download* →
+   *Binary distributions* → *Windows*, und **VICE 3.10 (64bit GTK3)** laden: die Datei
+   `GTK3VICE-3.10-win64.zip` (etwa 47 MB). Die SDL2-Version (`SDL2VICE-3.10-win64.zip`) geht
+   genauso.
+2. **Entpacken.** Rechtsklick auf die ZIP-Datei → *Alle extrahieren* → *Extrahieren*. Sie
+   erhalten einen Ordner `GTK3VICE-3.10-win64`.
+3. **Diesen Ordner öffnen.** Er enthält unter anderem die Ordner `bin`, `C64`, `DRIVES`, `C128`,
+   `VIC20` ... Sie brauchen nur **`C64`** und **`DRIVES`**.
+4. **Beide Ordner in den Ordner `roms` auf dem Stick kopieren.** `C64` und `DRIVES` markieren
+   (Strg-Klick), *Kopieren*, auf dem Stick den Ordner `roms` öffnen, *Einfügen*.
+5. **Prüfen:** auf dem Stick gibt es jetzt
+
+   ```text
+   VICEBOOT (Stick)
+   └── roms
+       ├── C64
+       │   ├── basic-901226-01.bin
+       │   ├── chargen-901225-01.bin
+       │   ├── kernal-901227-03.bin
+       │   └── ... (weitere Dateien: Paletten, Tastaturbelegungen, andere ROM-Versionen)
+       └── DRIVES
+           ├── dos1541-325302-01+901229-05.bin
+           ├── dos1541ii-251968-03.bin
+           └── ... (andere Laufwerke)
+   ```
+
+6. **Den Stick sicher auswerfen** (Explorer: Rechtsklick auf das Laufwerk → *Auswerfen*), damit
+   Windows alles fertig schreibt.
+
+Gut zu wissen:
+
+- Sie können stattdessen auch den ganzen Ordner `GTK3VICE-3.10-win64` nach `roms` kopieren:
+  VICEBOOT findet die ROMs auch in Unterordnern. Einzelne Dateien gehen ebenfalls: die drei
+  C64-Dateien und `dos1541-325302-01+901229-05.bin` direkt in `roms` genügen.
+- VICEBOOT erkennt die ROMs an ihrem **Inhalt** (Prüfsumme), nicht am Namen. Eine Datei mit dem
+  Namen eines VICE-ROMs, aber anderem Inhalt (andere Version, beschädigte Kopie), wird nicht
+  benutzt, und der Startbildschirm nennt sie.
+- Die übrigen Dateien in diesen Ordnern (Paletten, Tastaturbelegungen, ...) werden ignoriert;
+  VICEBOOT hat eigene.
+- Eigene ROMs (zum Beispiel JiffyDOS) gehen auch: nach `roms\C64` oder `roms\DRIVES` legen und
+  unter F12 → *Machine* → *ROM files* auswählen.
+- Die ROMs werden bei jedem Start vom Stick gelesen. Sonst muss am Stick nichts geändert werden.
+- Andere Quellen: das VICE-Quellarchiv `vice-3.10.tar.gz` enthält dieselben Dateien in
+  `data/C64` und `data/DRIVES`. Die VICE-Pakete mancher Linux-Distributionen kommen **ohne**
+  ROMs.
+
+**Fehlen die ROMs**, zeigt VICEBOOT einen blauen Bildschirm *VICEBOOT: CANNOT START VICE*, der die
+fehlenden Dateien nennt und diese Schritte auf Englisch und Deutsch wiederholt. Ordner kopieren,
+dann den PC erneut vom Stick starten.
+
+## Schritt 3: Den PC vom Stick starten
+
+1. Stick einstecken (bei Bedarf auch das Netzwerkkabel) und den PC einschalten.
+2. Das Startmenü öffnen: meist **F12**, **F11**, **F8** oder **Esc** direkt nach dem Einschalten
+   (je nach PC). Den USB-Stick auswählen (bei UEFI-PCs den Eintrag, der mit *UEFI:* beginnt).
+3. Verweigert der PC den Start: ins Firmware-Setup gehen (meist **Entf** oder **F2**) und
+   **Secure Boot ausschalten**. Alte PCs ohne UEFI brauchen *CSM* / *Legacy Boot* an.
+
+Nach etwa zwei Sekunden erscheint der C64-Startbildschirm mit `READY.`.
+
+Hat der PC keine Netzwerkkarte, die VICEBOOT unterstützt, erscheinen unten für 10 Sekunden zwei
+Zeilen: *No network card detected: WiC64, RS232/TCP, monitors won't work.* Alles andere
+funktioniert normal.
+
+## VICEBOOT benutzen
+
+| PC-Taste | C64 / VICEBOOT |
+|---|---|
+| **F12** | Einstellungsmenü (Cursortasten, Eingabe, Esc = zurück) |
+| Esc | RUN/STOP |
+| Bild ↑ | RESTORE |
+| Strg links | C= (Commodore-Taste) |
+| Tab | CTRL |
+| Pos1 | CLR/HOME |
+| Rücktaste | INST/DEL |
+| F1–F8 | F1–F8 |
+
+Die Tasten wirken nach ihrer **Lage** (die Taste neben `1` ist immer das C64-`←`), so wie
+C64-Spiele es erwarten. F12 → *Keyboard* schaltet auf symbolische Belegung um (eine Taste tippt,
+was auf ihr steht) und zwischen US- und deutscher Tastatur. Die vollständige Tabelle:
+[docs/keymap.md](docs/keymap.md).
+
+- **Joysticks:** USB-Gamepads sind C64-Joysticks; das erste steckt in Port 2 (die meisten Spiele
+  nutzen Port 2). F12 → *Joysticks and gamepads* tauscht die Ports.
+- **Ihre C64-Programme:** `.d64`, `.prg`, `.t64`, `.crt` ... in den Ordner `disks` auf dem Stick
+  kopieren. Starten mit F12 → *File browser (autostart)*.
+- **Speichern:** im Menü geänderte Einstellungen werden beim Schließen gespeichert (F12 → *Save
+  settings* speichert sofort). Snapshots, gespeicherte Disks und Druckerausgaben landen ebenfalls
+  auf dem Stick.
+- **Ausschalten:** einfach den PC ausschalten. Nach dem Speichern ein paar Sekunden warten.
+- **Netzwerk:** mit Netzwerkkabel bekommt VICEBOOT eine Adresse von Ihrem Router (DHCP). Eine
+  feste Adresse lässt sich unter F12 → *Network* einstellen.
+
+### Die Ordner auf dem Stick
+
+| Ordner | Inhalt |
+|---|---|
+| `roms` | die Commodore-ROMs, die Sie kopiert haben (Schritt 2) |
+| `disks` | Ihre C64-Dateien; Disks und Dateien, die der C64 speichert |
+| `config` | Einstellungen (`vice\.config\vice\vicerc`, `network.conf`), Snapshots |
+| `logs` | `vice.log`, `kernel.log`, `crash.txt` (bitte einem Fehlerbericht beilegen) |
+| `output` | Druckerausgaben |
+| `boot`, `EFI` | das System selbst: **nicht verändern** |
+
+## Wenn etwas nicht klappt
+
+- **Blauer Bildschirm „CANNOT START VICE“:** die ROMs fehlen oder sind beschädigt. Siehe
+  [Schritt 2](#schritt-2-die-c64-roms-aus-vice-für-windows-auf-den-stick-kopieren).
+- **Der PC startet nicht vom Stick:** Secure Boot muss aus sein; den Stick im Startmenü wählen;
+  den anderen Eintrag (UEFI / nicht UEFI) desselben Sticks probieren.
+- **Schwarzer Bildschirm:** nach 8 Sekunden zeigt VICEBOOT einen blauen Bildschirm „boot stalled“
+  mit Einzelheiten; bitte fotografieren. Das Release enthält außerdem
+  `viceboot-v0.1.0-debug.zip`: dasselbe System, das beim Start sein Protokoll auf dem Bildschirm
+  zeigt. Dieses Image genauso schreiben (und die ROMs erneut kopieren).
+- **Fehlerberichte:** am meisten helfen die Dateien in `logs` auf dem Stick, das PC-Modell und ein
+  Foto des Bildschirms.
+
+Mehr zu echten PCs: [docs/usb-stick.md](docs/usb-stick.md) (Englisch).
+
+## Aus dem Quelltext bauen
+
+VICEBOOT wird unter Windows 11 mit WSL2 (Ubuntu 24.04) gebaut: [SETUP.md](SETUP.md). Für
+Entwicklungs-Images die ROM-Dateien nach `roms/` legen (siehe [roms/README.md](roms/README.md)),
+dann `cargo xtask build`. `cargo xtask release v0.1.0` erzeugt die Release-Images **ohne** ROMs,
+`cargo xtask test qemu` startet die Testsuite. Entwurfsentscheidungen stehen in
+[docs/adr/](docs/adr/), der Fortschritt in [PROGRESS.md](PROGRESS.md) (alles auf Englisch).
+
+## Lizenz
+
+VICEBOOT ist freie Software unter der GNU General Public License, Version 2 oder später
+([LICENSE](LICENSE)). Es enthält VICE (GPL-2.0-or-later) und weitere freie Software; deren
+Lizenzen stehen in `THIRD-PARTY-NOTICES.txt` auf dem Stick.
+
+Die Commodore-64-ROMs sind **nicht** Teil von VICEBOOT und fallen nicht unter dessen Lizenz. Sie
+sind urheberrechtlich geschützt (Commodore, heute Cloanto). VICEBOOT liest nur die Dateien, die
+Sie auf Ihren eigenen Stick kopiert haben.
+
+Commodore und Commodore 64 sind Marken ihrer jeweiligen Inhaber. VICEBOOT steht in keiner
+Verbindung zu ihnen oder zum VICE-Team.
