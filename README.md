@@ -7,6 +7,11 @@ from a USB stick: no Windows, no Linux, no installation. About two seconds after
 
 *Deutsche Fassung: [README.de.md](README.de.md)*
 
+![The C64 start screen on VICEBOOT](docs/images/c64-ready.png)
+
+*Two seconds after power-on: the C64 start screen (screenshots from the automated tests, QEMU at
+1280×800).*
+
 > **Important: VICEBOOT does not include the Commodore ROMs.** You copy them yourself from the
 > free VICE download for Windows onto the stick. That takes about five minutes and is described
 > step by step in [step 2](#step-2-copy-the-c64-roms-from-vice-for-windows-onto-the-stick).
@@ -26,6 +31,10 @@ Works today:
 - settings, snapshots, saved disks, printer output and logs are stored on the stick;
 - network over Ethernet (Intel, Realtek, virtio, USB adapters with CDC ECM): WiC64, RS232 over TCP,
   VICE's remote monitor.
+
+![The F12 settings menu](docs/images/settings-menu.png)
+
+*The settings menu on F12.*
 
 Not yet: real C64 hardware on USB (floppy drives, cartridges), Wi-Fi, USB sound cards.
 Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
@@ -121,6 +130,8 @@ Good to know:
 the missing files and repeats these steps in English and German. Copy the folders, then start
 the PC from the stick again.
 
+![The screen when the ROMs are missing](docs/images/no-roms.png)
+
 ## Step 3: Boot the PC from the stick
 
 1. Plug in the stick (and the Ethernet cable if you like) and switch the PC on.
@@ -133,6 +144,8 @@ After about two seconds you see the C64 start screen with `READY.`.
 
 If the PC has no network card that VICEBOOT supports, two lines appear at the bottom for 10 seconds:
 *No network card detected: WiC64, RS232/TCP, monitors won't work.* Everything else works normally.
+
+![The notice on a PC without a network card](docs/images/no-network-card.png)
 
 ## Using VICEBOOT
 
@@ -181,6 +194,9 @@ and German keyboards. The full table: [docs/keymap.md](docs/keymap.md).
 - **Black screen:** after 8 seconds VICEBOOT shows a blue screen "boot stalled" with details; take a
   photo. The release also contains `viceboot-v0.1.0-debug.zip`: the same system, but it shows its
   log on screen while starting. Write that image the same way (and copy the ROMs again).
+
+  ![The debug image's start log](docs/images/debug-log.png)
+
 - **Bug reports:** the files in `logs` on the stick, the PC model and a photo of the screen help
   most.
 

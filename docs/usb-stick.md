@@ -143,6 +143,8 @@ Your PC's own EFI system partitions are not shown. *System info* lists every par
 
 ## What you should see (Phase 9)
 
+![The C64 start screen](images/c64-ready.png)
+
 The C64 start screen, scaled to fill the screen: `**** COMMODORE 64 BASIC V2 ****`, `READY.` and
 a blinking cursor, after about 2 seconds (the C64's own cold start runs in warp mode until READY,
 then real time). Keyboard (positional layout, docs/keymap.md) and the first gamepad (port 2) are

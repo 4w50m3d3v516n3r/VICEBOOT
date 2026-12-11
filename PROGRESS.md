@@ -273,7 +273,9 @@ Open / not yet verified:
 - `test vbox` 2026-12-11: 42/43 (10 skipped with reasons); `ktest-time-efi` failed once ("3 RTC seconds took 2152 ms by apic timer": VirtualBox dropping timer interrupts under load, the known VirtualBox-only issue above), rerun alone PASS. Not pursued (VirtualBox is not the main target).
 - Release images rebuilt from `ed15b2c`: `out/release/v0.1.0/` (two zips of 5.7 MiB, no ROM inside).
 - Pushed 2026-12-11 (`a38939d`, tag `v0.1.0`); **draft** GitHub release `v0.1.0` with both zips and SHA256SUMS (uploaded digests match).
-- [ ] Owner hardware test of the release image with ROMs copied in Windows, GitHub release (owner approval).
+- [x] Owner hardware test 2026-12-11 (draft release image): works without ROMs (the instruction screen) and with the ROMs from VICE for Windows (owner: "Works"; PC not stated).
+- Screenshots from the test suite in `docs/images/`, shown in README.md, README.de.md and docs/usb-stick.md.
+- [ ] Publish the draft release (owner).
 
 ## VICE features (owner goal 2026-12-02: as many of VICE's original features as possible; WiC64 first)
 

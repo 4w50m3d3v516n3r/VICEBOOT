@@ -7,6 +7,11 @@ Einschalten erscheint `READY.`, und Sie tippen auf der PC-Tastatur wie auf einem
 
 *English version: [README.md](README.md)*
 
+![Der C64-Startbildschirm unter VICEBOOT](docs/images/c64-ready.png)
+
+*Zwei Sekunden nach dem Einschalten: der C64-Startbildschirm (Bildschirmfotos aus den
+automatischen Tests, QEMU mit 1280×800).*
+
 > **Wichtig: VICEBOOT enthält die Commodore-ROMs nicht.** Sie kopieren sie selbst aus dem
 > kostenlosen VICE-Download für Windows auf den Stick. Das dauert etwa fünf Minuten und ist in
 > [Schritt 2](#schritt-2-die-c64-roms-aus-vice-für-windows-auf-den-stick-kopieren) Schritt für
@@ -28,6 +33,10 @@ Was heute funktioniert:
   Stick;
 - Netzwerk über Ethernet (Intel, Realtek, virtio, USB-Adapter mit CDC ECM): WiC64, RS232 über
   TCP, VICEs Fern-Monitor.
+
+![Das Einstellungsmenü auf F12](docs/images/settings-menu.png)
+
+*Das Einstellungsmenü auf F12.*
 
 Noch nicht: echte C64-Hardware über USB (Diskettenlaufwerke, Module), WLAN, USB-Soundkarten.
 Getestete Rechner: [docs/hardware-compat.md](docs/hardware-compat.md).
@@ -126,6 +135,8 @@ Gut zu wissen:
 fehlenden Dateien nennt und diese Schritte auf Englisch und Deutsch wiederholt. Ordner kopieren,
 dann den PC erneut vom Stick starten.
 
+![Der Bildschirm, wenn die ROMs fehlen](docs/images/no-roms.png)
+
 ## Schritt 3: Den PC vom Stick starten
 
 1. Stick einstecken (bei Bedarf auch das Netzwerkkabel) und den PC einschalten.
@@ -139,6 +150,8 @@ Nach etwa zwei Sekunden erscheint der C64-Startbildschirm mit `READY.`.
 Hat der PC keine Netzwerkkarte, die VICEBOOT unterstützt, erscheinen unten für 10 Sekunden zwei
 Zeilen: *No network card detected: WiC64, RS232/TCP, monitors won't work.* Alles andere
 funktioniert normal.
+
+![Der Hinweis auf einem PC ohne Netzwerkkarte](docs/images/no-network-card.png)
 
 ## VICEBOOT benutzen
 
@@ -190,6 +203,9 @@ was auf ihr steht) und zwischen US- und deutscher Tastatur. Die vollständige Ta
   mit Einzelheiten; bitte fotografieren. Das Release enthält außerdem
   `viceboot-v0.1.0-debug.zip`: dasselbe System, das beim Start sein Protokoll auf dem Bildschirm
   zeigt. Dieses Image genauso schreiben (und die ROMs erneut kopieren).
+
+  ![Das Startprotokoll des Debug-Images](docs/images/debug-log.png)
+
 - **Fehlerberichte:** am meisten helfen die Dateien in `logs` auf dem Stick, das PC-Modell und ein
   Foto des Bildschirms.
 
