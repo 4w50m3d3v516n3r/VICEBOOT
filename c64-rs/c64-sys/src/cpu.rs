@@ -1,10 +1,15 @@
-//! The 6510's on-chip I/O port: direction at `$00`, data at `$01`.
+//! The processor (a 6510, a 6502 with a small extra port): its clock, and the
+//! switch for the memory it sees.
 //!
-//! Bits 0–2 of `$01` decide what the CPU sees at $A000–$BFFF, $D000–$DFFF
-//! and $E000–$FFFF (BASIC, I/O or character ROM, KERNAL, or RAM). Changing
-//! them can take away the memory the program, its interrupt handlers or
-//! the KERNAL run from, so writing is `unsafe`. Typed memory
-//! configurations with interrupt handling are in `c64-mem`.
+//! The C64 has 64 KB of RAM, but also ROM (BASIC, the KERNAL, the character set)
+//! and the chips' registers, and the 6510 can only address 64 KB. So some
+//! addresses exist twice, and address `$01` decides which one the processor sees.
+//! Switching the wrong one away crashes the program, therefore writing is
+//! `unsafe` here. **The crate `c64-mem` does it safely**; this module is what it
+//! is built on.
+//!
+//! Direction register at `$00`, data at `$01`. Bits 0–2 decide about $A000–$BFFF,
+//! $D000–$DFFF and $E000–$FFFF.
 
 use bitflags::bitflags;
 
@@ -28,13 +33,19 @@ bitflags! {
 }
 crate::flags_value!(CpuPort);
 
+/// Clock cycles per second of a PAL C64 (Europe).
+pub const PAL_HZ: u32 = 985_248;
+/// Clock cycles per second of an NTSC C64 (America).
+pub const NTSC_HZ: u32 = 1_022_727;
+
 const DDR: *mut u8 = 0x0000 as *mut u8;
 const PORT: *mut u8 = 0x0001 as *mut u8;
 
-/// Reads `$01`.
+/// Reads `$01`: what the processor sees now.
 ///
 /// ```ignore
-/// assert_eq!(c64_sys::cpu::port().bits() & 7, 7); // BASIC, I/O, KERNAL
+/// use c64::sys::cpu::{self, CpuPort};
+/// let kernal_is_there = cpu::port().contains(CpuPort::HIRAM);
 /// ```
 #[inline(always)]
 pub fn port() -> CpuPort {
@@ -50,8 +61,9 @@ pub fn port() -> CpuPort {
 /// banked out while its IRQ handler can run).
 ///
 /// ```ignore
+/// use c64::sys::cpu::{self, CpuPort};
 /// // BASIC ROM off: RAM at $A000-$BFFF.
-/// unsafe { c64_sys::cpu::set_port(CpuPort::HIRAM | CpuPort::CHAREN | CpuPort::CASSETTE_MOTOR_OFF) };
+/// unsafe { cpu::set_port(CpuPort::HIRAM | CpuPort::CHAREN | CpuPort::CASSETTE_MOTOR_OFF) };
 /// ```
 #[inline(always)]
 pub unsafe fn set_port(p: CpuPort) {
@@ -62,7 +74,7 @@ pub unsafe fn set_port(p: CpuPort) {
 /// KERNAL sets $2F).
 ///
 /// ```ignore
-/// assert_eq!(c64_sys::cpu::ddr(), 0x2F);
+/// assert_eq!(c64::sys::cpu::ddr(), 0x2F);
 /// ```
 #[inline(always)]
 pub fn ddr() -> u8 {
@@ -77,7 +89,7 @@ pub fn ddr() -> u8 {
 /// can change the memory configuration.
 ///
 /// ```ignore
-/// unsafe { c64_sys::cpu::set_ddr(0x2F) };
+/// unsafe { c64::sys::cpu::set_ddr(0x2F) };
 /// ```
 #[inline(always)]
 pub unsafe fn set_ddr(d: u8) {

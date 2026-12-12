@@ -1,29 +1,46 @@
-//! C64 hardware for Rust on the 6502 (rust-mos): VIC-II, SID, CIA 1/2, the
-//! CPU port, colour RAM and the memory map, as typed volatile registers.
+//! The C64's chips for Rust: picture (VIC-II), sound (SID), keyboard lines and
+//! timers (CIA 1 and 2), colour RAM and the processor's memory switch.
+//!
+//! **New to the C64?** Begin with the crate `c64`: it has the first program, and
+//! everything here under shorter names (`vic`, `sid`, `cia`, `color_ram`).
+//!
+//! # A sprite in a few lines
+//!
+//! A **sprite** is a small picture the VIC draws on top of the screen, wherever
+//! you want. This complete program makes a ball bounce around:
 //!
 //! ```ignore
-//! use c64_sys::vic::{self, Color, Sprite};
-//! vic::BORDER.write(Color::Black);
-//! vic::set_sprite_pos(Sprite::S0, 160, 100);
-//! let line = vic::raster_line();
+#![doc = include_str!("../examples/bouncing_ball.rs")]
 //! ```
 //!
-//! - Every register is a `const` with its address: an access is one `lda`
-//!   or `sta` with an absolute address, no pointer, no reference to I/O
-//!   memory (see [`reg`]).
-//! - Values are typed: colours are [`vic::Color`], bit registers are
-//!   `bitflags`, groups of registers are indexed by enums ([`vic::Sprite`],
-//!   [`sid::Voice`]) so no index is ever out of range.
-//! - Safe, except the CPU port ([`cpu::set_port`]), which can switch away
-//!   the memory the program runs from.
+//! # How registers look here
 //!
-//! The examples (marked `ignore`: rustdoc can't run 6502 code) are the
-//! calls the test programs in `c64-rs/tests/src/bin/sys_*.rs` make; those
-//! run in VICE (`cargo xtask test quick --area c64`).
+//! The chips are controlled through **registers**: addresses that aren't memory
+//! but switches. Each one is a constant with a name, and you `read()` and
+//! `write()` it:
 //!
-//! Why our own crate and not mos-hardware: ADR 0037.
+//! ```ignore
+//! vic::BORDER.write(Color::Black);        // the same as POKE 53280,0 in BASIC
+//! let color = vic::BACKGROUND0.read();
+//! vic::SPRITE_ENABLE.write(vic::Sprites::S0 | vic::Sprites::S1);
+//! ```
+//!
+//! - The compiler checks the values: a colour register takes a
+//!   [`Color`](vic::Color), not just any number, and there is no sprite 8.
+//! - For what needs several registers there are functions, such as
+//!   [`vic::set_sprite_pos`] and [`sid::start_note`]. Look for those first.
+//! - It costs nothing: `vic::BORDER.write(Color::Black)` becomes the two
+//!   instructions you would write in assembly, `lda #0` and `sta $d020`.
+//! - Everything is safe to call, except the memory switch
+//!   ([`cpu::set_port`]): it can take away the memory your program is in. The
+//!   crate `c64-mem` does that safely.
+//!
+//! The short examples in this documentation go inside a program that begins
+//! like the one above. All of them are compiled by the SDK's tests; the complete
+//! programs in `examples/` are also run, and their pictures compared.
 
 #![no_std]
+#![warn(missing_docs)]
 
 pub mod cia;
 pub mod color_ram;

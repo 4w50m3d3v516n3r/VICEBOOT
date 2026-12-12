@@ -88,10 +88,49 @@ fn count_frames(n: u16) {
     wait_frames(n);
 }
 
+/// `jmp (vector)` with the vector at $xxFF takes the high byte from $xx00: an even
+/// address can't be one. It depends on the program's size whether it goes wrong,
+/// so running isn't enough.
+fn vectors_are_even() {
+    unsafe extern "C" {
+        static c64_irq_old: u16;
+        static c64_irq_vec: u16;
+        static c64_nmi_vec: u16;
+    }
+    for a in [&raw const c64_irq_old, &raw const c64_irq_vec, &raw const c64_nmi_vec] {
+        assert!(a as u16 & 1 == 0, "vector at ${:x}", a as u16);
+    }
+}
+
 fn installs() {
     assert_eq!(word(0x0314), 0xEA31);
+    set_rasters(&[]); // installs by itself
+    let vector = word(0x0314);
+    assert!(vector < c64_mem::program_end());
+    install(); // a second time: nothing happens
+    assert_eq!(word(0x0314), vector);
+    uninstall();
+    assert_eq!(word(0x0314), 0xEA31);
     install();
-    assert!(word(0x0314) < c64_mem::program_end());
+    assert_eq!(word(0x0314), vector);
+}
+
+/// What `c64::main!` does when a program ends.
+fn exit_hook_uninstalls() {
+    extern "C" fn tick(_: CiaInterrupts) {
+        CALLS[0].set(CALLS[0].get() + 1);
+    }
+    assert_eq!(word(0x0314), 0xEA31);
+    set_cia1_handler(Some(tick)); // installs by itself
+    assert!(word(0x0314) != 0xEA31);
+    Timer::B1.start(5000, true);
+    wait_frames(2);
+    c64_mem::run_exit_hook();
+    assert_eq!(word(0x0314), 0xEA31);
+    clear();
+    wait_frames(2);
+    assert_eq!(all(&CALLS), [0; 4], "the timer's interrupt is still on");
+    Timer::B1.stop();
 }
 
 fn table_runs_every_frame() {
@@ -244,6 +283,7 @@ fn table_off_and_uninstall() {
 }
 
 c64_test::tests!(
+    vectors_are_even,
     installs,
     table_runs_every_frame,
     kernal_goes_on,
@@ -252,4 +292,5 @@ c64_test::tests!(
     cia1_timer_b,
     sprite_collision,
     table_off_and_uninstall,
+    exit_hook_uninstalls,
 );

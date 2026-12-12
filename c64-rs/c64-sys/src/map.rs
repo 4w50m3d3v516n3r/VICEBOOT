@@ -1,6 +1,20 @@
-//! The C64 memory map at start-up (`$01` = $37: BASIC, I/O and KERNAL
-//! visible). Sources: *Mapping the Commodore 64* (c64ref `c64mem`), the
-//! KERNAL and BASIC ROM listings in `c64-rom-src/`.
+//! The C64's memory map: what is at which address when the C64 starts.
+//!
+//! | Address | What is there |
+//! |---|---|
+//! | `$0000`–`$00FF` | zero page: memory with shorter, faster instructions |
+//! | `$0100`–`$01FF` | the processor's stack |
+//! | `$0200`–`$03FF` | variables of BASIC and the KERNAL |
+//! | `$0400`–`$07FF` | the screen (1000 bytes) and the sprite pointers |
+//! | `$0801`–`$CFFF` | your program, its variables and free memory |
+//! | `$D000`–`$DFFF` | the chips: VIC, SID, colour RAM, CIAs |
+//! | `$E000`–`$FFFF` | the KERNAL, the C64's built-in operating system |
+//!
+//! (BASIC is at `$A000`–`$BFFF` while the C64 waits for commands; a program made with
+//! this SDK switches it off and has that memory for itself.)
+//!
+//! Sources: *Mapping the Commodore 64* (c64ref `c64mem`), the KERNAL and BASIC
+//! listings in `c64-rom-src/`.
 
 /// Zero page; $02–$8F are BASIC's, $90–$FF the KERNAL's.
 pub const ZERO_PAGE: u16 = 0x0000;

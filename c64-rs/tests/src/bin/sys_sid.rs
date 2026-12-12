@@ -46,6 +46,27 @@ fn helpers_write_the_registers() {
     set_mode_volume(FilterMode::BAND_PASS | FilterMode::HIGH_PASS, 0x1A); // volume: 4 bits
 }
 
+fn notes() {
+    // 440 Hz: 440 * 2^24 / 985248 = 7492.51 (PAL), 7217.9 (NTSC).
+    const A4: u16 = frequency(440, c64_sys::cpu::PAL_HZ);
+    assert_eq!(A4, 7493);
+    assert_eq!(frequency(440, c64_sys::cpu::NTSC_HZ), 7218);
+    assert_eq!(frequency(0, c64_sys::cpu::PAL_HZ), 0);
+    assert_eq!(frequency(3848, c64_sys::cpu::PAL_HZ), 65525);
+    expect_sid_writes(&[(24, 0x0F)]);
+    set_volume(15);
+    // Gate off, then on: a note that still sounds starts again.
+    expect_sid_writes(&[(7, 0x42), (8, 0x1D), (11, 0x20), (11, 0x21)]);
+    start_note(Voice::V2, 0x1D42, VoiceControl::SAWTOOTH);
+    expect_sid_writes(&[(11, 0x20)]);
+    end_note(Voice::V2, VoiceControl::SAWTOOTH);
+    // GATE in the waveform makes no difference.
+    expect_sid_writes(&[(0, 1), (1, 0), (4, 0x10), (4, 0x11)]);
+    start_note(Voice::V1, 1, VoiceControl::TRIANGLE | VoiceControl::GATE);
+    expect_sid_writes(&[(4, 0x10)]);
+    end_note(Voice::V1, VoiceControl::TRIANGLE | VoiceControl::GATE);
+}
+
 fn registers_write_directly() {
     expect_sid_writes(&[(11, 0x41), (12, 0x0F), (13, 0xF0), (14, 1), (15, 2), (16, 3), (17, 4), (21, 7), (22, 0xFF), (23, 0xF7), (24, 0x0F)]);
     VOICE_CONTROL.get(Voice::V2).write(VoiceControl::GATE | VoiceControl::PULSE);
@@ -139,4 +160,4 @@ fn paddles() {
     assert_eq!(POTY.read(), 0xFF);
 }
 
-c64_test::tests!(voices, helpers_write_the_registers, registers_write_directly, clear_writes_all_25, osc3_waveforms, env3_envelope, paddles);
+c64_test::tests!(voices, helpers_write_the_registers, notes, registers_write_directly, clear_writes_all_25, osc3_waveforms, env3_envelope, paddles);

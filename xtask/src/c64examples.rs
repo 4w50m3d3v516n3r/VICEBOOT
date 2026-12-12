@@ -1,0 +1,541 @@
+//! The examples and the documentation of `c64-rs` (SPEC §6, first ground rule; ADR
+//! 0042). Cases:
+//!
+//! - `c64rs-example-<name>`: an example program of a crate, run in x64sc for a fixed
+//!   number of cycles; the last picture must be the one next to it
+//!   (`<crate>/examples/<name>.png`), pixel by pixel. `melody`: its notes, too.
+//! - `c64rs-doc-snippets`: every code block in the crates' documentation and in
+//!   `c64-rs/README.md` compiles.
+//! - `c64rs-docs`: the documentation builds without a warning (broken links, public items
+//!   without a description).
+//!
+//! `cargo xtask c64` builds examples for people: `.prg` files and the documentation.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::c64rs::target_dir;
+use crate::screenshot::Image;
+use crate::util::{R, cache, mkdirs, root, run};
+use crate::{CaseResult, Results, selected};
+
+/// How long an example runs before its picture is taken: 2.3 s for the start of the
+/// C64, the rest for the program. Enough for most.
+const CYCLES: u32 = 9_000_000;
+const LONGER: &[(&str, u32)] = &[("melody", 14_000_000)];
+
+/// Crate directories with documentation and examples.
+fn crates() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(root().join("c64-rs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("src/lib.rs").exists() && p.join("examples").is_dir())
+        .collect();
+    v.sort();
+    v
+}
+
+/// Name and source of every example.
+pub fn examples() -> R<Vec<(String, PathBuf)>> {
+    let mut v: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for c in crates() {
+        for e in std::fs::read_dir(c.join("examples")).map_err(|e| e.to_string())?.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "rs") {
+                let name = p.file_stem().unwrap().to_string_lossy().into_owned();
+                if let Some(other) = v.insert(name.clone(), p.clone()) {
+                    return Err(format!("two examples named {name}: {} and {} (cargo builds them into the same file)", other.display(), p.display()));
+                }
+            }
+        }
+    }
+    Ok(v.into_iter().collect())
+}
+
+fn build() -> R<()> {
+    let tc = crate::mos::ensure()?;
+    run(tc.cargo().current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", target_dir()).args(["build", "--release", "--examples", "--workspace", "--exclude", "c64-tests"]))
+}
+
+fn prg(name: &str) -> PathBuf {
+    target_dir().join("mos-unknown-none/release/examples").join(name)
+}
+
+struct Shown {
+    width: u32,
+    height: u32,
+    rgb: Vec<u8>,
+    sid: Vec<(u8, u8)>,
+}
+
+/// Runs an example and returns the last picture.
+///
+/// Without warp: with it VICE leaves out frames by the PC's clock, and the last picture
+/// would depend on how busy the PC is. But only with warp (or at 100 % speed) does it
+/// record the sound: `melody` runs a second time for that.
+fn show(name: &str) -> R<Shown> {
+    let (mut s, _) = run_vice(name, &["-speed", "1000"])?;
+    if name == "melody" {
+        s.sid = run_vice(name, &["-warp"])?.1;
+    }
+    Ok(s)
+}
+
+fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
+    let x64sc = crate::vice::x64sc()?;
+    let (sys, home) = crate::vice::stage_linux()?;
+    let dir = cache().join("c64rs-runs");
+    mkdirs(&dir)?;
+    let frame = dir.join(format!("example-{name}.frame"));
+    let sid = dir.join(format!("example-{name}.sid"));
+    let _ = std::fs::remove_file(&frame);
+    let _ = std::fs::remove_file(&sid);
+    let cycles = LONGER.iter().find(|(n, _)| *n == name).map_or(CYCLES, |(_, c)| *c);
+    let out = Command::new(&x64sc)
+        .current_dir(&dir)
+        .env_clear()
+        .env("HOME", &home)
+        .env("VICEBOOT_LASTFRAME", &frame)
+        .arg("-default")
+        .args(speed)
+        .args(["-seed", "1", "-limitcycles", &cycles.to_string()])
+        .args(["-sounddev", "dump", "-soundarg"])
+        .arg(&sid)
+        .arg("-directory")
+        .arg(&sys)
+        .args(["-autostartprgmode", "1", "-autostart"])
+        .arg(prg(name))
+        .output()
+        .map_err(|e| format!("run {}: {e}", x64sc.display()))?;
+    let log = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    if !log.contains("cycle limit reached") {
+        return Err(format!("VICE ended early ({:?}): {}", out.status.code(), log.lines().last().unwrap_or("")));
+    }
+    let f = std::fs::read(&frame).map_err(|e| format!("VICE wrote no picture: {e}"))?;
+    let (width, height, rgb) = parse_frame(&f)?;
+    let sid = crate::c64rs::parse_sid_dump(&std::fs::read_to_string(&sid).unwrap_or_default());
+    Ok((Shown { width, height, rgb, sid: Vec::new() }, sid))
+}
+
+/// Our VICE's "VBFRAME1" dump: width, height, then 0x00RRGGBB, little endian.
+fn parse_frame(f: &[u8]) -> R<(u32, u32, Vec<u8>)> {
+    if f.len() < 16 || &f[..8] != b"VBFRAME1" {
+        return Err("not a VBFRAME1 dump".into());
+    }
+    let n = |i: usize| u32::from_le_bytes(f[i..i + 4].try_into().unwrap());
+    let (w, h) = (n(8), n(12));
+    if f.len() - 16 != (w * h * 4) as usize {
+        return Err(format!("{w}x{h} frame with {} bytes", f.len() - 16));
+    }
+    Ok((w, h, f[16..].chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect()))
+}
+
+fn write_png(path: &Path, w: u32, h: u32, rgb: &[u8]) -> R<()> {
+    let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+    e.set_color(png::ColorType::Rgb);
+    e.set_depth(png::BitDepth::Eight);
+    e.set_compression(png::Compression::High);
+    let mut w = e.write_header().map_err(|e| e.to_string())?;
+    w.write_image_data(rgb).map_err(|e| e.to_string())
+}
+
+/// Every pixel must be the same, and the picture must show something.
+fn compare(want: &Image, w: u32, h: u32, rgb: &[u8]) -> Result<String, String> {
+    if (want.width, want.height) != (w, h) {
+        return Err(format!("the picture is {w}x{h}, the stored one {}x{}", want.width, want.height));
+    }
+    let wrong: Vec<usize> = rgb.chunks_exact(3).enumerate().filter(|(i, p)| want.at(*i as u32 % w, *i as u32 / w) != testpattern::Rgb(p[0], p[1], p[2])).map(|(i, _)| i).collect();
+    if let Some(&first) = wrong.first() {
+        return Err(format!("{} of {} pixels differ, the first at {},{}", wrong.len(), w * h, first as u32 % w, first as u32 / w));
+    }
+    let colors: std::collections::HashSet<&[u8]> = rgb.chunks_exact(3).collect();
+    if colors.len() < 2 {
+        return Err("the picture has only one colour".into());
+    }
+    Ok(format!("{w}x{h} pixels as expected"))
+}
+
+/// The notes of `melody`: frequency and gate of voice 1, worked out here from the
+/// tones in Hz (PAL clock).
+fn check_melody(sid: &[(u8, u8)]) -> Result<String, String> {
+    const HZ: [f64; 15] = [330., 330., 349., 392., 392., 349., 330., 294., 262., 262., 294., 330., 330., 294., 294.];
+    let want: Vec<u16> = HZ.iter().map(|hz| (hz * 16_777_216.0 / 985_248.0).round() as u16).collect();
+    let (mut regs, mut gate, mut got) = ([0u8; 32], false, Vec::new());
+    for &(r, v) in sid {
+        regs[r as usize & 31] = v;
+        if r == 4 {
+            if v & 1 != 0 && !gate {
+                got.push(regs[0] as u16 | (regs[1] as u16) << 8);
+            }
+            gate = v & 1 != 0;
+        }
+    }
+    if got != want {
+        return Err(format!("notes {got:?}, want {want:?}"));
+    }
+    if regs[24] & 15 != 15 {
+        return Err(format!("volume {}", regs[24] & 15));
+    }
+    Ok(format!("{} notes as expected", got.len()))
+}
+
+fn check_example(name: &str, src: &Path) -> Result<String, String> {
+    let s = show(name)?;
+    let stored = src.with_extension("png");
+    let actual = cache().join("c64rs-runs").join(format!("example-{name}.png"));
+    write_png(&actual, s.width, s.height, &s.rgb)?;
+    let hint = || format!("; see {}. If it is right: cargo xtask c64 {name} --pictures", actual.display());
+    if !stored.exists() {
+        return Err(format!("no picture {}{}", stored.display(), hint()));
+    }
+    let mut detail = compare(&Image::load_png(&stored)?, s.width, s.height, &s.rgb).map_err(|e| e + &hint())?;
+    if name == "melody" {
+        detail += ", ";
+        detail += &check_melody(&s.sid)?;
+    }
+    let size = std::fs::metadata(prg(name)).map(|m| m.len()).unwrap_or(0);
+    Ok(format!("{detail} ({size} bytes)"))
+}
+
+/// A code block of the documentation.
+#[derive(Debug, PartialEq)]
+struct Snippet {
+    file: String,
+    /// Line of its first line of code.
+    line: usize,
+    code: Vec<String>,
+}
+
+/// The code blocks in a source file's doc comments (```` ```ignore ````: the host's
+/// rustdoc can't run them) or in a Markdown file (```` ```rust ````).
+fn snippets(file: &str, text: &str) -> Vec<Snippet> {
+    let markdown = file.ends_with(".md");
+    let mut v = Vec::new();
+    let mut open: Option<Snippet> = None;
+    for (i, raw) in text.lines().enumerate() {
+        let line = if markdown {
+            raw
+        } else {
+            let t = raw.trim_start();
+            let Some(t) = t.strip_prefix("///").or_else(|| t.strip_prefix("//!")) else {
+                // `#![doc = include_str!(...)]`: a whole example, which is built anyway.
+                continue;
+            };
+            t.strip_prefix(' ').unwrap_or(t)
+        };
+        match &mut open {
+            None if line.trim() == if markdown { "```rust" } else { "```ignore" } => open = Some(Snippet { file: file.into(), line: i + 2, code: Vec::new() }),
+            None => {}
+            Some(_) if line.trim() == "```" => v.extend(open.take().filter(|s| !s.code.is_empty())),
+            // rustdoc doesn't show lines that begin with "# ".
+            Some(s) => s.code.push(line.trim().strip_prefix("# ").unwrap_or(line).to_string()),
+        }
+    }
+    v
+}
+
+/// A generated source file: its text, and for each line the place in the documentation.
+struct Generated {
+    file: String,
+    src: String,
+    places: Vec<Option<(String, usize)>>,
+}
+
+impl Generated {
+    fn new(file: String) -> Generated {
+        Generated { file, src: String::new(), places: Vec::new() }
+    }
+
+    fn push(&mut self, line: &str, at: Option<(String, usize)>) {
+        self.src.push_str(line);
+        self.src.push('\n');
+        self.places.push(at);
+    }
+
+    fn code(&mut self, s: &Snippet) {
+        for (i, l) in s.code.iter().enumerate() {
+            self.push(l, Some((s.file.clone(), s.line + i)));
+        }
+    }
+}
+
+/// The source files with all snippets. One with `c64::main!` is a program: compiled
+/// exactly as it stands in the documentation. The others go into `src/lib.rs`, each in a
+/// function of its own after `use c64::prelude::*;`.
+fn snippet_sources(all: &[Snippet]) -> Vec<Generated> {
+    let mut lib = Generated::new("src/lib.rs".into());
+    lib.push("#![no_std]", None);
+    lib.push("#![allow(warnings)]", None);
+    let mut files = Vec::new();
+    for (n, s) in all.iter().enumerate() {
+        if s.code.iter().any(|l| l.starts_with("c64::main!")) {
+            let mut g = Generated::new(format!("src/bin/program_{n}.rs"));
+            g.code(s);
+            files.push(g);
+            continue;
+        }
+        // `prepare!` belongs outside functions, and so does the code shown with it.
+        let outside = s.code.iter().any(|l| l.starts_with("mem::prepare!"));
+        lib.push(&format!("mod snippet_{n} {{"), None);
+        if !outside {
+            lib.push("fn snippet() {", None);
+        }
+        lib.push("use c64::prelude::*;", None);
+        lib.code(s);
+        lib.push(if outside { "}" } else { "}}" }, None);
+    }
+    files.push(lib);
+    files
+}
+
+fn check_snippets() -> Result<String, String> {
+    let rs = root().join("c64-rs");
+    let mut files = vec![rs.join("README.md")];
+    for c in crates() {
+        files.extend(std::fs::read_dir(c.join("src")).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")));
+    }
+    files.sort();
+    let mut all = Vec::new();
+    for f in &files {
+        let text = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
+        all.extend(snippets(&f.strip_prefix(&rs).unwrap_or(f).display().to_string(), &text));
+    }
+    let sources = snippet_sources(&all);
+    let dir = cache().join("c64rs-snippets");
+    let _ = std::fs::remove_dir_all(dir.join("src"));
+    mkdirs(&dir.join("src/bin"))?;
+    let dep = |n: &str| format!("{n} = {{ path = {:?} }}\n", rs.join(n));
+    // The same settings as c64-rs: with others, rust-mos can't even compile `core`.
+    let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
+    let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
+    let manifest = format!(
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}\n{profile}",
+        dep("c64"),
+        dep("c64-sys"),
+        dep("c64-mem"),
+        dep("c64-irq")
+    );
+    let put = |p: PathBuf, s: &str| std::fs::write(&p, s).map_err(|e| format!("{}: {e}", p.display()));
+    put(dir.join("Cargo.toml"), &manifest)?;
+    for g in &sources {
+        put(dir.join(&g.file), &g.src)?;
+    }
+    std::fs::copy(rs.join("Cargo.lock"), dir.join("Cargo.lock")).map_err(|e| e.to_string())?;
+    let tc = crate::mos::ensure()?;
+    // In c64-rs, for its .cargo/config.toml.
+    let out = tc
+        .cargo()
+        .current_dir(&rs)
+        .env("CARGO_TARGET_DIR", target_dir())
+        .args(["check", "--release", "--message-format", "short", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(format!("{} code blocks of {} files compile, {} of them whole programs", all.len(), files.len(), sources.len() - 1));
+    }
+    let log = String::from_utf8_lossy(&out.stderr);
+    let errors = snippet_errors(&log, &sources);
+    Err(if errors.is_empty() { log.lines().rev().take(8).collect::<Vec<_>>().join(" / ") } else { format!("{} errors: {}", errors.len(), errors.join(" | ")) })
+}
+
+/// Cargo's short errors with the place in the documentation: `src/lib.rs:12:5: error: …`.
+fn snippet_errors(log: &str, sources: &[Generated]) -> Vec<String> {
+    log.lines()
+        .filter(|l| l.contains(": error"))
+        .map(|l| {
+            let mut p = l.splitn(4, ':');
+            let (Some(file), Some(line), Some(_), Some(text)) = (p.next(), p.next().and_then(|n| n.parse::<usize>().ok()), p.next(), p.next()) else { return l.to_string() };
+            let place = sources.iter().find(|g| file.ends_with(&g.file)).and_then(|g| g.places.get(line.wrapping_sub(1)));
+            match place {
+                Some(Some((f, n))) => format!("{f}:{n}:{text}"),
+                _ => l.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// Builds the documentation with the PC's rustdoc: rust-mos has none.
+fn build_docs() -> R<PathBuf> {
+    let tc = crate::mos::ensure()?;
+    let target = cache().join("c64rs-doc");
+    let doc = target.join("x86_64-unknown-linux-gnu/doc");
+    let _ = std::fs::remove_dir_all(&doc);
+    let mut c = Command::new("cargo");
+    // Not in c64-rs: its .cargo/config.toml is for the 6502. The assembler for the
+    // build scripts comes from the 6502 toolchain, but its cargo must not be first.
+    let path = format!("{}:{}", std::env::var("PATH").unwrap_or_default(), tc.path().to_string_lossy());
+    let out = c
+        .current_dir(root())
+        .env("PATH", path)
+        .env("CARGO_TARGET_DIR", &target)
+        .env("RUSTDOCFLAGS", "-D warnings")
+        .args(["doc", "--no-deps", "--target", "x86_64-unknown-linux-gnu", "--workspace", "--exclude", "c64-tests", "--exclude", "c64-test", "--manifest-path"])
+        .arg(root().join("c64-rs/Cargo.toml"))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let log = String::from_utf8_lossy(&out.stderr);
+        // Each error and its place; not the places that only explain a warning.
+        let mut lines: Vec<&str> = Vec::new();
+        for l in log.lines() {
+            let t = l.trim_start();
+            if l.starts_with("error") || (t.starts_with("-->") && lines.last().is_some_and(|p| p.starts_with("error"))) {
+                lines.push(t);
+            }
+        }
+        lines.truncate(60);
+        return Err(format!("rustdoc: {}", lines.join(" ")));
+    }
+    Ok(doc)
+}
+
+fn check_docs() -> Result<String, String> {
+    let doc = build_docs()?;
+    for c in ["c64", "c64_sys", "c64_mem", "c64_irq"] {
+        if !doc.join(c).join("index.html").exists() {
+            return Err(format!("no page for {c}"));
+        }
+    }
+    // The examples in the crates' pages come from the example files.
+    let page = std::fs::read_to_string(doc.join("c64/index.html")).map_err(|e| e.to_string())?;
+    if !page.contains("Hello, C64!") {
+        return Err("the start page doesn't show the hello example".into());
+    }
+    Ok("4 crates, no warnings".into())
+}
+
+pub fn suite(results: &mut Results) {
+    let mut push = |name: String, r: Result<String, String>| {
+        let (ok, detail) = match r {
+            Ok(d) => (true, d),
+            Err(d) => (false, d),
+        };
+        results.push(CaseResult { suite: "c64", name, ok, detail });
+    };
+    let timed = |name: &str, f: &dyn Fn() -> Result<String, String>| crate::timing::time(crate::timing::Phase::Host, name, f);
+    for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs)] {
+        if selected(name) {
+            push(name.into(), timed(name, &f));
+        }
+    }
+    let list = match examples() {
+        Ok(l) => l,
+        Err(e) => return push("c64rs-examples".into(), Err(e)),
+    };
+    let list: Vec<_> = list.into_iter().filter(|(n, _)| selected(&format!("c64rs-example-{n}"))).collect();
+    if list.is_empty() {
+        return;
+    }
+    let built = timed("c64rs-examples-build", &|| build().map(|()| String::new()));
+    for (n, src) in list {
+        let name = format!("c64rs-example-{n}");
+        let r = match &built {
+            Ok(_) => timed(&name, &|| check_example(&n, &src)),
+            Err(e) => Err(format!("build failed: {e}")),
+        };
+        push(name, r);
+    }
+}
+
+/// `cargo xtask c64 [<example>...] [--pictures] [--doc]`: builds examples (all
+/// without names) into `out/c64/`, and the documentation into `out/c64/doc/`.
+/// `--pictures` takes the examples' pictures again.
+pub fn cmd(args: &[&str]) -> R<()> {
+    let all = examples()?;
+    let (flags, names): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
+    if let Some(f) = flags.iter().find(|f| !["--pictures", "--doc"].contains(*f)) {
+        return Err(format!("c64: unknown option {f} (--pictures, --doc)"));
+    }
+    if let Some(n) = names.iter().find(|n| !all.iter().any(|(a, _)| a == *n)) {
+        return Err(format!("no example {n}; there are: {}", all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")));
+    }
+    let out = root().join("out/c64");
+    mkdirs(&out)?;
+    if flags.contains(&"--doc") {
+        let doc = build_docs()?;
+        let to = out.join("doc");
+        let _ = std::fs::remove_dir_all(&to);
+        run(Command::new("cp").arg("-r").arg(&doc).arg(&to))?;
+        println!("out/c64/doc/c64/index.html");
+    }
+    build()?;
+    for (n, src) in all.iter().filter(|(n, _)| names.is_empty() || names.contains(&n.as_str())) {
+        let to = out.join(format!("{n}.prg"));
+        let bytes = std::fs::copy(prg(n), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        println!("out/c64/{n}.prg ({bytes} bytes)");
+        if flags.contains(&"--pictures") {
+            let s = show(n)?;
+            write_png(&src.with_extension("png"), s.width, s.height, &s.rgb)?;
+            println!("  picture {}", src.with_extension("png").strip_prefix(root()).unwrap_or(src).display());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_code_blocks() {
+        let src = "/// Text.\n///\n/// ```ignore\n/// a();\n/// # hidden();\n///     b();\n/// ```\npub fn f() {}\n\
+                   //! ```ignore\n#![doc = include_str!(\"x.rs\")]\n//! ```\n/// ```text\n/// no\n/// ```\n";
+        assert_eq!(snippets("a.rs", src), [Snippet { file: "a.rs".into(), line: 4, code: vec!["a();".into(), "hidden();".into(), "    b();".into()] }]);
+        assert_eq!(snippets("a.md", "```sh\nls\n```\n```rust\nx\n```\n"), [Snippet { file: "a.md".into(), line: 5, code: vec!["x".into()] }]);
+    }
+
+    #[test]
+    fn errors_name_the_place_in_the_docs() {
+        let all = snippets("a.rs", "/// ```ignore\n/// good();\n/// bad();\n/// ```\n//! ```ignore\n//! #![no_std]\n//! c64::main!(x);\n//! ```\n");
+        let sources = snippet_sources(&all);
+        let [program, lib] = &sources[..] else { panic!("{} files", sources.len()) };
+        assert_eq!(program.src, "#![no_std]\nc64::main!(x);\n");
+        assert_eq!(lib.src.lines().count(), lib.places.len());
+        let at = lib.src.lines().position(|l| l == "bad();").unwrap();
+        let log = format!("{}:2:1: error: x\nsrc/lib.rs:{}:1: error[E0425]: cannot find function\nwarning: x", program.file, at + 1);
+        assert_eq!(snippet_errors(&log, &sources), ["a.rs:7: error: x", "a.rs:3: error[E0425]: cannot find function"]);
+    }
+
+    /// The check must see one wrong pixel, a wrong size and an empty picture.
+    #[test]
+    fn pictures_are_compared() {
+        let p = std::env::temp_dir().join(format!("c64examples-{}.png", std::process::id()));
+        let good: Vec<u8> = (0..4 * 3 * 3).map(|i| i as u8).collect();
+        write_png(&p, 4, 3, &good).unwrap();
+        let img = Image::load_png(&p).unwrap();
+        assert!(compare(&img, 4, 3, &good).is_ok());
+        let mut bad = good.clone();
+        bad[3 * 5 + 1] ^= 1;
+        assert!(compare(&img, 4, 3, &bad).unwrap_err().contains("1 of 12 pixels differ, the first at 1,1"));
+        assert!(compare(&img, 3, 4, &good).is_err());
+        write_png(&p, 4, 3, &[7; 36]).unwrap();
+        assert!(compare(&Image::load_png(&p).unwrap(), 4, 3, &[7; 36]).is_err());
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn frame_dump() {
+        let mut f = b"VBFRAME1\x02\0\0\0\x01\0\0\0".to_vec();
+        f.extend([3, 2, 1, 0, 6, 5, 4, 0]);
+        assert_eq!(parse_frame(&f).unwrap(), (2, 1, vec![1, 2, 3, 4, 5, 6]));
+        f.pop();
+        assert!(parse_frame(&f).is_err());
+    }
+
+    #[test]
+    fn melody_check_hears_a_wrong_note() {
+        let mut sid = vec![(24, 15)];
+        for hz in [330., 330., 349., 392., 392., 349., 330., 294., 262., 262., 294., 330., 330., 294., 294.] {
+            let f = (hz * 16_777_216.0f64 / 985_248.0).round() as u16;
+            sid.extend([(0, f as u8), (1, (f >> 8) as u8), (4, 0x10), (4, 0x11), (4, 0x10)]);
+        }
+        assert!(check_melody(&sid).is_ok());
+        sid[1].1 ^= 1;
+        assert!(check_melody(&sid).is_err());
+    }
+}

@@ -46,14 +46,14 @@ fn zero_page_variables() {
 fn claims_are_disjoint() {
     let free = free_low();
     assert_eq!(free, 0xD000 - STACK_RESERVE - program_end());
-    let a = claim(100).unwrap();
-    let b = claim(50).unwrap();
+    let a = claim(100);
+    let b = try_claim(50).unwrap();
     assert_eq!(a.region().start, program_end());
     assert_eq!(b.region().start as u32, a.region().end());
     assert_eq!(free_low(), free - 150);
     // Too much, or nothing: refused, and nothing is lost.
-    assert_eq!(claim(free_low() + 1), None);
-    assert_eq!(claim(0), None);
+    assert_eq!(try_claim(free_low() + 1), None);
+    assert_eq!(try_claim(0), None);
     assert_eq!(free_low(), free - 150);
     let (sa, sb) = (a.into_slice(0xAA), b.into_slice(0x55));
     assert!(sa.iter().all(|&x| x == 0xAA) && sb.iter().all(|&x| x == 0x55));
@@ -72,14 +72,14 @@ struct Enemy {
 }
 
 fn arena_under_the_kernal() {
-    let block = claim_under_kernal().unwrap();
+    let block = claim_under_kernal();
     assert_eq!(block.region(), RAM_UNDER_KERNAL);
-    assert_eq!(claim_under_kernal(), None, "claimed twice");
+    assert_eq!(try_claim_under_kernal(), None, "claimed twice");
     let mut arena = Arena::new(block);
     assert_eq!((arena.used(), arena.remaining()), (0, 8186));
     {
-        let score = arena.alloc(1000u16).unwrap();
-        let enemies = arena.alloc_slice(5, Enemy { x: 300, y: 7 }).unwrap();
+        let score = arena.alloc(1000u16);
+        let enemies = arena.alloc_slice(5, Enemy { x: 300, y: 7 });
         *score += 1;
         enemies[4].y = 9;
         // Really in the RAM under the KERNAL, one after the other.
@@ -93,20 +93,20 @@ fn arena_under_the_kernal() {
         // Aligned for the VIC: a character set at the next multiple of $800.
         // SAFETY: free RAM of the arena's block, behind what it handed out.
         unsafe { core::ptr::write_volatile(0xE900 as *mut u8, 0xEE) };
-        let set = arena.alloc_aligned(2048, 2048).unwrap();
+        let set = arena.alloc_aligned(2048, 2048);
         assert_eq!(set.as_ptr() as usize, 0xE800);
         assert!(set.iter().all(|&b| b == 0), "not zeroed");
         assert_eq!(arena.used(), 0x1000);
     }
     // Full: None, the pointer stays.
-    assert!(arena.alloc_aligned(0x1000, 0x1000).is_none());
-    assert!(arena.alloc_slice(0x7FFF, 0u16).is_none());
-    assert!(arena.alloc_slice(8186 - 0x1000, 0u8).is_some());
+    assert!(arena.try_alloc_aligned(0x1000, 0x1000).is_none());
+    assert!(arena.try_alloc_slice(0x7FFF, 0u16).is_none());
+    assert!(arena.try_alloc_slice(8186 - 0x1000, 0u8).is_some());
     assert_eq!(arena.remaining(), 0);
-    assert!(arena.alloc(1u8).is_none());
+    assert!(arena.try_alloc(1u8).is_none());
     arena.reset();
     assert_eq!((arena.used(), arena.remaining()), (0, 8186));
-    assert_eq!(*arena.alloc(5u8).unwrap(), 5);
+    assert_eq!(*arena.alloc(5u8), 5);
 }
 
 /// Runs CIA 2's timer A once as an NMI inside `with(AllRam)`: no I/O there.

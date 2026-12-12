@@ -1,15 +1,43 @@
-//! The two MOS 6526 CIAs: CIA 1 at `$DC00` (keyboard, joysticks, IRQ) and
-//! CIA 2 at `$DD00` (serial bus, userport, VIC bank, NMI). Both have the
-//! same 16 registers.
+//! The two CIAs: timers, a clock, and the lines to keyboard, joysticks, disk
+//! drive and userport.
 //!
-//! The KERNAL uses CIA 1 timer A for its 60 Hz interrupt (keyboard scan,
-//! jiffy clock); changing it stops those. CIA 2 interrupts go to the NMI.
+//! Both chips are the same; what differs is what they are connected to:
+//!
+//! - [`CIA1`] (`$DC00`): keyboard and joysticks. Its timer A makes the KERNAL's
+//!   interrupt 60 times per second, which reads the keyboard; changing that timer
+//!   stops the keyboard.
+//! - [`CIA2`] (`$DD00`): disk drive, userport, and which memory the VIC sees.
+//!
+//! # Measuring time
+//!
+//! A **timer** counts clock cycles down, about a million per second. CIA 2's are
+//! free:
+//!
+//! ```ignore
+//! use c64::cia::{CIA2, ControlA};
+//! CIA2.set_timer_a(0xFFFF);
+//! CIA2.control_a().write(ControlA::START | ControlA::LOAD | ControlA::ONE_SHOT);
+//! print!("Hello"); // what we want to measure (at most 65535 cycles)
+//! let cycles = 0xFFFF - CIA2.timer_a();
+//! println!("{cycles} cycles");
+//! ```
+//!
+//! To call a function many times per second, use the timers of the crate
+//! `c64-irq`. To wait, use [`wait_frames`](crate::vic::wait_frames).
+//!
+//! # The clock
+//!
+//! Each CIA has a **time of day** clock with hours, minutes, seconds and tenths. It
+//! doesn't know the real time: you set it ([`Cia::set_tod`]).
+//!
+//! MOS 6526 (and 8521), 16 registers each. CIA 1's interrupts go to the
+//! processor's IRQ, CIA 2's to the NMI.
 
 use bitflags::bitflags;
 
 use crate::reg::{RW, Value};
 
-/// One CIA, by its base address.
+/// One of the two CIAs: use [`CIA1`] or [`CIA2`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Cia {
     base: u16,
@@ -115,6 +143,7 @@ impl Cia {
     /// The CIA's base address.
     ///
     /// ```ignore
+    /// use c64::cia::CIA2;
     /// assert_eq!(CIA2.base(), 0xDD00);
     /// ```
     #[inline(always)]
@@ -131,7 +160,8 @@ impl Cia {
     /// Port A data ($x00).
     ///
     /// ```ignore
-    /// CIA1.pra().write(0x00); // all keyboard columns
+    /// use c64::cia::CIA1;
+    /// CIA1.pra().write(0x00); // select all keyboard columns
     /// ```
     #[inline(always)]
     pub const fn pra(self) -> RW<u8> {
@@ -141,6 +171,7 @@ impl Cia {
     /// Port B data ($x01).
     ///
     /// ```ignore
+    /// use c64::cia::CIA1;
     /// let rows = CIA1.prb().read(); // $FF: no key in the selected columns
     /// ```
     #[inline(always)]
@@ -151,6 +182,7 @@ impl Cia {
     /// Port A direction ($x02): 1 bits are outputs.
     ///
     /// ```ignore
+    /// use c64::cia::CIA1;
     /// assert_eq!(CIA1.ddra().read(), 0xFF);
     /// ```
     #[inline(always)]
@@ -161,6 +193,7 @@ impl Cia {
     /// Port B direction ($x03): 1 bits are outputs.
     ///
     /// ```ignore
+    /// use c64::cia::CIA2;
     /// CIA2.ddrb().write(0xFF); // userport all outputs
     /// ```
     #[inline(always)]
@@ -171,6 +204,7 @@ impl Cia {
     /// Control register A.
     ///
     /// ```ignore
+    /// use c64::cia::{CIA2, ControlA};
     /// CIA2.control_a().write(ControlA::START | ControlA::ONE_SHOT);
     /// ```
     #[inline(always)]
@@ -181,6 +215,7 @@ impl Cia {
     /// Control register B.
     ///
     /// ```ignore
+    /// use c64::cia::{CIA2, ControlB};
     /// CIA2.control_b().write(ControlB::START | ControlB::COUNT_TIMER_A);
     /// ```
     #[inline(always)]
@@ -191,6 +226,7 @@ impl Cia {
     /// Serial data register ($x0C): the byte to send / the byte received.
     ///
     /// ```ignore
+    /// use c64::cia::CIA2;
     /// CIA2.sdr().write(0x5A); // starts sending when SERIAL_OUT and timer A run
     /// ```
     #[inline(always)]
@@ -219,10 +255,13 @@ impl Cia {
         self.reg::<u8>(lo + 1).write((value >> 8) as u8);
     }
 
-    /// Timer A's current count. Reads high, low, high again, so a carry
-    /// between the two bytes gives no wrong value.
+    /// Timer A's count now. It counts down, once per clock cycle.
+    ///
+    /// (The 16 bits are in two registers. This reads them so that a change in
+    /// between can't give a wrong result.)
     ///
     /// ```ignore
+    /// use c64::cia::CIA2;
     /// let t = CIA2.timer_a();
     /// ```
     #[inline]
@@ -230,20 +269,22 @@ impl Cia {
         self.timer(4)
     }
 
-    /// Sets timer A's latch (the value it starts from and reloads). A
-    /// stopped timer also takes it over when the high byte is written.
+    /// Sets the number timer A starts from, and starts from again each time it has
+    /// reached 0. A timer that stands still takes it over at once.
     ///
     /// ```ignore
-    /// CIA2.set_timer_a(19656); // one PAL frame
+    /// use c64::cia::CIA2;
+    /// CIA2.set_timer_a(19655); // one frame on PAL: 19656 cycles, one is for starting again
     /// ```
     #[inline]
     pub fn set_timer_a(self, latch: u16) {
         self.set_latch(4, latch)
     }
 
-    /// Timer B's current count (read like [`Cia::timer_a`]).
+    /// Timer B's count now (like [`Cia::timer_a`]).
     ///
     /// ```ignore
+    /// use c64::cia::CIA2;
     /// let t = CIA2.timer_b();
     /// ```
     #[inline]
@@ -251,9 +292,10 @@ impl Cia {
         self.timer(6)
     }
 
-    /// Sets timer B's latch (like [`Cia::set_timer_a`]).
+    /// Sets the number timer B starts from (like [`Cia::set_timer_a`]).
     ///
     /// ```ignore
+    /// use c64::cia::CIA2;
     /// CIA2.set_timer_b(10);
     /// ```
     #[inline]
@@ -261,21 +303,26 @@ impl Cia {
         self.set_latch(6, latch)
     }
 
-    /// Reads the interrupt sources that fired since the last read and
-    /// **acknowledges them** (reading the ICR clears it).
+    /// What has happened since the last time you asked: a timer reached 0, the
+    /// alarm time came, ... **Asking clears it**, so keep the answer.
     ///
     /// ```ignore
-    /// if CIA2.interrupts().contains(CiaInterrupts::TIMER_A) { /* underflow */ }
+    /// use c64::cia::{CIA2, CiaInterrupts};
+    /// if CIA2.interrupts().contains(CiaInterrupts::TIMER_A) {
+    ///     println!("The timer has reached 0.");
+    /// }
     /// ```
     #[inline(always)]
     pub fn interrupts(self) -> CiaInterrupts {
         self.reg::<CiaInterrupts>(0x0D).read()
     }
 
-    /// Lets `which` pull the interrupt line (CIA 1: IRQ, CIA 2: NMI); the
-    /// others stay as they are.
+    /// Lets these events interrupt the program (CIA 1: IRQ, CIA 2: NMI); the
+    /// others stay as they are. An interrupt without a function to handle it
+    /// can stop the program: `c64-irq` sets up both together.
     ///
     /// ```ignore
+    /// use c64::cia::{CIA1, CiaInterrupts};
     /// CIA1.enable_interrupts(CiaInterrupts::TIMER_A); // the KERNAL's jiffy IRQ
     /// ```
     #[inline(always)]
@@ -283,9 +330,10 @@ impl Cia {
         self.reg::<u8>(0x0D).write(0x80 | (which.bits() & 0x1F));
     }
 
-    /// Stops `which` from pulling the interrupt line; the others stay.
+    /// These events no longer interrupt the program; the others stay as they are.
     ///
     /// ```ignore
+    /// use c64::cia::{CIA1, CiaInterrupts};
     /// CIA1.disable_interrupts(CiaInterrupts::all()); // no KERNAL IRQ
     /// ```
     #[inline(always)]
@@ -293,10 +341,10 @@ impl Cia {
         self.reg::<u8>(0x0D).write(which.bits() & 0x1F);
     }
 
-    /// Reads the time-of-day clock. Reading the hours latches the clock
-    /// until the tenths are read, so the four values belong together.
+    /// The time of day. (All four values are from the same moment.)
     ///
     /// ```ignore
+    /// use c64::cia::CIA1;
     /// let now = CIA1.tod();
     /// ```
     #[inline]
@@ -317,13 +365,15 @@ impl Cia {
         self.reg::<u8>(0x08).write(t.tenths);
     }
 
-    /// Sets the time-of-day clock; it runs from the moment the tenths are
-    /// written. Set [`ControlA::TOD_50HZ`] to match the mains frequency
-    /// (PAL machines: 50 Hz) or the clock runs at the wrong speed.
-    /// The 6526 flips AM/PM when 12 is written to the hours: use 1–11 and
-    /// `pm`, or expect that.
+    /// Sets the time of day and starts the clock.
+    ///
+    /// The clock counts the waves of the mains power. Set
+    /// [`ControlA::TOD_50HZ`] where that has 50 Hz (Europe), or it runs at the
+    /// wrong speed. A peculiarity of the chip: writing 12 as the hour swaps
+    /// morning and afternoon; use 1–11, or expect that.
     ///
     /// ```ignore
+    /// use c64::cia::{CIA1, Tod};
     /// CIA1.set_tod(Tod { hours: 9, pm: false, minutes: 30, seconds: 0, tenths: 0 });
     /// ```
     #[inline]
@@ -332,10 +382,11 @@ impl Cia {
         self.write_tod(t);
     }
 
-    /// Sets the alarm time; [`CiaInterrupts::TOD_ALARM`] fires when the
-    /// clock reaches it.
+    /// Sets the alarm: when the clock reaches this time, [`Cia::interrupts`]
+    /// reports [`CiaInterrupts::TOD_ALARM`].
     ///
     /// ```ignore
+    /// use c64::cia::{CIA1, Tod};
     /// CIA1.set_alarm(Tod { hours: 9, pm: false, minutes: 31, seconds: 0, tenths: 0 });
     /// ```
     #[inline]

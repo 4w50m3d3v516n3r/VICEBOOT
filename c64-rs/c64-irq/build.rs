@@ -17,8 +17,10 @@ fn main() {
     // attribute to mark a handler, so the compiler can't know (ADR 0040).
     println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
     let flags = std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
+    // Building the documentation on a PC needs no 6502 flags.
+    let for_6502 = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "mos");
     assert!(
-        flags.contains("-static-stack"),
+        !for_6502 || flags.contains("-static-stack"),
         "c64-irq needs static stack frames off. In .cargo/config.toml:\n\
          [target.mos-unknown-none]\nrustflags = [\"-C\", \"target-feature=-static-stack\"]"
     );
@@ -39,4 +41,5 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=c64irq");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=asm"); // a new file in it
 }

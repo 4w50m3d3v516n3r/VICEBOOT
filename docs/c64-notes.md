@@ -49,6 +49,15 @@ real C64 yet.
 - **A poll loop of L cycles sees an event 0 to L − 1 cycles late.** L samples whose
   distance, modulo L, is constant and shares no factor with L see every case
   once. L = 7 is a prime, so nearly every distance works. *Tested* (ADR 0041).
+- **`jmp ($xxFF)` takes the high byte from `$xx00`**, not from the next page. Put vectors
+  at even addresses (`.p2align 1`). It shows only when the program happens to have the
+  wrong size: ours passed every test, then hung after an unrelated change. *Tested*
+  (ADR 0042, `irq_raster`).
+- **Dividing:** with a divisor below 256 the remainder fits into A (25 to 32 cycles per
+  bit); with a larger one the quotient has only 8 bits, so 8 steps are enough. Check
+  "dividend smaller than divisor" first, it is frequent. After `rol`, a set carry means
+  the remainder is larger than any divisor: subtract without comparing. *Tested*
+  (`sys_div`).
 - **The KERNAL's interrupt entry takes 29 cycles** (`$FF48` to `jmp ($0314)`),
   after the CPU's 7. Counted from the ROM source.
 
@@ -68,7 +77,20 @@ real C64 yet.
 - **`compiler_fence` doesn't compile.** Values shared with a handler must be
   volatile (`ZeroPage`); more than one byte is read inside `critical`. *Tested*.
 - **`core::fmt` is big**: test programs with it have 11 to 44 KB; a `BTreeMap` adds
-  about 12 KB.
+  about 12 KB. One `assert_eq!` on an array or a slice index that can fail is enough to
+  pull in number formatting. Where size counts: `get()` instead of `[]`, fixed messages.
+  *Tested* (ADR 0042: 5 KB of 15).
+- **`char` costs 32-bit arithmetic.** Go through text as bytes. *Tested* (2 KB).
+- **Replacing a runtime function** (`__udivhi3`, `memcpy`): a weak symbol in a library
+  that comes first wins over compiler_builtins and llvm-mos. Never call such a symbol by
+  name from your own assembly, use a local label: the linker may have taken another one,
+  which leaves its results elsewhere. *Tested* (ADR 0042).
+- **A build script that lists `asm/*.s` must also watch the folder**
+  (`cargo:rerun-if-changed=asm`), else a new file is silently not built. *Tested*.
+- **Returning to BASIC** needs `save-basic.o` (its zero page) and `exit-return`; by
+  default llvm-mos ends in a loop. *Tested* (`back_to_basic`).
+- **rust-mos can't compile `core` with `opt-level = 3`** (128-bit remainder). Use the
+  workspace's profile. *Tested*.
 
 ## Testing on the C64
 
@@ -79,5 +101,9 @@ real C64 yet.
 - **Sweep the phase.** Timing errors hide in 1 of 63 positions; one pass is luck.
 - **Watch for 8-bit wraps in the check itself**: 256 lines late looks like 0 lines
   late, and line 256 of the next frame like line 256 of this one.
+- **Compare pictures.** A test asks only what its author thought of; the picture of an
+  example showed the `jmp ($xxFF)` bug that all interrupt tests had missed.
+- **x64sc for pictures:** `-speed 1000`, not `-warp` (it skips frames by the PC's
+  clock). For the SID record (`-sounddev dump`) the other way round. *Tested*.
 - **A heavy handler starves the main program**: `wait_frames` then misses frames.
 - **Keep 2 KB for the stack**: a test with two 600-byte buffers overwrote itself.

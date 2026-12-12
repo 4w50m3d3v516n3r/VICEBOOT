@@ -278,4 +278,45 @@ c64_test::tests!(
     lightpen,
     collisions,
     banks,
+    sprites_on_and_off,
+    frames,
 );
+
+fn sprites_on_and_off() {
+    SPRITE_ENABLE.write(Sprites::empty());
+    show_sprite(Sprite::S0);
+    show_sprite(Sprite::S7);
+    assert_eq!(SPRITE_ENABLE.read().bits(), 0x81);
+    show_sprite(Sprite::S7); // again: stays on
+    hide_sprite(Sprite::S0);
+    assert_eq!(SPRITE_ENABLE.read().bits(), 0x80);
+    hide_sprite(Sprite::S7);
+    assert!(SPRITE_ENABLE.read().is_empty());
+    for (i, s) in Sprite::ALL.into_iter().enumerate() {
+        set_sprite_color(s, Color::ALL[i + 3]);
+    }
+    for (i, s) in Sprite::ALL.into_iter().enumerate() {
+        assert_eq!(SPRITE_COLOR.get(s).read(), Color::ALL[i + 3]);
+    }
+}
+
+/// wait_frames: 10 frames are 10 times 63 * 312 cycles, and it returns at line 251.
+fn frames() {
+    use c64_sys::cia::{CIA2, ControlA, ControlB};
+    use c64_sys::vic;
+    c64_mem::without_irqs(|| {
+        vic::wait_frames(1);
+        let line = raster_line(); // reading it takes about a line, too
+        assert!((251..=256).contains(&line), "{}", line);
+        CIA2.set_timer_a(62); // one raster line
+        CIA2.set_timer_b(0xFFFF);
+        CIA2.control_a().write(ControlA::empty());
+        CIA2.control_b().write(ControlB::LOAD | ControlB::START | ControlB::COUNT_TIMER_A);
+        CIA2.control_a().write(ControlA::LOAD | ControlA::START);
+        vic::wait_frames(10);
+        CIA2.control_a().write(ControlA::empty());
+        let lines = 0xFFFF - CIA2.timer_b();
+        assert!((3114..=3126).contains(&lines), "{}", lines);
+        vic::wait_frames(0);
+    });
+}

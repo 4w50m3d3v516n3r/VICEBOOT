@@ -28,4 +28,5 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=c64mem");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=asm"); // a new file in it
 }

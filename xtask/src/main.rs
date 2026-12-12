@@ -26,6 +26,7 @@ mod timing;
 mod runner;
 mod release;
 mod mos;
+mod c64examples;
 mod c64rs;
 
 use std::path::{Path, PathBuf};
@@ -40,6 +41,9 @@ cargo xtask <command>
 
   build [--release]                 kernel + images -> out/viceboot.img, out/viceboot.iso
   qemu [--bios|--uefi] [--iso]      build, then run interactively (default: --uefi, disk image)
+  c64 [<example>...] [--doc] [--pictures]
+                                    C64 example programs -> out/c64/*.prg; --doc: the documentation of
+                                    c64-rs -> out/c64/doc; --pictures: take the stored pictures again
   release <vX.Y.Z>                  release images without ROMs -> out/release/<version>/ (zips, SHA256SUMS)
   test qemu                         headless QEMU suite (BIOS+UEFI, disk image + ISO, kernel tests)
   test vbox                         VirtualBox acceptance suite (BIOS+EFI, disk image + ISO)
@@ -94,6 +98,7 @@ fn main() {
     let r = match a.as_slice() {
         ["build", rest @ ..] => cmd_build(rest.contains(&"--release")).map(|_| ()),
         ["qemu", rest @ ..] => cmd_qemu(rest),
+        ["c64", rest @ ..] => c64examples::cmd(rest),
         ["release", version] => release::cmd_release(version),
         ["test", "qemu", rest @ ..] => parse_test_opts(rest).and_then(|o| cmd_test(&o, true, false)),
         ["test", "vbox", rest @ ..] => parse_test_opts(rest).and_then(|o| cmd_test(&o, false, true)),
@@ -2821,7 +2826,7 @@ fn cmd_quick(mut o: TestOpts) -> R<()> {
 /// Areas for `test quick`: (name, source paths it covers, case-name texts).
 /// `core` is for kernel files no other area claims.
 const AREAS: &[(&str, &[&str], &[&str])] = &[
-    ("c64", &["c64-rs/", "xtask/src/mos.rs", "xtask/src/c64rs.rs"], &["c64rs-"]),
+    ("c64", &["c64-rs/", "xtask/src/mos.rs", "xtask/src/c64rs.rs", "xtask/src/c64examples.rs"], &["c64rs-"]),
     (
         "net",
         &["kernel/src/net/", "userland/nettests/", "xtask/src/nethost.rs", "xtask/src/sockhost.rs", "tools/rx_blaster.py"],
@@ -2933,6 +2938,7 @@ fn cmd_test(o: &TestOpts, do_qemu: bool, do_vbox: bool) -> R<()> {
     host_suite(&mut results);
     // The c64-rs test programs in x64sc (Step 2, ADR 0036).
     c64rs::suite(&mut results);
+    c64examples::suite(&mut results);
     if do_qemu {
         if let Err(e) = qemu_suite(&mut results, o.jobs.unwrap_or(3)) {
             errors.push(format!("qemu suite aborted: {e}"));

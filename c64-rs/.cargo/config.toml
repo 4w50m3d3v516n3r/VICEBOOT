@@ -7,8 +7,16 @@ linker = "mos-c64-clang"
 # No static stack frames: a function called by the main program and by an
 # interrupt handler would use the same addresses for its local variables both
 # times (ADR 0040; c64-irq refuses to build without this). Costs < 1 % code.
-rustflags = ["-C", "target-feature=-static-stack"]
+# The two libraries: when main returns, BASIC's zero page is restored and the
+# program returns to BASIC (llvm-mos's default is an endless loop).
+rustflags = [
+    "-C", "target-feature=-static-stack",
+    "-C", "link-arg=-l:save-basic.o",
+    "-C", "link-arg=-lexit-return",
+]
 
 [unstable]
 # alloc: only linked into programs that use it (c64_mem::Heap).
 build-std = ["core", "alloc"]
+# Smaller number formatting in `core`: 3 to 4 KB less per program (ADR 0042).
+build-std-features = ["optimize_for_size"]

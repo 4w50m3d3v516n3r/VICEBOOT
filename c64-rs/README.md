@@ -1,0 +1,89 @@
+# Write programs for the Commodore 64 in Rust
+
+This is an SDK for the C64: the computer with the blue screen that a whole generation
+learned to program on. It has 64 KB of memory, a processor that runs a million cycles per
+second, a graphics chip with hardware sprites, and a sound chip that people still make
+music with today. You can reach all of it from here, and you don't have to know the
+machine to start.
+
+```rust
+#![no_std]
+#![no_main]
+
+use c64::prelude::*;
+
+c64::main!(start);
+
+fn start() {
+    vic::BORDER.write(Color::Black);
+    screen::clear();
+    println!("Hello, C64!");
+}
+```
+
+That is a whole program. The first two lines say that there is no operating system
+below it, `c64::main!` says where it begins, and the rest reads like any other Rust.
+
+## Build and start the examples
+
+You need Linux, or Windows with WSL2, and this repository. The first call downloads the
+compiler for the C64's processor, about 300 MB; that takes a few minutes, once.
+
+```sh
+cargo xtask c64            # all examples, as .prg files in out/c64/
+cargo xtask c64 hello      # only this one
+cargo xtask c64 --doc      # the documentation: open out/c64/doc/c64/index.html
+```
+
+A `.prg` file is a C64 program. Drop it onto the window of
+[VICE](https://vice-emu.sourceforge.io), the C64 emulator, and it starts. On a real
+C64 you load it from a disk or an SD card adapter and type `RUN`.
+
+## The examples
+
+Each one is a complete program of about 20 to 60 lines. Read them in this order, and change
+something in each: another colour, another speed, another tune.
+
+| | |
+|---|---|
+| ![hello](c64/examples/hello.png) | **[hello](c64/examples/hello.rs)**: text, colours and a loop. Start here. |
+| ![error_screen](c64/examples/error_screen.png) | **[error_screen](c64/examples/error_screen.rs)**: a mistake on purpose. The C64 shows what went wrong and in which line. |
+| ![bouncing_ball](c64-sys/examples/bouncing_ball.png) | **[bouncing_ball](c64-sys/examples/bouncing_ball.rs)**: a sprite, a picture that moves over the screen. |
+| ![melody](c64-sys/examples/melody.png) | **[melody](c64-sys/examples/melody.rs)**: the sound chip plays Beethoven. |
+| ![two_colors](c64-irq/examples/two_colors.png) | **[two_colors](c64-irq/examples/two_colors.rs)**: two background colours at once, with a raster interrupt: the trick behind most C64 games. |
+| ![stopwatch](c64-irq/examples/stopwatch.png) | **[stopwatch](c64-irq/examples/stopwatch.rs)**: a function that runs 100 times per second beside your program. |
+| ![back_to_basic](c64/examples/back_to_basic.png) | **[back_to_basic](c64/examples/back_to_basic.rs)**: a program that ends, and leaves the C64 as it found it. |
+| ![own_characters](c64-mem/examples/own_characters.png) | **[own_characters](c64-mem/examples/own_characters.rs)**: characters you draw yourself. Whole landscapes are made of them. |
+| ![free_memory](c64-mem/examples/free_memory.png) | **[free_memory](c64-mem/examples/free_memory.rs)**: how much memory you have, and how to share it out. |
+| ![stable_split](c64-irq/examples/stable_split.png) | **[stable_split](c64-irq/examples/stable_split.rs)**: colours that change in the middle of a line, exact to the clock cycle. For demo makers. |
+
+## Your own program
+
+Copy an example to a new name, for example `c64/examples/my_game.rs`, change it, and
+build it with `cargo xtask c64 my_game`. (A tool that makes a separate project for you
+will come: `cargo c64 new`.)
+
+Good to know:
+
+- If the program stops with a red border, read the text: it says what was wrong and
+  where.
+- When `start` returns, the C64 is back in BASIC. A game ends with `loop {}`, or never
+  leaves its main loop.
+- A small program has about 10 KB. Printing numbers adds 3 to 7 KB, the first one only.
+- `u8` is fast, `u16` is fine, `u32` is slow, and floating point is slower than you
+  want on this machine.
+
+## What is where
+
+| Crate | What it does |
+|---|---|
+| [`c64`](c64/src/lib.rs) | The one to use. Program start, text on the screen, the error screen; all others are in it. |
+| [`c64-sys`](c64-sys/src/lib.rs) | The chips: graphics (`vic`), sound (`sid`), timers and ports (`cia`), the processor (`cpu`). |
+| [`c64-mem`](c64-mem/src/lib.rs) | Memory: which part is free, own characters and sprites, switching off the built-in ROMs. |
+| [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |
+
+Everything in the documentation is tested: each code block compiles, each example runs in
+VICE, and its picture must be the one you see above. Nothing has been tried on a real
+C64 yet.
+
+Licence: MIT or Apache-2.0, as you like. Your programs are yours.

@@ -22,7 +22,7 @@ fn empty_until_init() {
     // SAFETY: a valid layout; null is checked.
     assert!(unsafe { HEAP.alloc(l) }.is_null());
     assert!(HEAP.free() == 0 && HEAP.allocated() == 0 && HEAP.largest() == 0);
-    HEAP.init(claim(SIZE + 3).unwrap());
+    HEAP.init(claim(SIZE + 3));
     // The start is rounded up to a multiple of 4.
     assert!(HEAP.free() == SIZE && HEAP.allocated() == 0 && HEAP.largest() == SIZE);
 }

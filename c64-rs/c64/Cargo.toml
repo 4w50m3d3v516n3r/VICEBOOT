@@ -1,0 +1,13 @@
+[package]
+name = "c64"
+description = "Start here: write programs for the Commodore 64 in Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+c64-irq.workspace = true
+c64-mem.workspace = true
+c64-sys.workspace = true

@@ -1,0 +1,210 @@
+//! **Start here.** Write programs for the Commodore 64 in Rust.
+//!
+//! This is a whole program. It clears the screen, makes it black and says
+//! hello:
+//!
+//! ```ignore
+#![doc = include_str!("../examples/hello.rs")]
+//! ```
+//!
+//! # What the lines mean
+//!
+//! - `#![no_std]`: the C64 has no operating system that Rust's standard library
+//!   knows. You still have all of Rust's language, and `core`: numbers, slices,
+//!   iterators, `Option`, formatting.
+//! - `#![no_main]` and [`main!`]: the C64 starts your program, not Rust's usual
+//!   start-up code. `c64::main!(start)` names the function to begin with.
+//! - `use c64::prelude::*;` brings in what most programs need: see [`prelude`].
+//!
+//! When the function returns, the program ends and BASIC says `READY.` again.
+//! If something goes wrong (an array index too high, a calculation that doesn't
+//! fit its number), the program stops and the screen shows what and where, see
+//! [`main!`].
+//!
+//! # Where to find what
+//!
+//! | You want to | Look at |
+//! |---|---|
+//! | print text | [`println!`], [`screen`] |
+//! | change colours, show sprites, scroll | [`vic`] |
+//! | make sounds | [`sid`] |
+//! | wait, so that things don't happen too fast | [`vic::wait_frames`] |
+//! | get more memory, put a picture or a character set somewhere | [`mem`] |
+//! | do something at an exact line of the screen, or many times per second | [`irq`] |
+//! | reach every last register | [`sys`] |
+//!
+//! Every crate has complete example programs in its `examples` folder; the
+//! guide in `c64-rs/README.md` shows how to build and start them, with a
+//! picture of each.
+//!
+//! # Five things to know about the C64
+//!
+//! - **Addresses.** The C64 has 64 KB of memory: 65536 places for one byte each,
+//!   numbered 0 to 65535. The numbers are usually written in hexadecimal, with a
+//!   `$` in books about the C64 and with `0x` in Rust: `$D020` is `0xD020`.
+//! - **Registers.** Some addresses aren't memory but switches of a chip. Writing
+//!   a colour number to `$D020` changes the border's colour at once. In this SDK
+//!   that is `vic::BORDER.write(Color::Red)`.
+//! - **Three chips** do the special work: the VIC-II draws the picture, the SID
+//!   makes the sound, and two CIAs have the keyboard, joysticks and timers.
+//! - **Frames.** The VIC draws the picture 50 times per second (PAL, Europe) or
+//!   60 times (NTSC, America), line by line from top to bottom. Changes between
+//!   two pictures don't flicker: that's what [`vic::wait_frames`] is for.
+//! - **It's slow, and that's the fun.** About one million clock cycles per second;
+//!   the simplest instruction takes two. Numbers of 8 bits (`u8`) are fast, `u16`
+//!   takes about twice as long, `u32` four times. There is no hardware for
+//!   multiplying, dividing or decimals.
+
+#![no_std]
+
+pub mod screen;
+
+#[doc(inline)]
+pub use c64_irq as irq;
+#[doc(inline)]
+pub use c64_mem as mem;
+#[doc(inline)]
+pub use c64_sys as sys;
+#[doc(inline)]
+pub use c64_sys::{cia, color_ram, sid, vic};
+
+/// What most programs need, with one line: `use c64::prelude::*;`
+///
+/// - the modules [`vic`] (picture), [`sid`] (sound), [`cia`] (keyboard lines,
+///   timers), [`color_ram`], [`screen`], [`mem`] and [`irq`];
+/// - the types you use all the time: [`Color`](vic::Color),
+///   [`Sprite`](vic::Sprite), [`Voice`](sid::Voice),
+///   [`VideoLayout`](mem::VideoLayout), [`Raster`](irq::Raster);
+/// - the clock speeds [`PAL_HZ`](crate::sys::cpu::PAL_HZ) and
+///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
+/// - the macros [`print!`], [`println!`] and [`zero_page!`](mem::zero_page).
+pub mod prelude {
+    pub use crate::{cia, color_ram, irq, mem, screen, sid, vic};
+    pub use crate::{print, println};
+    pub use c64_irq::Raster;
+    pub use c64_mem::{VideoLayout, zero_page};
+    pub use c64_sys::cpu::{NTSC_HZ, PAL_HZ};
+    pub use c64_sys::sid::Voice;
+    pub use c64_sys::vic::{Color, Sprite};
+}
+
+/// Names the function your program starts with, and gives it an error screen.
+///
+/// ```ignore
+/// #![no_std]
+/// #![no_main]
+/// use c64::prelude::*;
+///
+/// c64::main!(start);
+///
+/// fn start() {
+///     println!("It works!");
+/// }
+/// ```
+///
+/// When the function returns, interrupts you set up with [`irq`] are switched
+/// off and BASIC comes back. A function that never returns (`loop { ... }`) is
+/// fine too: most games do that.
+///
+/// # When something goes wrong
+///
+/// If the program panics, it stops: sound off, sprites off, red border, and the
+/// message with the file and line on the screen. That happens for example when
+/// you use an array index that is too high, when a calculation doesn't fit its
+/// type (`255u8 + 1`), or when you call `panic!("...")` yourself. The example
+/// `error_screen` shows it.
+#[macro_export]
+macro_rules! main {
+    ($start:path) => {
+        const _: () = {
+            #[unsafe(export_name = "main")]
+            extern "C" fn c64_main() -> i16 {
+                $crate::run($start);
+                0
+            }
+            #[panic_handler]
+            fn c64_panic(info: &core::panic::PanicInfo) -> ! {
+                $crate::stop_with(info)
+            }
+        };
+    };
+}
+
+/// The program between start-up and BASIC; called by [`main!`].
+#[doc(hidden)]
+pub fn run(start: fn()) {
+    assert!(mem::program_end() < 0xD000 - mem::STACK_RESERVE, "the program is too big: it must end below $CC00");
+    start();
+    mem::run_exit_hook();
+    let own_screen = mem::VideoLayout::current().screen() != mem::VideoLayout::START.screen();
+    normal_picture();
+    if !own_screen {
+        screen::leave_to_basic();
+    }
+}
+
+/// The picture as a program finds it: text mode, normal scrolling, no sprites, the
+/// screen at $0400.
+fn normal_picture() {
+    vic::SPRITE_ENABLE.write(vic::Sprites::empty());
+    vic::CONTROL1.write(vic::Control1::DISPLAY_ON | vic::Control1::ROWS25 | vic::Control1::from_bits_retain(3));
+    vic::CONTROL2.write(vic::Control2::COLS40);
+    mem::VideoLayout::START.apply();
+}
+
+/// Prints without breaking words at the end of a row (where the pieces of the
+/// message allow it).
+struct Words;
+
+impl core::fmt::Write for Words {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let mut rest = s.as_bytes();
+        while !rest.is_empty() {
+            // One word with the space behind it.
+            let word = rest.iter().position(|&c| c == b' ').unwrap_or(rest.len());
+            let column = screen::cursor().0 as usize;
+            if column > 0 && word <= 40 && column + word > 40 {
+                screen::print_bytes(b"\n");
+            }
+            let Some((now, later)) = rest.split_at_checked(rest.len().min(word + 1)) else { break };
+            if !(word == 0 && screen::cursor().0 == 0) {
+                screen::print_bytes(now);
+            }
+            rest = later;
+        }
+        Ok(())
+    }
+}
+
+/// The error screen; called by the panic handler in [`main!`].
+#[doc(hidden)]
+pub fn stop_with(info: &core::panic::PanicInfo) -> ! {
+    use core::fmt::Write;
+    // Nothing may disturb the message any more.
+    mem::without_irqs(|| {
+        if mem::current().d000() != mem::Area::Io {
+            // SAFETY: the program is visible in every configuration, IRQs are blocked.
+            unsafe { mem::switch(mem::Config::Io) };
+        }
+        cia::CIA2.disable_interrupts(cia::CiaInterrupts::all());
+        sid::clear();
+        normal_picture();
+        vic::BORDER.write(vic::Color::Red);
+        vic::BACKGROUND0.write(vic::Color::Black);
+        screen::set_text_color(vic::Color::White);
+        screen::clear();
+        screen::print("The program stopped:\n\n");
+        // Number formatting only if the message has numbers in it.
+        let _ = match info.message().as_str() {
+            Some(text) => Words.write_str(text),
+            None => write!(Words, "{}", info.message()),
+        };
+        if let Some(l) = info.location() {
+            screen::print("\n\nin ");
+            let _ = Words.write_str(l.file());
+            screen::print("\nline ");
+            screen::print_number(l.line());
+        }
+        loop {}
+    })
+}

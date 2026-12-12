@@ -17,7 +17,7 @@ use crate::{CaseResult, Results, selected};
 /// that well under a second for most programs).
 const LIMIT_CYCLES: &str = "20000000";
 
-fn target_dir() -> PathBuf {
+pub fn target_dir() -> PathBuf {
     cache().join("c64rs-target")
 }
 
@@ -107,7 +107,7 @@ pub fn run_prg(prg: &Path, name: &str, video: &[&str]) -> R<Run> {
 }
 
 /// VICE's SID dump: "<cycles> <register> <value>" per line.
-fn parse_sid_dump(text: &str) -> Vec<(u8, u8)> {
+pub fn parse_sid_dump(text: &str) -> Vec<(u8, u8)> {
     text.lines()
         .filter_map(|l| {
             let mut w = l.split_whitespace().skip(1).map(|x| x.parse::<u32>().ok());
@@ -179,8 +179,17 @@ fn api_items(src: &str) -> Vec<(usize, String)> {
     const REGISTER_TYPES: [&str; 6] = ["RW<", "RO<", "WO<", "RWArray<", "WOArray<", "Cia"];
     let ident = |s: &str| s.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<String>();
     let mut v = Vec::new();
+    let mut hidden = false;
     for (i, line) in src.lines().enumerate() {
-        let Some(mut rest) = line.trim_start().strip_prefix("pub ") else { continue };
+        let t = line.trim_start();
+        let Some(mut rest) = t.strip_prefix("pub ") else {
+            // An attribute counts for the next item, over other attributes and comments.
+            hidden = t.starts_with("#[doc(hidden)]") || (hidden && (t.starts_with("#[") || t.starts_with("//")));
+            continue;
+        };
+        if std::mem::take(&mut hidden) {
+            continue;
+        }
         for q in ["const ", "unsafe "] {
             rest = rest.strip_prefix(q).unwrap_or(rest);
         }
@@ -201,7 +210,7 @@ fn api_items(src: &str) -> Vec<(usize, String)> {
 /// SPEC §6: every public function has a test in VICE. Checks that each
 /// function and register of the SDK crates (`c64-rs/*/src`, without the
 /// harness `c64-test` and the programs in `tests`) is named in a test
-/// program. Naming is not testing, but a name that appears nowhere surely
+/// program; `#[doc(hidden)]` ones aren't public for users. Naming is not testing, but a name that appears nowhere surely
 /// isn't tested.
 fn api_tested() -> Result<String, String> {
     let rs = root().join("c64-rs");
@@ -309,7 +318,8 @@ mod tests {
     fn api_items_finds_functions_and_registers() {
         let src = "/// pub fn in_a_doc()\npub fn a(x: u8) {}\n    pub const fn b<T>() {}\npub unsafe fn c() {}\npub const unsafe fn d() {}\n\
                    pub const E: RW<u8> = x;\npub const F: RWArray<u8, S> = x;\npub const G: u16 = 1;\npub const H: Cia = x;\n\
-                   fn private() {}\npub(crate) fn inner() {}\npub struct S;\n";
+                   fn private() {}\npub(crate) fn inner() {}\npub struct S;\n\
+                   #[doc(hidden)]\n#[inline]\npub fn internal() {}\n";
         let names: Vec<String> = api_items(src).into_iter().map(|(_, n)| n).collect();
         assert_eq!(names, ["a", "b", "c", "d", "E", "F", "H"]);
     }

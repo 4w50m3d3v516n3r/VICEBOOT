@@ -9,24 +9,41 @@ use crate::Block;
 /// bookkeeping (length and next hole, 2 bytes each).
 const UNIT: u16 = 4;
 
-/// A first-fit heap: a list of holes sorted by address; neighbouring holes
-/// are merged when memory is freed. No header per allocation; sizes are
-/// rounded up to 4 bytes. Not for interrupt handlers.
+/// Memory for Rust's `Vec`, `Box` and `String`.
 ///
-/// A program that uses it names it as the global allocator and gives it RAM
-/// before the first allocation:
+/// Name it as the program's allocator and give it memory at the start:
 ///
 /// ```ignore
+/// #![no_std]
+/// #![no_main]
 /// extern crate alloc;
+///
+/// use alloc::vec::Vec;
+/// use c64::prelude::*;
+///
 /// #[global_allocator]
-/// static HEAP: c64_mem::Heap = c64_mem::Heap::new();
-/// // in main:
-/// HEAP.init(c64_mem::claim(4096).unwrap());
-/// let v = alloc::vec![1u8, 2, 3];
+/// static HEAP: mem::Heap = mem::Heap::new();
+///
+/// c64::main!(start);
+///
+/// fn start() {
+///     HEAP.init(mem::claim(4096)); // before the first Vec
+///     let mut squares = Vec::new();
+///     for n in 1..=10u16 {
+///         squares.push(n * n);
+///     }
+///     println!("{:?}", squares);
+/// }
 /// ```
 ///
-/// Prefer an [`Arena`](crate::Arena) where everything is freed together: a
-/// heap in a few KB fragments easily, and every allocation walks the list.
+/// Do you need it? On a C64, arrays of a fixed size or an [`Arena`](crate::Arena) are
+/// usually better: a heap of a few KB easily ends up with many small holes and no
+/// big one, and it is slower. If there is no room, the program stops with Rust's
+/// message "memory allocation of ... bytes failed".
+///
+/// For experts: first fit, a list of holes sorted by address; neighbouring holes are
+/// merged when memory is freed. No header per allocation; sizes are rounded up to 4
+/// bytes. Not for interrupt handlers.
 pub struct Heap {
     /// The first hole's address; 0 = none.
     first: Cell<u16>,
@@ -66,24 +83,26 @@ impl Heap {
     /// A heap without memory: every allocation fails until [`init`](Heap::init).
     ///
     /// ```ignore
-    /// static HEAP: Heap = Heap::new();
+    /// static HEAP: mem::Heap = mem::Heap::new(); // with #[global_allocator] above it
     /// ```
     #[allow(clippy::new_without_default)]
     pub const fn new() -> Heap {
         Heap { first: Cell::new(0), size: Cell::new(0) }
     }
 
-    /// Gives the heap its RAM. Panics if it has some already.
+    /// Gives the heap its memory: once, before the first `Vec` or `Box`. Panics if it
+    /// has some already.
     ///
     /// ```ignore
-    /// HEAP.init(c64_mem::claim(4096).unwrap());
+    /// static HEAP: mem::Heap = mem::Heap::new();
+    /// HEAP.init(mem::claim(4096));
     /// ```
     pub fn init(&self, block: Block) {
-        assert!(self.size.get() == 0, "heap initialised twice");
+        assert!(self.size.get() == 0, "Heap::init: call it only once");
         let r = block.region();
         let start = (r.start + (UNIT - 1)) & !(UNIT - 1);
         let len = (r.end().min(0xFFFC) as u16).saturating_sub(start) & !(UNIT - 1);
-        assert!(len > 0, "heap block too small");
+        assert!(len > 0, "Heap::init: the block is too small, it needs at least 8 bytes");
         // SAFETY: exclusive RAM of the block.
         unsafe { set_hole(start, len, 0) };
         self.first.set(start);
@@ -104,7 +123,8 @@ impl Heap {
     /// Free bytes, in all holes.
     ///
     /// ```ignore
-    /// let free = HEAP.free();
+    /// static HEAP: mem::Heap = mem::Heap::new();
+    /// println!("{} bytes free", HEAP.free());
     /// ```
     pub fn free(&self) -> u16 {
         let mut n = 0;
@@ -115,16 +135,19 @@ impl Heap {
     /// Allocated bytes (rounded sizes).
     ///
     /// ```ignore
+    /// static HEAP: mem::Heap = mem::Heap::new();
     /// assert_eq!(HEAP.allocated(), 0);
     /// ```
     pub fn allocated(&self) -> u16 {
         self.size.get() - self.free()
     }
 
-    /// The largest allocation possible now.
+    /// The biggest piece you could get now. If it is much smaller than
+    /// [`free`](Heap::free), the heap has become many small holes.
     ///
     /// ```ignore
-    /// let biggest = HEAP.largest();
+    /// static HEAP: mem::Heap = mem::Heap::new();
+    /// println!("{} bytes in one piece", HEAP.largest());
     /// ```
     pub fn largest(&self) -> u16 {
         let mut n = 0;

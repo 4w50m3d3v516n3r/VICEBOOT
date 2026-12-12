@@ -1,17 +1,27 @@
-//! Typed volatile registers at fixed addresses.
+//! What a register is in Rust: [`RW`], [`RO`], [`WO`] and groups of them.
 //!
-//! A register is a small `Copy` value that holds its address; every access
-//! is one volatile load or store. The register constants in this crate are
-//! `const`, so after inlining the address is a constant and
-//! `vic::BORDER.write(Color::Red)` compiles to `lda #2 / sta $d020`.
+//! You normally don't need this module: the registers are ready to use in
+//! [`vic`](crate::vic), [`sid`](crate::sid) and [`cia`](crate::cia). It explains
+//! their types:
 //!
-//! No `&` reference to I/O memory is ever made: LLVM may read through a
-//! reference whenever it likes, and on the C64 a read can have an effect
-//! (it acknowledges CIA interrupts, clears VIC collision latches).
+//! - [`RW`]: can be read and written, e.g. `vic::BORDER`;
+//! - [`RO`]: only read, e.g. `vic::SPRITE_SPRITE_COLLISION`;
+//! - [`WO`]: only written, e.g. all the SID's sound registers;
+//! - [`RWArray`], [`WOArray`]: one register per sprite or voice:
+//!   `vic::SPRITE_COLOR.get(Sprite::S3)`.
 //!
-//! Creating a register for an arbitrary address is `unsafe` (it could point
-//! at the CPU port or at the program itself); the registers this crate
-//! defines are safe to use.
+//! # For experts
+//!
+//! A register is a small `Copy` value that holds its address; every access is
+//! one volatile load or store. The registers are `const`, so after inlining
+//! `vic::BORDER.write(Color::Red)` is `lda #2 / sta $d020`.
+//!
+//! There is never a `&` reference to I/O memory: LLVM may read through a
+//! reference whenever it likes, and on the C64 a read can have an effect (it
+//! acknowledges CIA interrupts and clears the VIC's collision registers).
+//!
+//! Making a register for an address of your own is `unsafe`: it could be the
+//! memory switch or the program itself.
 
 use core::marker::PhantomData;
 use core::ptr::{read_volatile, write_volatile};
@@ -87,7 +97,7 @@ macro_rules! common {
             /// The register's address.
             ///
             /// ```ignore
-            /// assert_eq!(c64_sys::vic::BORDER.addr(), 0xD020);
+            /// assert_eq!(vic::BORDER.addr(), 0xD020);
             /// ```
             #[inline(always)]
             pub const fn addr(self) -> u16 {
@@ -103,10 +113,10 @@ common!(WO);
 macro_rules! readable {
     ($r:ident) => {
         impl<T: Value> $r<T> {
-            /// One volatile read.
+            /// Reads the register (one volatile read).
             ///
             /// ```ignore
-            /// let line = c64_sys::vic::RASTER.read();
+            /// let color = vic::BORDER.read();
             /// ```
             #[inline(always)]
             pub fn read(self) -> T {
@@ -122,10 +132,10 @@ readable!(RO);
 macro_rules! writable {
     ($r:ident) => {
         impl<T: Value> $r<T> {
-            /// One volatile write.
+            /// Writes the register (one volatile write).
             ///
             /// ```ignore
-            /// c64_sys::vic::BORDER.write(c64_sys::vic::Color::Black);
+            /// vic::BORDER.write(Color::Black);
             /// ```
             #[inline(always)]
             pub fn write(self, v: T) {
@@ -139,12 +149,15 @@ writable!(RW);
 writable!(WO);
 
 impl<T: Value> RW<T> {
-    /// Read, change, write back (two accesses; an interrupt in between that
-    /// writes the same register loses its change).
+    /// Changes a part of the register and keeps the rest: reads it, lets your
+    /// function make the new value from the old one, and writes that.
+    ///
+    /// If an interrupt handler changes the same register in between, its
+    /// change is lost.
     ///
     /// ```ignore
-    /// use c64_sys::vic::{CONTROL1, Control1};
-    /// CONTROL1.modify(|c| c - Control1::DISPLAY_ON); // blank the screen
+    /// // Switch sprite 3 on, leave the others as they are.
+    /// vic::SPRITE_ENABLE.modify(|on| on | vic::Sprites::S3);
     /// ```
     #[inline(always)]
     pub fn modify(self, f: impl FnOnce(T) -> T) {
@@ -188,8 +201,7 @@ impl<T: Value, I: Index> RWArray<T, I> {
     /// Register `i` of the group.
     ///
     /// ```ignore
-    /// use c64_sys::vic::{SPRITE_COLOR, Sprite, Color};
-    /// SPRITE_COLOR.get(Sprite::S3).write(Color::Yellow);
+    /// vic::SPRITE_COLOR.get(Sprite::S3).write(Color::Yellow);
     /// ```
     #[inline(always)]
     pub fn get(self, i: I) -> RW<T> {
@@ -211,8 +223,7 @@ impl<T: Value, I: Index> WOArray<T, I> {
     /// Register `i` of the group.
     ///
     /// ```ignore
-    /// use c64_sys::sid::{VOICE_AD, Voice};
-    /// VOICE_AD.get(Voice::V1).write(0x09);
+    /// sid::VOICE_AD.get(Voice::V1).write(0x09);
     /// ```
     #[inline(always)]
     pub fn get(self, i: I) -> WO<T> {

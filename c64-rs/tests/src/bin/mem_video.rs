@@ -104,4 +104,20 @@ fn vic_reads_ram_under_io() {
     assert_eq!(vic::BORDER.read(), border);
 }
 
-c64_test::tests!(addresses_and_registers, char_rom_copies, vic_reads_the_layout, vic_reads_ram_under_io);
+fn sprite_shapes() {
+    let mut shape = [0u8; 63];
+    for (i, b) in shape.iter_mut().enumerate() {
+        *b = i as u8 + 100;
+    }
+    let l = VideoLayout::text(0xC000, 0xE800);
+    ram_write(HIGH_SPRITE + 63, 0x77);
+    l.load_sprite(vic::Sprite::S3, HIGH_SPRITE, &shape);
+    let mut back = [0u8; 63];
+    ram_copy_out(HIGH_SPRITE, &mut back);
+    assert_eq!(back, shape);
+    assert_eq!(ram_read(HIGH_SPRITE + 63), 0x77, "one byte too many");
+    // The pointer: the data's number in the bank, in units of 64 bytes.
+    assert_eq!(ram_read(l.screen() + 1016 + 3) as u16, (HIGH_SPRITE - 0xC000) / 64);
+}
+
+c64_test::tests!(addresses_and_registers, char_rom_copies, vic_reads_the_layout, vic_reads_ram_under_io, sprite_shapes);

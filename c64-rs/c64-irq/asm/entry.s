@@ -28,20 +28,23 @@ c64_irq_ptr:    .zero 2
         .globl  c64_irq_stack, c64_irq_stack_top
         .globl  c64_nmi_vec, c64_nmi_config, c64_nmi_missed
         .globl  c64_nmi_stack, c64_nmi_stack_top
+; Vectors for `jmp (...)` first, at even addresses: with a vector at $xxFF the 6502
+; takes the high byte from $xx00 (this happened: ADR 0042).
+        .p2align 1
+c64_irq_old:    .zero 2         ; the KERNAL's handler ($0314 before install)
+c64_irq_vec:    .zero 2         ; the handler to call
+c64_nmi_vec:    .zero 2         ; the program's NMI handler
 c64_irq_first:  .zero 2         ; the table's first entry
 c64_irq_count:  .zero 1         ; its number of entries
 c64_irq_left:   .zero 1         ; entries left in this frame, with c64_irq_ptr's
 c64_irq_chain:  .zero 1         ; not 0: go on to the KERNAL's handler
-c64_irq_old:    .zero 2         ; that handler ($0314 before install)
 c64_irq_compare8: .zero 1       ; bit 7: bit 8 of the compare line
 c64_irq_cia:    .zero 1         ; $DC0D as the last interrupt found it
 c64_irq_tick:   .zero 1         ; 1: timer A's interrupts go on to the KERNAL
 c64_irq_other_vec: .zero 2      ; the Rust function for the other sources
-c64_irq_vec:    .zero 2         ; the handler to call
 irq_stable:     .zero 1         ; bit 0: it wants a stable start
 c64_irq_stack:  .zero 256
 c64_irq_stack_top:
-c64_nmi_vec:    .zero 2         ; the program's NMI handler
 c64_nmi_config: .zero 1         ; $01 bits 0-2 while it runs
 c64_nmi_missed: .zero 1         ; NMIs that came while it was running
 nmi_busy:       .zero 1

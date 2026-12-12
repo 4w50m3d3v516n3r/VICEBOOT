@@ -1,19 +1,33 @@
-//! Colour RAM at `$D800`–`$DBFF`: 1024 four-bit cells, the first 1000 are
-//! the text screen's colours (40 × 25). It is always at $D800, whatever the
-//! VIC bank, and only visible while I/O is switched in.
+//! The colour RAM: the colour of each character on the screen.
+//!
+//! The screen memory says *which* character is where, the colour RAM says in
+//! *which colour*. The 40 × 25 **cells** count from the top left corner, row by row:
+//! the cell in column `x` and row `y` is number `y * 40 + x`.
+//!
+//! ```ignore
+//! color_ram::fill(Color::White);
+//! color_ram::write(3 * 40 + 10, Color::Red); // row 3, column 10
+//! ```
+//!
+//! `println!` and `screen::set_text_color` of the crate `c64` set colours by
+//! themselves.
+//!
+//! 1024 cells of 4 bits at `$D800`–`$DBFF`, always there, whatever the VIC's bank;
+//! only visible while the chips are (see `c64-mem`).
 
 use crate::vic::Color;
 
-/// Colour RAM's first address.
+/// The colour RAM's first address.
 pub const BASE: u16 = 0xD800;
 
-/// The cells of the text screen (40 × 25).
+/// The number of cells on the screen (40 × 25).
 pub const CELLS: u16 = 1000;
 
-/// Cell `offset` (0–1023; higher bits are ignored).
+/// The colour of cell `offset` (0–1023; of higher numbers only the lower 10
+/// bits count).
 ///
 /// ```ignore
-/// let c = c64_sys::color_ram::read(0); // top-left character's colour
+/// let c = color_ram::read(0); // the colour of the top left character
 /// ```
 #[inline(always)]
 pub fn read(offset: u16) -> Color {
@@ -21,10 +35,11 @@ pub fn read(offset: u16) -> Color {
     Color::from_nibble(unsafe { core::ptr::read_volatile((BASE + (offset & 0x3FF)) as *const u8) })
 }
 
-/// Sets cell `offset` (0–1023; higher bits are ignored).
+/// Sets the colour of cell `offset` (0–1023; of higher numbers only the lower 10
+/// bits count).
 ///
 /// ```ignore
-/// c64_sys::color_ram::write(40 * 12 + 20, Color::Yellow); // the middle of the screen
+/// color_ram::write(12 * 40 + 20, Color::Yellow); // the middle of the screen
 /// ```
 #[inline(always)]
 pub fn write(offset: u16, c: Color) {
@@ -32,10 +47,10 @@ pub fn write(offset: u16, c: Color) {
     unsafe { core::ptr::write_volatile((BASE + (offset & 0x3FF)) as *mut u8, c as u8) }
 }
 
-/// Sets the colour of all 1000 screen cells.
+/// Sets the colour of all 1000 cells: the whole text changes colour.
 ///
 /// ```ignore
-/// c64_sys::color_ram::fill(Color::LightBlue);
+/// color_ram::fill(Color::LightBlue);
 /// ```
 #[inline(never)]
 pub fn fill(c: Color) {

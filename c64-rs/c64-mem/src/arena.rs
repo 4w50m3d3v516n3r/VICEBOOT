@@ -5,17 +5,17 @@ use core::mem::{align_of, size_of};
 
 use crate::{Area, RAM_UNDER_KERNAL, Region, current, program_end};
 
-/// Bytes [`claim`] keeps free below $D000 for the soft stack (local
-/// variables and arguments that don't fit the registers). Formatting
-/// (`write!`) and panics need a few hundred bytes of it.
+/// Bytes that [`claim`] leaves for the stack, where the program keeps its local
+/// variables. Printing numbers needs a few hundred bytes of it.
 pub const STACK_RESERVE: u16 = 1024;
 
 /// The first address of low RAM not claimed yet; 0 = nothing claimed.
 static mut LOW_AT: u16 = 0;
 static mut KERNAL_RAM_TAKEN: bool = false;
 
-/// A block of RAM that belongs to whoever holds it: not `Copy`, so it can be
-/// turned into an [`Arena`], a [`Heap`](crate::Heap) or a slice only once.
+/// A piece of memory that belongs to you alone, from [`claim`] or
+/// [`claim_under_kernal`]. Turn it into bytes ([`into_slice`](Block::into_slice)), an
+/// [`Arena`] or a [`Heap`](crate::Heap).
 #[derive(PartialEq, Eq, Debug)]
 pub struct Block(Region);
 
@@ -28,7 +28,8 @@ impl Block {
     /// by nothing else (program, stacks, screen, other blocks).
     ///
     /// ```ignore
-    /// let tape_buffer = unsafe { Block::from_region(Region { start: 0x033C, len: 192 }) };
+    /// // The tape buffer: 192 bytes nobody uses while there is no tape.
+    /// let block = unsafe { mem::Block::from_region(mem::Region { start: 0x033C, len: 192 }) };
     /// ```
     pub const unsafe fn from_region(r: Region) -> Block {
         Block(r)
@@ -37,16 +38,18 @@ impl Block {
     /// Where the block is.
     ///
     /// ```ignore
-    /// let start = block.region().start;
+    /// let block = mem::claim(256);
+    /// println!("at ${:04X}", block.region().start);
     /// ```
     pub const fn region(&self) -> Region {
         self.0
     }
 
-    /// The block as bytes, filled with `fill`.
+    /// The block as bytes, all set to `fill` first.
     ///
     /// ```ignore
-    /// let table: &'static mut [u8] = c64_mem::claim(256).unwrap().into_slice(0);
+    /// let table: &'static mut [u8] = mem::claim(256).into_slice(0);
+    /// table[17] = 42;
     /// ```
     pub fn into_slice(self, fill: u8) -> &'static mut [u8] {
         let p = self.0.start as *mut u8;
@@ -58,11 +61,11 @@ impl Block {
     }
 }
 
-/// Bytes [`claim`] can still hand out: from the end of the program (and
-/// earlier claims) to $D000, less [`STACK_RESERVE`].
+/// How many bytes [`claim`] can still give you (what is left for the stack,
+/// [`STACK_RESERVE`], is subtracted already).
 ///
 /// ```ignore
-/// let everything = c64_mem::claim(c64_mem::free_low()).unwrap();
+/// println!("{} bytes free", mem::free_low());
 /// ```
 pub fn free_low() -> u16 {
     // SAFETY: single-threaded (claims are for the main program, not handlers).
@@ -78,38 +81,55 @@ unsafe extern "C" {
     static __rc0: u16;
 }
 
-/// Fills the RAM between the program (and its claims) and the soft stack
-/// with a pattern, so that [`stack_used`] can tell later how far down the
-/// stack came. Nothing on the C64 stops a stack from growing into the
-/// program's data. Call it after the program's claims; with BASIC ROM
-/// switched in it must not be used.
+/// The lowest address the stack uses now.
+pub(crate) fn stack_pointer() -> u16 {
+    // SAFETY: always valid to read.
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(__rc0)) }
+}
+
+#[cold]
+#[inline(never)]
+fn full() -> ! {
+    panic!("Arena: no room left in it. Claim a bigger block for it, or use reset() to free everything")
+}
+
+/// Begins to measure how much stack the program needs; [`stack_used`] gives the
+/// result.
+///
+/// The stack grows down from $D000 towards your program and what you claimed, and
+/// nothing on the C64 stops it there: if a program behaves strangely, check this.
+/// Call it after your claims, and not while BASIC is switched in.
 ///
 /// ```ignore
-/// c64_mem::paint_stack();
-/// play();
-/// c64_test::log!("{} bytes of stack\n", c64_mem::stack_used());
+/// mem::paint_stack();
+/// println!("The answer is {}", 42);
+/// println!("{} bytes of stack", mem::stack_used());
 /// ```
+///
+/// (It fills the free memory with a pattern, and [`stack_used`] looks how much of it
+/// is left.)
 #[inline(never)]
 pub fn paint_stack() {
     // SAFETY: single-threaded; nothing uses the RAM up to the stack pointer.
     // 64 bytes of distance for this function's own calls.
     unsafe {
         let at = LOW_AT.max(program_end());
-        let top = core::ptr::read_volatile(core::ptr::addr_of!(__rc0)) - 64;
+        let top = stack_pointer() - 64;
         if top > at {
             (at as *mut u8).write_bytes(PAINT, (top - at) as usize);
         }
     }
 }
 
-/// The most bytes of soft stack in use at any time since [`paint_stack`],
-/// counted down from $D000. Without painting first, or if the stack has
-/// already reached the program, the result is all the RAM there is. The 64
-/// bytes below the stack pointer that [`paint_stack`] can't paint count as
-/// used.
+/// The most stack the program has used at any moment since [`paint_stack`], in
+/// bytes. If this is close to [`STACK_RESERVE`], claim less memory or move big local
+/// arrays into claimed memory.
+///
+/// Without [`paint_stack`] first the result means nothing. It can be 64 bytes too
+/// high: that much can't be measured.
 ///
 /// ```ignore
-/// assert!(c64_mem::stack_used() < c64_mem::STACK_RESERVE);
+/// assert!(mem::stack_used() < mem::STACK_RESERVE);
 /// ```
 pub fn stack_used() -> u16 {
     // SAFETY: single-threaded; reads RAM below $D000.
@@ -122,14 +142,35 @@ pub fn stack_used() -> u16 {
     }
 }
 
-/// Claims `len` bytes of the RAM after the program, or None if there isn't
-/// enough. With BASIC ROM switched in ($A000–$BFFF hidden) it always
-/// returns None. Claimed RAM is never given back. Not for interrupt handlers.
+/// Gives you `len` bytes of the free memory. They are yours until the program ends.
+///
+/// Panics if there isn't enough: [`free_low`] tells how much there is, [`try_claim`]
+/// lets you decide what to do. Not for interrupt handlers.
 ///
 /// ```ignore
-/// let level = c64_mem::claim(2048).unwrap().into_slice(0);
+/// let level = mem::claim(2048).into_slice(0);
 /// ```
-pub fn claim(len: u16) -> Option<Block> {
+pub fn claim(len: u16) -> Block {
+    let Some(b) = try_claim(len) else {
+        panic!(
+            "mem::claim: not enough free memory (mem::free_low() tells how much there is). Ask for less, make the program smaller, or use the 8 KB under the KERNAL: mem::prepare!(mem::Config::Io)"
+        )
+    };
+    b
+}
+
+/// Like [`claim`], but returns `None` if there isn't enough memory (or if `len` is 0,
+/// or BASIC is switched in and hides a part of it).
+///
+/// ```ignore
+/// if let Some(block) = mem::try_claim(8000) {
+///     let picture = block.into_slice(0);
+///     println!("{} bytes for a picture", picture.len());
+/// } else {
+///     println!("No room for a picture.");
+/// }
+/// ```
+pub fn try_claim(len: u16) -> Option<Block> {
     if len == 0 || len > free_low() || current().a000() != Area::Ram {
         return None;
     }
@@ -141,16 +182,33 @@ pub fn claim(len: u16) -> Option<Block> {
     }
 }
 
-/// Claims the 8186 bytes of RAM under the KERNAL ($E000–$FFF9): once, and
-/// only while the KERNAL is out (see [`prepare!`](crate::prepare)); None
-/// otherwise. While something switches the KERNAL in again, reads see the ROM.
+/// Gives you the 8186 bytes under the KERNAL, `$E000`–`$FFF9`. Only in programs that
+/// switched the KERNAL off, and only once: panics otherwise.
 ///
 /// ```ignore
-/// c64_mem::prepare!(c64_mem::Config::Io);
-/// // in main:
-/// let arena = Arena::new(c64_mem::claim_under_kernal().unwrap());
+/// mem::prepare!(mem::Config::Io); // outside of any function
+///
+/// fn start() {
+///     let arena = mem::Arena::new(mem::claim_under_kernal());
+/// }
 /// ```
-pub fn claim_under_kernal() -> Option<Block> {
+pub fn claim_under_kernal() -> Block {
+    let Some(b) = try_claim_under_kernal() else {
+        panic!(
+            "mem::claim_under_kernal: already claimed, or the KERNAL is still there. Write mem::prepare!(mem::Config::Io) outside of any function, and claim it only once"
+        )
+    };
+    b
+}
+
+/// Like [`claim_under_kernal`], but returns `None` if the KERNAL is there or the
+/// memory is claimed already.
+///
+/// ```ignore
+/// let more = mem::try_claim_under_kernal();
+/// println!("{}", if more.is_some() { "8 KB more" } else { "The KERNAL is there" });
+/// ```
+pub fn try_claim_under_kernal() -> Option<Block> {
     // SAFETY: single-threaded.
     unsafe {
         if KERNAL_RAM_TAKEN || current().e000() != Area::Ram {
@@ -161,16 +219,26 @@ pub fn claim_under_kernal() -> Option<Block> {
     Some(Block(RAM_UNDER_KERNAL))
 }
 
-/// A bump allocator: allocating moves a pointer up, and everything is freed
-/// at once with [`reset`](Arena::reset). No bookkeeping per allocation.
-/// Values in it are not dropped.
+/// Memory for many things that are all thrown away together, for example everything
+/// that belongs to one level of a game.
 ///
 /// ```ignore
-/// let mut arena = Arena::new(c64_mem::claim(4096).unwrap());
-/// let enemies: &mut [Enemy] = arena.alloc_slice(16, Enemy::NONE).unwrap();
-/// // next level (the borrow checker makes sure `enemies` is gone):
-/// arena.reset();
+/// #[derive(Clone, Copy)]
+/// struct Enemy { x: u16, y: u8 }
+///
+/// let mut arena = mem::Arena::new(mem::claim(1000));
+/// for level in 1..=3 {
+///     let enemies = arena.alloc_slice(level * 4, Enemy { x: 0, y: 100 });
+///     enemies[0].x = 160;
+///     // ... play the level ...
+///     arena.reset(); // everything is free again
+/// }
 /// ```
+///
+/// Rust makes sure that nothing from before the [`reset`](Arena::reset) is used
+/// afterwards. It is the fastest way there is: getting memory only moves a pointer up
+/// (a "bump allocator"), nothing is remembered about each piece. Values in it are not
+/// dropped.
 pub struct Arena {
     start: u16,
     end: u16,
@@ -181,11 +249,11 @@ impl Arena {
     /// An empty arena in `block`.
     ///
     /// ```ignore
-    /// let arena = Arena::new(c64_mem::claim(1024).unwrap());
+    /// let arena = mem::Arena::new(mem::claim(1024));
     /// ```
     pub const fn new(block: Block) -> Arena {
         let r = block.0;
-        assert!(r.end() <= 0xFFFF);
+        assert!(r.end() <= 0xFFFF, "Arena::new: the block must end below $FFFF");
         Arena { start: r.start, end: r.end() as u16, at: Cell::new(r.start) }
     }
 
@@ -200,13 +268,27 @@ impl Arena {
         Some(at)
     }
 
-    /// Puts `v` into the arena; None if it is full.
+    /// Puts a value into the arena. Panics if the arena is full.
     ///
     /// ```ignore
-    /// let score: &mut u16 = arena.alloc(0u16).unwrap();
+    /// let arena = mem::Arena::new(mem::claim(100));
+    /// let score: &mut u16 = arena.alloc(0);
+    /// *score += 10;
     /// ```
     #[allow(clippy::mut_from_ref)]
-    pub fn alloc<T>(&self, v: T) -> Option<&mut T> {
+    pub fn alloc<T>(&self, v: T) -> &mut T {
+        self.try_alloc(v).unwrap_or_else(|| full())
+    }
+
+    /// Like [`alloc`](Arena::alloc), but returns `None` if the arena is full.
+    ///
+    /// ```ignore
+    /// let arena = mem::Arena::new(mem::claim(3));
+    /// assert!(arena.try_alloc(1u16).is_some());
+    /// assert!(arena.try_alloc(2u16).is_none());
+    /// ```
+    #[allow(clippy::mut_from_ref)]
+    pub fn try_alloc<T>(&self, v: T) -> Option<&mut T> {
         let p = self.take(size_of::<T>(), align_of::<T>() as u16)? as *mut T;
         // SAFETY: fresh, aligned, exclusive RAM of the arena's block, borrowed
         // from the arena: reset needs `&mut self`.
@@ -216,13 +298,27 @@ impl Arena {
         }
     }
 
-    /// A slice of `n` copies of `v`; None if the arena is full.
+    /// An array of `n` values, all equal to `v` at first. Panics if the arena is
+    /// full.
     ///
     /// ```ignore
-    /// let row: &mut [u8] = arena.alloc_slice(40, b' ').unwrap();
+    /// let arena = mem::Arena::new(mem::claim(1000));
+    /// let row: &mut [u8] = arena.alloc_slice(40, b' ');
     /// ```
     #[allow(clippy::mut_from_ref)]
-    pub fn alloc_slice<T: Copy>(&self, n: usize, v: T) -> Option<&mut [T]> {
+    pub fn alloc_slice<T: Copy>(&self, n: usize, v: T) -> &mut [T] {
+        self.try_alloc_slice(n, v).unwrap_or_else(|| full())
+    }
+
+    /// Like [`alloc_slice`](Arena::alloc_slice), but returns `None` if the arena is
+    /// full.
+    ///
+    /// ```ignore
+    /// let arena = mem::Arena::new(mem::claim(1000));
+    /// assert!(arena.try_alloc_slice(2000, 0u8).is_none());
+    /// ```
+    #[allow(clippy::mut_from_ref)]
+    pub fn try_alloc_slice<T: Copy>(&self, n: usize, v: T) -> Option<&mut [T]> {
         let p = self.take(size_of::<T>().checked_mul(n)?, align_of::<T>() as u16)? as *mut T;
         // SAFETY: as alloc; every element is written before the slice exists.
         unsafe {
@@ -233,16 +329,33 @@ impl Arena {
         }
     }
 
-    /// `len` zeroed bytes at a multiple of `align` (a power of two): what the
-    /// VIC needs for sprites (64), screens ($400), character sets ($800) and
-    /// bitmaps ($2000). The bytes skipped for alignment are lost until reset.
+    /// `len` bytes, all 0, at an address that is a multiple of `align`. The VIC needs
+    /// that: sprites at a multiple of 64, screens 1024, character sets 2048, bitmaps
+    /// 8192. (It also has to see that part of the memory:
+    /// [`VideoLayout`](crate::VideoLayout).)
+    ///
+    /// The bytes skipped to get there are lost until the next reset. Panics if the
+    /// arena is full, or if `align` isn't 1, 2, 4, 8, ...
     ///
     /// ```ignore
-    /// let charset = arena.alloc_aligned(2048, 2048).unwrap();
+    /// let arena = mem::Arena::new(mem::claim(1000));
+    /// let sprite = arena.alloc_aligned(63, 64);
     /// ```
     #[allow(clippy::mut_from_ref)]
-    pub fn alloc_aligned(&self, len: u16, align: u16) -> Option<&mut [u8]> {
-        assert!(align.is_power_of_two(), "alignment must be a power of two");
+    pub fn alloc_aligned(&self, len: u16, align: u16) -> &mut [u8] {
+        self.try_alloc_aligned(len, align).unwrap_or_else(|| full())
+    }
+
+    /// Like [`alloc_aligned`](Arena::alloc_aligned), but returns `None` if the arena is
+    /// full.
+    ///
+    /// ```ignore
+    /// let arena = mem::Arena::new(mem::claim(1000));
+    /// assert!(arena.try_alloc_aligned(2048, 2048).is_none());
+    /// ```
+    #[allow(clippy::mut_from_ref)]
+    pub fn try_alloc_aligned(&self, len: u16, align: u16) -> Option<&mut [u8]> {
+        assert!(align.is_power_of_two(), "Arena::alloc_aligned: align must be 1, 2, 4, 8, 16, ... (sprites 64, screens 1024, character sets 2048)");
         let p = self.take(len as usize, align)? as *mut u8;
         // SAFETY: as alloc_slice.
         unsafe {
@@ -251,9 +364,10 @@ impl Arena {
         }
     }
 
-    /// Bytes used so far, with those skipped for alignment.
+    /// Bytes used so far, with those skipped by [`alloc_aligned`](Arena::alloc_aligned).
     ///
     /// ```ignore
+    /// let arena = mem::Arena::new(mem::claim(100));
     /// assert_eq!(arena.used(), 0);
     /// ```
     pub fn used(&self) -> u16 {
@@ -263,16 +377,21 @@ impl Arena {
     /// Bytes left.
     ///
     /// ```ignore
-    /// let left = arena.remaining();
+    /// let arena = mem::Arena::new(mem::claim(100));
+    /// assert_eq!(arena.remaining(), 100);
     /// ```
     pub fn remaining(&self) -> u16 {
         self.end - self.at.get()
     }
 
-    /// Frees everything. Needs `&mut`: nothing allocated can still be in use.
+    /// Frees everything at once. The compiler refuses it while something from the
+    /// arena is still in use later.
     ///
     /// ```ignore
+    /// let mut arena = mem::Arena::new(mem::claim(100));
+    /// arena.alloc(42u8);
     /// arena.reset();
+    /// assert_eq!(arena.remaining(), 100);
     /// ```
     pub fn reset(&mut self) {
         self.at.set(self.start);
