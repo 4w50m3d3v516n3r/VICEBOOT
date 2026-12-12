@@ -8,5 +8,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
+c64-mem.workspace = true
 c64-sys.workspace = true
 c64-test.workspace = true

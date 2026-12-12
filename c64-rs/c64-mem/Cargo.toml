@@ -1,0 +1,13 @@
+[package]
+name = "c64-mem"
+description = "C64 memory configurations ($01), IRQ-safe banking, a preparation step before main, RAM under ROM and I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+links = "c64mem"
+
+[dependencies]
+c64-sys.workspace = true

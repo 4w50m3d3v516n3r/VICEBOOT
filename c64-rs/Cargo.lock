@@ -9,6 +9,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "c64-mem"
+version = "0.1.0"
+dependencies = [
+ "c64-sys",
+]
+
+[[package]]
 name = "c64-sys"
 version = "0.1.0"
 dependencies = [
@@ -23,6 +30,7 @@ version = "0.1.0"
 name = "c64-tests"
 version = "0.1.0"
 dependencies = [
+ "c64-mem",
  "c64-sys",
  "c64-test",
 ]

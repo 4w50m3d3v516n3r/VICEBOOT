@@ -451,6 +451,17 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
 - [ ] **S3 `c64-mem`, `c64-irq`**: `$01` configurations, banking with IRQ/NMI safety, VIC banks,
   zero-page allocator, arenas, memory-map report; raster IRQs, chaining, stable raster
   (hand-written 6502 with cycle counts).
+  - [x] **S3a memory configurations + preparation step** (owner request 2026-12-12, ADR 0038):
+    `c64-mem` with typed `Config` (7 values of `$01`), `with` (IRQs blocked, RAM vectors when
+    the KERNAL is out), `prepare!(Config::Io)` before `main` via `.init_array` / `finish` after it,
+    RAM under ROM/I/O helpers, `free_ram`, `report`. First 6502 assembly through `build.rs`
+    (`mos-c64-clang` + `llvm-ar`): `sei`/`cli` and the IRQ/NMI handlers. Tests `c64rs-mem_config`
+    (6), `mem_basic` (4), `mem_prepared` (7: raster IRQ and CIA 2 NMI acknowledged by the
+    handlers, with controls), all PASS. `Config::Io` frees 8,186 bytes at $E000 (16,188 free for
+    a 43 KB program). Overflow checks now on in the c64-rs profiles (a wrapped address crashed a
+    test far from its cause; they found a real underflow in `report`). Open: code/data placed at
+    $E000 (link script, S4); test programs reach 50 KB (keep them split).
+  - [ ] S3b VIC bank helpers, zero-page allocator, arenas, optional heap; `c64-irq`.
 - [ ] **S4 `cargo-c64`**: new/build (PRG, own D64 writer)/run (`--local`; network to VICEBOOT via
   the binary monitor)/debug/test. Open point: SPEC wants a "Developer mode" with the binary monitor
   **off** by default; VICEBOOT has it **on** by default since ADR 0019.

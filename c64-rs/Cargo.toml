@@ -5,7 +5,7 @@
 [workspace]
 # Resolver 3 picks dependency versions that still build with rust-mos 1.87.
 resolver = "3"
-members = ["c64-sys", "c64-test", "tests"]
+members = ["c64-mem", "c64-sys", "c64-test", "tests"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,16 +16,20 @@ repository = "https://github.com/4w50m3d3v516n3r/VICEBOOT"
 
 [workspace.dependencies]
 bitflags = { version = "2", default-features = false }
+c64-mem = { path = "c64-mem" }
 c64-sys = { path = "c64-sys" }
 c64-test = { path = "c64-test" }
 
-# rust-mos needs LTO (the target requires it) and panic=abort.
+# rust-mos needs LTO (the target requires it) and panic=abort. Overflow
+# checks on: a wrapped address on the C64 silently hits the CPU port or the
+# program itself (found in mem_prepared: $E000 + $2000 became $0000).
 [profile.dev]
 panic = "abort"
 opt-level = "s"
 lto = true
 codegen-units = 1
 debug = false
+overflow-checks = true
 
 [profile.release]
 panic = "abort"
@@ -33,3 +37,4 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 debug = false
+overflow-checks = true

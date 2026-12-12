@@ -1,0 +1,31 @@
+//! Assembles the hand-written 6502 code in `asm/` with llvm-mos clang
+//! (`mos-c64-clang`, on PATH when built through `cargo xtask`) into a static
+//! library. rust-mos has no inline assembly (ADR 0037), so this is how 6502
+//! code gets into a c64-rs program.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn run(c: &mut Command) {
+    let st = c.status().unwrap_or_else(|e| panic!("{c:?}: {e} (is the llvm-mos SDK on PATH?)"));
+    assert!(st.success(), "{c:?} failed: {st}");
+}
+
+fn main() {
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let mut objs = Vec::new();
+    let mut srcs: Vec<PathBuf> = std::fs::read_dir("asm").unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "s")).collect();
+    srcs.sort();
+    for src in srcs {
+        println!("cargo:rerun-if-changed={}", src.display());
+        let obj = out.join(src.file_stem().unwrap()).with_extension("o");
+        run(Command::new("mos-c64-clang").arg("-c").arg(&src).arg("-o").arg(&obj));
+        objs.push(obj);
+    }
+    let lib = out.join("libc64mem.a");
+    let _ = std::fs::remove_file(&lib);
+    run(Command::new("llvm-ar").arg("rcs").arg(&lib).args(&objs));
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=c64mem");
+    println!("cargo:rerun-if-changed=build.rs");
+}
