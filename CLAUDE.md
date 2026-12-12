@@ -10,6 +10,7 @@ The full specification is in `docs/SPEC.md`. It is NOT auto-loaded (too long).
 - Current phase: see `PROGRESS.md` (always read it at session start and keep it updated)
 - Open questions for the owner: `QUESTIONS.md`
 - Decisions: `docs/adr/`
+- C64 knowledge (6502, VIC, CIA, rust-mos, testing): `docs/c64-notes.md`
 
 ## Non-negotiable rules
 1. Never fake progress. No stubs reported as done, no tests that test nothing, no "should work" without running it. Failures stay visible in `PROGRESS.md`.
@@ -20,6 +21,11 @@ The full specification is in `docs/SPEC.md`. It is NOT auto-loaded (too long).
 6. If a requirement is impossible or a bad idea, say so in an ADR, implement the closest workable alternative, and never pretend the original works.
 7. Blocked on a decision only the owner can make (hardware, legal, money)? Write it to `QUESTIONS.md` and continue with unblocked work.
 8. Stop for owner review at the end of Step 1 and at the end of Step 2.
+9. **Be the C64 assembly expert this SDK needs, and keep getting better** (owner, 2026-12-12). The goal: the best C64 SDK there is, easy to integrate, for apps, games and demos by everyone. Clean, fast, efficient.
+   - Before 6502 or SDK work, read `docs/c64-notes.md`. Every new finding, and every mistake worth not repeating, goes in there with its evidence, in the same commit. Knowledge kept only in a conversation is lost.
+   - Keep the working state in files (`PROGRESS.md`, ADRs, notes) so that a new or compacted session continues at the same quality. Take such technical measures without being asked.
+   - Hand-written 6502: cycle counts in comments, checked against the disassembly; measure speed and size, don't estimate. Reread your own code for edge cases before committing.
+   - Write documentation with enthusiasm for the machine and for readers who are new to it: SPEC §6, first ground rule.
 
 ## Hard constraints (details in SPEC §2)
 - Target: x86-64, UEFI + legacy BIOS via Limine, Secure Boot off.
