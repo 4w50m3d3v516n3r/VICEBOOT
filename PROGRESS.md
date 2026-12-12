@@ -445,9 +445,20 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   `wait_line` is 0–2 lines late (documented; exact timing in asm); the llvm-mos start-up banks BASIC
   out ($01 = $36) and selects lower case ($D018 = $17). Test programs are 11–44 KB (core::fmt);
   per-crate size report comes with `cargo-c64` (S4).
-- [ ] **S2 `c64-kernal`**: every jump-table routine $FF81–$FFF3 with register/flag conventions,
-  vectors $0314–$0333, documented BASIC entry points; generated from c64ref, checked against
-  `c64-rom-src/`.
+- [x] **S2 `c64-kernal`** (2026-12-12, ADR 0043): all 39 routines of the jump table (`kernal::raw`) and
+  the 16 vectors; on top `keyboard`, `file`, `disk`, `clock`, `Float` (BASIC's arithmetic) and
+  `screen::read_line`. Everything works with the KERNAL switched off, too, with the program's
+  interrupts going on. Three more examples with pictures (`your_name`, `start_counter`,
+  `sine_wave`). Tests `kernal_raw` (10), `kernal_keyboard` (7), `kernal_ram` (4), `kernal_float` (9),
+  `kernal_float_text` (3), `kernal_disk` (5), `kernal_disk_text` (4), `kernal_disk_errors` (9),
+  `kernal_disk_ram` (3), control `kernal_float_fail`; a host test compares the table with the KERNAL's
+  source. The disk tests run on three 1541s with exact emulation, and the PC reads the files in the
+  images afterwards. **Found and fixed by these tests**: deleting a file after "disk full" could
+  have destroyed other files on the disk; asking for an absent drive hung the C64; BASIC's
+  division changed a program variable at `$2A`; ROM calls took 954 cycles instead of 165.
+  **Deviation from the SPEC**: bindings written by hand, not generated from c64ref. **Limits**: an
+  NMI during disk work hangs the C64 (documented); the KERNAL blocks interrupts for up to 1.5 s
+  there. Not tested: a real C64 or 1541, other drives, NTSC, tape, RS-232, printers.
 - [ ] **S3 `c64-mem`, `c64-irq`**: `$01` configurations, banking with IRQ/NMI safety, VIC banks,
   zero-page allocator, arenas, memory-map report; raster IRQs, chaining, stable raster
   (hand-written 6502 with cycle counts).

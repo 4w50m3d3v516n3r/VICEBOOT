@@ -166,6 +166,60 @@ pub fn d64(disk: &str, name: &str, prg: &[u8]) -> Vec<u8> {
     img
 }
 
+/// Marks blocks of a D64 image as used until only `left` are free (as the directory
+/// shows them: without track 18).
+pub fn d64_fill(img: &mut [u8], left: usize) {
+    let bam = offset(18, 0);
+    let mut free = 0;
+    for t in (1..=35u8).filter(|t| *t != 18) {
+        let e = bam + 4 * t as usize;
+        for s in 0..sectors(t) as usize {
+            let bit = 1u8 << (s % 8);
+            if img[e + 1 + s / 8] & bit != 0 {
+                free += 1;
+                if free > left {
+                    img[e + 1 + s / 8] &= !bit;
+                    img[e] -= 1;
+                }
+            }
+        }
+    }
+}
+
+/// A file on a D64 image: its type byte (`$81` SEQ, `$82` PRG; without bit 7 it was never
+/// closed) and its contents.
+pub fn d64_file(img: &[u8], name: &[u8]) -> Option<(u8, Vec<u8>)> {
+    let mut want = [0xA0u8; 16];
+    want.get_mut(..name.len())?.copy_from_slice(name);
+    let chain = |mut t: u8, mut s: u8| {
+        let mut v = Vec::new();
+        // At most all 683 blocks: a broken chain could be a circle.
+        for _ in 0..683 {
+            if t == 0 || t > 35 || s >= sectors(t) {
+                break;
+            }
+            let b = &img[offset(t, s)..][..256];
+            v.push(b);
+            (t, s) = (b[0], b[1]);
+        }
+        v
+    };
+    for b in chain(18, 1) {
+        for e in b.chunks_exact(32) {
+            if e[2] != 0 && e[5..21] == want {
+                let blocks = chain(e[3], e[4]);
+                let mut data = Vec::new();
+                for d in blocks {
+                    // The last block: no next track, and the index of its last byte.
+                    data.extend_from_slice(if d[0] != 0 { &d[2..] } else { &d[2..(d[1] as usize + 1).max(2)] });
+                }
+                return Some((e[2], data));
+            }
+        }
+    }
+    None
+}
+
 /// PETSCII name (upper case ASCII is the same), padded with shifted spaces.
 fn pad(dst: &mut [u8], name: &str) {
     for (i, d) in dst.iter_mut().enumerate() {
@@ -209,6 +263,20 @@ pub fn crt_exit(name: &str, status: u8) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn d64_files_are_found_and_the_disk_can_be_filled() {
+        let prg: Vec<u8> = (0..600u16).map(|i| i as u8).collect();
+        let mut img = d64("DISK", "TEST", &prg);
+        assert_eq!(d64_file(&img, b"TEST"), Some((0x82, prg)));
+        assert_eq!(d64_file(&img, b"TES"), None);
+        assert_eq!(d64_file(&img, b"A NAME THAT IS TOO LONG"), None);
+        let free = |img: &[u8]| (1..=35).filter(|t| *t != 18).map(|t| img[offset(18, 0) + 4 * t] as usize).sum::<usize>();
+        let bits = |img: &[u8]| (1..=35).filter(|t| *t != 18).map(|t| img[offset(18, 0) + 4 * t + 1..][..3].iter().map(|b| b.count_ones() as usize).sum::<usize>()).sum::<usize>();
+        assert_eq!(free(&img), 664 - 3);
+        d64_fill(&mut img, 5);
+        assert_eq!((free(&img), bits(&img)), (5, 5));
+    }
 
     #[test]
     fn d64_has_the_right_size_bam_and_directory() {

@@ -1,0 +1,432 @@
+//! Files on disk: high scores, levels, pictures, texts.
+//!
+//! # All at once
+//!
+//! Most programs need only these three: [`save`] writes a piece of memory into a file,
+//! [`load`] brings it back, [`replace`] writes over an older one.
+//!
+//! ```ignore
+//! let scores = [10, 25, 99];
+//! if let Err(e) = file::replace("scores", &scores) {
+//!     println!("Not saved: {e}");
+//! }
+//!
+//! let mut again = [0; 3];
+//! file::load("scores", &mut again)?;
+//! # Ok::<(), file::Error>(())
+//! ```
+//!
+//! # Piece by piece
+//!
+//! A text of 20 KB doesn't have to fit into the memory: [`File`] reads and writes a
+//! part at a time.
+//!
+//! ```ignore
+//! use core::fmt::Write;
+//!
+//! let mut diary = File::create("diary")?;
+//! writeln!(diary, "Dear diary, today I wrote {} bytes", 42).unwrap();
+//! diary.close()?;
+//!
+//! let mut diary = File::open("diary")?;
+//! let mut buffer = [0; 80];
+//! while let Some(line) = diary.read_line(&mut buffer)? {
+//!     println!("{line}");
+//! }
+//! # Ok::<(), file::Error>(())
+//! ```
+//!
+//! # Good to know
+//!
+//! - **It takes time.** A C64 with a 1541 reads about 400 bytes per second, and opening a
+//!   file takes a second or two. Print "Loading" first. (Faster ways come later, in
+//!   `c64-loader`.)
+//! - **Interrupts stop** while the KERNAL waits for the drive, for up to one and a half seconds
+//!   at a time, and about half of them don't happen at all. Music stumbles, lines of colour
+//!   disappear, and [`clock`](crate::clock) loses time. Load while nothing else has to happen,
+//!   and switch raster effects off before.
+//! - **No NMIs!** Stop your timers for [NMI handlers](crate::vectors::Vector::Nmi) first
+//!   (`irq::Timer::A2.stop()`). The drive sends its bits at its own speed, and the KERNAL
+//!   can't block an NMI: while your handler runs, bits get lost, and the KERNAL waits for them
+//!   forever.
+//! - **Timer B of CIA 1 belongs to the KERNAL** meanwhile (`irq::Timer::B1`): it stops.
+//!   Start it again afterwards, or use another one.
+//! - **At least two bytes.** A 1541 writes a RETURN into a file you leave empty, and gives a
+//!   file with a single byte back as four (a mistake in its ROM). [`save`] always writes two
+//!   bytes more, so it isn't affected.
+//! - Names, drives and errors: see [`disk`].
+
+use core::fmt;
+
+use c64_mem::{Area, current};
+
+pub use crate::disk::Error;
+use crate::disk::{self, check_name, name_byte, status_of};
+use crate::{petscii, raw, read, with_kernal};
+
+/// An open file.
+///
+/// Close a file you have written to with [`close`](File::close): only then do you know
+/// that everything is on the disk. Otherwise it is closed when the variable goes away, and
+/// you don't hear about problems.
+///
+/// Up to three files can be open on a 1541 at the same time.
+#[derive(Debug)]
+pub struct File {
+    /// KERNAL file number.
+    number: u8,
+    device: u8,
+    at_end: bool,
+    failed: Option<Error>,
+}
+
+/// A number from 2 to 14 that no open file has.
+fn free_number() -> Option<u8> {
+    // The KERNAL's table of open files.
+    let open = read(0x98).min(10) as u16;
+    (2..=14).find(|n| (0..open).all(|i| read(0x0259 + i) != *n))
+}
+
+impl File {
+    fn start(name: &str, mode: &[u8]) -> Result<File, Error> {
+        let number = free_number().ok_or(Error::TooManyFiles)?;
+        Self::begin(number, number, b"", name, mode)
+    }
+
+    /// The directory, with only this file. Channel 0: in the form for LOAD.
+    pub(crate) fn directory(name: &str) -> Result<File, Error> {
+        let number = free_number().ok_or(Error::TooManyFiles)?;
+        Self::begin(number, 0, b"$:", name, b"")
+    }
+
+    fn begin(number: u8, channel: u8, before: &[u8], name: &str, mode: &[u8]) -> Result<File, Error> {
+        let device = disk::selected();
+        // On the stack: visible also while the KERNAL is in.
+        let mut full = [0u8; 20];
+        let mut n = 0;
+        for c in before.iter().copied().chain(name.bytes().map(name_byte)).chain(mode.iter().copied()) {
+            if let Some(b) = full.get_mut(n) {
+                *b = c;
+                n += 1;
+            }
+        }
+        let opened = with_kernal(|| {
+            raw::setlfs(number, device, channel);
+            raw::setnam(core::hint::black_box(full.get(..n).unwrap_or(&[])));
+            raw::open()
+        });
+        // From here on it is closed whatever happens (drop).
+        let file = File { number, device, at_end: false, failed: None };
+        match opened {
+            Ok(()) => {}
+            Err(raw::Error(1)) => return Err(Error::TooManyFiles),
+            Err(_) => return Err(Error::NoDrive),
+        }
+        status_of(device)?;
+        Ok(file)
+    }
+
+    /// Opens a file for reading.
+    ///
+    /// ```ignore
+    /// let mut f = File::open("story")?;
+    /// # Ok::<(), file::Error>(())
+    /// ```
+    pub fn open(name: &str) -> Result<File, Error> {
+        check_name(name, true)?;
+        Self::start(name, b"")
+    }
+
+    /// Makes a new file for writing (type SEQ, the C64's type for texts and data). If there
+    /// is one with this name: [`Error::FileExists`]; [`disk::delete`] it first.
+    ///
+    /// ```ignore
+    /// let mut f = File::create("story")?;
+    /// f.write(&[1, 2, 3])?;
+    /// f.close()?;
+    /// # Ok::<(), file::Error>(())
+    /// ```
+    pub fn create(name: &str) -> Result<File, Error> {
+        check_name(name, false)?;
+        Self::start(name, b",S,W")
+    }
+
+    /// Opens a file made with [`create`](File::create) to write more at its end.
+    ///
+    /// ```ignore
+    /// let mut f = File::append("story")?;
+    /// f.write(&[4])?;
+    /// f.close()?;
+    /// # Ok::<(), file::Error>(())
+    /// ```
+    pub fn append(name: &str) -> Result<File, Error> {
+        check_name(name, false)?;
+        Self::start(name, b",S,A")
+    }
+
+    /// Reads the next bytes into `buffer` and gives their number: as many as fit, fewer at
+    /// the end of the file, 0 after it.
+    ///
+    /// ```ignore
+    /// let mut f = File::open("story")?;
+    /// let mut buffer = [0; 64];
+    /// let mut sum = 0u32;
+    /// loop {
+    ///     let n = f.read(&mut buffer)?;
+    ///     if n == 0 {
+    ///         break;
+    ///     }
+    ///     for b in &buffer[..n] {
+    ///         sum += *b as u32;
+    ///     }
+    /// }
+    /// # Ok::<(), file::Error>(())
+    /// ```
+    pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.read_until(buffer, false)
+    }
+
+    /// `line`: stop after a RETURN.
+    fn read_until(&mut self, buffer: &mut [u8], line: bool) -> Result<usize, Error> {
+        if self.at_end || buffer.is_empty() {
+            return Ok(0);
+        }
+        let r = with_kernal(|| {
+            if raw::chkin(self.number).is_err() {
+                return Err(Error::NoDrive);
+            }
+            let mut n = 0;
+            for b in buffer.iter_mut() {
+                let Ok(c) = raw::chrin() else { break };
+                let status = read(0x90);
+                if status & 0x83 != 0 {
+                    raw::clrchn();
+                    return Err(if status & 0x80 != 0 { Error::NoDrive } else { Error::ReadError });
+                }
+                *b = c;
+                n += 1;
+                if status & 0x40 != 0 {
+                    self.at_end = true;
+                    break;
+                }
+                if line && c == 0x0D {
+                    break;
+                }
+            }
+            raw::clrchn();
+            Ok(n)
+        });
+        if r == Err(Error::ReadError) {
+            // The drive knows better what happened.
+            status_of(self.device)?;
+        }
+        r
+    }
+
+    /// Reads the next line of a text, without the RETURN at its end. `None` after the last
+    /// one.
+    ///
+    /// It is translated from the C64's character codes; characters that Rust's ASCII doesn't
+    /// have (colours, graphics) become `?`. A line longer than `buffer` comes in pieces.
+    ///
+    /// ```ignore
+    /// let mut f = File::open("story")?;
+    /// let mut buffer = [0; 80];
+    /// while let Some(line) = f.read_line(&mut buffer)? {
+    ///     println!("{line}");
+    /// }
+    /// # Ok::<(), file::Error>(())
+    /// ```
+    pub fn read_line<'a>(&mut self, buffer: &'a mut [u8]) -> Result<Option<&'a str>, Error> {
+        let mut n = self.read_until(buffer, true)?;
+        if n == 0 {
+            return Ok(None);
+        }
+        for b in buffer.iter_mut().take(n) {
+            *b = petscii::to_ascii(*b).unwrap_or(b'?');
+        }
+        if buffer.get(n - 1) == Some(&b'\n') {
+            n -= 1;
+        }
+        // to_ascii gives nothing else.
+        Ok(Some(core::str::from_utf8(buffer.get(..n).unwrap_or(&[])).unwrap_or("")))
+    }
+
+    /// Writes bytes as they are. For texts use `write!(file, ...)`.
+    ///
+    /// After [`Error::DiskFull`] the rest is missing and the file can't be finished
+    /// ([`Error::Unfinished`]). If it could be too big, look at
+    /// [`disk::free_blocks`] first, as [`save`] does.
+    ///
+    /// ```ignore
+    /// let mut f = File::create("numbers")?;
+    /// f.write(&[1, 2, 3])?;
+    /// f.close()?;
+    /// # Ok::<(), file::Error>(())
+    /// ```
+    pub fn write(&mut self, data: &[u8]) -> Result<(), Error> {
+        // Data under the KERNAL: in pieces over the stack, where the KERNAL sees it.
+        let end = data.as_ptr() as usize + data.len();
+        if end > 0xE000 && current().e000() == Area::Ram {
+            for part in data.chunks(64) {
+                let mut copy = [0u8; 64];
+                for (to, from) in copy.iter_mut().zip(part) {
+                    *to = *from;
+                }
+                self.put(core::hint::black_box(&copy).get(..part.len()).unwrap_or(&[]))?;
+            }
+            return Ok(());
+        }
+        self.put(data)
+    }
+
+    fn put(&mut self, data: &[u8]) -> Result<(), Error> {
+        // After an error the drive has given up the file.
+        if let Some(e) = self.failed {
+            return Err(e);
+        }
+        if data.is_empty() {
+            return Ok(());
+        }
+        let r = with_kernal(|| {
+            if raw::chkout(self.number).is_err() {
+                return Err(Error::NoDrive);
+            }
+            for b in data {
+                raw::chrout(*b);
+                if read(0x90) & 0x83 != 0 {
+                    break;
+                }
+            }
+            raw::clrchn();
+            if read(0x90) & 0x83 != 0 { Err(Error::ReadError) } else { Ok(()) }
+        });
+        // It stopped listening: why?
+        let r = if r.is_err() { status_of(self.device).and(r) } else { r };
+        self.failed = r.err();
+        r
+    }
+
+    /// Closes the file and says whether everything went well since it was opened.
+    ///
+    /// ```ignore
+    /// let mut f = File::create("story")?;
+    /// f.write(b"THE END")?;
+    /// f.close()?;
+    /// # Ok::<(), file::Error>(())
+    /// ```
+    pub fn close(self) -> Result<(), Error> {
+        let (number, device, failed) = (self.number, self.device, self.failed);
+        core::mem::forget(self);
+        let _ = raw::close(number);
+        let r = status_of(device).map(|_| ());
+        failed.map_or(r, Err)
+    }
+}
+
+impl Drop for File {
+    fn drop(&mut self) {
+        let _ = raw::close(self.number);
+    }
+}
+
+/// `write!` and `writeln!`: text, translated into the C64's character codes.
+impl fmt::Write for File {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for part in s.as_bytes().chunks(32) {
+            let mut codes = [0u8; 32];
+            let mut n = 0;
+            // A character that isn't ASCII has several bytes: one `?` for all of them.
+            for c in part.iter().filter(|c| !(0x80..=0xBF).contains(*c)) {
+                if let Some(to) = codes.get_mut(n) {
+                    *to = petscii::from_ascii(*c);
+                    n += 1;
+                }
+            }
+            self.put(core::hint::black_box(&codes).get(..n).unwrap_or(&[])).map_err(|_| fmt::Error)?;
+        }
+        Ok(())
+    }
+}
+
+/// Saves `data` into a new file. If there is one with this name already, nothing happens to
+/// it and you get [`Error::FileExists`]: [`replace`] overwrites.
+///
+/// The file has the type PRG, like programs and nearly all data files on C64 disks: it begins
+/// with two bytes for the address the data was at.
+///
+/// ```ignore
+/// let level = [1, 2, 3, 4];
+/// file::save("level 1", &level)?;
+/// # Ok::<(), file::Error>(())
+/// ```
+///
+/// If there isn't enough room, you get [`Error::DiskFull`] before anything is written.
+pub fn save(name: &str, data: &[u8]) -> Result<(), Error> {
+    check_name(name, false)?;
+    let e = disk::look_up(name)?;
+    if e.blocks.is_some() {
+        return Err(Error::FileExists);
+    }
+    if e.free < blocks_for(data) {
+        return Err(Error::DiskFull);
+    }
+    write_new(name, data)
+}
+
+/// A block holds 254 bytes; two more for the address. The drive takes the next block as soon
+/// as one is full, even if nothing follows: so one more when it fits exactly.
+fn blocks_for(data: &[u8]) -> u16 {
+    ((data.len() as u16).saturating_add(2)) / 254 + 1
+}
+
+fn write_new(name: &str, data: &[u8]) -> Result<(), Error> {
+    let mut f = File::start(name, b",P,W")?;
+    let address = data.as_ptr() as usize as u16;
+    let written = f.write(&address.to_le_bytes()).and_then(|()| f.write(data));
+    let closed = f.close();
+    written.and(closed)
+}
+
+/// Saves `data` into a file. An older file with this name is deleted first, if the new one
+/// fits: otherwise you get [`Error::DiskFull`] and the old one stays.
+///
+/// ```ignore
+/// file::replace("high score", &[99])?;
+/// # Ok::<(), file::Error>(())
+/// ```
+///
+/// (The drive's own "save and replace", `@:`, isn't used: it is famous for destroying
+/// other files in some versions of the 1541.)
+pub fn replace(name: &str, data: &[u8]) -> Result<(), Error> {
+    check_name(name, false)?;
+    let e = disk::look_up(name)?;
+    if e.unfinished {
+        return Err(Error::Unfinished);
+    }
+    if e.free.saturating_add(e.blocks.unwrap_or(0)) < blocks_for(data) {
+        return Err(Error::DiskFull);
+    }
+    if e.blocks.is_some() {
+        disk::scratch(name)?;
+    }
+    write_new(name, data)
+}
+
+/// Loads a file into `buffer` and gives the number of bytes. For files made by [`save`] and
+/// all others of the type PRG: the first two bytes, an address, are left out.
+///
+/// [`Error::TooBig`] if it doesn't fit; `buffer` holds its beginning then.
+///
+/// ```ignore
+/// let level = mem::claim(2000).into_slice(0);
+/// let length = file::load("level 1", level)?;
+/// # Ok::<(), file::Error>(())
+/// ```
+pub fn load(name: &str, buffer: &mut [u8]) -> Result<usize, Error> {
+    let mut f = File::open(name)?;
+    let mut address = [0; 2];
+    f.read(&mut address)?;
+    let n = f.read(buffer)?;
+    if f.at_end { Ok(n) } else { Err(Error::TooBig) }
+}

@@ -38,6 +38,52 @@ real C64 yet.
 - **An NMI whose source isn't acknowledged blocks all later ones.** With I/O
   switched out, the handler has to switch it in first. *Tested* (`mem_alloc`).
 
+## KERNAL and BASIC ROM
+
+- **Many KERNAL routines end with CLI.** Save the interrupt flag around calls. *Tested*
+  (`kernal_raw`).
+- **IOINIT writes `$E7` to `$01`**: BASIC's ROM appears over `$A000`–`$BFFF`, where a program can
+  be. Call it from low memory and switch back. *Tested* (`kernal_raw`).
+- **RAMTAS clears `$02`–`$101` and `$0200`–`$03FF`**: the vectors and the keyboard's (`$028F`) are
+  gone until RESTOR and CINT; so is anything of yours in BASIC's input buffer. *Tested*.
+- **LOAD overwrites the secondary address.** Without a new SETLFS the next LOAD goes to the
+  file's own address, over your program. *Tested* (`kernal_disk`).
+- **READST only collects bits**; OPEN, LOAD and SAVE clear them. Look at single bits (`& 0x83`
+  for errors), don't compare with 0. *Tested*.
+- **A key repeats only when the KERNAL's buffer is empty.** *Tested* (`kernal_keyboard`).
+- **CHRIN from the screen** gives the rest of the row with its spaces, RETURN instead of the
+  last column. *Tested* (`kernal_raw`).
+- **OPEN for RS-232 returns carry and `$F0`**, which isn't an error, and takes 512 bytes below
+  MEMTOP. From the ROM source.
+- **`$02A6` ≠ 0 means PAL.** *Tested*. `$BA` is the last device used: the drive a program came from.
+- **BASIC's arithmetic uses `$12`, `$22`–`$2A` and `$4E`–`$72`** (FIN also `$73`–`$8A`). The `$2A` is easy
+  to miss: FDIV writes one byte behind its result (`sta reslo,x` with x = 1). Errors jump through
+  `$0300`. *Tested* with a pattern in the whole zero page (`kernal_float`).
+
+## Serial bus and 1541
+
+- **The KERNAL blocks interrupts for up to 1.5 seconds** while it waits for the drive; half of all
+  raster interrupts don't happen. *Tested* (`kernal_disk_ram`). The first measurement, by raster
+  line, said 12 ms: the line counter wraps.
+- **An NMI during a transfer hangs the C64.** The drive sends bits without a handshake; some get
+  lost while the handler runs. *Tested* (a handler every 5,003 cycles: never came back).
+- **CIA 1 timer B and `$DC0D` belong to the bus routines**: a timer B of yours stops. *Tested*.
+- **Is a drive there?** With several drives, all of them acknowledge what is sent under ATN, so
+  `$90` says nothing, and TKSA waits forever for an absent one. After LISTEN + SECOND, wait 2 ms
+  and read `$DD00` bit 7: low = the addressed drive is there. *Tested* (`kernal_disk_errors`).
+- **Never scratch a file that was left unfinished** (`*` in the directory) after "disk full": its
+  last block was never written, and the drive follows the old link in it into other files, or
+  says 67. VALIDATE ("v") removes it safely. *Tested*; seen in the disk image.
+- **A block holds 254 bytes, and the drive takes the next one as soon as one is full**: a file that
+  fits exactly needs one more. *Tested* (1,267 bytes fit in 5 blocks, 1,268 don't).
+- **A file with one byte reads back as four** (X, 0, 2, X): the 1541 forgets the "last byte" mark
+  when it opens the file. An empty file gets a RETURN. *Tested*, and in `opnrch`, `clswrt`.
+- **Closing channel 15 closes all files in the drive.** Use TALK/LISTEN with `$6F`. *Known*.
+- **Open files can't be scratched**: the drive skips them without an error (0 files). *Tested*.
+- **A directory with a name (`$:NAME`) is short** and still ends with the free blocks. *Tested*.
+- **Read the drive's message up to its RETURN**, or the next one gets only the rest. *Tested*.
+- A 1541 with the KERNAL's routines: 410 bytes per second. *Tested*.
+
 ## 6502 and timing
 
 - **A raster interrupt starts up to 7 cycles late** (the interrupted
@@ -89,6 +135,16 @@ real C64 yet.
   (`cargo:rerun-if-changed=asm`), else a new file is silently not built. *Tested*.
 - **Returning to BASIC** needs `save-basic.o` (its zero page) and `exit-return`; by
   default llvm-mos ends in a loop. *Tested* (`back_to_basic`).
+- **Printing an `f32` crashes rustc** (SIGSEGV). Calculating with it works, and is 3 to 7 times
+  faster than BASIC's arithmetic: 534 cycles for an addition. *Tested* (ADR 0043).
+- **Up to 4 bytes are returned in registers** (A, X, `__rc2`, `__rc3`) as a `u32`; a struct of 4
+  bytes goes through memory. That made ROM calls 6 times faster. *Tested* (ADR 0043).
+- **A generic function with a closure: call the closure in one place only**, or its code is there
+  twice. *Tested* (2 KB in `start_counter`).
+- **`#[derive(Debug)]` on an error type costs 4 KB** as soon as somebody writes `unwrap()`. Print the
+  `Display` text instead. *Tested*.
+- **`.s` files aren't preprocessed**, and `.if` with the difference of two labels fails. Symbols
+  like `LEN = end - start` work as operands. *Tested*.
 - **rust-mos can't compile `core` with `opt-level = 3`** (128-bit remainder). Use the
   workspace's profile. *Tested*.
 
@@ -99,6 +155,12 @@ real C64 yet.
 - **Use a control in the same run**: `irq_stable` has ordinary entries that must
   jitter, else the measurement proves nothing.
 - **Sweep the phase.** Timing errors hide in 1 of 63 positions; one pass is luck.
+- **Measure your own wrapper, not only the routine.** A `Float` addition took
+  8,465 cycles where the documentation estimated 4,000; 4,800 went away by copying the
+  numbers in assembly instead of Rust.
+  *Tested* (ADR 0043).
+- **Look at the disk image from the PC**, not through the C64's own functions (`expect_file`).
+- **VICE's `-keybuf` works with autostart**: it types when the KERNAL's buffer is empty.
 - **Watch for 8-bit wraps in the check itself**: 256 lines late looks like 0 lines
   late, and line 256 of the next frame like line 256 of this one.
 - **Compare pictures.** A test asks only what its author thought of; the picture of an

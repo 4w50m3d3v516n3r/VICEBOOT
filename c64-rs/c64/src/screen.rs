@@ -1,4 +1,5 @@
-//! Text on the screen: [`println!`](crate::println), colours, cursor.
+//! Text on the screen: [`println!`](crate::println), colours, cursor, and
+//! [`read_line`] for what somebody types.
 //!
 //! The C64's text screen has 25 rows of 40 characters. Columns count from 0
 //! (left) to 39, rows from 0 (top) to 24. Text appears at the **cursor**, which
@@ -32,6 +33,7 @@
 
 use core::fmt;
 
+use c64_kernal::keyboard::{self, Key};
 use c64_mem::{Area, VideoLayout, ZeroPage};
 use c64_sys::color_ram;
 use c64_sys::vic::Color;
@@ -232,6 +234,76 @@ pub(crate) fn print_number(mut n: u32) {
         }
     }
     print_bytes(digits.get(first..).unwrap_or(&[]));
+}
+
+/// Lets somebody type a text, with a blinking cursor, until RETURN. INST/DEL deletes the last
+/// character. Not more than fits into `buffer` can be typed.
+///
+/// The text appears at the cursor, in the colour of [`set_text_color`]. Afterwards a new row
+/// begins.
+///
+/// ```ignore
+/// print!("Your name: ");
+/// let mut buffer = [0; 10]; // 10 characters at most
+/// let name = screen::read_line(&mut buffer);
+/// println!("Hello, {name}!");
+/// ```
+///
+/// For a number, let Rust look at the text:
+///
+/// ```ignore
+/// let mut buffer = [0; 3];
+/// match screen::read_line(&mut buffer).parse::<u8>() {
+///     Ok(age) => println!("Next year: {}", age as u16 + 1),
+///     Err(_) => println!("That is not a number from 0 to 255"),
+/// }
+/// ```
+///
+/// Keys typed before this call count, too: [`keyboard::clear`]
+/// forgets them.
+pub fn read_line(buffer: &mut [u8]) -> &str {
+    let base = base();
+    let mut n = 0;
+    let mut frame = 0u8;
+    loop {
+        // Behind the last character of the screen: the cursor needs a row.
+        if ROW.get() == ROWS {
+            scroll_up(base);
+            ROW.set(ROWS - 1);
+        }
+        let at = ROW.get() as u16 * COLUMNS as u16 + COLUMN.get() as u16;
+        // The cursor: a space with inverted colours, half of the time.
+        let visible = frame & 31 < 16;
+        poke(base + at, if visible { 0xA0 } else { 0x20 });
+        color_ram::write(at, TEXT_COLOR.get());
+        c64_sys::vic::wait_frames(1);
+        frame = frame.wrapping_add(1);
+        let Some(key) = keyboard::key() else { continue };
+        frame = 0;
+        poke(base + at, 0x20);
+        match key {
+            Key::Return => break,
+            Key::Delete if n > 0 => {
+                n -= 1;
+                // Back over the end of a row, too.
+                let at = at - 1;
+                poke(base + at, 0x20);
+                COLUMN.set((at % COLUMNS as u16) as u8);
+                ROW.set((at / COLUMNS as u16) as u8);
+            }
+            Key::Char(c) if c.is_ascii() => {
+                if let Some(b) = buffer.get_mut(n) {
+                    *b = c as u8;
+                    n += 1;
+                    print_bytes(&[c as u8]);
+                }
+            }
+            _ => {}
+        }
+    }
+    print_bytes(b"\n");
+    // ASCII only, see above.
+    core::str::from_utf8(buffer.get(..n).unwrap_or(&[])).unwrap_or("")
 }
 
 /// The screen as a target for `write!` and for functions that want a

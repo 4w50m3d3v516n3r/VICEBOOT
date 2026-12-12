@@ -23,7 +23,11 @@ use crate::{CaseResult, Results, selected};
 /// How long an example runs before its picture is taken: 2.3 s for the start of the
 /// C64, the rest for the program. Enough for most.
 const CYCLES: u32 = 9_000_000;
-const LONGER: &[(&str, u32)] = &[("melody", 14_000_000)];
+const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000)];
+/// What somebody types (VICE's notation: `\\x0d` is RETURN).
+const TYPED: &[(&str, &str)] = &[("your_name", "ada\\x0dx")];
+/// Examples with an empty disk in drive 8.
+const WITH_DISK: &[&str] = &["start_counter"];
 
 /// Crate directories with documentation and examples.
 fn crates() -> Vec<PathBuf> {
@@ -94,12 +98,23 @@ fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
     let _ = std::fs::remove_file(&frame);
     let _ = std::fs::remove_file(&sid);
     let cycles = LONGER.iter().find(|(n, _)| *n == name).map_or(CYCLES, |(_, c)| *c);
+    let mut more: Vec<String> = Vec::new();
+    if let Some((_, keys)) = TYPED.iter().find(|(n, _)| *n == name) {
+        more.extend(["-keybuf".into(), keys.to_string()]);
+    }
+    if WITH_DISK.contains(&name) {
+        // With one file on it that the example doesn't know.
+        let disk = dir.join(format!("example-{name}.d64"));
+        std::fs::write(&disk, crate::c64media::d64("EXAMPLES", "OTHER", &[0; 3])).map_err(|e| format!("{}: {e}", disk.display()))?;
+        more.extend(["-drive8type".into(), "1541".into(), "-drive8truedrive".into(), "-8".into(), disk.display().to_string()]);
+    }
     let out = Command::new(&x64sc)
         .current_dir(&dir)
         .env_clear()
         .env("HOME", &home)
         .env("VICEBOOT_LASTFRAME", &frame)
         .arg("-default")
+        .args(&more)
         .args(speed)
         .args(["-seed", "1", "-limitcycles", &cycles.to_string()])
         .args(["-sounddev", "dump", "-soundarg"])
@@ -281,10 +296,12 @@ fn snippet_sources(all: &[Snippet]) -> Vec<Generated> {
         // `prepare!` belongs outside functions, and so does the code shown with it.
         let outside = s.code.iter().any(|l| l.starts_with("mem::prepare!"));
         lib.push(&format!("mod snippet_{n} {{"), None);
-        if !outside {
-            lib.push("fn snippet() {", None);
-        }
         lib.push("use c64::prelude::*;", None);
+        if !outside {
+            // With `?`, a snippet ends like a doc test: `# Ok::<(), Error>(())`.
+            let ok = s.code.last().and_then(|l| l.strip_prefix("Ok::<")).and_then(|l| l.strip_suffix(">(())"));
+            lib.push(&ok.map_or("fn snippet() {".into(), |t| format!("fn snippet() -> Result<{t}> {{")), None);
+        }
         lib.code(s);
         lib.push(if outside { "}" } else { "}}" }, None);
     }
@@ -313,11 +330,12 @@ fn check_snippets() -> Result<String, String> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
-        dep("c64-irq")
+        dep("c64-irq"),
+        dep("c64-kernal")
     );
     let put = |p: PathBuf, s: &str| std::fs::write(&p, s).map_err(|e| format!("{}: {e}", p.display()));
     put(dir.join("Cargo.toml"), &manifest)?;
@@ -396,7 +414,7 @@ fn build_docs() -> R<PathBuf> {
 
 fn check_docs() -> Result<String, String> {
     let doc = build_docs()?;
-    for c in ["c64", "c64_sys", "c64_mem", "c64_irq"] {
+    for c in ["c64", "c64_sys", "c64_mem", "c64_irq", "c64_kernal"] {
         if !doc.join(c).join("index.html").exists() {
             return Err(format!("no page for {c}"));
         }
@@ -406,7 +424,7 @@ fn check_docs() -> Result<String, String> {
     if !page.contains("Hello, C64!") {
         return Err("the start page doesn't show the hello example".into());
     }
-    Ok("4 crates, no warnings".into())
+    Ok("5 crates, no warnings".into())
 }
 
 pub fn suite(results: &mut Results) {

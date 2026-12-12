@@ -9,5 +9,6 @@ repository.workspace = true
 
 [dependencies]
 c64-irq.workspace = true
+c64-kernal.workspace = true
 c64-mem.workspace = true
 c64-sys.workspace = true

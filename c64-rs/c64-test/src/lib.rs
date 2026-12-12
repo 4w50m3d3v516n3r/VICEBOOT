@@ -103,6 +103,32 @@ pub fn expect_sid_writes(writes: &[(u8, u8)]) {
     log!("\n");
 }
 
+/// Asks the runner to check, after the program ended, that this file is on the disk in
+/// `drive` (8 to 10, programs named `kernal_disk*`): name as it is on the disk (PETSCII),
+/// type byte ($81 SEQ, $82 PRG), contents.
+pub fn expect_file(drive: u8, name: &str, kind: u8, data: impl Iterator<Item = u8>) {
+    log!("\nexpect-file: {} ", drive);
+    name.bytes().for_each(hex);
+    log!(" ");
+    hex(kind);
+    log!(" ");
+    data.for_each(hex);
+    log!("\n");
+}
+
+/// The opposite: there must be no file with this name.
+pub fn expect_no_file(drive: u8, name: &str) {
+    log!("\nexpect-no-file: {} ", drive);
+    name.bytes().for_each(hex);
+    log!("\n");
+}
+
+fn hex(b: u8) {
+    for n in [b >> 4, b & 15] {
+        Log::byte(if n < 10 { b'0' + n } else { b'A' - 10 + n });
+    }
+}
+
 /// Busy-waits `n` PAL frames, measured by the raster line passing 0
 /// (no dependency on interrupts or timers).
 pub fn wait_frames(n: u16) {

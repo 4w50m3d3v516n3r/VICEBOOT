@@ -550,6 +550,9 @@ pub fn set_vic_handler(which: Interrupts, h: Option<extern "C" fn(Interrupts)>) 
 /// Timer::A2.start(2000, true); // every 2000 clock cycles
 /// ```
 ///
+/// **Stop the timer before you use a disk drive.** The drive sends its bits at its own speed.
+/// While your function runs, some get lost, and the KERNAL waits for them forever.
+///
 /// For experts: the argument has CIA 2's sources that fired; none of them means the
 /// RESTORE key. The handler has a 128-byte stack of its own. An NMI that comes while it
 /// runs is counted in [`nmi_missed`], not handled. With the KERNAL in (vector $0318), NMIs
@@ -630,8 +633,9 @@ pub enum Timer {
     /// CIA 1 timer A: it belongs to the KERNAL, for reading the keyboard. Free only in
     /// programs without the KERNAL. Calls the function of [`set_cia1_handler`].
     A1,
-    /// CIA 1 timer B: free, except while a disk drive or the tape is working. Calls the
-    /// function of [`set_cia1_handler`].
+    /// CIA 1 timer B: free, except while a disk drive or the tape is working: the KERNAL
+    /// uses it then, and it stands still afterwards. [`start`](Timer::start) it again. Calls
+    /// the function of [`set_cia1_handler`].
     B1,
     /// CIA 2 timer A: free. Calls the function of [`set_nmi_handler`].
     A2,

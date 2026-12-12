@@ -1,0 +1,18 @@
+[package]
+name = "c64-kernal"
+description = "The C64's built-in routines: keyboard, files, disk drive, clock, floating point, and every KERNAL call"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+links = "c64kernal"
+
+[dependencies]
+c64-mem.workspace = true
+c64-sys.workspace = true
+
+[dev-dependencies]
+# For the programs in examples/.
+c64.workspace = true

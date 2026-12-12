@@ -50,6 +50,9 @@ something in each: another colour, another speed, another tune.
 | ![error_screen](c64/examples/error_screen.png) | **[error_screen](c64/examples/error_screen.rs)**: a mistake on purpose. The C64 shows what went wrong and in which line. |
 | ![bouncing_ball](c64-sys/examples/bouncing_ball.png) | **[bouncing_ball](c64-sys/examples/bouncing_ball.rs)**: a sprite, a picture that moves over the screen. |
 | ![melody](c64-sys/examples/melody.png) | **[melody](c64-sys/examples/melody.rs)**: the sound chip plays Beethoven. |
+| ![your_name](c64-kernal/examples/your_name.png) | **[your_name](c64-kernal/examples/your_name.rs)**: the keyboard: the program asks for your name, and you steer a star with the cursor keys. |
+| ![start_counter](c64-kernal/examples/start_counter.png) | **[start_counter](c64-kernal/examples/start_counter.rs)**: a file on the disk: the program knows how many times you have started it. High scores work the same way. |
+| ![sine_wave](c64-kernal/examples/sine_wave.png) | **[sine_wave](c64-kernal/examples/sine_wave.rs)**: numbers with decimals, calculated by the BASIC in the C64's ROM. |
 | ![two_colors](c64-irq/examples/two_colors.png) | **[two_colors](c64-irq/examples/two_colors.rs)**: two background colours at once, with a raster interrupt: the trick behind most C64 games. |
 | ![stopwatch](c64-irq/examples/stopwatch.png) | **[stopwatch](c64-irq/examples/stopwatch.rs)**: a function that runs 100 times per second beside your program. |
 | ![back_to_basic](c64/examples/back_to_basic.png) | **[back_to_basic](c64/examples/back_to_basic.rs)**: a program that ends, and leaves the C64 as it found it. |
@@ -70,8 +73,9 @@ Good to know:
 - When `start` returns, the C64 is back in BASIC. A game ends with `loop {}`, or never
   leaves its main loop.
 - A small program has about 10 KB. Printing numbers adds 3 to 7 KB, the first one only.
-- `u8` is fast, `u16` is fine, `u32` is slow, and floating point is slower than you
-  want on this machine.
+- `u8` is fast, `u16` is fine, `u32` is slow. Numbers with decimals are slower still: `f32`
+  for adding and multiplying, [`Float`](c64-kernal/src/float.rs) for roots, sines and
+  printing.
 
 ## What is where
 
@@ -81,6 +85,7 @@ Good to know:
 | [`c64-sys`](c64-sys/src/lib.rs) | The chips: graphics (`vic`), sound (`sid`), timers and ports (`cia`), the processor (`cpu`). |
 | [`c64-mem`](c64-mem/src/lib.rs) | Memory: which part is free, own characters and sprites, switching off the built-in ROMs. |
 | [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |
+| [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 
 Everything in the documentation is tested: each code block compiles, each example runs in
 VICE, and its picture must be the one you see above. Nothing has been tried on a real

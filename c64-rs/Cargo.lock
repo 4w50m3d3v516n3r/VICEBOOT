@@ -13,12 +13,22 @@ name = "c64"
 version = "0.1.0"
 dependencies = [
  "c64-irq",
+ "c64-kernal",
  "c64-mem",
  "c64-sys",
 ]
 
 [[package]]
 name = "c64-irq"
+version = "0.1.0"
+dependencies = [
+ "c64",
+ "c64-mem",
+ "c64-sys",
+]
+
+[[package]]
+name = "c64-kernal"
 version = "0.1.0"
 dependencies = [
  "c64",
@@ -52,6 +62,7 @@ version = "0.1.0"
 dependencies = [
  "c64",
  "c64-irq",
+ "c64-kernal",
  "c64-mem",
  "c64-sys",
  "c64-test",

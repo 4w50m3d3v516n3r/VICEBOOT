@@ -28,9 +28,15 @@
 //! | print text | [`println!`], [`screen`] |
 //! | change colours, show sprites, scroll | [`vic`] |
 //! | make sounds | [`sid`] |
+//! | know which key was pressed | [`keyboard`] |
+//! | let somebody type a name | [`screen::read_line`] |
+//! | save and load files | [`file`](mod@file), [`disk`] |
+//! | calculate with decimals, draw circles and waves | [`Float`] |
+//! | measure time | [`clock`] |
 //! | wait, so that things don't happen too fast | [`vic::wait_frames`] |
 //! | get more memory, put a picture or a character set somewhere | [`mem`] |
 //! | do something at an exact line of the screen, or many times per second | [`irq`] |
+//! | call the C64's built-in routines | [`kernal`] |
 //! | reach every last register | [`sys`] |
 //!
 //! Every crate has complete example programs in its `examples` folder; the
@@ -62,6 +68,10 @@ pub mod screen;
 #[doc(inline)]
 pub use c64_irq as irq;
 #[doc(inline)]
+pub use c64_kernal as kernal;
+#[doc(inline)]
+pub use c64_kernal::{Float, clock, disk, file, keyboard};
+#[doc(inline)]
 pub use c64_mem as mem;
 #[doc(inline)]
 pub use c64_sys as sys;
@@ -70,18 +80,23 @@ pub use c64_sys::{cia, color_ram, sid, vic};
 
 /// What most programs need, with one line: `use c64::prelude::*;`
 ///
-/// - the modules [`vic`] (picture), [`sid`] (sound), [`cia`] (keyboard lines,
-///   timers), [`color_ram`], [`screen`], [`mem`] and [`irq`];
+/// - the modules [`vic`] (picture), [`sid`] (sound), [`cia`] (timers, joystick lines),
+///   [`color_ram`], [`screen`], [`keyboard`], [`file`](mod@file), [`disk`], [`clock`], [`mem`],
+///   [`irq`], and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
 ///   [`Sprite`](vic::Sprite), [`Voice`](sid::Voice),
-///   [`VideoLayout`](mem::VideoLayout), [`Raster`](irq::Raster);
+///   [`VideoLayout`](mem::VideoLayout), [`Raster`](irq::Raster), [`Key`](keyboard::Key),
+///   [`File`](file::File), [`Float`];
 /// - the clock speeds [`PAL_HZ`](crate::sys::cpu::PAL_HZ) and
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, color_ram, irq, mem, screen, sid, vic};
+    pub use crate::{cia, clock, color_ram, disk, file, irq, kernal, keyboard, mem, screen, sid, vic};
     pub use crate::{print, println};
     pub use c64_irq::Raster;
+    pub use c64_kernal::file::File;
+    pub use c64_kernal::keyboard::Key;
+    pub use c64_kernal::{Float, raw};
     pub use c64_mem::{VideoLayout, zero_page};
     pub use c64_sys::cpu::{NTSC_HZ, PAL_HZ};
     pub use c64_sys::sid::Voice;

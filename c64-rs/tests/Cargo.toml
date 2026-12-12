@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 c64.workspace = true
 c64-irq.workspace = true
+c64-kernal.workspace = true
 c64-mem.workspace = true
 c64-sys.workspace = true
 c64-test.workspace = true
