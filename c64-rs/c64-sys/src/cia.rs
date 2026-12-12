@@ -24,6 +24,7 @@ pub const CIA2: Cia = Cia { base: 0xDD00 };
 
 bitflags! {
     /// Interrupt control register (ICR, register $0D).
+    #[repr(transparent)]
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct CiaInterrupts: u8 {
         /// Timer A underflow.

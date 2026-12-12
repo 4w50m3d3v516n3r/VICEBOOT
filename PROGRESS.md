@@ -469,7 +469,13 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     out was never acknowledged (the test fails with the old handler). The harness now refuses
     programs leaving < 2 KB of stack (one had overwritten itself). A `BTreeMap` costs about
     12 KB of code. Not automated: the link error for a full zero page (checked by hand).
-  - [ ] S3c `c64-irq`: raster IRQs, chaining, NMI, stable raster, CIA timers.
+  - [x] **S3c `c64-irq`** (2026-12-12, ADR 0040): raster interrupt table, KERNAL's 60 Hz interrupt
+    going on (chaining), CIA timers, VIC sources, NMI; with the KERNAL in (`$0314`) or out
+    (`$FFFE`). Assembly entry that saves the compiler's registers and gives handlers their own
+    stack; static stack frames off for the whole workspace. Tests `irq_raster` (8) and
+    `irq_stress` (6: IRQs and NMIs at all moments, nothing corrupted), all PASS; each protection
+    was left out once by hand to see its test fail. Not tested: the RESTORE key.
+  - [ ] S3d stable raster (double IRQ and CIA timer), hand-written 6502, tested on PAL and NTSC.
 - [ ] **S4 `cargo-c64`**: new/build (PRG, own D64 writer)/run (`--local`; network to VICEBOOT via
   the binary monitor)/debug/test. Open point: SPEC wants a "Developer mode" with the binary monitor
   **off** by default; VICEBOOT has it **on** by default since ADR 0019.

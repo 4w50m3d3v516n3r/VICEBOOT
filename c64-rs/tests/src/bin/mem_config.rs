@@ -60,6 +60,14 @@ fn with_blocks_irqs_and_restores() {
         (a, jiffy())
     });
     assert_eq!(a, b, "jiffy clock ran inside with()");
+    // The same without a switch; nested, they stay blocked to the end.
+    let (a, b) = without_irqs(|| {
+        let a = jiffy();
+        without_irqs(|| ());
+        wait_frames(4);
+        (a, jiffy())
+    });
+    assert_eq!(a, b, "jiffy clock ran inside without_irqs()");
     let j = jiffy();
     // ...and runs again after it.
     wait_frames(4);

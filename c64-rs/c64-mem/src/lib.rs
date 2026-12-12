@@ -275,6 +275,26 @@ pub fn with<R>(c: Config, f: impl FnOnce() -> R) -> R {
     r
 }
 
+/// Runs `f` with IRQs blocked and restores the interrupt flag as it was, so
+/// calls can be nested. NMIs still come.
+///
+/// Read and write what handlers share as volatile ([`ZeroPage`] does): the
+/// compiler may move ordinary accesses to a `static` out of `f`
+/// (rust-mos 1.87 can't compile a `compiler_fence`).
+///
+/// ```ignore
+/// let t = c64_mem::without_irqs(|| SHARED.get());
+/// ```
+#[inline]
+pub fn without_irqs<R>(f: impl FnOnce() -> R) -> R {
+    // SAFETY: assembly; returns the status register and sets I.
+    let p = unsafe { c64_mem_irq_disable() };
+    let r = f();
+    // SAFETY: assembly; I as before.
+    unsafe { c64_mem_irq_restore(p) };
+    r
+}
+
 /// The configuration the program had before [`prepare`] (0 = not prepared).
 static mut BEFORE: u8 = 0;
 

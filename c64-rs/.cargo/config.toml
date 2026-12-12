@@ -4,6 +4,10 @@ target = "mos-unknown-none"
 [target.mos-unknown-none]
 # The llvm-mos SDK's C64 driver: link script, BASIC SYS header, crt0, libc.
 linker = "mos-c64-clang"
+# No static stack frames: a function called by the main program and by an
+# interrupt handler would use the same addresses for its local variables both
+# times (ADR 0040; c64-irq refuses to build without this). Costs < 1 % code.
+rustflags = ["-C", "target-feature=-static-stack"]
 
 [unstable]
 # alloc: only linked into programs that use it (c64_mem::Heap).

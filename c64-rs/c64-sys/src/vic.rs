@@ -167,6 +167,7 @@ bitflags! {
     }
 
     /// Interrupt latch $D019 and enable $D01A.
+    #[repr(transparent)]
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct Interrupts: u8 {
         /// The raster line reached the compare value.

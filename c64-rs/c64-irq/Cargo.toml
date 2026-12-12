@@ -1,0 +1,14 @@
+[package]
+name = "c64-irq"
+description = "C64 interrupts: raster interrupt tables, chaining to the KERNAL, CIA timers, NMI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+links = "c64irq"
+
+[dependencies]
+c64-mem.workspace = true
+c64-sys.workspace = true

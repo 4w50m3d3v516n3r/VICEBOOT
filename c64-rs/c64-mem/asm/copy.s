@@ -2,6 +2,8 @@
 ; __rc2/__rc3 and __rc4/__rc5, the 16-bit length in A (low) and X (high).
 ; Cycle counts: 6502, no page crossings.
 
+        .include "imag.inc"     ; __rc* are in the zero page
+
         .section .text.c64_mem_copy,"ax",@progbits
         .globl  c64_mem_copy
 ; void c64_mem_copy(u8 *dst, const u8 *src, u16 len)

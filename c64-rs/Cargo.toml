@@ -5,7 +5,7 @@
 [workspace]
 # Resolver 3 picks dependency versions that still build with rust-mos 1.87.
 resolver = "3"
-members = ["c64-mem", "c64-sys", "c64-test", "tests"]
+members = ["c64-irq", "c64-mem", "c64-sys", "c64-test", "tests"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,7 @@ repository = "https://github.com/4w50m3d3v516n3r/VICEBOOT"
 
 [workspace.dependencies]
 bitflags = { version = "2", default-features = false }
+c64-irq = { path = "c64-irq" }
 c64-mem = { path = "c64-mem" }
 c64-sys = { path = "c64-sys" }
 c64-test = { path = "c64-test" }

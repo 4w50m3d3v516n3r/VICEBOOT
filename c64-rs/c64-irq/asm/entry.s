@@ -1,0 +1,221 @@
+; c64-irq: interrupt entry and exit. Cycle counts: 6502, no page crossings.
+;
+; What an entry must do before it can call compiled Rust (ADR 0040):
+; - save A, X, Y and the compiler's caller-saved registers __rc2..__rc19
+;   (the called function itself keeps __rc20..__rc31);
+; - switch to a soft stack of its own: compiled code changes the stack
+;   pointer __rc0/__rc1 one byte at a time, an interrupt between the two
+;   bytes sees an address up to 256 bytes off.
+; Programs must be built without static stack frames (checked in build.rs).
+
+        .include "imag.inc"
+        .zeropage c64_irq_ptr
+
+        .section .zp.bss.c64_irq,"aw",@nobits
+        .globl  c64_irq_ptr
+; The table entry whose line is in the VIC's compare register now.
+c64_irq_ptr:    .zero 2
+
+        .section .bss.c64_irq,"aw",@nobits
+        .globl  c64_irq_first, c64_irq_count, c64_irq_left, c64_irq_chain
+        .globl  c64_irq_old, c64_irq_compare8, c64_irq_other_vec
+        .globl  c64_irq_cia, c64_irq_tick
+        .globl  c64_irq_stack, c64_irq_stack_top
+        .globl  c64_nmi_vec, c64_nmi_config, c64_nmi_missed
+        .globl  c64_nmi_stack, c64_nmi_stack_top
+c64_irq_first:  .zero 2         ; the table's first entry
+c64_irq_count:  .zero 1         ; its number of entries
+c64_irq_left:   .zero 1         ; entries left in this frame, with c64_irq_ptr's
+c64_irq_chain:  .zero 1         ; not 0: go on to the KERNAL's handler
+c64_irq_old:    .zero 2         ; that handler ($0314 before install)
+c64_irq_compare8: .zero 1       ; bit 7: bit 8 of the compare line
+c64_irq_cia:    .zero 1         ; $DC0D as the last interrupt found it
+c64_irq_tick:   .zero 1         ; 1: timer A's interrupts go on to the KERNAL
+c64_irq_other_vec: .zero 2      ; the Rust function for the other sources
+irq_vec:        .zero 2         ; the handler to call
+c64_irq_stack:  .zero 256
+c64_irq_stack_top:
+c64_nmi_vec:    .zero 2         ; the program's NMI handler
+c64_nmi_config: .zero 1         ; $01 bits 0-2 while it runs
+c64_nmi_missed: .zero 1         ; NMIs that came while it was running
+nmi_busy:       .zero 1
+nmi_flags:      .zero 1
+c64_nmi_stack:  .zero 128
+c64_nmi_stack_top:
+
+; 18 * 6 + 2 * 6 = 120 cycles, 20 bytes of CPU stack
+        .macro  SAVE_RC
+        .irp    n,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,0,1
+        lda     __rc\n          ; 3
+        pha                     ; 3
+        .endr
+        .endm
+
+; 20 * 7 = 140 cycles
+        .macro  RESTORE_RC
+        .irp    n,1,0,19,18,17,16,15,14,13,12,11,10,9,8,7,6,5,4,3,2
+        pla                     ; 4
+        sta     __rc\n          ; 3
+        .endr
+        .endm
+
+        .section .text.c64_irq_entry,"ax",@progbits
+        .globl  c64_irq_entry_ram, c64_irq_entry_kernal
+
+; Entry through the CPU's vector $FFFE (KERNAL out).
+c64_irq_entry_ram:
+        pha                     ; 3
+        txa                     ; 2
+        pha                     ; 3
+        tya                     ; 2
+        pha                     ; 3
+
+; Entry through $0314: the KERNAL ($FF48) has saved A, X, Y (29 cycles).
+c64_irq_entry_kernal:
+        cld                     ; 2
+        lda     $d019           ; 4
+        and     $d01a           ; 4
+        lsr     a               ; 2  raster interrupt?
+        bcs     .Lraster        ; 3
+
+; Only CIA 1's timer A, and it is the KERNAL's: straight on to its handler,
+; 50 cycles after the entry, so that a raster interrupt right after it isn't
+; late.
+        lda     $dc0d           ; 4  acknowledges CIA 1
+        sta     c64_irq_cia     ; 4
+        cmp     #$81            ; 2
+        bne     .Lslow          ; 2
+        lda     $d019           ; 4
+        and     $d01a           ; 4
+        and     #$0e            ; 2  (unused bits read as 1; a raster
+        bne     .Lslow          ; 2  interrupt just now can wait for the cli)
+        lda     c64_irq_tick    ; 4
+        beq     .Lslow          ; 2
+        cli                     ; 2
+        jmp     (c64_irq_old)   ; 5
+
+; Every other source: `other` (Rust, set by install) acknowledges the VIC,
+; calls the handlers and sets c64_irq_chain for the KERNAL's interrupt.
+.Lslow:
+        lda     c64_irq_other_vec ; 4
+        sta     irq_vec         ; 4
+        lda     c64_irq_other_vec+1 ; 4
+        sta     irq_vec+1       ; 4
+        jmp     .Lcall          ; 3
+
+; Raster: note the handler, program the next line, then call the handler.
+.Lraster:
+        ldy     #2              ; 2
+        lda     (c64_irq_ptr),y ; 5
+        sta     irq_vec         ; 4
+        iny                     ; 2
+        lda     (c64_irq_ptr),y ; 5
+        sta     irq_vec+1       ; 4
+        dec     c64_irq_left    ; 6
+        beq     .Lwrap          ; 2/3
+        lda     c64_irq_ptr     ; 3
+        clc                     ; 2
+        adc     #4              ; 2
+        sta     c64_irq_ptr     ; 3
+        bcc     .Lnext          ; 2/3
+        inc     c64_irq_ptr+1   ; 5
+        bne     .Lnext          ; 3
+.Lwrap:
+        lda     c64_irq_first   ; 4
+        sta     c64_irq_ptr     ; 3
+        lda     c64_irq_first+1 ; 4
+        sta     c64_irq_ptr+1   ; 3
+        lda     c64_irq_count   ; 4
+        sta     c64_irq_left    ; 4
+.Lnext:
+        ldy     #0              ; 2
+        lda     (c64_irq_ptr),y ; 5
+        sta     $d012           ; 4
+        iny                     ; 2
+        lda     (c64_irq_ptr),y ; 5
+        and     #$80            ; 2
+        sta     c64_irq_compare8 ; 4
+        lda     $d011           ; 4
+        and     #$7f            ; 2
+        ora     c64_irq_compare8 ; 4
+        sta     $d011           ; 4
+; Acknowledge only now: between the two writes the compare line can have been
+; the current one by accident, which would latch a false interrupt.
+        lda     #1              ; 2
+        sta     $d019           ; 4
+; About 125 cycles from the CPU's vector to here, 141 through the KERNAL:
+; the next line must be at least 4 lines away (Raster table rule).
+.Lcall:
+        SAVE_RC                 ; 120
+        lda     #mos16lo(c64_irq_stack_top) ; 2
+        sta     __rc0           ; 3
+        lda     #mos16hi(c64_irq_stack_top) ; 2
+        sta     __rc1           ; 3
+        jsr     .Ljump          ; 6
+        RESTORE_RC              ; 140
+        lda     c64_irq_chain   ; 4
+        bne     .Lchain         ; 2
+.Lexit:
+        pla                     ; 4
+        tay                     ; 2
+        pla                     ; 4
+        tax                     ; 2
+        pla                     ; 4
+        rti                     ; 6
+.Ljump:
+        jmp     (irq_vec)       ; 5
+
+; On to the KERNAL's handler (keyboard, jiffy clock, cursor; a thousand
+; cycles and more). It finds the stack as it left it. IRQs are allowed from
+; here, so it doesn't delay raster interrupts: CIA 1 is acknowledged, the
+; next 60 Hz interrupt is far away.
+.Lchain:
+        lda     #0              ; 2
+        sta     c64_irq_chain   ; 4
+        cli                     ; 2
+        jmp     (c64_irq_old)   ; 5
+
+        .section .text.c64_nmi_entry,"ax",@progbits
+        .globl  c64_nmi_entry
+; NMI, through $FFFA or the KERNAL's $0318: nothing saved yet.
+c64_nmi_entry:
+        pha                     ; 3
+        txa                     ; 2
+        pha                     ; 3
+        tya                     ; 2
+        pha                     ; 3
+        cld                     ; 2
+        lda     $01             ; 3  the program can be anywhere in a
+        pha                     ; 3  with(): I/O in
+        and     #$f8            ; 2
+        ora     c64_nmi_config  ; 4
+        sta     $01             ; 3
+        ldy     $dd0d           ; 4  acknowledges CIA 2: from here on a new
+                                ;    NMI can come
+        lda     nmi_busy        ; 4
+        beq     .Lfree          ; 3
+        inc     c64_nmi_missed  ; 6
+        jmp     .Lnmiexit       ; 3
+.Lfree:
+        inc     nmi_busy        ; 6
+        sty     nmi_flags       ; 4
+        SAVE_RC                 ; 120
+        lda     #mos16lo(c64_nmi_stack_top) ; 2
+        sta     __rc0           ; 3
+        lda     #mos16hi(c64_nmi_stack_top) ; 2
+        sta     __rc1           ; 3
+        lda     nmi_flags       ; 4  the handler's argument
+        jsr     .Lnmijump       ; 6
+        RESTORE_RC              ; 140
+        dec     nmi_busy        ; 6
+.Lnmiexit:
+        pla                     ; 4
+        sta     $01             ; 3
+        pla                     ; 4
+        tay                     ; 2
+        pla                     ; 4
+        tax                     ; 2
+        pla                     ; 4
+        rti                     ; 6
+.Lnmijump:
+        jmp     (c64_nmi_vec)   ; 5
