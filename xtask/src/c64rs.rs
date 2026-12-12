@@ -36,7 +36,7 @@ fn disks(program: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
     for n in 8..=10 {
         let mut img = crate::c64media::d64("TESTS", "TEST", &file);
         if n == 9 {
-            crate::c64media::d64_fill(&mut img, 5);
+            crate::c64media::d64::fill(&mut img, 5);
         }
         let p = dir.join(format!("{program}-{n}.d64"));
         let _ = std::fs::remove_file(&p);
@@ -203,7 +203,7 @@ fn check_files(log: &str, disks: &[Vec<u8>]) -> Result<usize, String> {
         let name = hex(name)?;
         let shown = String::from_utf8_lossy(&name).into_owned();
         let img = drive.checked_sub(8).and_then(|i| disks.get(i)).ok_or(format!("no disk for drive {drive}"))?;
-        match (crate::c64media::d64_file(img, &name), wanted) {
+        match (crate::c64media::d64::read(img, &name), wanted) {
             (None, false) => {}
             (Some(_), false) => return Err(format!("{shown} is on the disk in drive {drive}, and shouldn't be")),
             (None, true) => return Err(format!("{shown} is not on the disk in drive {drive}")),

@@ -4,6 +4,9 @@
 //! - `c64rs-example-<name>`: an example program of a crate, run in x64sc for a fixed
 //!   number of cycles; the last picture must be the one next to it
 //!   (`<crate>/examples/<name>.png`), pixel by pixel. `melody`: its notes, too.
+//! - `c64rs-template-<name>`: what a user does: `cargo c64 new --template <name>`, `cargo
+//!   c64 build --d64`, start it from the disk. Its picture is
+//!   `cargo-c64/templates/<name>/picture.png`.
 //! - `c64rs-doc-snippets`: every code block in the crates' documentation and in
 //!   `c64-rs/README.md` compiles.
 //! - `c64rs-docs`: the documentation builds without a warning (broken links, public items
@@ -26,6 +29,10 @@ const CYCLES: u32 = 9_000_000;
 const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000)];
 /// What somebody types (VICE's notation: `\\x0d` is RETURN).
 const TYPED: &[(&str, &str)] = &[("your_name", "ada\\x0dx")];
+/// What somebody types in the templates.
+const TEMPLATE_KEYS: &[(&str, &str)] = &[("hello", "ada\\x0dx"), ("app", "amilk\\x0dabread\\x0ds")];
+/// The templates start from a disk in a real 1541's time, at 400 bytes per second.
+const TEMPLATE_CYCLES: &[(&str, u32)] = &[("hello", 60_000_000), ("demo", 45_000_000), ("game", 52_000_000), ("app", 130_000_000)];
 /// Examples with an empty disk in drive 8.
 const WITH_DISK: &[&str] = &["start_counter"];
 
@@ -89,16 +96,10 @@ fn show(name: &str) -> R<Shown> {
 }
 
 fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
-    let x64sc = crate::vice::x64sc()?;
-    let (sys, home) = crate::vice::stage_linux()?;
     let dir = cache().join("c64rs-runs");
     mkdirs(&dir)?;
-    let frame = dir.join(format!("example-{name}.frame"));
-    let sid = dir.join(format!("example-{name}.sid"));
-    let _ = std::fs::remove_file(&frame);
-    let _ = std::fs::remove_file(&sid);
     let cycles = LONGER.iter().find(|(n, _)| *n == name).map_or(CYCLES, |(_, c)| *c);
-    let mut more: Vec<String> = Vec::new();
+    let mut more: Vec<String> = speed.iter().map(|s| s.to_string()).collect();
     if let Some((_, keys)) = TYPED.iter().find(|(n, _)| *n == name) {
         more.extend(["-keybuf".into(), keys.to_string()]);
     }
@@ -108,21 +109,34 @@ fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
         std::fs::write(&disk, crate::c64media::d64("EXAMPLES", "OTHER", &[0; 3])).map_err(|e| format!("{}: {e}", disk.display()))?;
         more.extend(["-drive8type".into(), "1541".into(), "-drive8truedrive".into(), "-8".into(), disk.display().to_string()]);
     }
+    run_file(&format!("example-{name}"), &prg(name), cycles, &more)
+}
+
+/// Starts a program or a disk in x64sc for `cycles`; gives the last picture and the SID's
+/// writes. `id`: for the names of the files it leaves in `c64rs-runs`.
+fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown, Vec<(u8, u8)>)> {
+    let x64sc = crate::vice::x64sc()?;
+    let (sys, home) = crate::vice::stage_linux()?;
+    let dir = cache().join("c64rs-runs");
+    mkdirs(&dir)?;
+    let frame = dir.join(format!("{id}.frame"));
+    let sid = dir.join(format!("{id}.sid"));
+    let _ = std::fs::remove_file(&frame);
+    let _ = std::fs::remove_file(&sid);
     let out = Command::new(&x64sc)
         .current_dir(&dir)
         .env_clear()
         .env("HOME", &home)
         .env("VICEBOOT_LASTFRAME", &frame)
         .arg("-default")
-        .args(&more)
-        .args(speed)
+        .args(more)
         .args(["-seed", "1", "-limitcycles", &cycles.to_string()])
         .args(["-sounddev", "dump", "-soundarg"])
         .arg(&sid)
         .arg("-directory")
         .arg(&sys)
         .args(["-autostartprgmode", "1", "-autostart"])
-        .arg(prg(name))
+        .arg(file)
         .output()
         .map_err(|e| format!("run {}: {e}", x64sc.display()))?;
     let log = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
@@ -214,6 +228,78 @@ fn check_example(name: &str, src: &Path) -> Result<String, String> {
     }
     let size = std::fs::metadata(prg(name)).map(|m| m.len()).unwrap_or(0);
     Ok(format!("{detail} ({size} bytes)"))
+}
+
+fn templates() -> Vec<&'static str> {
+    cargo_c64::new::TEMPLATES.iter().map(|t| t.name).collect()
+}
+
+fn template_picture(name: &str) -> PathBuf {
+    root().join("cargo-c64/templates").join(name).join("picture.png")
+}
+
+/// `cargo c64 ...` in `dir`, as a user starts it.
+fn cargo_c64(dir: &Path, args: &[&str]) -> R<String> {
+    let tool = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    run(Command::new(tool).current_dir(root()).args(["build", "-q", "-p", "cargo-c64"]))?;
+    // Beside this program: cargo puts both into the same folder.
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = me.parent().expect("is a file").join("cargo-c64");
+    crate::util::output(Command::new(&exe).current_dir(dir).env("CARGO_TARGET_DIR", target_dir()).arg("c64").args(args))
+}
+
+/// Makes a project from a template in an empty folder, builds it and runs its disk. Gives
+/// the picture, what the tool printed, and the disk after the run.
+fn run_template(name: &str) -> R<(Shown, String, Vec<u8>)> {
+    let dir = cache().join("c64rs-templates");
+    mkdirs(&dir)?;
+    let package = format!("my-{name}");
+    let _ = std::fs::remove_dir_all(dir.join(&package));
+    cargo_c64(&dir, &["new", &package, "--template", name])?;
+    if name == "app" {
+        // A file from the PC on the disk: the C64 must find the first note in it.
+        let put = |f: &str, t: String| std::fs::write(dir.join(&package).join(f), t).map_err(|e| format!("{f}: {e}"));
+        put("first.txt", "call ada\n".into())?;
+        let manifest = std::fs::read_to_string(dir.join(&package).join("Cargo.toml")).map_err(|e| e.to_string())?;
+        put("Cargo.toml", manifest + "\n[[package.metadata.c64.files]]\npath = \"first.txt\"\nname = \"notes\"\n")?;
+    }
+    let said = cargo_c64(&dir.join(&package), &["build", "--d64"])?;
+    let disk = cache().join("c64rs-runs").join(format!("template-{name}.d64"));
+    mkdirs(disk.parent().expect("has a folder"))?;
+    crate::util::copy(&target_dir().join("c64").join(format!("{package}.d64")), &disk)?;
+    let mut more: Vec<String> = ["-speed", "1000", "-drive8type", "1541", "-drive8truedrive"].map(String::from).to_vec();
+    if let Some((_, keys)) = TEMPLATE_KEYS.iter().find(|(n, _)| *n == name) {
+        more.extend(["-keybuf".into(), keys.to_string()]);
+    }
+    let cycles = TEMPLATE_CYCLES.iter().find(|(n, _)| *n == name).ok_or_else(|| format!("no time for the template {name} in TEMPLATE_CYCLES"))?.1;
+    let (shown, _) = run_file(&format!("template-{name}"), &disk, cycles, &more)?;
+    Ok((shown, said, std::fs::read(&disk).map_err(|e| e.to_string())?))
+}
+
+fn check_template(name: &str) -> Result<String, String> {
+    let (s, said, disk) = run_template(name)?;
+    let actual = cache().join("c64rs-runs").join(format!("template-{name}.png"));
+    write_png(&actual, s.width, s.height, &s.rgb)?;
+    let stored = template_picture(name);
+    let hint = || format!("; see {}. If it is right: cargo xtask c64 --templates", actual.display());
+    if !stored.exists() {
+        return Err(format!("no picture {}{}", stored.display(), hint()));
+    }
+    let mut detail = compare(&Image::load_png(&stored)?, s.width, s.height, &s.rgb).map_err(|e| e + &hint())?;
+    if name == "app" {
+        // What the C64 saved, read here on the PC.
+        let want: &[u8] = b"call ada\nmilk\nbread\n";
+        match crate::c64media::d64::read(&disk, b"NOTES") {
+            // Two bytes for an address, then the notes (c64_kernal::file::save).
+            Some((0x82, got)) if got.get(2..) == Some(want) => detail += ", the notes are on the disk",
+            got => return Err(format!("the file \"notes\" is {got:02X?}, want PRG with {want:02X?} from the third byte on")),
+        }
+    }
+    let size = said.lines().find(|l| l.ends_with(" bytes") && l.starts_with("my-")).ok_or_else(|| format!("no size in the report: {said}"))?;
+    if !said.contains("What takes the space") {
+        return Err(format!("no report: {said}"));
+    }
+    Ok(format!("{detail} ({size})"))
 }
 
 /// A code block of the documentation.
@@ -441,6 +527,12 @@ pub fn suite(results: &mut Results) {
             push(name.into(), timed(name, &f));
         }
     }
+    for t in templates() {
+        let name = format!("c64rs-template-{t}");
+        if selected(&name) {
+            push(name.clone(), timed(&name, &|| check_template(t)));
+        }
+    }
     let list = match examples() {
         Ok(l) => l,
         Err(e) => return push("c64rs-examples".into(), Err(e)),
@@ -462,12 +554,12 @@ pub fn suite(results: &mut Results) {
 
 /// `cargo xtask c64 [<example>...] [--pictures] [--doc]`: builds examples (all
 /// without names) into `out/c64/`, and the documentation into `out/c64/doc/`.
-/// `--pictures` takes the examples' pictures again.
+/// `--pictures` takes the examples' pictures again, `--templates` those of `cargo c64 new`.
 pub fn cmd(args: &[&str]) -> R<()> {
     let all = examples()?;
     let (flags, names): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
-    if let Some(f) = flags.iter().find(|f| !["--pictures", "--doc"].contains(*f)) {
-        return Err(format!("c64: unknown option {f} (--pictures, --doc)"));
+    if let Some(f) = flags.iter().find(|f| !["--pictures", "--templates", "--doc"].contains(*f)) {
+        return Err(format!("c64: unknown option {f} (--pictures, --templates, --doc)"));
     }
     if let Some(n) = names.iter().find(|n| !all.iter().any(|(a, _)| a == *n)) {
         return Err(format!("no example {n}; there are: {}", all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")));
@@ -480,6 +572,14 @@ pub fn cmd(args: &[&str]) -> R<()> {
         let _ = std::fs::remove_dir_all(&to);
         run(Command::new("cp").arg("-r").arg(&doc).arg(&to))?;
         println!("out/c64/doc/c64/index.html");
+    }
+    if flags.contains(&"--templates") {
+        for t in templates() {
+            let (s, ..) = run_template(t)?;
+            write_png(&template_picture(t), s.width, s.height, &s.rgb)?;
+            println!("picture {}", template_picture(t).display());
+        }
+        return Ok(());
     }
     build()?;
     for (n, src) in all.iter().filter(|(n, _)| names.is_empty() || names.contains(&n.as_str())) {

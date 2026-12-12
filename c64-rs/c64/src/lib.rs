@@ -29,6 +29,7 @@
 //! | change colours, show sprites, scroll | [`vic`] |
 //! | make sounds | [`sid`] |
 //! | know which key was pressed | [`keyboard`] |
+//! | move something with the joystick | [`joystick`] |
 //! | let somebody type a name | [`screen::read_line`] |
 //! | save and load files | [`file`](mod@file), [`disk`] |
 //! | calculate with decimals, draw circles and waves | [`Float`] |
@@ -63,6 +64,7 @@
 
 #![no_std]
 
+pub mod joystick;
 pub mod screen;
 
 #[doc(inline)]
@@ -81,8 +83,8 @@ pub use c64_sys::{cia, color_ram, sid, vic};
 /// What most programs need, with one line: `use c64::prelude::*;`
 ///
 /// - the modules [`vic`] (picture), [`sid`] (sound), [`cia`] (timers, joystick lines),
-///   [`color_ram`], [`screen`], [`keyboard`], [`file`](mod@file), [`disk`], [`clock`], [`mem`],
-///   [`irq`], and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
+///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
+///   [`clock`], [`mem`], [`irq`], and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
 ///   [`Sprite`](vic::Sprite), [`Voice`](sid::Voice),
 ///   [`VideoLayout`](mem::VideoLayout), [`Raster`](irq::Raster), [`Key`](keyboard::Key),
@@ -91,7 +93,7 @@ pub use c64_sys::{cia, color_ram, sid, vic};
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, disk, file, irq, kernal, keyboard, mem, screen, sid, vic};
+    pub use crate::{cia, clock, color_ram, disk, file, irq, joystick, kernal, keyboard, mem, screen, sid, vic};
     pub use crate::{print, println};
     pub use c64_irq::Raster;
     pub use c64_kernal::file::File;

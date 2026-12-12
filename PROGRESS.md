@@ -504,9 +504,18 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `mem_video`, `irq_raster`. **Bug found and fixed**: a vector at `$xxFF` hung programs of an
     unlucky size (since S3c). Not tested: a real C64; the new examples on NTSC.
   - Open from S3: build-time memory map report and code at $E000 (both with `cargo-c64`, S4).
-- [ ] **S4 `cargo-c64`**: new/build (PRG, own D64 writer)/run (`--local`; network to VICEBOOT via
-  the binary monitor)/debug/test. Open point: SPEC wants a "Developer mode" with the binary monitor
+- [ ] **S4 `cargo-c64`** (ADR 0044). Open point: SPEC wants a "Developer mode" with the binary monitor
   **off** by default; VICEBOOT has it **on** by default since ADR 0019.
+  - [x] **S4a `new` and `build`** (2026-12-13): four templates (`hello`, `demo`, `game`, `app`), each made,
+    built, started from its disk and compared with its picture (`c64rs-template-*`); memory map
+    and size per crate; own D64 writer, now also used by `xtask`; `c64::joystick` (test
+    `c64_joystick`: port 1; port 2 not tested yet). Installation and first build
+    tried once by hand as in the guide, with an empty cache (the first place of the tool, inside
+    `c64-rs/`, failed there). Not tested: real hardware. Slow: `screen::print` takes more than a frame for 40
+    characters (measured in `demo`), to be improved.
+  - [ ] S4b `run` (`--local`; network to VICEBOOT via the binary monitor) and `debug`.
+  - [ ] S4c `test`.
+  - [ ] S4d code and data at `$E000`.
 - [ ] **S5 c64lib port** (common, chipset, text, copper64) with `docs/c64lib-coverage.md` at 100 %.
 - [ ] **S6 `c64-gfx`, `c64-sound`.**
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.

@@ -24,20 +24,86 @@ fn start() {
 That is a whole program. The first two lines say that there is no operating system
 below it, `c64::main!` says where it begins, and the rest reads like any other Rust.
 
+## Your first program, in five minutes
+
+You need:
+
+- Linux, or Windows with **WSL2** (Linux inside Windows: type `wsl --install` in PowerShell);
+- **Rust** from [rustup.rs](https://rustup.rs), installed there;
+- this repository. Go into its folder and install the tool:
+
+```sh
+cargo install --path cargo-c64
+```
+
+Now make a program, anywhere you like:
+
+```sh
+cargo c64 new my-game --template game
+cd my-game
+cargo c64 build
+```
+
+The first `build` downloads the compiler for the C64's processor, about 300 MB; that takes a
+few minutes, once. At the end it tells you where your program is: `target/c64/my-game.prg`.
+
+A `.prg` file is a C64 program. Drop it onto the window of
+[VICE](https://vice-emu.sourceforge.io), the C64 emulator, and it starts. On a real
+C64 you load it from a disk or an SD card adapter and type `RUN`.
+
+There are four templates to begin with. Each is a complete program in one file,
+`src/main.rs`, made to be changed:
+
+| | |
+|---|---|
+| ![hello](../cargo-c64/templates/hello/picture.png) | **[hello](../cargo-c64/templates/hello/main.rs)**: text, colours and the keyboard. What you get without `--template`. |
+| ![demo](../cargo-c64/templates/demo/picture.png) | **[demo](../cargo-c64/templates/demo/main.rs)**: colour bars, sprites, a running text and a tune. Put your own text in first. |
+| ![game](../cargo-c64/templates/game/picture.png) | **[game](../cargo-c64/templates/game/main.rs)**: catch the apples, with the joystick or the cursor keys. |
+| ![app](../cargo-c64/templates/app/picture.png) | **[app](../cargo-c64/templates/app/main.rs)**: a list of notes that stays on the disk. |
+
+### What `build` shows you
+
+```text
+Memory:
+  $0801-$4EFD  18,173  your program, with its texts and tables
+  $4EFE-$4F92     149  variables
+  $4F93-$CBFF  31,853  free (mem::claim gives you some of it)
+  $CC00-$CFFF   1,024  stack: the local variables of your functions
+  $D000-$DFFF   4,096  the chips: picture, sound, keyboard
+  $E000-$FFFF   8,192  KERNAL: the C64's built-in routines
+
+What takes the space (bytes):
+   6,566  ########################  core: Rust's core: printing numbers, error messages
+   3,738  ##############            my_game: your code, with the small functions it uses
+```
+
+That is the whole C64, all 64 KB of it, and your place in it. If a program gets too big, the
+tool says so, and the second list shows where to look.
+
+### A disk
+
+`cargo c64 build --d64` also makes `target/c64/my-game.d64`: a floppy disk with your program on
+it. More files (levels, pictures, music) go on it when you name them in `Cargo.toml`:
+
+```toml
+[[package.metadata.c64.files]]
+path = "data/level1.bin"   # on your PC
+name = "level1"            # on the disk
+```
+
+The program reads it with `file::load("level1", &mut buffer)`. For a text that it reads line by
+line with `File::open`, add `type = "text"`: the C64 has its own codes for letters, and the
+tool translates.
+
 ## Build and start the examples
 
-You need Linux, or Windows with WSL2, and this repository. The first call downloads the
-compiler for the C64's processor, about 300 MB; that takes a few minutes, once.
+In the folder of this repository:
 
 ```sh
 cargo xtask c64            # all examples, as .prg files in out/c64/
 cargo xtask c64 hello      # only this one
 cargo xtask c64 --doc      # the documentation: open out/c64/doc/c64/index.html
 ```
-
-A `.prg` file is a C64 program. Drop it onto the window of
-[VICE](https://vice-emu.sourceforge.io), the C64 emulator, and it starts. On a real
-C64 you load it from a disk or an SD card adapter and type `RUN`.
 
 ## The examples
 
@@ -60,13 +126,7 @@ something in each: another colour, another speed, another tune.
 | ![free_memory](c64-mem/examples/free_memory.png) | **[free_memory](c64-mem/examples/free_memory.rs)**: how much memory you have, and how to share it out. |
 | ![stable_split](c64-irq/examples/stable_split.png) | **[stable_split](c64-irq/examples/stable_split.rs)**: colours that change in the middle of a line, exact to the clock cycle. For demo makers. |
 
-## Your own program
-
-Copy an example to a new name, for example `c64/examples/my_game.rs`, change it, and
-build it with `cargo xtask c64 my_game`. (A tool that makes a separate project for you
-will come: `cargo c64 new`.)
-
-Good to know:
+## Good to know
 
 - If the program stops with a red border, read the text: it says what was wrong and
   where.
@@ -85,10 +145,11 @@ Good to know:
 | [`c64-sys`](c64-sys/src/lib.rs) | The chips: graphics (`vic`), sound (`sid`), timers and ports (`cia`), the processor (`cpu`). |
 | [`c64-mem`](c64-mem/src/lib.rs) | Memory: which part is free, own characters and sprites, switching off the built-in ROMs. |
 | [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |
+| [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new` and `build`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 
-Everything in the documentation is tested: each code block compiles, each example runs in
-VICE, and its picture must be the one you see above. Nothing has been tried on a real
+Everything in the documentation is tested: each code block compiles, each example and
+each template runs in VICE, and its picture must be the one you see above. Nothing has been tried on a real
 C64 yet.
 
 Licence: MIT or Apache-2.0, as you like. Your programs are yours.

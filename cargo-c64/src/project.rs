@@ -1,0 +1,373 @@
+//! Builds a Rust project into C64 programs and disks.
+//!
+//! What a project can say in its `Cargo.toml` (everything has a default):
+//!
+//! ```toml
+//! [package.metadata.c64]
+//! disk-name = "my game"    # up to 16 characters; default: the package's name
+//! disk-id = "26"           # two characters behind the name; default "01"
+//!
+//! [[package.metadata.c64.files]]   # more files for the disk, as many as you like
+//! path = "data/level1.bin"         # on the PC, seen from Cargo.toml
+//! name = "level1"                  # on the disk; default: the path's file name
+//! type = "data"                    # what it is for, see `Content`; default "data"
+//! ```
+
+use std::io::{BufRead, BufReader, IsTerminal};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use serde_json::Value;
+
+use crate::d64::{self, Disk, Kind};
+use crate::elf::Elf;
+use crate::report::Report;
+use crate::toolchain::Toolchain;
+use crate::{R, mkdirs, write};
+
+/// The settings every C64 program needs (linker, its options, `core`): the same file that
+/// the SDK itself is built with.
+const CONFIG: &str = include_str!("../../c64-rs/.cargo/config.toml");
+
+/// What a file is for: how it has to be on the disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Content {
+    /// `data`: for `file::load`. As `file::save` writes it: a PRG file that begins with two
+    /// bytes for an address, which `file::load` leaves out again.
+    Data,
+    /// `text`: for `File::open` and `read_line`. SEQ, in the C64's own character codes.
+    Text,
+    /// `prg`, `seq`, `usr`: byte for byte. A `.prg` file has its address already.
+    Raw(Kind),
+}
+
+impl Content {
+    fn parse(s: &str) -> R<Content> {
+        match s {
+            "data" => Ok(Content::Data),
+            "text" => Ok(Content::Text),
+            _ => Kind::parse(s).map(Content::Raw).map_err(|_| format!("\"{s}\" is no type for a file on the disk; there are data (for file::load), text (for read_line), prg, seq and usr")),
+        }
+    }
+
+    /// The file as it goes on the disk.
+    fn store(self, data: Vec<u8>) -> R<(Kind, Vec<u8>)> {
+        match self {
+            Content::Raw(k) => Ok((k, data)),
+            // $C000: free memory on most C64s, if somebody loads it by hand.
+            Content::Data => Ok((Kind::Prg, [&[0x00, 0xC0], &data[..]].concat())),
+            Content::Text => {
+                let text = String::from_utf8(data).map_err(|_| "it isn't a text (UTF-8). For bytes, leave the type out")?;
+                let mut out = Vec::new();
+                for (n, line) in text.lines().enumerate() {
+                    // As c64_kernal::petscii::from_ascii.
+                    out.extend(d64::petscii(line).map_err(|_| format!("line {} has a character the C64 doesn't know; there are letters without accents, digits and most signs", n + 1))?);
+                    out.push(0x0D);
+                }
+                Ok((Kind::Seq, out))
+            }
+        }
+    }
+}
+
+/// A file for the disk.
+#[derive(Debug, PartialEq)]
+pub struct DiskFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub content: Content,
+}
+
+#[derive(Debug)]
+pub struct Project {
+    /// The package's name.
+    pub name: String,
+    /// Where its `Cargo.toml` is.
+    pub dir: PathBuf,
+    pub target: PathBuf,
+    pub disk_name: String,
+    pub disk_id: String,
+    pub files: Vec<DiskFile>,
+    /// All crates that can be in the program, as Rust writes them.
+    crates: Vec<String>,
+}
+
+/// Which programs to build.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum What {
+    /// The package's program(s).
+    #[default]
+    Programs,
+    Example(String),
+}
+
+pub struct Program {
+    pub name: String,
+    pub prg: PathBuf,
+    pub elf: PathBuf,
+    pub report: Report,
+    /// The bytes of `prg`.
+    pub data: Vec<u8>,
+}
+
+impl Project {
+    /// The project in `dir` or above it. `package`: which one, in a workspace with several.
+    pub fn open(tc: &Toolchain, dir: &Path, package: Option<&str>) -> R<Project> {
+        let out = tc.cargo().current_dir(dir).args(["metadata", "--format-version", "1"]).output().map_err(|e| format!("cannot start the C64's cargo: {e}"))?;
+        if !out.status.success() {
+            let text = String::from_utf8_lossy(&out.stderr);
+            if text.contains("could not find `Cargo.toml`") {
+                return Err(format!("there is no project in {}. Make one with: cargo c64 new my-program", dir.display()));
+            }
+            return Err(text.trim().trim_start_matches("error: ").to_string());
+        }
+        let meta: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
+        Project::from_metadata(&meta, dir, package)
+    }
+
+    fn from_metadata(meta: &Value, dir: &Path, package: Option<&str>) -> R<Project> {
+        let packages = meta["packages"].as_array().ok_or("cargo metadata: no packages")?;
+        let members: Vec<&Value> = packages.iter().filter(|p| meta["workspace_members"].as_array().is_some_and(|m| m.contains(&p["id"]))).collect();
+        let manifest_dir = |p: &Value| Path::new(p["manifest_path"].as_str().unwrap_or("")).parent().map(Path::to_path_buf).unwrap_or_default();
+        let here = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        let found = match package {
+            Some(n) => members.iter().find(|p| p["name"] == n),
+            // The package whose folder we are in; the innermost, if one is in another.
+            None => members.iter().filter(|p| here.starts_with(manifest_dir(p))).max_by_key(|p| manifest_dir(p).components().count()).or(if let [one] = &members[..] { Some(one) } else { None }),
+        };
+        let names = || members.iter().filter_map(|p| p["name"].as_str()).collect::<Vec<_>>().join(", ");
+        let p = found.ok_or_else(|| match package {
+            Some(n) => format!("there is no package \"{n}\" here; there are: {}", names()),
+            None => format!("there are several packages here. Say which one with -p: {}", names()),
+        })?;
+        let name = p["name"].as_str().unwrap_or("program").to_string();
+        let dir = manifest_dir(p);
+        let c64 = &p["metadata"]["c64"];
+        if let Some(bad) = c64.as_object().and_then(|o| o.keys().find(|k| !["disk-name", "disk-id", "files"].contains(&k.as_str()))) {
+            return Err(format!("Cargo.toml: [package.metadata.c64] has an unknown setting \"{bad}\"; there are disk-name, disk-id and files"));
+        }
+        let text = |v: &Value, what: &str| -> R<Option<String>> {
+            match v {
+                Value::Null => Ok(None),
+                Value::String(s) => Ok(Some(s.clone())),
+                _ => Err(format!("Cargo.toml: {what} must be a text in quotation marks")),
+            }
+        };
+        let mut files = Vec::new();
+        let list = match &c64["files"] {
+            Value::Null => &[][..],
+            Value::Array(a) => &a[..],
+            _ => return Err("Cargo.toml: write each file for the disk as [[package.metadata.c64.files]], with two brackets".into()),
+        };
+        for f in list {
+            if let Some(bad) = f.as_object().and_then(|o| o.keys().find(|k| !["path", "name", "type"].contains(&k.as_str()))) {
+                return Err(format!("Cargo.toml: a file for the disk has an unknown setting \"{bad}\"; there are path, name and type"));
+            }
+            let path = text(&f["path"], "a file's path")?.ok_or("Cargo.toml: a file for the disk needs a path = \"...\"")?;
+            let default = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            files.push(DiskFile {
+                name: text(&f["name"], "a file's name")?.unwrap_or(default),
+                content: text(&f["type"], "a file's type")?.map_or(Ok(Content::Data), |t| Content::parse(&t)).map_err(|e| format!("Cargo.toml: {e}"))?,
+                path: dir.join(path),
+            });
+        }
+        Ok(Project {
+            disk_name: text(&c64["disk-name"], "disk-name")?.unwrap_or_else(|| cut(&name)),
+            disk_id: text(&c64["disk-id"], "disk-id")?.unwrap_or_else(|| "01".into()),
+            files,
+            target: PathBuf::from(meta["target_directory"].as_str().ok_or("cargo metadata: no target directory")?),
+            crates: packages.iter().filter_map(|p| p["name"].as_str()).map(|n| n.replace('-', "_")).collect(),
+            name,
+            dir,
+        })
+    }
+
+    /// Where the finished programs and disks go.
+    pub fn out(&self) -> PathBuf {
+        self.target.join("c64")
+    }
+
+    /// Compiles, and copies each program to `target/c64/<name>.prg`. Errors and warnings of
+    /// the compiler go to the screen.
+    pub fn build(&self, tc: &Toolchain, what: &What) -> R<Vec<Program>> {
+        mkdirs(&self.out())?;
+        let mut c = tc.cargo();
+        c.current_dir(&self.dir).args(["build", "--release", "-p", &self.name]);
+        c.args(["--message-format", if std::io::stderr().is_terminal() { "json-diagnostic-rendered-ansi" } else { "json" }]);
+        match what {
+            What::Programs => c.arg("--bins"),
+            What::Example(n) => c.args(["--example", n]),
+        };
+        // Cargo finds the file by itself in c64-rs; twice would link two things twice.
+        if !self.dir.ancestors().any(|d| std::fs::read_to_string(d.join(".cargo/config.toml")).is_ok_and(|t| t == CONFIG)) {
+            let file = self.out().join("cargo-config.toml");
+            if std::fs::read_to_string(&file).ok().as_deref() != Some(CONFIG) {
+                write(&file, CONFIG)?;
+            }
+            c.arg("--config").arg(&file);
+        }
+        let mut child = c.stdout(Stdio::piped()).spawn().map_err(|e| format!("cannot start the C64's cargo: {e}"))?;
+        let mut built = Vec::new();
+        for line in BufReader::new(child.stdout.take().expect("piped")).lines() {
+            let line = line.map_err(|e| format!("cargo: {e}"))?;
+            // A build script can print other things.
+            let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
+            if m["reason"] == "compiler-message" && !is_noise(&m["message"]) {
+                eprint!("{}", m["message"]["rendered"].as_str().unwrap_or(""));
+            } else if let (Some(name), Some(file)) = (m["target"]["name"].as_str(), m["executable"].as_str()) {
+                built.push((name.to_string(), PathBuf::from(file)));
+            }
+        }
+        if !child.wait().map_err(|e| format!("cargo: {e}"))?.success() {
+            return Err("the program wasn't built; the messages above say why".into());
+        }
+        if built.is_empty() {
+            return Err(format!("{} has no program: it needs a src/main.rs", self.name));
+        }
+        built.into_iter().map(|(name, file)| self.finish(name, &file)).collect()
+    }
+
+    fn finish(&self, name: String, file: &Path) -> R<Program> {
+        let data = std::fs::read(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+        let elf = find_elf(file, &data).ok_or_else(|| format!("the linker left no .elf file for {}", file.display()))?;
+        let parsed = Elf::parse(&std::fs::read(&elf).map_err(|e| format!("cannot read {}: {e}", elf.display()))?)?;
+        let report = Report::new(&parsed, &name.replace('-', "_"), &self.crates)?;
+        let prg = self.out().join(format!("{name}.prg"));
+        write(&prg, &data)?;
+        Ok(Program { name, prg, elf, report, data })
+    }
+
+    /// A disk with the program first (so that `LOAD"*",8,1` finds it) and then the files
+    /// from `Cargo.toml`. Gives its path and the free blocks.
+    pub fn disk(&self, p: &Program) -> R<(PathBuf, usize)> {
+        let mut d = Disk::new(&self.disk_name, &self.disk_id).map_err(|e| format!("Cargo.toml: {e}"))?;
+        d.add(&cut(&p.name), Kind::Prg, &p.data)?;
+        for f in &self.files {
+            let data = std::fs::read(&f.path).map_err(|e| format!("a file for the disk, {}: {e}", f.path.display()))?;
+            let (kind, data) = f.content.store(data).map_err(|e| format!("a file for the disk, {}: {e}", f.path.display()))?;
+            d.add(&f.name, kind, &data)?;
+        }
+        let path = self.out().join(format!("{}.d64", p.name));
+        let free = d.free();
+        write(&path, d.image())?;
+        Ok((path, free))
+    }
+}
+
+/// Names on a disk have up to 16 characters.
+fn cut(name: &str) -> String {
+    name.chars().take(16).collect()
+}
+
+/// The compiler's warning about an option it knows but doesn't list. It comes for every
+/// crate and helps nobody.
+fn is_noise(message: &Value) -> bool {
+    message["level"] == "warning" && message["message"].as_str().is_some_and(|t| t.contains("unstable feature specified for `-Ctarget-feature`: `static-stack`"))
+}
+
+/// The linker writes `<name>-<hash>.elf` beside `<name>-<hash>`, of which cargo's result is
+/// a copy. Old ones stay there, so compare.
+fn find_elf(file: &Path, data: &[u8]) -> Option<PathBuf> {
+    let crate_name = file.file_name()?.to_str()?.replace('-', "_");
+    let dir = file.parent()?;
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = [dir.join("deps"), dir.to_path_buf()]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "elf"))
+        .filter(|p| p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.rsplit_once('-')).is_some_and(|(n, _)| n.replace('-', "_") == crate_name))
+        .filter(|p| std::fs::read(p.with_extension("")).is_ok_and(|d| d == data))
+        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        .collect();
+    found.sort();
+    found.pop().map(|(_, p)| p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn meta(c64: Value) -> Value {
+        json!({
+            "packages": [
+                {"id": "a", "name": "my-game", "manifest_path": "/w/game/Cargo.toml", "metadata": {"c64": c64}},
+                {"id": "b", "name": "tool", "manifest_path": "/w/tool/Cargo.toml", "metadata": null},
+                {"id": "c", "name": "c64-sys", "manifest_path": "/sdk/c64-sys/Cargo.toml", "metadata": null},
+            ],
+            "workspace_members": ["a", "b"],
+            "target_directory": "/w/target",
+        })
+    }
+
+    fn open(c64: Value) -> R<Project> {
+        Project::from_metadata(&meta(c64), Path::new("/w/game/src"), None)
+    }
+
+    #[test]
+    fn defaults() {
+        let p = open(Value::Null).unwrap();
+        assert_eq!((p.name.as_str(), p.disk_name.as_str(), p.disk_id.as_str()), ("my-game", "my-game", "01"));
+        assert_eq!((p.dir, p.files), (PathBuf::from("/w/game"), vec![]));
+        assert_eq!(p.crates, ["my_game", "tool", "c64_sys"]);
+        assert_eq!(p.target, Path::new("/w/target"));
+    }
+
+    #[test]
+    fn which_package() {
+        let m = meta(Value::Null);
+        assert_eq!(Project::from_metadata(&m, Path::new("/w"), Some("tool")).unwrap().name, "tool");
+        assert_eq!(Project::from_metadata(&m, Path::new("/w"), None).unwrap_err(), "there are several packages here. Say which one with -p: my-game, tool");
+        assert!(Project::from_metadata(&m, Path::new("/w"), Some("c64-sys")).unwrap_err().contains("no package \"c64-sys\""));
+    }
+
+    #[test]
+    fn disk_settings() {
+        let p = open(json!({"disk-name": "fun", "disk-id": "xy", "files": [{"path": "data/l1.bin"}, {"path": "t", "name": "tune", "type": "prg"}]})).unwrap();
+        assert_eq!((p.disk_name.as_str(), p.disk_id.as_str()), ("fun", "xy"));
+        assert_eq!(
+            p.files,
+            [
+                DiskFile { path: "/w/game/data/l1.bin".into(), name: "l1.bin".into(), content: Content::Data },
+                DiskFile { path: "/w/game/t".into(), name: "tune".into(), content: Content::Raw(Kind::Prg) },
+            ]
+        );
+    }
+
+    /// Mistakes are named, not ignored.
+    #[test]
+    fn wrong_settings() {
+        for (c64, want) in [
+            (json!({"diskname": "x"}), "unknown setting \"diskname\""),
+            (json!({"disk-id": 26}), "disk-id must be a text"),
+            (json!({"files": {"path": "x"}}), "with two brackets"),
+            (json!({"files": [{"name": "x"}]}), "needs a path"),
+            (json!({"files": [{"path": "x", "kind": "seq"}]}), "unknown setting \"kind\""),
+            (json!({"files": [{"path": "x", "type": "rel"}]}), "no type for a file on the disk"),
+        ] {
+            let e = open(c64).unwrap_err();
+            assert!(e.contains(want), "{e}");
+        }
+    }
+
+    #[test]
+    fn files_fit_the_functions_that_read_them() {
+        let store = |t: &str, d: &[u8]| Content::parse(t).unwrap().store(d.to_vec());
+        assert_eq!(store("data", &[1, 2]).unwrap(), (Kind::Prg, vec![0, 0xC0, 1, 2]));
+        assert_eq!(store("prg", &[1, 8, 7]).unwrap(), (Kind::Prg, vec![1, 8, 7]));
+        assert_eq!(store("seq", b"aB").unwrap(), (Kind::Seq, b"aB".to_vec()));
+        // Both kinds of line ends, and a last line without one.
+        assert_eq!(store("text", b"aB 1\r\n\n!").unwrap(), (Kind::Seq, vec![0x41, 0xC2, b' ', b'1', 13, 13, b'!', 13]));
+        assert!(store("text", "ok\nMüsli".as_bytes()).unwrap_err().contains("line 2"));
+        assert!(store("text", &[0xFF]).unwrap_err().contains("isn't a text"));
+    }
+
+    #[test]
+    fn only_the_one_warning_is_noise() {
+        assert!(is_noise(&json!({"level": "warning", "message": "unknown and unstable feature specified for `-Ctarget-feature`: `static-stack`"})));
+        assert!(!is_noise(&json!({"level": "warning", "message": "unused variable: `x`"})));
+        assert!(!is_noise(&json!({"level": "error", "message": "static-stack"})));
+    }
+}

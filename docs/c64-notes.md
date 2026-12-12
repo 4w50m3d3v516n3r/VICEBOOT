@@ -104,6 +104,18 @@ real C64 yet.
   "dividend smaller than divisor" first, it is frequent. After `rol`, a set carry means
   the remainder is larger than any divisor: subtract without comparing. *Tested*
   (`sys_div`).
+- **One raster interrupt of `c64-irq` costs about 420 cycles plus its handler** (280 until the
+  handler starts, 140 after it: ADR 0040). With 8 sprites on those lines the processor gets
+  only about 44 of 63 cycles, so that is 10 to 12 lines: keep them 16 lines apart or more.
+  *Tested* (`demo` template: 14 lines apart, half of the colour changes came late or never).
+- **Set first, prepare afterwards.** An interrupt handler writes the value that is ready, then
+  works out the next one. With `Raster::stable` the write lands before the visible part of
+  the line. *Tested* (`demo` template, measured pixel by pixel).
+- **Reset a counter for interrupts in the last interrupt of the picture**, not in the main
+  program: when that misses a frame, the counter runs on. *Tested* (the demo stopped with
+  "attempt to add with overflow").
+- **No multiplication in handlers or waiting loops**: `14 * n` in a loop condition made a
+  handler several lines late. Add instead. *Tested*.
 - **The KERNAL's interrupt entry takes 29 cycles** (`$FF48` to `jmp ($0314)`),
   after the CPU's 7. Counted from the ROM source.
 
@@ -126,6 +138,10 @@ real C64 yet.
   about 12 KB. One `assert_eq!` on an array or a slice index that can fail is enough to
   pull in number formatting. Where size counts: `get()` instead of `[]`, fixed messages.
   *Tested* (ADR 0042: 5 KB of 15).
+- **Cutting a `str` with `[a..b]` costs 12 KB or more** (the error message for a cut inside a
+  character): the demo had 31,493 bytes, with `get(a..b)` 12,885. *Tested* (size report).
+- **`opt-level = "z"` makes programs larger than `"s"`** here: 37,113 bytes instead of 35,169,
+  20,436 instead of 18,447. *Tested*.
 - **`char` costs 32-bit arithmetic.** Go through text as bytes. *Tested* (2 KB).
 - **Replacing a runtime function** (`__udivhi3`, `memcpy`): a weak symbol in a library
   that comes first wins over compiler_builtins and llvm-mos. Never call such a symbol by
@@ -148,6 +164,18 @@ real C64 yet.
 - **rust-mos can't compile `core` with `opt-level = 3`** (128-bit remainder). Use the
   workspace's profile. *Tested*.
 
+## The screen
+
+- **`screen::print` is too slow for moving text**: 40 characters took longer than a frame, and
+  the demo lost one in eight (674 ticks for 500 frames, with `ram_copy_in` 597). Copy screen
+  codes instead. *Tested*. To do: make `print_bytes` faster.
+
+## CIA 1's port A
+
+- **Reading `$DC00` gives the lines, not what was written**: with a joystick in port 2 the old
+  value can't be saved and put back. The KERNAL leaves `$7F` there (`scnrts`), and needs it
+  for the STOP key. *Tested* (`c64_joystick`).
+
 ## Testing on the C64
 
 - **Show that the test can fail.** Run it once without the protection it checks.
@@ -163,6 +191,10 @@ real C64 yet.
 - **VICE's `-keybuf` works with autostart**: it types when the KERNAL's buffer is empty.
 - **Watch for 8-bit wraps in the check itself**: 256 lines late looks like 0 lines
   late, and line 256 of the next frame like line 256 of this one.
+- **A still picture doesn't show a lost frame.** Count frames against the KERNAL's clock: 500
+  frames are 599 ticks on PAL. *Tested* (`demo` template).
+- **Check that a repeated test really ran**: a script printed the same old log five times,
+  because `cargo` wasn't found. Print only logs newer than the start.
 - **Compare pictures.** A test asks only what its author thought of; the picture of an
   example showed the `jmp ($xxFF)` bug that all interrupt tests had missed.
 - **x64sc for pictures:** `-speed 1000`, not `-warp` (it skips frames by the PC's

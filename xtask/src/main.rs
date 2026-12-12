@@ -41,9 +41,10 @@ cargo xtask <command>
 
   build [--release]                 kernel + images -> out/viceboot.img, out/viceboot.iso
   qemu [--bios|--uefi] [--iso]      build, then run interactively (default: --uefi, disk image)
-  c64 [<example>...] [--doc] [--pictures]
+  c64 [<example>...] [--doc] [--pictures] [--templates]
                                     C64 example programs -> out/c64/*.prg; --doc: the documentation of
-                                    c64-rs -> out/c64/doc; --pictures: take the stored pictures again
+                                    c64-rs -> out/c64/doc; --pictures: take the stored pictures again;
+                                    --templates: those of `cargo c64 new`
   release <vX.Y.Z>                  release images without ROMs -> out/release/<version>/ (zips, SHA256SUMS)
   test qemu                         headless QEMU suite (BIOS+UEFI, disk image + ISO, kernel tests)
   test vbox                         VirtualBox acceptance suite (BIOS+EFI, disk image + ISO)
@@ -2826,7 +2827,7 @@ fn cmd_quick(mut o: TestOpts) -> R<()> {
 /// Areas for `test quick`: (name, source paths it covers, case-name texts).
 /// `core` is for kernel files no other area claims.
 const AREAS: &[(&str, &[&str], &[&str])] = &[
-    ("c64", &["c64-rs/", "xtask/src/mos.rs", "xtask/src/c64rs.rs", "xtask/src/c64examples.rs"], &["c64rs-"]),
+    ("c64", &["c64-rs/", "cargo-c64/", "xtask/src/mos.rs", "xtask/src/c64rs.rs", "xtask/src/c64examples.rs"], &["c64rs-"]),
     (
         "net",
         &["kernel/src/net/", "userland/nettests/", "xtask/src/nethost.rs", "xtask/src/sockhost.rs", "tools/rx_blaster.py"],
@@ -2900,7 +2901,7 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Results) {
-    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "romset", "xtask"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "romset", "cargo-c64", "xtask"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;

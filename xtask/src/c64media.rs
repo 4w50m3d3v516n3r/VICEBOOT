@@ -4,6 +4,8 @@
 //! to the bytes. They write to VICE's debug cartridge register ($D7FF) so the
 //! emulator exits with a known status: proof that the code ran.
 
+pub use cargo_c64::d64;
+
 /// `10 SYS 2061` at $0801, machine code from $080D: (load address + bytes).
 pub fn prg_with_basic_stub(code: &[u8]) -> Vec<u8> {
     let mut v = vec![0x01, 0x08]; // load address $0801
@@ -88,143 +90,12 @@ pub fn mouse_prg() -> Vec<u8> {
     prg_with_basic_stub(&c)
 }
 
-/// Sectors per track on a 35-track 1541 disk.
-fn sectors(track: u8) -> u8 {
-    match track {
-        1..=17 => 21,
-        18..=24 => 19,
-        25..=30 => 18,
-        _ => 17,
-    }
-}
-
-fn offset(track: u8, sector: u8) -> usize {
-    let before: usize = (1..track).map(|t| sectors(t) as usize).sum();
-    (before + sector as usize) * 256
-}
-
-/// A 35-track D64 image named `disk` with one PRG file `name` holding `prg`
-/// (load address included), stored from track 17 sector 0 on.
+/// A D64 image named `disk` with one PRG file `name` holding `prg` (load address included),
+/// written by the users' own tool. Names in capitals, as the C64 shows them at power-on.
 pub fn d64(disk: &str, name: &str, prg: &[u8]) -> Vec<u8> {
-    let mut img = vec![0u8; offset(36, 0)];
-    assert_eq!(img.len(), 174_848);
-    let mut used: Vec<(u8, u8)> = vec![(18, 0), (18, 1)];
-    // File data: 254 bytes per sector, chained.
-    let chunks: Vec<&[u8]> = prg.chunks(254).collect();
-    assert!(chunks.len() <= sectors(17) as usize, "test program too long");
-    for (i, ch) in chunks.iter().enumerate() {
-        let o = offset(17, i as u8);
-        if i + 1 < chunks.len() {
-            img[o] = 17;
-            img[o + 1] = i as u8 + 1;
-        } else {
-            img[o] = 0;
-            img[o + 1] = ch.len() as u8 + 1; // index of the last byte used
-        }
-        img[o + 2..o + 2 + ch.len()].copy_from_slice(ch);
-        used.push((17, i as u8));
-    }
-    // Directory (18/1): one entry.
-    let d = offset(18, 1);
-    img[d] = 0;
-    img[d + 1] = 0xFF;
-    img[d + 2] = 0x82; // PRG, closed
-    img[d + 3] = 17;
-    img[d + 4] = 0;
-    pad(&mut img[d + 5..d + 21], name);
-    img[d + 30] = chunks.len() as u8;
-    img[d + 31] = 0;
-    // BAM (18/0).
-    let b = offset(18, 0);
-    img[b] = 18;
-    img[b + 1] = 1;
-    img[b + 2] = 0x41; // DOS version 'A'
-    for t in 1..=35u8 {
-        let e = b + 4 * t as usize;
-        let mut map = [0u8; 3];
-        let mut free = 0;
-        for s in 0..sectors(t) {
-            if !used.contains(&(t, s)) {
-                map[s as usize / 8] |= 1 << (s % 8);
-                free += 1;
-            }
-        }
-        img[e] = free;
-        img[e + 1..e + 4].copy_from_slice(&map);
-    }
-    pad(&mut img[b + 0x90..b + 0xA0], disk);
-    img[b + 0xA0] = 0xA0;
-    img[b + 0xA1] = 0xA0;
-    img[b + 0xA2] = b'V';
-    img[b + 0xA3] = b'B';
-    img[b + 0xA4] = 0xA0;
-    img[b + 0xA5] = b'2';
-    img[b + 0xA6] = b'A';
-    for x in &mut img[b + 0xA7..b + 0xAB] {
-        *x = 0xA0;
-    }
-    img
-}
-
-/// Marks blocks of a D64 image as used until only `left` are free (as the directory
-/// shows them: without track 18).
-pub fn d64_fill(img: &mut [u8], left: usize) {
-    let bam = offset(18, 0);
-    let mut free = 0;
-    for t in (1..=35u8).filter(|t| *t != 18) {
-        let e = bam + 4 * t as usize;
-        for s in 0..sectors(t) as usize {
-            let bit = 1u8 << (s % 8);
-            if img[e + 1 + s / 8] & bit != 0 {
-                free += 1;
-                if free > left {
-                    img[e + 1 + s / 8] &= !bit;
-                    img[e] -= 1;
-                }
-            }
-        }
-    }
-}
-
-/// A file on a D64 image: its type byte (`$81` SEQ, `$82` PRG; without bit 7 it was never
-/// closed) and its contents.
-pub fn d64_file(img: &[u8], name: &[u8]) -> Option<(u8, Vec<u8>)> {
-    let mut want = [0xA0u8; 16];
-    want.get_mut(..name.len())?.copy_from_slice(name);
-    let chain = |mut t: u8, mut s: u8| {
-        let mut v = Vec::new();
-        // At most all 683 blocks: a broken chain could be a circle.
-        for _ in 0..683 {
-            if t == 0 || t > 35 || s >= sectors(t) {
-                break;
-            }
-            let b = &img[offset(t, s)..][..256];
-            v.push(b);
-            (t, s) = (b[0], b[1]);
-        }
-        v
-    };
-    for b in chain(18, 1) {
-        for e in b.chunks_exact(32) {
-            if e[2] != 0 && e[5..21] == want {
-                let blocks = chain(e[3], e[4]);
-                let mut data = Vec::new();
-                for d in blocks {
-                    // The last block: no next track, and the index of its last byte.
-                    data.extend_from_slice(if d[0] != 0 { &d[2..] } else { &d[2..(d[1] as usize + 1).max(2)] });
-                }
-                return Some((e[2], data));
-            }
-        }
-    }
-    None
-}
-
-/// PETSCII name (upper case ASCII is the same), padded with shifted spaces.
-fn pad(dst: &mut [u8], name: &str) {
-    for (i, d) in dst.iter_mut().enumerate() {
-        *d = name.as_bytes().get(i).copied().map(|c| c.to_ascii_uppercase()).unwrap_or(0xA0);
-    }
+    let mut d = d64::Disk::new(&disk.to_lowercase(), "vb").expect("disk name");
+    d.add(&name.to_lowercase(), d64::Kind::Prg, prg).expect("fits on the disk");
+    d.image()
 }
 
 /// A generic 8K cartridge (.crt, type 0, EXROM low / GAME high) whose code
@@ -263,38 +134,6 @@ pub fn crt_exit(name: &str, status: u8) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn d64_files_are_found_and_the_disk_can_be_filled() {
-        let prg: Vec<u8> = (0..600u16).map(|i| i as u8).collect();
-        let mut img = d64("DISK", "TEST", &prg);
-        assert_eq!(d64_file(&img, b"TEST"), Some((0x82, prg)));
-        assert_eq!(d64_file(&img, b"TES"), None);
-        assert_eq!(d64_file(&img, b"A NAME THAT IS TOO LONG"), None);
-        let free = |img: &[u8]| (1..=35).filter(|t| *t != 18).map(|t| img[offset(18, 0) + 4 * t] as usize).sum::<usize>();
-        let bits = |img: &[u8]| (1..=35).filter(|t| *t != 18).map(|t| img[offset(18, 0) + 4 * t + 1..][..3].iter().map(|b| b.count_ones() as usize).sum::<usize>()).sum::<usize>();
-        assert_eq!(free(&img), 664 - 3);
-        d64_fill(&mut img, 5);
-        assert_eq!((free(&img), bits(&img)), (5, 5));
-    }
-
-    #[test]
-    fn d64_has_the_right_size_bam_and_directory() {
-        let prg = exit_prg(42);
-        let img = d64("VICEBOOT", "TEST", &prg);
-        assert_eq!(img.len(), 174_848);
-        let b = offset(18, 0);
-        assert_eq!(&img[b..b + 3], &[18, 1, 0x41]);
-        // Track 17: one sector used by the file; track 18: BAM + directory.
-        assert_eq!(img[b + 4 * 17], 20);
-        assert_eq!(img[b + 4 * 18], 17);
-        let d = offset(18, 1);
-        assert_eq!(&img[d + 2..d + 9], &[0x82, 17, 0, b'T', b'E', b'S', b'T']);
-        let f = offset(17, 0);
-        assert_eq!(img[f], 0);
-        assert_eq!(img[f + 1] as usize, prg.len() + 1);
-        assert_eq!(&img[f + 2..f + 2 + prg.len()], &prg[..]);
-    }
 
     /// The mouse program's branches land where the listing says.
     #[test]
