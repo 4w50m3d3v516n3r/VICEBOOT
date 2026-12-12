@@ -223,6 +223,11 @@ Boot-time optimization, fail-safe mode (hold a key at boot → log screen + defa
 Write C64 programs in Rust (via rust-mos/llvm-mos), with zero-cost abstractions over the hardware, the KERNAL, the 1541, and a library ecosystem good enough for **demos, games and business applications**. One command builds, packages and runs the code on the VICEBOOT machine over the network.
 
 ### Ground rules for Step 2
+- **VERY IMPORTANT (owner, 2026-12-12): the API must be very, very easy to use, also for beginners, and documented in detail with concrete examples.** This applies to every crate. In practice:
+  - The common case takes a few lines, with safe functions, clear names and sensible defaults. Expert control (exact cycles, registers, `unsafe`) is there, but nobody needs it to get started.
+  - The documentation assumes no C64 hardware knowledge: it explains each C64 term where it first appears, and says what a function does, when to use it and what can go wrong.
+  - Examples are concrete and complete: programs that build and run as they are, not fragments. Every crate has at least one beginner example, and the tests build and run the examples.
+  - Error messages say what is wrong and how to fix it.
 - `no_std`, no heap by default. A heap only via the opt-in memory library.
 - **Timing-critical code (stable raster, sideborder, FLI, multiplexer IRQ cores, loaders, decrunchers) is hand-written 6502 assembly** with cycle counts in comments, exposed through safe-as-possible Rust APIs. Rust handles setup, logic and data. Don't pretend LLVM output is cycle-exact.
 - Every public function: doc comment, usage example, and an **automated test running in headless VICE** (host `x64sc` with `-debugcart` for exit codes and `-limitcycles` as timeout). Effects get screenshot tests.

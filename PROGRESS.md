@@ -481,6 +481,9 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `irq_stable` (4) and `irq_stable_ram` (3), on 3 machines each, all PASS. **Deviation from the
     SPEC**: no double IRQ in `c64-irq` (the KERNAL's interrupt can disturb it); it comes with the
     c64lib port. Not tested: PAL-N, NMIs during a stable entry, a real C64.
+  - **Open, new owner rule (2026-12-12, SPEC §6 ground rules: very easy for beginners, detailed docs,
+    concrete examples)**: `c64-sys`, `c64-mem` and `c64-irq` were written before it and have not been
+    checked against it. Their doc examples are fragments (`ignore`), not complete programs.
   - Open from S3: build-time memory map report and code at $E000 (both with `cargo-c64`, S4).
 - [ ] **S4 `cargo-c64`**: new/build (PRG, own D64 writer)/run (`--local`; network to VICEBOOT via
   the binary monitor)/debug/test. Open point: SPEC wants a "Developer mode" with the binary monitor
