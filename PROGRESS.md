@@ -475,7 +475,13 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     stack; static stack frames off for the whole workspace. Tests `irq_raster` (8) and
     `irq_stress` (6: IRQs and NMIs at all moments, nothing corrupted), all PASS; each protection
     was left out once by hand to see its test fail. Not tested: the RESTORE key.
-  - [ ] S3d stable raster (double IRQ and CIA timer), hand-written 6502, tested on PAL and NTSC.
+  - [x] **S3d stable raster** (2026-12-12, ADR 0041): `Raster::stable`, with a CIA timer aligned to the
+    beam by measurement (63, 64 or 65 cycles per line). 0 cycles of spread over 120 frames on PAL
+    and two NTSC machines, KERNAL in and out (control: ordinary entries 5–25 cycles). Tests
+    `irq_stable` (4) and `irq_stable_ram` (3), on 3 machines each, all PASS. **Deviation from the
+    SPEC**: no double IRQ in `c64-irq` (the KERNAL's interrupt can disturb it); it comes with the
+    c64lib port. Not tested: PAL-N, NMIs during a stable entry, a real C64.
+  - Open from S3: build-time memory map report and code at $E000 (both with `cargo-c64`, S4).
 - [ ] **S4 `cargo-c64`**: new/build (PRG, own D64 writer)/run (`--local`; network to VICEBOOT via
   the binary monitor)/debug/test. Open point: SPEC wants a "Developer mode" with the binary monitor
   **off** by default; VICEBOOT has it **on** by default since ADR 0019.

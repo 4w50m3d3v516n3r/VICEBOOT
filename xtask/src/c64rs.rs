@@ -41,6 +41,17 @@ pub fn build() -> R<Vec<(String, PathBuf)>> {
     Ok(programs().into_iter().map(|n| (n.clone(), dir.join(&n))).collect())
 }
 
+/// The machines a program runs on: case name suffix and x64sc options. PAL;
+/// the stable raster tests also on the two NTSC VICs (65 and 64 cycles per
+/// line).
+fn machines(program: &str) -> &'static [(&'static str, &'static [&'static str])] {
+    if program.starts_with("irq_stable") {
+        &[("", &[]), ("-ntsc", &["-ntsc"]), ("-ntscold", &["-ntscold"])]
+    } else {
+        &[("", &[])]
+    }
+}
+
 pub struct Run {
     /// VICE's exit code (the byte written to `$D7FF`), None if killed.
     pub code: Option<i32>,
@@ -54,7 +65,8 @@ pub struct Run {
 
 /// Runs one `.prg` in x64sc until it writes the debug cartridge or the
 /// cycle limit ends it.
-pub fn run_prg(prg: &Path, name: &str) -> R<Run> {
+/// `video`: more x64sc options, e.g. `-ntsc`.
+pub fn run_prg(prg: &Path, name: &str, video: &[&str]) -> R<Run> {
     let x64sc = crate::vice::x64sc()?;
     let (sys, home) = crate::vice::stage_linux()?;
     let dir = cache().join("c64rs-runs");
@@ -70,6 +82,7 @@ pub fn run_prg(prg: &Path, name: &str) -> R<Run> {
         .env_clear()
         .env("HOME", &home)
         .args(["-default", "-warp", "-debugcart", "-seed", "1", "-limitcycles", LIMIT_CYCLES])
+        .args(video)
         // Sound emulated (OSC3/ENV3 work), every SID write recorded:
         // "<cycles since the last write> <register> <value>" per line.
         .args(["-sounddev", "dump", "-soundarg"])
@@ -256,15 +269,18 @@ pub fn suite(results: &mut Results) {
         }
     };
     for (n, prg) in built.into_iter().filter(|(n, _)| names.contains(n)) {
-        let name = format!("c64rs-{n}");
-        let r = crate::timing::time(crate::timing::Phase::Host, &name, || run_prg(&prg, &n));
-        let (ok, detail) = match r.as_ref().map(|r| judge(&n, r)) {
-            Ok(Ok(d)) => (true, d),
-            Ok(Err(d)) => (false, d),
-            Err(e) => (false, e.clone()),
-        };
-        let size = std::fs::metadata(&prg).map(|m| m.len()).unwrap_or(0);
-        results.push(CaseResult { suite: "c64", name, ok, detail: format!("{detail} ({size} bytes)") });
+        for (suffix, video) in machines(&n) {
+            let run = format!("{n}{suffix}");
+            let name = format!("c64rs-{run}");
+            let r = crate::timing::time(crate::timing::Phase::Host, &name, || run_prg(&prg, &run, video));
+            let (ok, detail) = match r.as_ref().map(|r| judge(&n, r)) {
+                Ok(Ok(d)) => (true, d),
+                Ok(Err(d)) => (false, d),
+                Err(e) => (false, e.clone()),
+            };
+            let size = std::fs::metadata(&prg).map(|m| m.len()).unwrap_or(0);
+            results.push(CaseResult { suite: "c64", name, ok, detail: format!("{detail} ({size} bytes)") });
+        }
     }
 }
 

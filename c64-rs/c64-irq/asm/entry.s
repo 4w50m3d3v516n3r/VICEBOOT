@@ -11,6 +11,11 @@
         .include "imag.inc"
         .zeropage c64_irq_ptr
 
+; Lines between a stable entry's interrupt and its handler (Rust:
+; STABLE_LEAD): up to 320 cycles of entry code, a bad line, and the line in
+; which c64_stable_wait works.
+STABLE_LEAD = 7
+
         .section .zp.bss.c64_irq,"aw",@nobits
         .globl  c64_irq_ptr
 ; The table entry whose line is in the VIC's compare register now.
@@ -19,7 +24,7 @@ c64_irq_ptr:    .zero 2
         .section .bss.c64_irq,"aw",@nobits
         .globl  c64_irq_first, c64_irq_count, c64_irq_left, c64_irq_chain
         .globl  c64_irq_old, c64_irq_compare8, c64_irq_other_vec
-        .globl  c64_irq_cia, c64_irq_tick
+        .globl  c64_irq_cia, c64_irq_tick, c64_irq_vec
         .globl  c64_irq_stack, c64_irq_stack_top
         .globl  c64_nmi_vec, c64_nmi_config, c64_nmi_missed
         .globl  c64_nmi_stack, c64_nmi_stack_top
@@ -32,7 +37,8 @@ c64_irq_compare8: .zero 1       ; bit 7: bit 8 of the compare line
 c64_irq_cia:    .zero 1         ; $DC0D as the last interrupt found it
 c64_irq_tick:   .zero 1         ; 1: timer A's interrupts go on to the KERNAL
 c64_irq_other_vec: .zero 2      ; the Rust function for the other sources
-irq_vec:        .zero 2         ; the handler to call
+c64_irq_vec:    .zero 2         ; the handler to call
+irq_stable:     .zero 1         ; bit 0: it wants a stable start
 c64_irq_stack:  .zero 256
 c64_irq_stack_top:
 c64_nmi_vec:    .zero 2         ; the program's NMI handler
@@ -98,19 +104,29 @@ c64_irq_entry_kernal:
 ; calls the handlers and sets c64_irq_chain for the KERNAL's interrupt.
 .Lslow:
         lda     c64_irq_other_vec ; 4
-        sta     irq_vec         ; 4
+        sta     c64_irq_vec     ; 4
         lda     c64_irq_other_vec+1 ; 4
-        sta     irq_vec+1       ; 4
+        sta     c64_irq_vec+1   ; 4
+        lda     #0              ; 2
+        sta     irq_stable      ; 4
         jmp     .Lcall          ; 3
 
 ; Raster: note the handler, program the next line, then call the handler.
 .Lraster:
         ldy     #2              ; 2
         lda     (c64_irq_ptr),y ; 5
-        sta     irq_vec         ; 4
+        sta     c64_irq_vec     ; 4
         iny                     ; 2
         lda     (c64_irq_ptr),y ; 5
-        sta     irq_vec+1       ; 4
+        sta     c64_irq_vec+1   ; 4
+        ldy     #1              ; 2
+        lda     (c64_irq_ptr),y ; 5
+        sta     irq_stable      ; 4
+        dey                     ; 2
+        lda     (c64_irq_ptr),y ; 5
+        clc                     ; 2
+        adc     #STABLE_LEAD-1  ; 2
+        sta     c64_stable_line ; 4
         dec     c64_irq_left    ; 6
         beq     .Lwrap          ; 2/3
         lda     c64_irq_ptr     ; 3
@@ -143,7 +159,7 @@ c64_irq_entry_kernal:
 ; the current one by accident, which would latch a false interrupt.
         lda     #1              ; 2
         sta     $d019           ; 4
-; About 125 cycles from the CPU's vector to here, 141 through the KERNAL:
+; About 151 cycles from the CPU's vector to here, 167 through the KERNAL:
 ; the next line must be at least 4 lines away (Raster table rule).
 .Lcall:
         SAVE_RC                 ; 120
@@ -151,7 +167,10 @@ c64_irq_entry_kernal:
         sta     __rc0           ; 3
         lda     #mos16hi(c64_irq_stack_top) ; 2
         sta     __rc1           ; 3
+        lsr     irq_stable      ; 6
+        bcs     .Lstable        ; 2
         jsr     .Ljump          ; 6
+.Lreturn:
         RESTORE_RC              ; 140
         lda     c64_irq_chain   ; 4
         bne     .Lchain         ; 2
@@ -163,7 +182,12 @@ c64_irq_entry_kernal:
         pla                     ; 4
         rti                     ; 6
 .Ljump:
-        jmp     (irq_vec)       ; 5
+        jmp     (c64_irq_vec)   ; 5
+; A stable start: the interrupt came STABLE_LEAD lines early, wait for the
+; exact cycle.
+.Lstable:
+        jsr     c64_stable_wait ; 6
+        jmp     .Lreturn        ; 3
 
 ; On to the KERNAL's handler (keyboard, jiffy clock, cursor; a thousand
 ; cycles and more). It finds the stack as it left it. IRQs are allowed from

@@ -17,7 +17,8 @@
 //! begins: the entry saves what compiled Rust uses (assembly, cycle counts in
 //! `asm/entry.s`). The start varies by the up to 7 cycles of the interrupted
 //! instruction, more where the VIC takes cycles, and by however long another
-//! handler is still running.
+//! handler is still running. [`Raster::stable`] removes all of that: its
+//! handler starts on the same cycle in every frame.
 //!
 //! **Rules for handlers.** They run with IRQs blocked and on their own
 //! 256-byte stack ([`irq_stack_used`]). Values shared with the main program:
@@ -47,6 +48,9 @@ unsafe extern "C" {
     static mut c64_irq_tick: u8;
     static mut c64_irq_other_vec: extern "C" fn();
     static mut c64_irq_stack: [u8; 256];
+    fn c64_stable_measure() -> u16;
+    fn c64_stable_sample(n: u8) -> u8;
+    fn c64_stable_shift(once: u8, latch: u8);
     static mut c64_nmi_vec: extern "C" fn(CiaInterrupts);
     static mut c64_nmi_config: u8;
     static mut c64_nmi_missed: u8;
@@ -56,12 +60,17 @@ unsafe extern "C" {
 /// needs up to 3 lines (with a bad line) to program the next one.
 pub const MIN_DISTANCE: u16 = 4;
 
+/// Lines between the interrupt of a [`Raster::stable`] entry and its handler
+/// (`asm/entry.s`).
+const STABLE_LEAD: u16 = 7;
+
 /// One raster interrupt: the line and the function to call there.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Raster {
+    /// The compare line, bits 0-7.
     line: u8,
-    /// Bit 7: bit 8 of the line.
+    /// Bit 7: bit 8 of the compare line. Bit 0: stable.
     flags: u8,
     handler: extern "C" fn(),
 }
@@ -78,12 +87,43 @@ impl Raster {
         Raster { line: line as u8, flags: ((line >> 8) as u8) << 7, handler }
     }
 
+    /// Calls `handler` on the same cycle in every frame: its first
+    /// instruction starts 3 cycles before $D012 shows `line`, whatever the
+    /// program was doing. Needs [`start_stable_timer`]. `line`: 7–256 or
+    /// 263–311 (PAL only).
+    ///
+    /// The interrupt comes 7 lines earlier; the CPU is busy from there on.
+    /// The handler itself must take the same time in every frame for what it
+    /// does to be stable (no branches that depend on changing data): write
+    /// it in assembly, or check the compiled code.
+    ///
+    /// The start moves by the cycles the VIC takes in the line before `line`
+    /// (bad line, sprites), the same in every frame. If another handler or
+    /// sprites on all 7 lines make it late, it starts on the right cycle of a
+    /// later line. An NMI in the last line before it moves that one start.
+    ///
+    /// ```ignore
+    /// static TABLE: [Raster; 1] = [Raster::stable(100, split)];
+    /// ```
+    pub const fn stable(line: u16, handler: extern "C" fn()) -> Raster {
+        assert!(line < 312, "no such raster line");
+        assert!(line >= STABLE_LEAD && (line - STABLE_LEAD) >> 8 == (line - 1) >> 8, "no stable start on this line");
+        let mut r = Raster::new(line - STABLE_LEAD, handler);
+        r.flags |= 1;
+        r
+    }
+
     /// The line.
     ///
     /// ```ignore
     /// assert_eq!(TABLE[0].line(), 250);
     /// ```
     pub const fn line(&self) -> u16 {
+        self.compare() + if self.flags & 1 != 0 { STABLE_LEAD } else { 0 }
+    }
+
+    /// The line of the interrupt.
+    const fn compare(&self) -> u16 {
         self.line as u16 | ((self.flags as u16 & 0x80) << 1)
     }
 }
@@ -183,8 +223,9 @@ pub fn install() {
 }
 
 /// Gives the vectors back, as [`install`] and [`set_nmi_handler`] found them,
-/// and switches the VIC's interrupts off. Call it before the program ends:
-/// returning to BASIC with a raster table running crashes sooner or later.
+/// and switches the VIC's interrupts and the stable timer off. Call it before
+/// the program ends: returning to BASIC with a raster table running crashes
+/// sooner or later.
 /// CIA timers of the program's own must be stopped first.
 ///
 /// ```ignore
@@ -200,6 +241,10 @@ pub fn uninstall() {
                 vic::acknowledge(Interrupts::all());
                 write16(VECTOR.get(), c64_irq_old);
                 VECTOR.set(0);
+                if CYCLES_PER_LINE.get() != 0 {
+                    CYCLES_PER_LINE.set(0);
+                    Timer::B2.stop();
+                }
             }
         }
     })
@@ -211,7 +256,8 @@ pub fn uninstall() {
 ///
 /// Panics if not installed, if the table has more than 255 entries, or if
 /// the lines don't ascend by at least [`MIN_DISTANCE`] (also from the last
-/// line around to the first).
+/// line around to the first; a [`Raster::stable`] entry counts 7 lines
+/// earlier).
 ///
 /// A handler that runs past the next line delays that line's handler, but
 /// none is lost unless a whole frame passes.
@@ -223,8 +269,9 @@ pub fn uninstall() {
 pub fn set_rasters(table: &'static [Raster]) {
     assert!(table.len() < 256, "raster table too long");
     for w in table.windows(2) {
-        assert!(w[1].line() >= w[0].line() + MIN_DISTANCE, "raster lines must ascend by 4 or more");
+        assert!(w[1].compare() >= w[0].compare() + MIN_DISTANCE, "raster lines must ascend by 4 or more");
     }
+    assert!(CYCLES_PER_LINE.get() != 0 || table.iter().all(|r| r.flags & 1 == 0), "c64_irq::start_stable_timer first");
     critical(|| {
         // SAFETY: IRQs are blocked.
         unsafe {
@@ -236,19 +283,76 @@ pub fn set_rasters(table: &'static [Raster]) {
                 return;
             };
             // 262 lines: the shortest frame (the oldest NTSC VIC).
-            assert!(table.len() == 1 || table[0].line() + 262 >= last.line() + MIN_DISTANCE, "raster table wraps too closely");
+            assert!(table.len() == 1 || table[0].compare() + 262 >= last.compare() + MIN_DISTANCE, "raster table wraps too closely");
             // The first entry at least 4 lines ahead, else the table's first.
             let now = vic::raster_line() + MIN_DISTANCE;
-            let i = table.iter().position(|r| r.line() >= now).unwrap_or(0);
+            let i = table.iter().position(|r| r.compare() >= now).unwrap_or(0);
             c64_irq_first = table.as_ptr();
             c64_irq_count = table.len() as u8;
             c64_irq_ptr = table.as_ptr().add(i);
             c64_irq_left = (table.len() - i) as u8;
             c64_irq_compare8 = table[i].flags & 0x80;
-            vic::set_raster_compare(table[i].line());
+            vic::set_raster_compare(table[i].compare());
             vic::acknowledge(Interrupts::RASTER);
             vic::IRQ_ENABLE.write(enabled | Interrupts::RASTER);
         }
+    })
+}
+
+/// CPU cycles per raster line; 0 = the stable timer doesn't run.
+static CYCLES_PER_LINE: ZeroPage<u8> = ZeroPage::new(0);
+
+/// Waits for line 8 in the upper border: 40 lines without bad lines ahead on
+/// every VIC, and not the line 311 (262, 261) to 0 change, which $D012 shows
+/// one cycle later than the others.
+fn upper_border() {
+    while vic::raster_line() < 48 {}
+    while vic::raster_line() >= 48 {}
+    vic::wait_line(8);
+}
+
+/// Starts what [`Raster::stable`] needs: CIA 2's timer B, counting exactly
+/// one raster line, aligned to the beam. Returns the CPU cycles per line of
+/// this C64, measured: 63 (PAL), 65 (NTSC, and PAL-N) or 64 (the oldest
+/// NTSC VIC).
+///
+/// Takes about 5 frames with IRQs blocked and sprites off. Panics if it doesn't
+/// succeed: an NMI source must not run meanwhile. [`Timer::B2`] is taken from
+/// then on until [`uninstall`].
+///
+/// ```ignore
+/// c64_irq::start_stable_timer();
+/// ```
+pub fn start_stable_timer() -> u8 {
+    critical(|| {
+        CIA2.disable_interrupts(CiaInterrupts::TIMER_B);
+        let sprites = vic::SPRITE_ENABLE.read();
+        vic::SPRITE_ENABLE.write(c64_sys::vic::Sprites::empty());
+        // Sprites being drawn now end before the next upper border.
+        upper_border();
+        // SAFETY: assembly; uses CIA 2 timer B.
+        let cycles = ((unsafe { c64_stable_measure() } + 64) >> 7) as u8;
+        assert!((63..=65).contains(&cycles), "odd raster line length");
+        CIA2.set_timer_b(cycles as u16 - 1);
+        CIA2.control_b().write(ControlB::LOAD | ControlB::START);
+        // What the timer must show when a new line is seen at once.
+        let phase = cycles - 24;
+        let mut seen = 0;
+        // Coarse (one sample can be 6 cycles late), exact, check.
+        for n in [1, 7, 7] {
+            upper_border();
+            // SAFETY: assembly; only reads.
+            seen = unsafe { c64_stable_sample(n) };
+            if seen != phase {
+                let later = (phase + cycles - seen % cycles) % cycles;
+                // SAFETY: assembly; changes CIA 2 timer B.
+                unsafe { c64_stable_shift(cycles - 1 + later, cycles - 1) };
+            }
+        }
+        assert!(seen == phase, "stable timer not aligned (NMIs running?)");
+        vic::SPRITE_ENABLE.write(sprites);
+        CYCLES_PER_LINE.set(cycles);
+        cycles
     })
 }
 
@@ -404,7 +508,7 @@ pub enum Timer {
     B1,
     /// CIA 2 timer A (NMI): free without RS232.
     A2,
-    /// CIA 2 timer B (NMI): free without RS232.
+    /// CIA 2 timer B (NMI): free without RS232 and [`start_stable_timer`].
     B2,
 }
 
