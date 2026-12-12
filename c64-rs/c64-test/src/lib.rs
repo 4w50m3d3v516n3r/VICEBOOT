@@ -148,10 +148,22 @@ impl Write for Screen {
     }
 }
 
+/// The least RAM a test program must leave for the soft stack: formatting a
+/// failure needs several hundred bytes, and a stack that grows into the
+/// program corrupts it silently.
+const MIN_STACK: u16 = 2048;
+
+unsafe extern "C" {
+    /// End of the program (llvm-mos link script).
+    static __heap_start: u8;
+}
+
 /// Runs `tests` in order and ends the program: exit code 0 if all pass.
 /// `suite` names the program in the log.
 pub fn run(suite: &str, tests: &[Test]) -> ! {
     log!("suite {}: {} tests\n", suite, tests.len());
+    let room = 0xD000 - core::ptr::addr_of!(__heap_start) as u16;
+    assert!(room >= MIN_STACK, "only {} bytes left for the stack: split this test program", room);
     for (i, t) in tests.iter().enumerate() {
         // SAFETY: single-threaded; the panic handler only reads it.
         unsafe { CURRENT = (i as u8 + 1, t.name) };

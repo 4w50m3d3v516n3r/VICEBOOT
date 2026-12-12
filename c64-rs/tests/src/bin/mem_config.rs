@@ -1,12 +1,12 @@
 //! c64-mem without the preparation step: the configuration table, `with`,
-//! RAM under ROM and I/O, free RAM and the report. The program starts in
-//! the c64-rs start-up configuration ($36: BASIC out).
+//! RAM under ROM and I/O. The program starts in the c64-rs start-up
+//! configuration ($36: BASIC out).
 #![no_std]
 #![no_main]
 
 use c64_mem::*;
 use c64_sys::vic::{self, Sprite};
-use c64_test::{log, wait_frames};
+use c64_test::wait_frames;
 
 fn peek(a: u16) -> u8 {
     // SAFETY: plain reads at addresses the tests choose.
@@ -102,47 +102,4 @@ fn ram_under_kernal() {
     assert_eq!((RAM_UNDER_KERNAL.start, RAM_UNDER_KERNAL.end()), (0xE000, 0xFFFA));
 }
 
-/// A fixed-size text buffer for the report.
-struct Buf {
-    b: [u8; 600],
-    n: usize,
-}
-
-impl core::fmt::Write for Buf {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        for c in s.bytes() {
-            if self.n < self.b.len() {
-                self.b[self.n] = c;
-                self.n += 1;
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Buf {
-    fn has(&self, s: &str) -> bool {
-        self.b[..self.n].windows(s.len()).any(|w| w == s.as_bytes())
-    }
-}
-
-fn free_ram_and_report() {
-    let end = program_end();
-    assert!(end > 0x0801 && end < 0xD000);
-    assert_eq!(free_ram(Config::IoKernal), 0xD000 - end);
-    assert_eq!(free_ram(Config::Io), 0xD000 - end + 8186);
-    let mut b = Buf { b: [0; 600], n: 0 };
-    report(Config::Io, &mut b).unwrap();
-    assert!(b.has("$E000-$FFF9 free, 8186 bytes"));
-    assert!(b.has("$D000-$DFFF Io"));
-    log!("{}", core::str::from_utf8(&b.b[..b.n]).unwrap());
-    let mut b = Buf { b: [0; 600], n: 0 };
-    report(Config::BasicIoKernal, &mut b).unwrap();
-    // This program is too big for BASIC ROM: the report says so.
-    assert!(program_end() > 0xA000);
-    assert!(b.has("BASIC ROM would cover it"));
-    assert!(b.has("$A000-$BFFF BASIC ROM"));
-    assert!(b.has("$E000-$FFFF KernalRom"));
-}
-
-c64_test::tests!(table, with_char_rom, with_blocks_irqs_and_restores, ram_under_io, ram_under_kernal, free_ram_and_report);
+c64_test::tests!(table, with_char_rom, with_blocks_irqs_and_restores, ram_under_io, ram_under_kernal);

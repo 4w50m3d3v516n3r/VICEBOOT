@@ -24,8 +24,26 @@
 //! points the CPU's IRQ and NMI vectors (RAM at $FFFA–$FFFF, reserved) at
 //! small handlers that only acknowledge and return. Raster interrupts of your
 //! own come with `c64-irq`.
+//!
+//! Using the memory (nothing is linked in unless the program uses it):
+//! - [`Block`]: exclusive blocks of free RAM ([`claim`], [`claim_under_kernal`]);
+//! - [`Arena`]: a bump allocator in a block, also for aligned screens,
+//!   character sets and sprites; [`Heap`]: a small heap for the `alloc` crate;
+//! - [`zero_page!`]: variables in the zero page, placed by the linker;
+//! - [`VideoLayout`]: VIC bank, screen and character set from absolute
+//!   addresses, checked at compile time.
 
 #![no_std]
+
+mod arena;
+mod heap;
+mod video;
+mod zp;
+
+pub use arena::{Arena, Block, STACK_RESERVE, claim, claim_under_kernal, free_low, paint_stack, stack_used};
+pub use heap::Heap;
+pub use video::{CharSet, VideoLayout, copy_char_rom, vic_sees};
+pub use zp::ZeroPage;
 
 use core::fmt;
 
@@ -38,6 +56,7 @@ unsafe extern "C" {
     fn c64_mem_irq_restore(p: u8);
     fn c64_mem_irq_stub();
     fn c64_mem_nmi_stub();
+    fn c64_mem_copy(dst: *mut u8, src: *const u8, len: u16);
     /// End of the program's code and data (llvm-mos link script).
     static __heap_start: u8;
 }
@@ -68,7 +87,9 @@ pub enum Config {
     AllRam = 4,
     /// $33: BASIC ROM, character ROM at $D000, KERNAL ROM.
     BasicCharKernal = 3,
-    /// $32: RAM at $A000, character ROM at $D000, KERNAL ROM.
+    /// $32: RAM at $A000, character ROM at $D000, KERNAL ROM. An NMI here
+    /// runs the KERNAL's handler, which can't acknowledge CIA 2 without I/O:
+    /// prefer [`Config::Char`] to read the character ROM.
     CharKernal = 2,
     /// $31: RAM at $A000 and $E000, character ROM at $D000.
     Char = 1,
@@ -209,8 +230,8 @@ fn install_ram_vectors() {
 /// ```
 #[inline]
 pub fn program_end() -> u16 {
-    // SAFETY: only the symbol's address is used.
-    (unsafe { core::ptr::addr_of!(__heap_start) }) as u16
+    // Only the symbol's address is used.
+    core::ptr::addr_of!(__heap_start) as u16
 }
 
 /// Configurations with BASIC ROM hide $A000–$BFFF: the program must end below.
@@ -222,8 +243,10 @@ fn check_basic(c: Config) {
 }
 
 /// Runs `f` in configuration `c`, with IRQs blocked, and switches back.
-/// NMIs can't be blocked: with the KERNAL out they go to a handler that
-/// acknowledges CIA 2 and returns.
+/// NMIs can't be blocked: if this call switches the KERNAL out, they go to
+/// a handler that acknowledges CIA 2 and returns. If the KERNAL was out
+/// before, the vectors at $FFFA–$FFFF stay as they are (a handler of the
+/// program's own must then cope with I/O switched out).
 ///
 /// The program, its stacks and data stay visible in every configuration
 /// (it lives in $0801–$CFFF) except those with BASIC ROM, which cover
@@ -237,12 +260,12 @@ fn check_basic(c: Config) {
 /// ```
 pub fn with<R>(c: Config, f: impl FnOnce() -> R) -> R {
     check_basic(c);
-    if c.e000() == Area::Ram {
-        install_ram_vectors();
-    }
     // SAFETY: assembly; returns the status register and sets I.
     let p = unsafe { c64_mem_irq_disable() };
     let before = current();
+    if c.e000() == Area::Ram && before.e000() != Area::Ram {
+        install_ram_vectors();
+    }
     // SAFETY: see above; no IRQ can run, the NMI vector is valid.
     unsafe { switch(c) };
     let r = f();
@@ -400,34 +423,32 @@ pub fn ram_write(addr: u16, v: u8) {
 }
 
 /// Copies RAM from `src` (under ROM or I/O or not) into `dst`, in one
-/// switch to [`Config::AllRam`] with IRQs blocked.
+/// switch to [`Config::AllRam`] with IRQs blocked. Assembly, 16
+/// cycles per byte: 1 KB blocks IRQs for most of a PAL frame. Panics if it
+/// would run past $FFFF.
 ///
 /// ```ignore
 /// let mut buf = [0u8; 256];
 /// c64_mem::ram_copy_out(0xE000, &mut buf);
 /// ```
 pub fn ram_copy_out(src: u16, dst: &mut [u8]) {
-    with(Config::AllRam, || {
-        for (i, d) in dst.iter_mut().enumerate() {
-            // SAFETY: plain memory read.
-            *d = unsafe { core::ptr::read_volatile(src.wrapping_add(i as u16) as *const u8) };
-        }
-    })
+    assert!(src as u32 + dst.len() as u32 <= 0x1_0000, "ram_copy_out past $FFFF");
+    // SAFETY: reads RAM inside the 64 KB into the caller's slice.
+    with(Config::AllRam, || unsafe { c64_mem_copy(dst.as_mut_ptr(), src as *const u8, dst.len() as u16) })
 }
 
 /// Copies `src` into RAM at `dst` (under ROM or I/O or not), in one switch
-/// to [`Config::AllRam`] with IRQs blocked.
+/// to [`Config::AllRam`] with IRQs blocked. Assembly, 16
+/// cycles per byte: 1 KB blocks IRQs for most of a PAL frame. Panics if it
+/// would run past $FFFF.
 ///
 /// ```ignore
 /// c64_mem::ram_copy_in(0xD000, &[1, 2, 3]);
 /// ```
 pub fn ram_copy_in(dst: u16, src: &[u8]) {
-    with(Config::AllRam, || {
-        for (i, s) in src.iter().enumerate() {
-            // SAFETY: plain memory write; the caller chose the address.
-            unsafe { core::ptr::write_volatile(dst.wrapping_add(i as u16) as *mut u8, *s) };
-        }
-    })
+    assert!(dst as u32 + src.len() as u32 <= 0x1_0000, "ram_copy_in past $FFFF");
+    // SAFETY: writes inside the 64 KB; the caller chose the address.
+    with(Config::AllRam, || unsafe { c64_mem_copy(dst as *mut u8, src.as_ptr(), src.len() as u16) })
 }
 
 /// Free RAM in configuration `c`: from the program's end up to the soft

@@ -461,7 +461,15 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     a 43 KB program). Overflow checks now on in the c64-rs profiles (a wrapped address crashed a
     test far from its cause; they found a real underflow in `report`). Open: code/data placed at
     $E000 (link script, S4); test programs reach 50 KB (keep them split).
-  - [ ] S3b VIC bank helpers, zero-page allocator, arenas, optional heap; `c64-irq`.
+  - [x] **S3b allocators and VIC layouts** (2026-12-12, ADR 0039): `zero_page!` (placed by the
+    linker, build fails if full), `claim` / `claim_under_kernal` blocks, `Arena`, optional `Heap`
+    for `alloc`, `VideoLayout` (checked at compile time), `copy_char_rom`, `paint_stack` /
+    `stack_used`. Tests `mem_alloc` (5), `mem_heap` (4), `mem_video` (4), `mem_report` (2), all
+    PASS. Two defects of S3a fixed: `with()` overwrote a program's own vectors; an NMI with I/O
+    out was never acknowledged (the test fails with the old handler). The harness now refuses
+    programs leaving < 2 KB of stack (one had overwritten itself). A `BTreeMap` costs about
+    12 KB of code. Not automated: the link error for a full zero page (checked by hand).
+  - [ ] S3c `c64-irq`: raster IRQs, chaining, NMI, stable raster, CIA timers.
 - [ ] **S4 `cargo-c64`**: new/build (PRG, own D64 writer)/run (`--local`; network to VICEBOOT via
   the binary monitor)/debug/test. Open point: SPEC wants a "Developer mode" with the binary monitor
   **off** by default; VICEBOOT has it **on** by default since ADR 0019.

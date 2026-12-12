@@ -30,15 +30,12 @@ fn word(a: u16) -> u16 {
 fn prepared_before_main() {
     assert_eq!(current(), Config::Io);
     // One entry each in the C runtime's init and fini arrays: ours.
-    // SAFETY: only the symbols' addresses are used.
-    let (is, ie, fs, fe) = unsafe {
-        (
-            core::ptr::addr_of!(__init_array_start) as u16,
-            core::ptr::addr_of!(__init_array_end) as u16,
-            core::ptr::addr_of!(__fini_array_start) as u16,
-            core::ptr::addr_of!(__fini_array_end) as u16,
-        )
-    };
+    let (is, ie, fs, fe) = (
+        core::ptr::addr_of!(__init_array_start) as u16,
+        core::ptr::addr_of!(__init_array_end) as u16,
+        core::ptr::addr_of!(__fini_array_start) as u16,
+        core::ptr::addr_of!(__fini_array_end) as u16,
+    );
     assert_eq!((ie - is, fe - fs), (2, 2));
 }
 

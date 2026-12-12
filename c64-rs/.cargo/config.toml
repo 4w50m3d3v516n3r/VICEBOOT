@@ -6,4 +6,5 @@ target = "mos-unknown-none"
 linker = "mos-c64-clang"
 
 [unstable]
-build-std = ["core"]
+# alloc: only linked into programs that use it (c64_mem::Heap).
+build-std = ["core", "alloc"]

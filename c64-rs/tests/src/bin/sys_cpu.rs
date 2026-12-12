@@ -31,7 +31,7 @@ fn word(a: u16) -> u16 {
 /// Banking tests switch ROM in over $A000-$BFFF: the program must end below.
 fn program_ends_below_basic_rom() {
     // SAFETY: only the symbol's address is used.
-    let end = unsafe { core::ptr::addr_of!(__heap_start) } as u16;
+    let end = core::ptr::addr_of!(__heap_start) as u16;
     assert!(end < map::BASIC_ROM, "program reaches ${:04x}", end);
 }
 

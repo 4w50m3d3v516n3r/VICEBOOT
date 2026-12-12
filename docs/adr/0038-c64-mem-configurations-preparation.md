@@ -100,3 +100,9 @@ rust-mos has no inline assembly and no interrupt calling convention
 - Without the KERNAL, interrupts of the program's own need `c64-irq` (the
   RAM vector at $FFFE, an assembly entry that saves the registers llvm-mos
   uses before calling Rust).
+
+## Addendum 1 (2026-12-12)
+
+Two defects fixed in S3b (ADR 0039): `with` no longer rewrites the RAM vectors
+of a program that already runs without the KERNAL, and both handlers switch I/O
+in while they acknowledge, so an NMI during `Config::AllRam` isn't lost.
