@@ -85,6 +85,8 @@ pub use c64_sys::{cia, color_ram, sid, vic};
 #[doc(inline)]
 pub use c64lib_common::{rle, shape};
 #[doc(inline)]
+pub use c64lib_copper64::copper;
+#[doc(inline)]
 pub use c64lib_text::tiles;
 
 /// What most programs need, with one line: `use c64::prelude::*;`
@@ -92,17 +94,17 @@ pub use c64lib_text::tiles;
 /// - the modules [`vic`] (picture), [`sid`] (sound), [`cia`] (timers, joystick lines),
 ///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
 ///   [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
-///   pictures), [`tiles`] (scrolling maps), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
+///   pictures), [`tiles`] (scrolling maps), [`copper`] (colours at chosen lines), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
 ///   [`Sprite`](vic::Sprite), [`Voice`](sid::Voice),
 ///   [`VideoLayout`](mem::VideoLayout), [`Raster`](irq::Raster), [`Key`](keyboard::Key),
 ///   [`File`](file::File), [`Float`], and [`Tile`](tiles::Tile), [`Tiles`](tiles::Tiles),
-///   [`Map`](tiles::Map), [`View`](tiles::View);
+///   [`Map`](tiles::Map), [`View`](tiles::View), [`Copper`](copper::Copper);
 /// - the clock speeds [`PAL_HZ`](crate::sys::cpu::PAL_HZ) and
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, disk, file, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, tiles, vic};
+    pub use crate::{cia, clock, color_ram, copper, disk, file, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, tiles, vic};
     pub use crate::{breakpoint, print, println};
     pub use c64_irq::Raster;
     pub use c64_kernal::file::File;
@@ -112,6 +114,7 @@ pub mod prelude {
     pub use c64_sys::cpu::{NTSC_HZ, PAL_HZ};
     pub use c64_sys::sid::Voice;
     pub use c64_sys::vic::{Color, Sprite};
+    pub use c64lib_copper64::copper::Copper;
     pub use c64lib_text::tiles::{Map, Tile, Tiles, View};
 }
 

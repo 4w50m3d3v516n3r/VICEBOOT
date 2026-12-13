@@ -1,0 +1,19 @@
+[package]
+name = "c64lib-copper64"
+description = "Colours, bars and modes at chosen lines of the picture, after c64lib's `copper64` for KickAssembler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+links = "c64libcopper64"
+
+[dependencies]
+c64-irq.workspace = true
+c64-mem.workspace = true
+c64-sys.workspace = true
+
+[dev-dependencies]
+# For the programs in examples/.
+c64.workspace = true

@@ -419,40 +419,40 @@ Entries: 309
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `IRQH_BORDER_COL` | constant | | | open |
-| `IRQH_BG_COL_0` | constant | | | open |
-| `IRQH_BG_COL_1` | constant | | | open |
-| `IRQH_BG_COL_2` | constant | | | open |
-| `IRQH_BG_COL_3` | constant | | | open |
-| `IRQH_BORDER_BG_0_COL` | constant | | | open |
-| `IRQH_BORDER_BG_0_DIFF` | constant | | | open |
-| `IRQH_MEM_BANK` | constant | | | open |
-| `IRQH_MODE_MEM` | constant | | | open |
-| `IRQH_JSR` | constant | | | open |
-| `IRQH_MODE_HIRES_BITMAP` | constant | | | open |
-| `IRQH_MODE_MULTIC_BITMAP` | constant | | | open |
-| `IRQH_MODE_HIRES_TEXT` | constant | | | open |
-| `IRQH_MODE_MULTIC_TEXT` | constant | | | open |
-| `IRQH_MODE_EXTENDED_TEXT` | constant | | | open |
-| `IRQH_FULL_RASTER_BAR` | constant | | | open |
-| `IRQH_BG_RASTER_BAR` | constant | | | open |
-| `IRQH_HSCROLL` | constant | | | open |
-| `IRQH_HSCROLL_MAP` | constant | | | open |
-| `IRQH_MEMORY_CONTROL` | constant | | | open |
-| `IRQH_VSCROLL` | constant | | | open |
-| `IRQH_VSCROLL_NTSC` | constant | | | open |
-| `IRQH_CTRL_RASTER8` | constant | | | open |
-| `IRQH_SKIP` | constant | | | open |
-| `IRQH_LOOP` | constant | | | open |
-| `_stabilize` | macro | | | open |
-| `_stabilizeCommonEnd` | macro | | | open |
-| `_cycleDelay` | macro | | | open |
-| `_cycleRaster` | macro | | | open |
-| `_setMasterIrqHandler` | macro | | | open |
-| `_setBankMemoryAndMode` | macro | | | open |
-| `_handlersToHashmap` | function | | | open |
-| `_has` | function | | | open |
-| `copperEntry` | macro | | | open |
-| `copperLoop` | macro | | | open |
-| `startCopper` | macro | | | open |
-| `stopCopper` | macro | | | open |
+| `IRQH_BORDER_COL` | constant | `copper::border` | `machine_copper` | done |
+| `IRQH_BG_COL_0` | constant | `copper::background` | `machine_copper` | done |
+| `IRQH_BG_COL_1` | constant | `copper::background1` | `machine_copper` | done |
+| `IRQH_BG_COL_2` | constant | `copper::background2` | `machine_copper` | done |
+| `IRQH_BG_COL_3` | constant | `copper::background3` | `machine_copper` | done |
+| `IRQH_BORDER_BG_0_COL` | constant | `copper::border_and_background` with the same colour twice | `machine_copper` | done |
+| `IRQH_BORDER_BG_0_DIFF` | constant | `copper::border_and_background` | `machine_copper` | done |
+| `IRQH_MEM_BANK` | constant | `copper::memory` | `machine_copper` | done |
+| `IRQH_MODE_MEM` | constant | `copper::mode` | `machine_copper` | done |
+| `IRQH_JSR` | constant | `Raster::new`, `Raster::stable` in the same list | `machine_copper` | done |
+| `IRQH_MODE_HIRES_BITMAP` | constant | `copper::mode` | `machine_copper` | done |
+| `IRQH_MODE_MULTIC_BITMAP` | constant | `copper::mode` | `machine_copper` | done |
+| `IRQH_MODE_HIRES_TEXT` | constant | `copper::mode` | `machine_copper` | done |
+| `IRQH_MODE_MULTIC_TEXT` | constant | `copper::mode` | `machine_copper` | done |
+| `IRQH_MODE_EXTENDED_TEXT` | constant | `copper::mode` | `machine_copper` | done |
+| `IRQH_FULL_RASTER_BAR` | constant | `copper::bar`; below it the old colours are back | `machine_copper` | done |
+| `IRQH_BG_RASTER_BAR` | constant | `copper::background_bar` | `machine_copper` | done |
+| `IRQH_HSCROLL` | constant | `copper::scroll_x` | `machine_copper`, `machine_copper_lines` | done |
+| `IRQH_HSCROLL_MAP` | constant | `copper::wave` | `machine_copper`, `machine_copper_lines` | done |
+| `IRQH_MEMORY_CONTROL` | constant | `copper::memory` | `machine_copper` | done |
+| `IRQH_VSCROLL` | constant | `copper::memory_and_scroll_y`, `copper::scroll_y` | `machine_copper` | done |
+| `IRQH_VSCROLL_NTSC` | constant | the same; every entry is exact on PAL and NTSC | `machine_copper` | done |
+| `IRQH_CTRL_RASTER8` | constant | not needed: lines are `u16` | `machine_copper` | done |
+| `IRQH_SKIP` | constant | `copper::nothing` | `machine_copper` | done |
+| `IRQH_LOOP` | constant | not needed: a list begins again in every picture | `machine_copper` | done |
+| `_stabilize` | macro | not needed: every entry is exact; for your own code `Raster::stable` | `machine_copper`, `machine_copper_lines` | done |
+| `_stabilizeCommonEnd` | macro | the same | `machine_copper_lines` | done |
+| `_cycleDelay` | macro | not needed outside of the entries | `machine_copper_lines` | done |
+| `_cycleRaster` | macro | the same | `machine_copper_lines` | done |
+| `_setMasterIrqHandler` | macro | `irq::set_rasters` | `irq_raster` | done |
+| `_setBankMemoryAndMode` | macro | `copper::mode` | `machine_copper` | done |
+| `_handlersToHashmap` | function | not needed: only the routines a program uses are in it | `machine_copper` | done |
+| `_has` | function | the same | `machine_copper` | done |
+| `copperEntry` | macro | the functions of `copper`; `copper::Copper::set` while the list runs | `machine_copper`, `copper_fail` | done |
+| `copperLoop` | macro | not needed: `copper::Copper::new` knows the length | `machine_copper` | done |
+| `startCopper` | macro | `copper::Copper::new`, `copper::Copper::start` | `machine_copper` | done |
+| `stopCopper` | macro | `copper::Copper::stop` | `machine_copper` | done |

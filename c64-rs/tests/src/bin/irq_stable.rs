@@ -8,8 +8,8 @@ include!("../irq_stable_common.rs");
 
 fn needs_the_timer() {
     // Compile time: Raster::stable checks its line.
-    const R: Raster = Raster::stable(263, top);
-    assert_eq!(R.line(), 263);
+    const R: Raster = Raster::stable(264, top);
+    assert_eq!(R.line(), 264);
     assert_eq!(TABLE.map(|r| r.line()), [20, 40, 73, 103, 132, 256, 261]);
 }
 

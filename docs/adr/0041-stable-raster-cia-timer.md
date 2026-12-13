@@ -33,11 +33,11 @@ macros come with its port (S5), for programs that have no other interrupts.
 
 ## Costs and limits
 
-- 7 lines of CPU time per stable entry, one CIA timer (`Timer::B2`).
-- A bad line or sprites in the line before move the start, by the same cycles
-  in every frame (a bad line: 40).
+- 8 lines of CPU time per stable entry (addendum), one CIA timer (`Timer::B2`).
+- After a bad line the handler starts one line later, on the same cycle, in every
+  frame (addendum). Sprites in the line before can move the start.
 - The handler has to take constant time itself.
-- The lines 0–6 and 257–262 can't have a stable entry (the wait compares 8
+- The lines 0–7 and 257–263 can't have a stable entry (the wait compares 8
   bits).
 - An entry that comes too late (another handler still running) starts on the
   right cycle of a later line.
@@ -76,3 +76,22 @@ reference here.
   values is now read again.
 - Loops and the slide depend on page crossings: both are inside one page
   (`.p2align`).
+
+## Addendum 1 (2026-12-13): 8 lines, and what a bad line does
+
+The interrupt now comes 8 lines early, not 7. With 7 there were about 23 cycles to spare in the worst case (last
+entry of the table, a bad line on the way; counted, not measured). The new entry kinds of ADR 0048 took
+them, and the last entry of the example `stable_split` came a line late. Only the comparison with
+its stored picture showed that: the tests above had no entry in that position.
+
+Making the code shorter again was not enough. New test `irq_stable_lines`, stable entries in all 8 positions
+to the bad lines, each of them also last in the table, 31 frames each: with 7 lines up to 24 of 248
+starts came late on PAL, and now and then one on NTSC; with 8 lines none. The KERNAL's interrupt just before
+an entry takes about 90 cycles, which 7 lines never had to spare.
+
+Sprites count, too: in the template `demo` with its eight sprites three of the eight stripes began one or two
+lines late (129, 148, 184), and its stored picture showed that as right. With 8 lines they begin where
+the program says (128, 146, 182).
+
+Corrected: this ADR said a bad line in the line before moves the start by 40 cycles. Measured
+(timer B in the handler's first instruction): it starts on the same cycle, exactly one line later.

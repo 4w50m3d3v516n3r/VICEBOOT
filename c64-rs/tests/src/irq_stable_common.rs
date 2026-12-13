@@ -138,8 +138,8 @@ fn same_cycle_every_frame() {
         } else {
             assert_eq!(spread[i], 0, "entry {} is not stable", i);
             // The handler's first instruction starts 3 cycles before the
-            // line, so a few instructions later the beam is in it. The bad
-            // line before entry 4 moves it by 40 cycles, the same each frame.
+            // line, so a few instructions later the beam is in it. Entry 4
+            // comes right after a bad line: one line later, on the same cycle.
             let want = r.line() as u8 + (i == 4) as u8;
             assert_eq!(line[i], want, "entry {}", i);
         }
@@ -181,9 +181,9 @@ extern "C" fn slow() {
     }
 }
 /// Late across $D012's change from 255 to 0.
-static LATE_256: [Raster; 2] = [Raster::new(245, slow), Raster::stable(256, cycle)];
+static LATE_256: [Raster; 2] = [Raster::new(244, slow), Raster::stable(256, cycle)];
 /// Late across the end of the PAL frame.
-static LATE_311: [Raster; 2] = [Raster::new(300, slow), Raster::stable(311, cycle)];
+static LATE_311: [Raster; 2] = [Raster::new(299, slow), Raster::stable(311, cycle)];
 
 fn late_means_a_later_line() {
     let cycles = start();

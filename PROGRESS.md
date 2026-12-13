@@ -529,7 +529,7 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     messages of `cargo c64 build`. Also fixed: `disk::command` and `Float::parse` with a text that
     lies under the KERNAL. Not tested: a real C64 loading such a program from a real drive.
   - Full QEMU suite on 8d6df69 (2026-12-13): 221 of 221. What is open in S4 is the owner's answer to Q6.
-- [ ] **S5 c64lib port** (common, chipset, text, copper64) with `docs/c64lib-coverage.md` at 100 %.
+- [x] **S5 c64lib port** (common, chipset, text, copper64), `docs/c64lib-coverage.md` at 100 % (2026-12-13).
   - [x] S5a the complete list (309 entries, all still open) and a host test for it (2026-12-13).
   - [x] **S5b `common`** (2026-12-13, ADR 0045): all 54 entries. `shape` and `rle` in the new crate
     `c64lib-common`, `mem::copy`, `fill`, `rotate_*`, `copy_fast`, `kb` in `c64-mem`, and own routines for
@@ -548,7 +548,16 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `draw_block`, `Scroller`, and `shape::tile`; examples `world_map`, `side_scroller`, `scroll_text`
     (`text_*`, `machine_tiles`). Known limits: on NTSC diagonal scrolling shows some pictures twice, and
     the lowest rows can get their colours late; a map can't change while it runs. Not tested: a real C64.
-  - [ ] S5e copper64
+    Full QEMU suite on dd576a4: 250 of 250.
+  - [x] **S5e `copper64`** (2026-12-13, ADR 0048): all 37 entries. New crate `c64lib-copper64` (`c64::copper`: a list
+    of colours, bars, modes and scrolling at chosen lines, exact on PAL and NTSC, next to bad lines
+    too); raster tables in `c64-irq` can run assembly routines directly. Examples `color_bars`,
+    `waving_text`, `title_screen`; `machine_copper*`, `copper_fail`, and a new kind of test that
+    compares pictures on three machines (`c64rs-picture-*`). Known limits: 8 lines between entries;
+    with two or more sprites on a wave or bar the left edge of every eighth line comes late. Not tested: a real C64.
+    Found on the way and fixed: `Raster::stable` entries could come a line late after the KERNAL's interrupt or
+    with sprites, also in the template `demo`; they now begin 8 lines early (`irq_stable_lines`, ADR 0041
+    addendum 1). A stable entry after a `Raster::new` one now needs 12 lines, not 11.
 - [ ] **S6 `c64-gfx`, `c64-sound`.**
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource

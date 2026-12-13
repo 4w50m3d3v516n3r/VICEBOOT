@@ -10,16 +10,20 @@
 
         .include "imag.inc"
         .zeropage c64_irq_ptr
+        .zeropage c64_irq_cur
 
 ; Lines between a stable entry's interrupt and its handler (Rust:
-; STABLE_LEAD): up to 320 cycles of entry code, a bad line, and the line in
-; which c64_stable_wait works.
-STABLE_LEAD = 7
+; STABLE_LEAD): about 320 cycles of entry code, a bad line (43), the KERNAL's
+; interrupt just before (about 90), and the line in which c64_stable_wait works.
+STABLE_LEAD = 8
 
         .section .zp.bss.c64_irq,"aw",@nobits
-        .globl  c64_irq_ptr
+        .globl  c64_irq_ptr, c64_irq_cur
 ; The table entry whose line is in the VIC's compare register now.
 c64_irq_ptr:    .zero 2
+; The entry that is being handled. A direct routine reads its arguments there (bytes 4 to 6)
+; and can then use the two bytes for itself.
+c64_irq_cur:    .zero 2
 
         .section .bss.c64_irq,"aw",@nobits
         .globl  c64_irq_first, c64_irq_count, c64_irq_left, c64_irq_chain
@@ -42,7 +46,7 @@ c64_irq_compare8: .zero 1       ; bit 7: bit 8 of the compare line
 c64_irq_cia:    .zero 1         ; $DC0D as the last interrupt found it
 c64_irq_tick:   .zero 1         ; 1: timer A's interrupts go on to the KERNAL
 c64_irq_other_vec: .zero 2      ; the Rust function for the other sources
-irq_stable:     .zero 1         ; bit 0: it wants a stable start
+irq_flags:      .zero 1         ; the entry's flags (Rust: STABLE, DIRECT)
 c64_irq_stack:  .zero 256
 c64_irq_stack_top:
 c64_nmi_config: .zero 1         ; $01 bits 0-2 while it runs
@@ -69,7 +73,7 @@ c64_nmi_stack_top:
         .endm
 
         .section .text.c64_irq_entry,"ax",@progbits
-        .globl  c64_irq_entry_ram, c64_irq_entry_kernal
+        .globl  c64_irq_entry_ram, c64_irq_entry_kernal, c64_irq_next
 
 ; Entry through the CPU's vector $FFFE (KERNAL out).
 c64_irq_entry_ram:
@@ -111,35 +115,32 @@ c64_irq_entry_kernal:
         lda     c64_irq_other_vec+1 ; 4
         sta     c64_irq_vec+1   ; 4
         lda     #0              ; 2
-        sta     irq_stable      ; 4
+        sta     irq_flags       ; 4
         jmp     .Lcall          ; 3
 
 ; Raster: note the handler, program the next line, then call the handler.
 .Lraster:
+        lda     c64_irq_ptr+1   ; 3
+        sta     c64_irq_cur+1   ; 3
+        lda     c64_irq_ptr     ; 3
+        sta     c64_irq_cur     ; 3
+        clc                     ; 2
+        adc     #8              ; 2  size_of::<Raster>()
+        sta     c64_irq_ptr     ; 3
+        bcc     .Lhandler       ; 3
+        inc     c64_irq_ptr+1   ; 5
+.Lhandler:
         ldy     #2              ; 2
-        lda     (c64_irq_ptr),y ; 5
+        lda     (c64_irq_cur),y ; 5
         sta     c64_irq_vec     ; 4
         iny                     ; 2
-        lda     (c64_irq_ptr),y ; 5
+        lda     (c64_irq_cur),y ; 5
         sta     c64_irq_vec+1   ; 4
         ldy     #1              ; 2
-        lda     (c64_irq_ptr),y ; 5
-        sta     irq_stable      ; 4
-        dey                     ; 2
-        lda     (c64_irq_ptr),y ; 5
-        clc                     ; 2
-        adc     #STABLE_LEAD-1  ; 2
-        sta     c64_stable_line ; 4
+        lda     (c64_irq_cur),y ; 5
+        sta     irq_flags       ; 4
         dec     c64_irq_left    ; 6
-        beq     .Lwrap          ; 2/3
-        lda     c64_irq_ptr     ; 3
-        clc                     ; 2
-        adc     #4              ; 2
-        sta     c64_irq_ptr     ; 3
-        bcc     .Lnext          ; 2/3
-        inc     c64_irq_ptr+1   ; 5
-        bne     .Lnext          ; 3
-.Lwrap:
+        bne     .Lnext          ; 3/2
         lda     c64_irq_first   ; 4
         sta     c64_irq_ptr     ; 3
         lda     c64_irq_first+1 ; 4
@@ -162,15 +163,22 @@ c64_irq_entry_kernal:
 ; the current one by accident, which would latch a false interrupt.
         lda     #1              ; 2
         sta     $d019           ; 4
-; About 151 cycles from the CPU's vector to here, 167 through the KERNAL:
+; About 150 cycles from the CPU's vector to here, 166 through the KERNAL:
 ; the next line must be at least 4 lines away (Raster table rule).
+        lda     irq_flags       ; 4
+        and     #2              ; 2
+        beq     .Lordinary      ; 3/2
+; A direct entry: its routine is assembly, needs no saved registers, and goes back with
+; `jmp c64_irq_next`.
+        jmp     (c64_irq_vec)   ; 5
+.Lordinary:
 .Lcall:
         SAVE_RC                 ; 120
         lda     #mos16lo(c64_irq_stack_top) ; 2
         sta     __rc0           ; 3
         lda     #mos16hi(c64_irq_stack_top) ; 2
         sta     __rc1           ; 3
-        lsr     irq_stable      ; 6
+        lsr     irq_flags       ; 6
         bcs     .Lstable        ; 2
         jsr     .Ljump          ; 6
 .Lreturn:
@@ -186,9 +194,14 @@ c64_irq_entry_kernal:
         rti                     ; 6
 .Ljump:
         jmp     (c64_irq_vec)   ; 5
+
 ; A stable start: the interrupt came STABLE_LEAD lines early, wait for the
 ; exact cycle.
 .Lstable:
+        ldy     #0              ; 2
+        lda     (c64_irq_cur),y ; 5
+        adc     #STABLE_LEAD-2  ; 2  carry is set
+        sta     c64_stable_line ; 4
         jsr     c64_stable_wait ; 6
         jmp     .Lreturn        ; 3
 
@@ -201,6 +214,52 @@ c64_irq_entry_kernal:
         sta     c64_irq_chain   ; 4
         cli                     ; 2
         jmp     (c64_irq_old)   ; 5
+
+; The end of a direct entry. If the next one is a direct entry, too, and its interrupt is less than 3
+; lines away or over, handle it at once: its routine waits for the right line by itself. That saves
+; about 80 cycles, and the KERNAL's interrupt (90 cycles) can't come in between. So direct
+; entries can follow each other after 8 lines.
+c64_irq_next:
+        lda     c64_irq_left    ; 4
+        cmp     c64_irq_count   ; 4
+        beq     .Lout           ; 2  the next one is the first of the next picture
+        ldy     #1              ; 2
+        lda     (c64_irq_ptr),y ; 5
+        and     #2              ; 2
+        beq     .Lout           ; 2
+.Lbeam: lda     $d011           ; 4
+        ldx     $d012           ; 4
+        cmp     $d011           ; 4
+        bne     .Lbeam          ; 2  bit 8 has just changed
+        stx     c64_irq_vec     ; 4  the beam's line
+        asl     a               ; 2
+        lda     #0              ; 2
+        rol     a               ; 2
+        sta     c64_irq_vec+1   ; 4
+        lda     (c64_irq_ptr),y ; 5  the entry's
+        asl     a               ; 2
+        lda     #0              ; 2
+        rol     a               ; 2
+        tax                     ; 2
+        dey                     ; 2
+        lda     (c64_irq_ptr),y ; 5
+        sec                     ; 2
+        sbc     c64_irq_vec     ; 4
+        tay                     ; 2
+        txa                     ; 2
+        sbc     c64_irq_vec+1   ; 4
+        bmi     .Lagain         ; 2/3 over
+        bne     .Lout           ; 2
+        cpy     #3              ; 2
+        bcs     .Lout           ; 2
+.Lagain:
+        jmp     .Lraster        ; 3
+.Lout:  pla                     ; 4
+        tay                     ; 2
+        pla                     ; 4
+        tax                     ; 2
+        pla                     ; 4
+        rti                     ; 6
 
         .section .text.c64_nmi_entry,"ax",@progbits
         .globl  c64_nmi_entry

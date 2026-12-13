@@ -88,6 +88,10 @@ unsafe extern "C" {
     fn c64_stable_measure() -> u16;
     fn c64_stable_sample(n: u8) -> u8;
     fn c64_stable_shift(once: u8, latch: u8);
+    static mut c64_beam_good: u8;
+    static mut c64_beam_bad: u8;
+    static c64_beam_slide: u8;
+    fn c64_irq_replace(index: u8, last: u8, at: *mut Raster, entry: *const Raster) -> u8;
     static mut c64_nmi_vec: extern "C" fn(CiaInterrupts);
     static mut c64_nmi_config: u8;
     static mut c64_nmi_missed: u8;
@@ -111,7 +115,7 @@ pub const MIN_DISTANCE: u16 = 4;
 
 /// Lines between the interrupt of a [`Raster::stable`] entry and its handler
 /// (`asm/entry.s`).
-const STABLE_LEAD: u16 = 7;
+const STABLE_LEAD: u16 = 8;
 
 /// One entry of a raster table: a line of the picture and the function to call there.
 ///
@@ -130,10 +134,46 @@ const STABLE_LEAD: u16 = 7;
 pub struct Raster {
     /// The compare line, bits 0-7.
     line: u8,
-    /// Bit 7: bit 8 of the compare line. Bit 0: stable.
+    /// Bit 7: bit 8 of the compare line. [`STABLE`], [`DIRECT`], [`PATIENT`], and from [`LEAD`] on the lines
+    /// between the interrupt and the entry's line.
     flags: u8,
     handler: extern "C" fn(),
+    /// For the routine of a direct entry.
+    arg: Arg,
+    /// From the compare line on so many lines must be free until the next entry's.
+    span: u8,
 }
+
+const STABLE: u8 = 1;
+const DIRECT: u8 = 2;
+/// A direct entry that can begin a line later than its interrupt would, if it follows another one.
+const PATIENT: u8 = 4;
+const LEAD: u8 = 8;
+
+/// What a direct entry's routine gets: three bytes, or a list and its length.
+#[doc(hidden)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union Arg {
+    bytes: [u8; 3],
+    list: List,
+}
+
+#[doc(hidden)]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct List {
+    at: *const u8,
+    len: u8,
+}
+
+// SAFETY: the pointer comes from a `&'static [u8]` and is only read.
+unsafe impl Sync for Raster {}
+// SAFETY: the same.
+unsafe impl Send for Raster {}
+
+#[cfg(target_pointer_width = "16")] // rustdoc runs for the PC
+const _: () = assert!(size_of::<Raster>() == 8, "asm/entry.s: the size of an entry");
 
 impl Raster {
     /// An entry that calls `handler` when the VIC reaches `line`. The handler starts 4 to 5
@@ -150,14 +190,14 @@ impl Raster {
     /// ```
     pub const fn new(line: u16, handler: extern "C" fn()) -> Raster {
         assert!(line < 312, "Raster::new: the C64 has raster lines 0 to 311 (NTSC: 262)");
-        Raster { line: line as u8, flags: ((line >> 8) as u8) << 7, handler }
+        Raster { line: line as u8, flags: ((line >> 8) as u8) << 7, handler, arg: Arg { bytes: [0; 3] }, span: MIN_DISTANCE as u8 }
     }
 
     /// An entry whose handler starts on exactly the same clock cycle in every frame, so
     /// that a change in the middle of a line doesn't tremble. Call
     /// [`start_stable_timer`] once before [`set_rasters`].
     ///
-    /// `line` is 7 to 256, or 263 to 311 on a PAL C64. It costs 7 lines of computing
+    /// `line` is 8 to 256, or 264 to 311 on a PAL C64. It costs 8 lines of computing
     /// time: that is how long the code waits for the right moment. The example
     /// `stable_split` is a complete program.
     ///
@@ -172,17 +212,59 @@ impl Raster {
     ///
     /// For experts: the handler's first instruction starts 3 cycles before $D012 shows
     /// `line`. What the handler does is only as stable as its own code: no branches that
-    /// depend on changing data; write it in assembly, or check the compiled code. The
-    /// start moves by the cycles the VIC takes in the line before `line` (bad line,
-    /// sprites), the same in every frame. If another handler or sprites on all 7 lines
-    /// make it late, it starts on the right cycle of a later line. An NMI in the last
-    /// line before it moves that one start.
+    /// depend on changing data; write it in assembly, or check the compiled code.
+    ///
+    /// Right after a bad line (the first line of a row of text, 51, 59, ... 243) the handler
+    /// starts **one line later**, on the same cycle, in every frame: for `line` 52, 60, ... 244.
+    /// The entries of `c64::copper` are exact there, too. Sprites in the line before `line` can move
+    /// the start, the same in every frame. If another handler or sprites on all 8 lines make it late,
+    /// it starts on the right cycle of a later line. An NMI in the last line before it moves
+    /// that one start.
     pub const fn stable(line: u16, handler: extern "C" fn()) -> Raster {
         assert!(line < 312, "Raster::stable: the C64 has raster lines 0 to 311 (NTSC: 262)");
-        assert!(line >= STABLE_LEAD && (line - STABLE_LEAD) >> 8 == (line - 1) >> 8, "Raster::stable: the line must be 7 to 256, or 263 to 311");
+        assert!(line >= STABLE_LEAD && (line - STABLE_LEAD) >> 8 == (line - 1) >> 8, "Raster::stable: the line must be 8 to 256, or 264 to 311");
         let mut r = Raster::new(line - STABLE_LEAD, handler);
-        r.flags |= 1;
+        r.flags |= STABLE + STABLE_LEAD as u8 * LEAD;
         r
+    }
+
+    /// An entry that an assembly routine handles without saving registers: for `c64::copper`.
+    /// `lead` lines before `line` (8 to 15) comes the interrupt. The rules are in `asm/beam.s`.
+    ///
+    /// # Safety
+    /// `routine` must be one of those.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub const unsafe fn direct(line: u16, lead: u8, routine: extern "C" fn(), bytes: [u8; 2]) -> Raster {
+        // asm/beam.s: how to see that the line before is a bad one, 48 to 247.
+        let before = line.wrapping_sub(1);
+        let bad = if before.wrapping_sub(48) < 200 { 0x10 | before as u8 & 7 } else { 0xFF };
+        Raster::placed(line, lead, routine, Arg { bytes: [bytes[0], bytes[1], bad] }, 0)
+    }
+
+    /// The entry with everything in it, built in one go: programs call this while they run, and copying
+    /// the 8 bytes from function to function took more time than the rest.
+    #[inline(always)]
+    const fn placed(line: u16, lead: u8, routine: extern "C" fn(), arg: Arg, lines: u8) -> Raster {
+        assert!(line < 312, "copper: the C64 has raster lines 0 to 311 (NTSC: 262)");
+        assert!(line >= 16, "copper: the line must be at least 16; nobody can see the lines before");
+        let compare = line - lead as u16;
+        let kind = DIRECT + lead * LEAD + if lead > 8 { PATIENT } else { 0 };
+        let high = if compare >= 256 { 0x80 } else { 0 };
+        Raster { line: compare as u8, flags: kind | high, handler: routine, arg, span: lead + 1 + lines }
+    }
+
+    /// A [`direct`](Raster::direct) entry with a byte for each of the lines from `line` on.
+    ///
+    /// # Safety
+    /// The same.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub const unsafe fn direct_list(line: u16, lead: u8, routine: extern "C" fn(), list: &'static [u8]) -> Raster {
+        assert!(!list.is_empty() && list.len() <= 240, "copper: a list must have 1 to 240 entries, one for each line");
+        assert!(line + list.len() as u16 <= 312, "copper: the list goes beyond the last line of the picture");
+        let len = list.len() as u8;
+        Raster::placed(line, lead, routine, Arg { list: List { at: list.as_ptr(), len } }, len)
     }
 
     /// The line this entry is for.
@@ -192,12 +274,45 @@ impl Raster {
     /// assert_eq!(Raster::new(250, music).line(), 250);
     /// ```
     pub const fn line(&self) -> u16 {
-        self.compare() + if self.flags & 1 != 0 { STABLE_LEAD } else { 0 }
+        self.compare() + (self.flags as u16 & 0x78) / LEAD as u16
     }
 
     /// The line of the interrupt.
     const fn compare(&self) -> u16 {
         self.line as u16 | ((self.flags as u16 & 0x80) << 1)
+    }
+
+    /// Whether the entry `b` is far enough below this one. (The same in `asm/replace.s`.)
+    const fn fits(&self, b: &Raster) -> bool {
+        // One direct entry after the other: c64_irq_next in asm/entry.s.
+        let early = if self.flags & DIRECT == 0 || b.flags & DIRECT == 0 {
+            0
+        } else if b.flags & PATIENT == 0 {
+            1
+        } else {
+            2
+        };
+        b.compare() + early >= self.compare() + self.span as u16
+    }
+}
+
+/// Panics if the entries of a table don't fit one after the other.
+#[doc(hidden)]
+pub const fn check(table: &[Raster]) {
+    assert!(table.len() < 256, "irq::set_rasters: a table can have 255 entries at most");
+    let mut i = 1;
+    while i < table.len() {
+        let (a, b) = (&table[i - 1], &table[i]);
+        if a.flags & DIRECT == 0 {
+            assert!(a.fits(b), "irq::set_rasters: the lines must go up, with at least 4 from one to the next (a stable entry begins 8 lines before its line)");
+        } else {
+            assert!(a.fits(b), "copper: the lines must go up, with at least 8 from one entry to the next, 10 before a bar or wave; after one of those count from its end");
+        }
+        i += 1;
+    }
+    if let Some(last) = table.last() {
+        // 262 lines: the shortest frame (the oldest NTSC VIC).
+        assert!(table.len() == 1 || table[0].compare() + 262 >= last.compare() + last.span as u16, "irq::set_rasters: the last line is too close to the first one of the next frame");
     }
 }
 
@@ -339,7 +454,7 @@ pub fn uninstall() {
 /// every frame, when the picture reaches its line. An empty table stops them.
 ///
 /// The lines must go up, with at least 4 from one to the next ([`MIN_DISTANCE`]).
-/// [`Raster::stable`] entries begin 7 lines before their line; that counts here. Panics
+/// [`Raster::stable`] entries begin 8 lines before their line; that counts here. Panics
 /// if the table breaks these rules, or if it has stable entries and
 /// [`start_stable_timer`] wasn't called.
 ///
@@ -355,37 +470,69 @@ pub fn uninstall() {
 /// irq::set_rasters(&[]); // off
 /// ```
 pub fn set_rasters(table: &'static [Raster]) {
+    check(table);
+    // SAFETY: the table is static.
+    unsafe { start_table(table.as_ptr(), table.len() as u8) }
+}
+
+/// [`set_rasters`] without the check of the lines, for a table that can change while it runs.
+///
+/// # Safety
+/// `first` must point to `count` entries as long as the table runs, and they may only change with
+/// IRQs blocked.
+#[doc(hidden)]
+pub unsafe fn start_table(first: *const Raster, count: u8) {
     install();
-    assert!(table.len() < 256, "irq::set_rasters: a table can have 255 entries at most");
-    for w in table.windows(2) {
-        assert!(w[1].compare() >= w[0].compare() + MIN_DISTANCE, "irq::set_rasters: the lines must go up, with at least 4 from one to the next (a stable entry begins 7 lines before its line)");
-    }
-    assert!(CYCLES_PER_LINE.get() != 0 || table.iter().all(|r| r.flags & 1 == 0), "irq::set_rasters: the table has a Raster::stable entry. Call irq::start_stable_timer() before");
     critical(|| {
-        // SAFETY: IRQs are blocked.
+        // SAFETY: IRQs are blocked; the entries: the caller's.
         unsafe {
+            let entry = |i: u8| first.add(i as usize).read();
+            assert!(CYCLES_PER_LINE.get() != 0 || (0..count).all(|i| entry(i).flags & (STABLE | DIRECT) == 0), "irq::set_rasters: the table has a Raster::stable or a copper entry. Call irq::start_stable_timer() before");
             assert!(VECTOR.get() != 0, "c64_irq::install first");
             let enabled = vic::IRQ_ENABLE.read() & (Interrupts::all() - Interrupts::IRQ - Interrupts::RASTER);
-            let Some(last) = table.last() else {
+            if count == 0 {
                 vic::IRQ_ENABLE.write(enabled);
                 vic::acknowledge(Interrupts::RASTER);
                 return;
-            };
-            // 262 lines: the shortest frame (the oldest NTSC VIC).
-            assert!(table.len() == 1 || table[0].compare() + 262 >= last.compare() + MIN_DISTANCE, "irq::set_rasters: the last line is too close to the first one of the next frame");
+            }
             // The first entry at least 4 lines ahead, else the table's first.
             let now = vic::raster_line() + MIN_DISTANCE;
-            let i = table.iter().position(|r| r.compare() >= now).unwrap_or(0);
-            c64_irq_first = table.as_ptr();
-            c64_irq_count = table.len() as u8;
-            c64_irq_ptr = table.as_ptr().add(i);
-            c64_irq_left = (table.len() - i) as u8;
-            c64_irq_compare8 = table[i].flags & 0x80;
-            vic::set_raster_compare(table[i].compare());
+            let i = (0..count).find(|&i| entry(i).compare() >= now).unwrap_or(0);
+            c64_irq_first = first;
+            c64_irq_count = count;
+            c64_irq_ptr = first.add(i as usize);
+            c64_irq_left = count - i;
+            c64_irq_compare8 = entry(i).flags & 0x80;
+            vic::set_raster_compare(entry(i).compare());
             vic::acknowledge(Interrupts::RASTER);
             vic::IRQ_ENABLE.write(enabled | Interrupts::RASTER);
         }
     })
+}
+
+/// Replaces the entry `index` of a table of `count` entries that runs, or doesn't run. Returns
+/// false if it doesn't fit between the others; then nothing has changed.
+///
+/// # Safety
+/// `first` must point to a table for [`start_table`], and `index` be smaller than `count`.
+#[doc(hidden)]
+pub unsafe fn replace_entry(first: *mut Raster, count: u8, index: u8, entry: Raster) -> bool {
+    // SAFETY: the caller's.
+    unsafe {
+        match c64_irq_replace(index, count - 1, first.add(index as usize), &entry) {
+            0 => return false,
+            1 => {}
+            // Its line is above the beam now: on with the next one.
+            _ => start_table(first, count),
+        }
+    }
+    true
+}
+
+/// Whether [`start_stable_timer`] was called.
+#[doc(hidden)]
+pub fn stable_timer_runs() -> bool {
+    CYCLES_PER_LINE.get() != 0
 }
 
 /// CPU cycles per raster line; 0 = the stable timer doesn't run.
@@ -445,6 +592,13 @@ pub fn start_stable_timer() -> u8 {
         assert!(seen == phase, "irq::start_stable_timer: can't align the timer. Is an NMI handler active?");
         vic::SPRITE_ENABLE.write(sprites);
         CYCLES_PER_LINE.set(cycles);
+        // asm/beam.s: the slide has 60 bytes and takes one cycle more than the bytes it
+        // runs through. With the way there (7 cycles more than without) it must take a line.
+        // SAFETY: IRQs are blocked; the slide lies in one page.
+        unsafe {
+            c64_beam_good = core::ptr::addr_of!(c64_beam_slide) as usize as u8 + (68 - cycles);
+            c64_beam_bad = c64_beam_good + 43;
+        }
         cycles
     })
 }

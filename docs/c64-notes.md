@@ -41,8 +41,20 @@ real C64 yet.
   less than 500 cycles per row stays ahead of it. *Tested* (`machine_tiles`).
 - **Never read behind `$DBFF` by accident**: `$DC0D` acknowledges the CIA's interrupts. Before `$D800`
   is the SID, where reading changes nothing. *Known*.
+- **Where a change between two lines must land** (cycle 0 = the first that shows the new `$D012`): the right
+  border ends at about cycle 59, the left one begins at about 11, the first column at 15. The VIC
+  takes cycles 11 to 53 of a bad line. *Tested* (`c64rs-picture-copper_*`, ADR 0048).
+- **A bad line hides the moment before it**: an instruction that reads in cycle 10 still runs, one in
+  cycle 11 waits 43 cycles. A loop that can be 0 to 6 cycles late must not read a timer there; two more
+  cycles made it safe. *Tested* (`copper_colors`, one NTSC picture).
+- **After the VIC's cycles in a bad line, about 20 are left to prepare the next line.** Sprites take some of
+  them: by the VIC's timing 5 for one, 7 for two neighbours (calculated). *Tested* with a change of
+  `$D016` in every line: right with one sprite, the left edge late with two (`machine_copper_lines`).
 - **Unused bits of `$D019` and `$D01A` read as 1.** Mask them before comparing
   with 0. *Tested* (ADR 0040: a fast path that was never taken).
+- **An interrupt's worst case is the sum of all delays**: longest way through the code, a bad line (43), and the
+  KERNAL's interrupt just before (90). `Raster::stable` had room for the first two only, and its last
+  entry came a line late after 24 more cycles of code. *Tested* (`irq_stable_lines`, ADR 0041 addendum 1).
 - **A bad line takes about 40 cycles** from the CPU; it moves the code after it by
   the same amount every frame. *Tested* for "the same every frame" (`irq_stable`).
 
@@ -132,6 +144,9 @@ real C64 yet.
 - **Reset a counter for interrupts in the last interrupt of the picture**, not in the main
   program: when that misses a frame, the counter runs on. *Tested* (the demo stopped with
   "attempt to add with overflow").
+- **The KERNAL's interrupt right before a raster interrupt delays it by about 90 cycles**, even though
+  it allows interrupts again at once. Which machine shows it is luck (the oldest NTSC one did). Close
+  entries are therefore handled in one go. *Tested* (`machine_copper_lines`).
 - **No multiplication in handlers or waiting loops**: `14 * n` in a loop condition made a
   handler several lines late. Add instead. *Tested*.
 - **The KERNAL's interrupt entry takes 29 cycles** (`$FF48` to `jmp ($0314)`),
@@ -213,6 +228,13 @@ real C64 yet.
   big by inlining. `#[inline(never)]` for functions that must be fast, and
   loops over the screen in assembly. *Measured*: 1,400 cycles for twenty additions and comparisons in
   `View::scroll_to`.
+- **Measure only what you mean, and in more than one place**: `60 * i` with overflow check inside a
+  measurement cost 600 cycles, about as much as the function it was about. And `copper::bar` took 317 cycles in one
+  program and 910 in another, where the compiler knew less about the arguments. *Tested*.
+- **Small structs passed through several `const fn` are copied each time.** Building the 8 bytes once, with
+  `#[inline(always)]` around it, made `copper::bar` three times as fast. *Tested* (`Raster::placed`).
+- **`%` takes about 550 cycles**, three of them and some multiplications let a loop miss a picture. Add a step and
+  subtract the end instead. *Tested* (`machine_copper`).
 - **Names like `.Lrow` are for the whole `.s` file**, not for the section. *Tested* (the assembler
   says so).
 
@@ -243,6 +265,10 @@ real C64 yet.
 
 ## Testing on the C64
 
+- **Border colours can't be read back**: compare pictures (`c64-rs/tests/examples`, ADR 0048). A picture shows one
+  moment; for rare errors let sprites watch, whose dots may never touch anything. *Tested*.
+- **Let a test say when it is too slow itself**, and look at the whole log, not at lines picked by a
+  filter: both together made a slow test look like a bug in `Copper::set`. *Tested* (ADR 0048).
 - **A sample that compiles can still be wrong.** One for `File` wrote text with `write`, and reading it
   gave `BUY MILK?`: only `write!` and `writeln!` translate into PETSCII. Run what claims a result.
   *Tested* (ADR 0042 addendum).

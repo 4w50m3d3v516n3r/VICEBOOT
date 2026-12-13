@@ -72,6 +72,46 @@ fn build() -> R<()> {
     run(tc.cargo().current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", target_dir()).args(["build", "--release", "--examples", "--workspace", "--exclude", "c64-tests"]))
 }
 
+/// Test programs whose result is a picture: `c64-rs/tests/examples/<name>.rs`, with a picture for
+/// each machine: `<name>.png`, `<name>-ntsc.png`, `<name>-ntscold.png`.
+fn picture_tests() -> Vec<(String, PathBuf)> {
+    let mut v: Vec<(String, PathBuf)> = std::fs::read_dir(root().join("c64-rs/tests/examples"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), p))
+        .collect();
+    v.sort();
+    v
+}
+
+const MACHINES: [(&str, &[&str]); 3] = [("", &[]), ("-ntsc", &["-ntsc"]), ("-ntscold", &["-ntscold"])];
+
+fn build_picture_tests() -> R<()> {
+    let tc = crate::mos::ensure()?;
+    run(tc.cargo().current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", target_dir()).args(["build", "--release", "--examples", "-p", "c64-tests"]))
+}
+
+fn show_picture_test(name: &str, machine: &(&str, &[&str])) -> R<Shown> {
+    let more: Vec<String> = ["-speed", "1000"].iter().chain(machine.1).map(|s| s.to_string()).collect();
+    Ok(run_file(&format!("picture-{name}{}", machine.0), &prg(name), CYCLES, &more)?.0)
+}
+
+fn check_picture_test(name: &str, src: &Path, machine: &(&str, &[&str])) -> Result<String, String> {
+    let s = show_picture_test(name, machine)?;
+    let file = format!("{name}{}.png", machine.0);
+    let actual = cache().join("c64rs-runs").join(format!("picture-{file}"));
+    write_png(&actual, s.width, s.height, &s.rgb)?;
+    let hint = || format!("; see {}. If it is right: cargo xtask c64 --test-pictures", actual.display());
+    let stored = src.with_file_name(&file);
+    if !stored.exists() {
+        return Err(format!("no picture {}{}", stored.display(), hint()));
+    }
+    compare(&Image::load_png(&stored)?, s.width, s.height, &s.rgb).map_err(|e| e + &hint())
+}
+
 fn prg(name: &str) -> PathBuf {
     target_dir().join("mos-unknown-none/release/examples").join(name)
 }
@@ -445,13 +485,14 @@ fn check_snippets() -> Result<String, String> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
         dep("c64-irq"),
         dep("c64-kernal"),
         dep("c64lib-common"),
+        dep("c64lib-copper64"),
         dep("c64lib-text"),
         dep("c64-test")
     );
@@ -642,7 +683,7 @@ fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Optio
 
 fn check_docs() -> Result<String, String> {
     let doc = build_docs()?;
-    const CRATES: [&str; 7] = ["c64", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_text"];
+    const CRATES: [&str; 8] = ["c64", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
     for c in CRATES {
         if !doc.join(c).join("index.html").exists() {
             return Err(format!("no page for {c}"));
@@ -681,6 +722,17 @@ pub fn suite(results: &mut Results) {
             push(name.into(), timed(name, &f));
         }
     }
+    let cases: Vec<_> = picture_tests().into_iter().flat_map(|(n, src)| MACHINES.map(|m| (format!("c64rs-picture-{n}{}", m.0), n.clone(), src.clone(), m))).filter(|c| selected(&c.0)).collect();
+    if !cases.is_empty() {
+        let built = timed("c64rs-pictures-build", &|| build_picture_tests().map(|()| String::new()));
+        for (name, n, src, m) in cases {
+            let r = match &built {
+                Ok(_) => timed(&name, &|| check_picture_test(&n, &src, &m)),
+                Err(e) => Err(format!("build failed: {e}")),
+            };
+            push(name, r);
+        }
+    }
     let list = match examples() {
         Ok(l) => l,
         Err(e) => return push("c64rs-examples".into(), Err(e)),
@@ -702,12 +754,13 @@ pub fn suite(results: &mut Results) {
 
 /// `cargo xtask c64 [<example>...] [--pictures] [--doc]`: builds examples (all
 /// without names) into `out/c64/`, and the documentation into `out/c64/doc/`.
-/// `--pictures` takes the examples' pictures again, `--templates` those of `cargo c64 new`.
+/// `--pictures` takes the examples' pictures again, `--templates` those of `cargo c64 new`,
+/// `--test-pictures` those of the test programs in `c64-rs/tests/examples`.
 pub fn cmd(args: &[&str]) -> R<()> {
     let all = examples()?;
     let (flags, names): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
-    if let Some(f) = flags.iter().find(|f| !["--pictures", "--templates", "--doc"].contains(*f)) {
-        return Err(format!("c64: unknown option {f} (--pictures, --templates, --doc)"));
+    if let Some(f) = flags.iter().find(|f| !["--pictures", "--templates", "--test-pictures", "--doc"].contains(*f)) {
+        return Err(format!("c64: unknown option {f} (--pictures, --templates, --test-pictures, --doc)"));
     }
     if let Some(n) = names.iter().find(|n| !all.iter().any(|(a, _)| a == *n)) {
         return Err(format!("no example {n}; there are: {}", all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")));
@@ -726,6 +779,18 @@ pub fn cmd(args: &[&str]) -> R<()> {
             let (s, ..) = run_template(t)?;
             write_png(&template_picture(t), s.width, s.height, &s.rgb)?;
             println!("picture {}", template_picture(t).display());
+        }
+        return Ok(());
+    }
+    if flags.contains(&"--test-pictures") {
+        build_picture_tests()?;
+        for (n, src) in picture_tests() {
+            for m in MACHINES {
+                let s = show_picture_test(&n, &m)?;
+                let to = src.with_file_name(format!("{n}{}.png", m.0));
+                write_png(&to, s.width, s.height, &s.rgb)?;
+                println!("picture {}", to.display());
+            }
         }
         return Ok(());
     }
