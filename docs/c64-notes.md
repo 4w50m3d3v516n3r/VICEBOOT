@@ -176,6 +176,17 @@ real C64 yet.
   value can't be saved and put back. The KERNAL leaves `$7F` there (`scnrts`), and needs it
   for the STOP key. *Tested* (`c64_joystick`).
 
+## VICE by remote control (binary monitor)
+
+- **Starting a program as `LOAD` and `RUN` do**: write it to RAM (bank 1), its end to $2D and $AE,
+  8 to $BA, `RUN` and RETURN to $0277 and 4 to $C6. Before that wait for READY: $CC is 0 (the cursor
+  blinks) and a line of the screen begins with it. *Tested* (`c64rs-run-*`).
+- **Every command stops the C64** until EXIT ($AA), also a mere look at the memory.
+- **JOYPORT_SET moves only VICE's device "I/O simulation"** (number 37), not the normal joystick, and
+  takes the lines as they are: a 0 bit is a closed switch, and at first all are closed. *Tested*.
+- **Checkpoints survive the connection.** Clear them at the beginning. *Tested* (control run).
+- **No `-warp` when something is moved by hand**: a game is over in a second.
+
 ## Testing on the C64
 
 - **Show that the test can fail.** Run it once without the protection it checks.

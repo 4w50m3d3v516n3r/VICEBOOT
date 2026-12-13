@@ -1,0 +1,110 @@
+Binary monitor: AUTOSTART_IMAGE (0xde), a disk image from another machine
+
+AUTOSTART (0xdd) takes the name of a file on the machine VICE runs on. A
+development tool on another machine has no way to bring the file there.
+This command carries the image itself.
+
+It opens no new door: the binary monitor has no password, and its DUMP
+command writes files with any name already. This one writes only temporary
+files with names of its own.
+
+Applied by xtask (vice-port/patches/, docs/adr/0044-cargo-c64.md
+addendum 1). Upstreamable; GPL-2.0-or-later like the file.
+
+--- a/src/monitor/monitor_binary.c
++++ b/src/monitor/monitor_binary.c
+@@ -33,7 +33,9 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++#include "archdep.h"
+ #include "archdep_defs.h"
++#include "autostart.h"
+ #include "cmdline.h"
+ #include "drive.h"
+ #include "interrupt.h"
+@@ -123,6 +125,7 @@
+     e_MON_CMD_QUIT = 0xbb,
+     e_MON_CMD_RESET = 0xcc,
+     e_MON_CMD_AUTOSTART = 0xdd,
++    e_MON_CMD_AUTOSTART_IMAGE = 0xde,
+ };
+ typedef enum t_binary_command BINARY_COMMAND;
+ 
+@@ -172,6 +175,7 @@
+     e_MON_RESPONSE_QUIT = 0xbb,
+     e_MON_RESPONSE_RESET = 0xcc,
+     e_MON_RESPONSE_AUTOSTART = 0xdd,
++    e_MON_RESPONSE_AUTOSTART_IMAGE = 0xde,
+ };
+ typedef enum t_binary_response BINARY_RESPONSE;
+ 
+@@ -790,6 +794,58 @@
+     }
+ 
+     monitor_binary_response(0, e_MON_RESPONSE_AUTOSTART, e_MON_ERR_OK, command->request_id, NULL);
++}
++
++/* Like AUTOSTART, for a client on another machine: the body has the image
++   itself, not the name of a file here. RU|II|data: run after loading, index
++   of the file in the image (0: the first), the rest is the image. It is kept in a temporary
++   file until the next one comes. Unlike AUTOSTART it doesn't come back to
++   the monitor when the program was loaded. */
++static void monitor_binary_process_autostart_image(binary_command_t *command)
++{
++    static char *last = NULL;
++    const size_t header_size = 3;
++    unsigned char *body = command->body;
++    char *name = NULL;
++    size_t size;
++    FILE *f;
++    int ok;
++
++    if (command->length <= header_size) {
++        monitor_binary_error(e_MON_ERR_CMD_INVALID_LENGTH, command->request_id);
++        return;
++    }
++    size = command->length - header_size;
++
++    f = archdep_mkstemp_fd(&name, "wb");
++    if (f == NULL) {
++        monitor_binary_error(e_MON_ERR_CMD_FAILURE, command->request_id);
++        return;
++    }
++    ok = fwrite(&body[header_size], 1, size, f) == size;
++    /* not "ok && ...": the file has to be closed in any case */
++    if (fclose(f) != 0) {
++        ok = 0;
++    }
++
++    if (!ok || mon_autostart(name, little_endian_to_uint16(&body[1]), !!body[0]) < 0) {
++        log_error(LOG_DEFAULT, "monitor binary autostart image: %s",
++                  ok ? "not an image that can be started" : "cannot write the temporary file");
++        archdep_remove(name);
++        lib_free(name);
++        monitor_binary_error(e_MON_ERR_CMD_FAILURE, command->request_id);
++        return;
++    }
++    autostart_trigger_monitor(0);
++
++    /* The drive has the new image now, so the old one can go. */
++    if (last != NULL) {
++        archdep_remove(last);
++        lib_free(last);
++    }
++    last = name;
++
++    monitor_binary_response(0, e_MON_RESPONSE_AUTOSTART_IMAGE, e_MON_ERR_OK, command->request_id, NULL);
+ }
+ 
+ static void monitor_binary_process_registers_get(binary_command_t *command)
+@@ -1841,6 +1897,9 @@
+     } else if (command_type == e_MON_CMD_AUTOSTART) {
+         monitor_binary_process_autostart(&command);
+ 
++    } else if (command_type == e_MON_CMD_AUTOSTART_IMAGE) {
++        monitor_binary_process_autostart_image(&command);
++
+     } else {
+         monitor_binary_error(e_MON_ERR_CMD_INVALID_TYPE, command.request_id);
+         log_message(LOG_DEFAULT,

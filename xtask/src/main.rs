@@ -28,6 +28,7 @@ mod release;
 mod mos;
 mod c64examples;
 mod c64rs;
+mod c64run;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -456,9 +457,7 @@ fn vice_keyboard_monitor_case(name: &str, fw: Fw, img: &Path, port: u16) -> Case
                 Err(_) => std::thread::sleep(Duration::from_millis(500)),
             }
         };
-        let mem = mon.read_memory(0x0400, 0x07E7)?;
-        mon.exit()?;
-        Ok(vicemon::screen_text(&mem))
+        vicemon::screen(&mut mon)
     });
     let (ok, detail) = match run {
         Err(e) => (false, e),
@@ -1817,6 +1816,12 @@ fn qemu_suite(results: &mut Results, parallel: usize) -> R<()> {
             jobs.push(job(&name, vec![img.clone()], move || Ok(vice_keyboard_monitor_case(&n, fw, &img, runner::port()))));
         }
     }
+    // 1d'. `cargo c64 run --target`: a program and a disk over the network.
+    let name = "c64rs-run-viceboot-bios";
+    if selected(name) {
+        let img = im.base(&k, "viceboot")?;
+        jobs.push(job(name, vec![img.clone()], move || Ok(c64run::viceboot_case(name, Fw::Bios, &img, runner::port()))));
+    }
     // 1d'. VICE's text monitor, switched on in the menu (one firmware is enough).
     let name = "vice-text-monitor-bios";
     if selected(name) {
@@ -2827,7 +2832,7 @@ fn cmd_quick(mut o: TestOpts) -> R<()> {
 /// Areas for `test quick`: (name, source paths it covers, case-name texts).
 /// `core` is for kernel files no other area claims.
 const AREAS: &[(&str, &[&str], &[&str])] = &[
-    ("c64", &["c64-rs/", "cargo-c64/", "xtask/src/mos.rs", "xtask/src/c64rs.rs", "xtask/src/c64examples.rs"], &["c64rs-"]),
+    ("c64", &["c64-rs/", "cargo-c64/", "xtask/src/mos.rs", "xtask/src/c64rs.rs", "xtask/src/c64examples.rs", "xtask/src/c64run.rs"], &["c64rs-"]),
     (
         "net",
         &["kernel/src/net/", "userland/nettests/", "xtask/src/nethost.rs", "xtask/src/sockhost.rs", "tools/rx_blaster.py"],
@@ -2838,7 +2843,7 @@ const AREAS: &[(&str, &[&str], &[&str])] = &[
     (
         "vice",
         &["vice-port/", "vice/", "kernel/src/vicerun.rs", "kernel/src/romset.rs", "shared/romset/", "xtask/src/release.rs", "README", "xtask/src/vice.rs", "xtask/src/c64media.rs", "xtask/src/testprogs.rs", "xtask/src/vicemon.rs", "xtask/src/wic64test.rs", "xtask/src/screenshot.rs"],
-        &["ktest-vice", "vice-", "ktest-wic64", "ktest-testprogs", "debug-console-vice", "harness-rejects-wrong-screenshot", "nonic-", "release-"],
+        &["ktest-vice", "vice-", "ktest-wic64", "ktest-testprogs", "debug-console-vice", "harness-rejects-wrong-screenshot", "nonic-", "release-", "c64rs-run-"],
     ),
     ("user", &["kernel/src/user/", "userland/", "xtask/src/userland.rs", "xtask/src/musl.rs", "xtask/src/cxx.rs"], &["ktest-user-", "ktest-usernet", "ktest-vicerun", "ktest-vice-", "nonic-"]),
     (

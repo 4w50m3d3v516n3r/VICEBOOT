@@ -110,6 +110,7 @@ fn readme(name: &str) -> String {
         "# {name}\n\n\
          A program for the Commodore 64.\n\n\
          ```sh\n\
+         cargo c64 run            # builds it and starts it in VICE\n\
          cargo c64 build          # makes target/c64/{name}.prg and shows how big it is\n\
          cargo c64 build --d64    # also target/c64/{name}.d64, a disk with the program\n\
          ```\n\n\

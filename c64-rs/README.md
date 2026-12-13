@@ -41,15 +41,19 @@ Now make a program, anywhere you like:
 ```sh
 cargo c64 new my-game --template game
 cd my-game
-cargo c64 build
+cargo c64 run
 ```
 
-The first `build` downloads the compiler for the C64's processor, about 300 MB; that takes a
-few minutes, once. At the end it tells you where your program is: `target/c64/my-game.prg`.
+This builds the game and starts it in [VICE](https://vice-emu.sourceforge.io), the C64 emulator,
+if you have it; VICE for Windows is fine, also from WSL2. If the tool doesn't find it, tell it
+the place: `export C64_VICE=/mnt/c/vice/bin/x64sc.exe`.
 
-A `.prg` file is a C64 program. Drop it onto the window of
-[VICE](https://vice-emu.sourceforge.io), the C64 emulator, and it starts. On a real
-C64 you load it from a disk or an SD card adapter and type `RUN`.
+The first time, it downloads the compiler for the C64's processor, about 300 MB; that takes a
+few minutes, once. Your program is then in `target/c64/my-game.prg`.
+
+A `.prg` file is a C64 program. You can also drop it onto VICE's window, or give it to
+friends. On a real C64 you load it from a disk or an SD card adapter and type `RUN`.
+`cargo c64 build` makes the file without starting it.
 
 There are four templates to begin with. Each is a complete program in one file,
 `src/main.rs`, made to be changed:
@@ -94,6 +98,22 @@ name = "level1"            # on the disk
 The program reads it with `file::load("level1", &mut buffer)`. For a text that it reads line by
 line with `File::open`, add `type = "text"`: the C64 has its own codes for letters, and the
 tool translates.
+
+### On a VICEBOOT machine
+
+Do you have a PC that starts as a C64, with VICEBOOT? Send your program there:
+
+```sh
+cargo c64 run --target 192.168.1.50
+```
+
+The machine shows its address in the menu under Network. The C64 is switched off and on, and
+your program starts a few seconds later. If `Cargo.toml` has files for the disk, the whole disk
+goes over and lands in drive 8. What your program saves there is gone when the next disk comes
+or the PC is switched off: it is only in the PC's memory.
+
+This uses VICE's "binary monitor", a remote control **without a password**: whoever is in your
+network can use it. You can switch it off in the same menu.
 
 ## Build and start the examples
 
@@ -145,7 +165,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-sys`](c64-sys/src/lib.rs) | The chips: graphics (`vic`), sound (`sid`), timers and ports (`cia`), the processor (`cpu`). |
 | [`c64-mem`](c64-mem/src/lib.rs) | Memory: which part is free, own characters and sprites, switching off the built-in ROMs. |
 | [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |
-| [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new` and `build`. |
+| [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build` and `run`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 
 Everything in the documentation is tested: each code block compiles, each example and

@@ -47,3 +47,16 @@ have. Options when we get there (Phase 6/9):
   + reboot; WSL2 is unavailable meanwhile, so those runs would have to be started from Windows),
 - or try VirtualBox's own settings for NEM (to be researched).
 No decision needed now.
+
+## Q6 (not blocking): Should the binary monitor be off by default?
+
+SPEC §6 wants a "Developer mode", **off** by default, for VICE's binary monitor on the network, because
+it has no password: anyone in your network can read and change the C64, and write files on the
+VICEBOOT stick. Since ADR 0019 it is **on** by default, so that tools reach the machine at once.
+`cargo c64 run --target` needs it.
+
+- **Off by default** (recommended, as the SPEC says): safer in shared networks; you switch it on
+  once in the menu under Network, and the setting stays.
+- **On by default** (as now): `cargo c64 run --target` works on a fresh stick.
+
+Until you decide it stays on.

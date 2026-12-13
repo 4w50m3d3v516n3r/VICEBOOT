@@ -239,13 +239,27 @@ fn template_picture(name: &str) -> PathBuf {
 }
 
 /// `cargo c64 ...` in `dir`, as a user starts it.
-fn cargo_c64(dir: &Path, args: &[&str]) -> R<String> {
+pub fn cargo_c64(dir: &Path, args: &[&str]) -> R<String> {
     let tool = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     run(Command::new(tool).current_dir(root()).args(["build", "-q", "-p", "cargo-c64"]))?;
     // Beside this program: cargo puts both into the same folder.
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = me.parent().expect("is a file").join("cargo-c64");
     crate::util::output(Command::new(&exe).current_dir(dir).env("CARGO_TARGET_DIR", target_dir()).arg("c64").args(args))
+}
+
+/// Makes a project from a template in `dir`, as a user does; gives its folder. `app` gets a
+/// file from the PC for its disk: the C64 must find the first note in it.
+pub fn new_project(dir: &Path, package: &str, template: &str) -> R<PathBuf> {
+    cargo_c64(dir, &["new", package, "--template", template])?;
+    let project = dir.join(package);
+    if template == "app" {
+        let put = |f: &str, t: String| std::fs::write(project.join(f), t).map_err(|e| format!("{f}: {e}"));
+        put("first.txt", "call ada\n".into())?;
+        let manifest = std::fs::read_to_string(project.join("Cargo.toml")).map_err(|e| e.to_string())?;
+        put("Cargo.toml", manifest + "\n[[package.metadata.c64.files]]\npath = \"first.txt\"\nname = \"notes\"\n")?;
+    }
+    Ok(project)
 }
 
 /// Makes a project from a template in an empty folder, builds it and runs its disk. Gives
@@ -255,15 +269,7 @@ fn run_template(name: &str) -> R<(Shown, String, Vec<u8>)> {
     mkdirs(&dir)?;
     let package = format!("my-{name}");
     let _ = std::fs::remove_dir_all(dir.join(&package));
-    cargo_c64(&dir, &["new", &package, "--template", name])?;
-    if name == "app" {
-        // A file from the PC on the disk: the C64 must find the first note in it.
-        let put = |f: &str, t: String| std::fs::write(dir.join(&package).join(f), t).map_err(|e| format!("{f}: {e}"));
-        put("first.txt", "call ada\n".into())?;
-        let manifest = std::fs::read_to_string(dir.join(&package).join("Cargo.toml")).map_err(|e| e.to_string())?;
-        put("Cargo.toml", manifest + "\n[[package.metadata.c64.files]]\npath = \"first.txt\"\nname = \"notes\"\n")?;
-    }
-    let said = cargo_c64(&dir.join(&package), &["build", "--d64"])?;
+    let said = cargo_c64(&new_project(&dir, &package, name)?, &["build", "--d64"])?;
     let disk = cache().join("c64rs-runs").join(format!("template-{name}.d64"));
     mkdirs(disk.parent().expect("has a folder"))?;
     crate::util::copy(&target_dir().join("c64").join(format!("{package}.d64")), &disk)?;
@@ -532,6 +538,9 @@ pub fn suite(results: &mut Results) {
         if selected(&name) {
             push(name.clone(), timed(&name, &|| check_template(t)));
         }
+    }
+    if selected("c64rs-run-linux") {
+        push("c64rs-run-linux".into(), timed("c64rs-run-linux", &crate::c64run::linux));
     }
     let list = match examples() {
         Ok(l) => l,

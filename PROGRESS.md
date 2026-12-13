@@ -509,11 +509,16 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] **S4a `new` and `build`** (2026-12-13): four templates (`hello`, `demo`, `game`, `app`), each made,
     built, started from its disk and compared with its picture (`c64rs-template-*`); memory map
     and size per crate; own D64 writer, now also used by `xtask`; `c64::joystick` (test
-    `c64_joystick`: port 1; port 2 not tested yet). Installation and first build
+    `c64_joystick`: port 1; port 2 since S4b1). Installation and first build
     tried once by hand as in the guide, with an empty cache (the first place of the tool, inside
     `c64-rs/`, failed there). Not tested: real hardware. Slow: `screen::print` takes more than a frame for 40
     characters (measured in `demo`), to be improved.
-  - [ ] S4b `run` (`--local`; network to VICEBOOT via the binary monitor) and `debug`.
+  - [x] **S4b1 `run`** (2026-12-13, ADR 0044 addendum 1): in VICE on the PC, or with `--target` on a
+    VICEBOOT machine over the network, programs and disks (`c64rs-run-linux`,
+    `c64rs-run-viceboot-bios`); joystick in port 2 tested. VICE for Windows from WSL2 tried once by
+    hand. Not tested: a real VICEBOOT PC. Release v0.1.0 takes programs, but not disks (it lacks
+    the VICE patch).
+  - [ ] S4b2 `debug`.
   - [ ] S4c `test`.
   - [ ] S4d code and data at `$E000`.
 - [ ] **S5 c64lib port** (common, chipset, text, copper64) with `docs/c64lib-coverage.md` at 100 %.

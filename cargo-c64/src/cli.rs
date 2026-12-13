@@ -1,11 +1,14 @@
 //! The commands.
 
 use std::path::Path;
+use std::time::Duration;
 
+use crate::monitor::Monitor;
 use crate::new::TEMPLATES;
 use crate::project::{Program, Project, What};
 use crate::report::thousands;
-use crate::{R, new, toolchain};
+use crate::run::Start;
+use crate::{R, new, run, toolchain};
 
 fn help() -> String {
     let mut t = String::from(
@@ -24,9 +27,15 @@ fn help() -> String {
       --example <name>             an example of the package instead of its program
       -p <package>                 which package, if there are several
 
+  cargo c64 run                    compile it and start it in VICE on this PC
+      --target <address>           start it on a VICEBOOT machine: its IP address or name
+      --d64, --prg                 start the disk, or only the program. Without it: the disk,
+                                   if Cargo.toml has files for it
+      --example, -p                as with build
+
 Begin with:  cargo c64 new my-program
              cd my-program
-             cargo c64 build
+             cargo c64 run
 "
 }
 
@@ -53,6 +62,38 @@ fn option(arg: &str) -> &str {
 
 fn unknown(command: &str, arg: &str) -> String {
     format!("cargo c64 {command} doesn't know \"{arg}\". See: cargo c64 help")
+}
+
+/// What the command line of `run` says.
+#[derive(Debug, Default, PartialEq)]
+pub struct RunArgs {
+    pub build: BuildArgs,
+    /// The program without a disk, even if there are files for one.
+    pub prg: bool,
+    /// Another machine; None: VICE on this PC.
+    pub target: Option<String>,
+}
+
+fn run_args(args: &[String]) -> R<RunArgs> {
+    let mut r = RunArgs::default();
+    let (mut others, mut local) = (Vec::new(), false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match option(a) {
+            "--target" => r.target = Some(value(a, &mut it)?.into()),
+            "--local" => local = true,
+            "--prg" => r.prg = true,
+            _ => others.push(a.clone()),
+        }
+    }
+    if local && r.target.is_some() {
+        return Err("--local is this PC and --target another machine: choose one".into());
+    }
+    r.build = build_args(&others).map_err(|e| e.replace("cargo c64 build doesn't", "cargo c64 run doesn't"))?;
+    if r.prg && r.build.d64 {
+        return Err("--prg starts the program without a disk and --d64 with one: choose one".into());
+    }
+    Ok(r)
 }
 
 fn build_args(args: &[String]) -> R<BuildArgs> {
@@ -84,11 +125,12 @@ pub fn main(args: &[String]) -> R<()> {
     match command {
         "new" => cmd_new(rest),
         "build" => cmd_build(&build_args(rest)?),
+        "run" => cmd_run(&run_args(rest)?),
         "help" | "--help" | "-h" => {
             print!("{}", help());
             Ok(())
         }
-        _ => Err(format!("there is no command \"{command}\". There are: new, build, help")),
+        _ => Err(format!("there is no command \"{command}\". There are: new, build, run, help")),
     }
 }
 
@@ -104,7 +146,7 @@ fn cmd_new(args: &[String]) -> R<()> {
     }
     let name = name.unwrap_or("");
     new::create(Path::new("."), name, template, &new::sdk())?;
-    println!("Made the folder {name}. Your program is in {name}/src/main.rs\n\nNow:  cd {name}\n      cargo c64 build");
+    println!("Made the folder {name}. Your program is in {name}/src/main.rs\n\nNow:  cd {name}\n      cargo c64 run        (or only: cargo c64 build)");
     Ok(())
 }
 
@@ -114,6 +156,39 @@ fn cmd_build(b: &BuildArgs) -> R<()> {
     let project = Project::open(&tc, &here, b.package.as_deref())?;
     for p in project.build(&tc, &b.what)? {
         show(&project, &p, b.d64)?;
+    }
+    Ok(())
+}
+
+fn cmd_run(r: &RunArgs) -> R<()> {
+    let tc = toolchain::ensure()?;
+    let here = std::env::current_dir().map_err(|e| format!("the current folder: {e}"))?;
+    let project = Project::open(&tc, &here, r.build.package.as_deref())?;
+    let programs = project.build(&tc, &r.build.what)?;
+    let [p] = &programs[..] else {
+        return Err(format!("{} has several programs; only packages with one can be started", project.name));
+    };
+    if let Some(problem) = p.report.problem() {
+        println!("\n{}", p.report.text(&p.name.replace('-', "_")));
+        return Err(problem);
+    }
+    let disk = if r.build.d64 || (!r.prg && !project.files.is_empty()) { Some(project.disk(p)?.0) } else { None };
+    let file = disk.as_ref().unwrap_or(&p.prg);
+    let slow = if disk.is_some() { ". It comes from the disk, which takes a while" } else { "" };
+    match &r.target {
+        None => {
+            let vice = run::find_vice()?;
+            run::start_here(&vice, file, &project.out().join("vice.log"))?;
+            println!("{} runs in VICE{slow}", p.name);
+        }
+        Some(t) => {
+            let mut m = Monitor::connect(t, Duration::from_secs(10))?;
+            match &disk {
+                None => run::start(&mut m, &Start::Program(&p.data))?,
+                Some(d) => run::start(&mut m, &Start::Disk(&std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()))?))?,
+            }
+            println!("{} runs on {t}{slow}", p.name);
+        }
     }
     Ok(())
 }
@@ -150,6 +225,19 @@ mod tests {
         assert!(build_args(&args("--example")).unwrap_err().contains("--example needs something"));
         assert!(build_args(&args("--example --d64")).unwrap_err().contains("--example needs something"));
         assert!(build_args(&args("--disk")).unwrap_err().contains("doesn't know \"--disk\""));
+    }
+
+    #[test]
+    fn run_options() {
+        assert_eq!(run_args(&[]).unwrap(), RunArgs::default());
+        let r = run_args(&args("--target 10.0.0.7 --d64 -p x")).unwrap();
+        assert_eq!((r.target.as_deref(), r.build.d64, r.build.package.as_deref(), r.prg), (Some("10.0.0.7"), true, Some("x"), false));
+        assert_eq!(run_args(&args("--local")).unwrap(), RunArgs::default());
+        assert!(run_args(&args("--prg")).unwrap().prg);
+        assert!(run_args(&args("--target")).unwrap_err().contains("--target needs something"));
+        assert!(run_args(&args("--local --target a")).unwrap_err().contains("choose one"));
+        assert!(run_args(&args("--prg --d64")).unwrap_err().contains("choose one"));
+        assert!(run_args(&args("--fast")).unwrap_err().contains("cargo c64 run doesn't know \"--fast\""));
     }
 
     #[test]
