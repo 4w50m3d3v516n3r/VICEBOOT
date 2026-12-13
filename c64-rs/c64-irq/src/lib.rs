@@ -68,7 +68,7 @@
 use c64_mem::{Area, ZeroPage, current, without_irqs};
 use c64_sys::cia::{CIA1, CIA2, Cia, CiaInterrupts, ControlA, ControlB};
 use c64_sys::map;
-use c64_sys::vic::{self, Control1, Interrupts};
+use c64_sys::vic::{self, Control1, Control2, Interrupts, Mode};
 
 unsafe extern "C" {
     fn c64_irq_entry_ram();
@@ -468,6 +468,27 @@ pub fn modify_control1(f: impl FnOnce(Control1) -> Control1) {
         // SAFETY: a byte the entry code writes; IRQs are blocked.
         let bit8 = Control1::from_bits_retain(unsafe { core::ptr::addr_of!(c64_irq_compare8).read_volatile() } & 0x80);
         vic::CONTROL1.modify(|c| (f(c) - Control1::RASTER8) | bit8);
+    })
+}
+
+/// [`vic::set_mode`] for programs with raster interrupts, and for the functions they call.
+///
+/// Half picture, half text: the example `picture_and_text` is a complete program.
+///
+/// ```ignore
+/// extern "C" fn picture() {
+///     irq::set_mode(vic::Mode::Bitmap);
+/// }
+/// extern "C" fn text() {
+///     irq::set_mode(vic::Mode::Text);
+/// }
+/// static TABLE: [Raster; 2] = [Raster::new(20, picture), Raster::new(150, text)];
+/// irq::set_rasters(&TABLE);
+/// ```
+pub fn set_mode(mode: Mode) {
+    critical(|| {
+        vic::CONTROL2.modify(|c| (c - Control2::MULTICOLOR) | mode.control2());
+        modify_control1(|c| (c - Control1::EXTENDED_COLOR - Control1::BITMAP) | mode.control1());
     })
 }
 

@@ -538,7 +538,11 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     Full QEMU suite on a79e3bc: 229 of 229.
   - [x] A sample in the documentation for each of the 611 entries of the API (owner, 2026-12-13), and
     a test for it, `c64rs-doc-samples` (ADR 0042 addendum).
-  - [ ] S5c chipset · S5d text · S5e copper64
+    Full QEMU suite on a586385: 230 of 230.
+  - [x] **S5c `chipset`** (2026-12-13, ADR 0046): all 166 entries. New: `vic::Mode`, `set_mode` (also in
+    `irq`), `shape::sprite`, `multicolor_sprite`, `rotate_*`, `screen::cell`, the lines of the screen;
+    examples `picture_and_text` and `waterfall` (`chipset_*`, `machine_c64lib`). Not tested: a real C64.
+  - [ ] S5d text · S5e copper64
 - [ ] **S6 `c64-gfx`, `c64-sound`.**
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource

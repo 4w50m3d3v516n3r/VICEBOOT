@@ -1,4 +1,4 @@
-//! Draw characters and other shapes as text in your program.
+//! Draw characters and sprites as text in your program, and move the dots of a character.
 //!
 //! The compiler turns the text into bytes, so it costs nothing on the C64. The example
 //! `own_characters` of `c64-mem` uses it.
@@ -26,10 +26,14 @@
 /// assert_eq!(shape::hires("#......#"), 0b1000_0001);
 /// ```
 pub const fn hires(row: &str) -> u8 {
-    let row = row.as_bytes();
     assert!(row.len() == 8, "shape: a row of normal dots needs 8 characters");
-    let (mut byte, mut i) = (0, 0);
-    while i < 8 {
+    eight(row.as_bytes(), 0)
+}
+
+/// The 8 dots from place `at` on.
+const fn eight(row: &[u8], at: usize) -> u8 {
+    let (mut byte, mut i) = (0, at);
+    while i < at + 8 {
         assert!(row[i] != b' ', "shape: write . for the background, not a space");
         byte = byte << 1 | (row[i] != b'.') as u8;
         i += 1;
@@ -53,10 +57,14 @@ pub const fn hires(row: &str) -> u8 {
 /// assert_eq!(shape::multicolor(".+o#"), 0b00_01_10_11);
 /// ```
 pub const fn multicolor(row: &str) -> u8 {
-    let row = row.as_bytes();
     assert!(row.len() == 4, "shape: a row of multicolour dots needs 4 characters");
-    let (mut byte, mut i) = (0, 0);
-    while i < 4 {
+    four(row.as_bytes(), 0)
+}
+
+/// The 4 wide dots from place `at` on.
+const fn four(row: &[u8], at: usize) -> u8 {
+    let (mut byte, mut i) = (0, at);
+    while i < at + 4 {
         let dot = match row[i] {
             b'.' => 0,
             b'+' => 1,
@@ -114,4 +122,154 @@ pub const fn multicolor_character(rows: [&str; 8]) -> [u8; 8] {
         i += 1;
     }
     c
+}
+
+/// A sprite of 21 rows with 24 dots each. See [`hires`]. The example `bouncing_ball` of
+/// `c64-sys` uses it.
+///
+/// ```ignore
+/// static SHIP: [u8; 63] = shape::sprite([
+///     "...........##...........",
+///     "...........##...........",
+///     "..........####..........",
+///     "..........####..........",
+///     "..........####..........",
+///     ".........######.........",
+///     ".........######.........",
+///     ".........##..##.........",
+///     ".........##..##.........",
+///     "........###..###........",
+///     "........########........",
+///     "........########........",
+///     ".......##########.......",
+///     ".....##############.....",
+///     "...##################...",
+///     ".######################.",
+///     "########################",
+///     "####....########....####",
+///     "##.......######.......##",
+///     ".........#.##.#.........",
+///     "...........##...........",
+/// ]);
+/// VideoLayout::START.load_sprite(Sprite::S0, 0x0340, &SHIP);
+/// ```
+pub const fn sprite(rows: [&str; 21]) -> [u8; 63] {
+    let (mut s, mut i) = ([0; 63], 0);
+    while i < 63 {
+        let row = rows[i / 3].as_bytes();
+        assert!(row.len() == 24, "shape: a row of a sprite needs 24 characters");
+        s[i] = eight(row, i % 3 * 8);
+        i += 1;
+    }
+    s
+}
+
+/// A sprite of 21 rows with 12 wide dots each, in up to 3 colours. See [`multicolor`] for the
+/// signs, and `vic::SPRITE_MULTICOLOR` for the colours.
+///
+/// ```ignore
+/// static MAN: [u8; 63] = shape::multicolor_sprite([
+///     "............",
+///     "....####....",
+///     "..########..",
+///     ".##########.",
+///     ".##++##++##.",
+///     "##++++++++##",
+///     "##+.+##+.+##",
+///     "##++++++++##",
+///     "###++++++###",
+///     "####++++####",
+///     ".##########.",
+///     "..########..",
+///     "....oooo....",
+///     "..oooooooo..",
+///     ".oooooooooo.",
+///     ".oo.oooo.oo.",
+///     ".oo.oooo.oo.",
+///     "....oooo....",
+///     "...oo..oo...",
+///     "...oo..oo...",
+///     "..###..###..",
+/// ]);
+/// VideoLayout::START.load_sprite(Sprite::S0, 0x0340, &MAN);
+/// vic::SPRITE_MULTICOLOR.write(vic::Sprites::S0);
+/// vic::SPRITE_MULTICOLOR0.write(Color::LightRed); // the dots `+`: his face
+/// vic::set_sprite_color(Sprite::S0, Color::Blue); // the dots `o`: his clothes
+/// vic::SPRITE_MULTICOLOR1.write(Color::Brown); // the dots `#`: hat and shoes
+/// ```
+pub const fn multicolor_sprite(rows: [&str; 21]) -> [u8; 63] {
+    let (mut s, mut i) = ([0; 63], 0);
+    while i < 63 {
+        let row = rows[i / 3].as_bytes();
+        assert!(row.len() == 12, "shape: a row of a multicolour sprite needs 12 characters");
+        s[i] = four(row, i % 3 * 4);
+        i += 1;
+    }
+    s
+}
+
+/// Moves the dots of a character to the right by one. What leaves it on the right comes in on
+/// the left: put the character side by side, and something flows without an end. Once per frame
+/// is enough for water, clouds or stars, and all places with this character move at once.
+///
+/// In multicolour characters a dot is two bits wide: call it twice.
+///
+/// The example `waterfall` is a complete program.
+///
+/// ```ignore
+/// let mut cloud = shape::character([
+///     "........",
+///     "..###...",
+///     ".#####..",
+///     "########",
+///     "########",
+///     ".######.",
+///     "........",
+///     "........",
+/// ]);
+/// // Character 1 of a set of your own, at $3000.
+/// for _ in 0..100 {
+///     shape::rotate_right(&mut cloud);
+///     vic::wait_frames(2);
+///     mem::ram_copy_in(0x3000 + 8, &cloud);
+/// }
+/// ```
+pub fn rotate_right(character: &mut [u8; 8]) {
+    for row in character {
+        *row = row.rotate_right(1);
+    }
+}
+
+/// Moves the dots of a character to the left by one. See [`rotate_right`].
+///
+/// ```ignore
+/// let mut arrow = shape::character(["...#....", "..##....", ".#######", "########", ".#######", "..##....", "...#....", "........"]);
+/// shape::rotate_left(&mut arrow);
+/// ```
+pub fn rotate_left(character: &mut [u8; 8]) {
+    for row in character {
+        *row = row.rotate_left(1);
+    }
+}
+
+/// Moves the dots of a character down by one row; the last row comes to the top. See
+/// [`rotate_right`].
+///
+/// ```ignore
+/// let mut rain = shape::character(["..#.....", "..#.....", "........", "......#.", "......#.", "........", "#.......", "#......."]);
+/// shape::rotate_down(&mut rain);
+/// ```
+pub fn rotate_down(character: &mut [u8; 8]) {
+    c64_mem::rotate_right(character);
+}
+
+/// Moves the dots of a character up by one row; the first row comes to the bottom. See
+/// [`rotate_right`].
+///
+/// ```ignore
+/// let mut smoke = shape::character(["..##....", "...##...", "....##..", "...##...", "..##....", ".##.....", "..##....", "...##..."]);
+/// shape::rotate_up(&mut smoke);
+/// ```
+pub fn rotate_up(character: &mut [u8; 8]) {
+    c64_mem::rotate_left(character);
 }

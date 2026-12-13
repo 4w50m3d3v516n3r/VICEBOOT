@@ -23,6 +23,14 @@ real C64 yet.
 - **`$D011` bit 7 is two things**: bit 8 of the beam's line when read, bit 8 of
   the compare line when written. Read-change-write moves the raster interrupt by
   256 lines. Use `c64_irq::modify_control1`. *Tested* (`irq_raster`).
+- **A collision tells the mode.** Sprites collide only with foreground dots. In the multicolour modes
+  the pair `01` is background, and with four background colours character 65 looks like 1. So a
+  program can test what the VIC draws without seeing it. *Tested* (`chipset_modes`).
+- **The screen is lines 51 to 250**, and a sprite appears one line below its Y position. *Tested*
+  (`chipset_modes`).
+- **A raster function starts 4 to 5 lines late** (`Raster::new`), and changing mode and memory takes
+  about 3 more. Leave an empty row of text for it, and ask 5 lines earlier. *Tested*: the first
+  version of `picture_and_text` had a stray line.
 - **Unused bits of `$D019` and `$D01A` read as 1.** Mask them before comparing
   with 0. *Tested* (ADR 0040: a fast path that was never taken).
 - **A bad line takes about 40 cycles** from the CPU; it moves the code after it by

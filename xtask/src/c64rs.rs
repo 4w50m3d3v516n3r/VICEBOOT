@@ -81,10 +81,10 @@ pub fn build() -> R<Vec<(String, PathBuf)>> {
 }
 
 /// The machines a program runs on: case name suffix and x64sc options. PAL;
-/// the stable raster tests also on the two NTSC VICs (65 and 64 cycles per
-/// line).
+/// the stable raster tests and the one that asks for the machine also on the two NTSC VICs
+/// (65 and 64 cycles per line).
 fn machines(program: &str) -> &'static [(&'static str, &'static [&'static str])] {
-    if program.starts_with("irq_stable") {
+    if program.starts_with("irq_stable") || program.starts_with("machine_") {
         &[("", &[]), ("-ntsc", &["-ntsc"]), ("-ntscold", &["-ntscold"])]
     } else {
         &[("", &[])]

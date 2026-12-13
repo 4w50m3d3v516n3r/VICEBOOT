@@ -253,9 +253,11 @@ something in each: another colour, another speed, another tune.
 | ![start_counter](c64-kernal/examples/start_counter.png) | **[start_counter](c64-kernal/examples/start_counter.rs)**: a file on the disk: the program knows how many times you have started it. High scores work the same way. |
 | ![sine_wave](c64-kernal/examples/sine_wave.png) | **[sine_wave](c64-kernal/examples/sine_wave.rs)**: numbers with decimals, calculated by the BASIC in the C64's ROM. |
 | ![two_colors](c64-irq/examples/two_colors.png) | **[two_colors](c64-irq/examples/two_colors.rs)**: two background colours at once, with a raster interrupt: the trick behind most C64 games. |
+| ![picture_and_text](c64-irq/examples/picture_and_text.png) | **[picture_and_text](c64-irq/examples/picture_and_text.rs)**: a picture of single dots above, text below. Adventure games look like this. |
 | ![stopwatch](c64-irq/examples/stopwatch.png) | **[stopwatch](c64-irq/examples/stopwatch.rs)**: a function that runs 100 times per second beside your program. |
 | ![back_to_basic](c64/examples/back_to_basic.png) | **[back_to_basic](c64/examples/back_to_basic.rs)**: a program that ends, and leaves the C64 as it found it. |
 | ![own_characters](c64-mem/examples/own_characters.png) | **[own_characters](c64-mem/examples/own_characters.rs)**: characters you draw yourself. Whole landscapes are made of them. |
+| ![waterfall](c64lib-common/examples/waterfall.png) | **[waterfall](c64lib-common/examples/waterfall.rs)**: characters that move: half of the screen flows, and only 24 bytes change. |
 | ![packed_picture](c64lib-common/examples/packed_picture.png) | **[packed_picture](c64lib-common/examples/packed_picture.rs)**: a picture of 720 bytes that needs only 125 in the program. |
 | ![title_under_kernal](c64-mem/examples/title_under_kernal.png) | **[title_under_kernal](c64-mem/examples/title_under_kernal.rs)**: a title picture in the memory under the KERNAL, so that it takes none from the program. |
 | ![free_memory](c64-mem/examples/free_memory.png) | **[free_memory](c64-mem/examples/free_memory.rs)**: how much memory you have, and how to share it out. |
@@ -282,7 +284,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |
 | [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run`, `debug` and `test`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
-| [`c64lib-common`](c64lib-common/src/lib.rs) | Characters drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
+| [`c64lib-common`](c64lib-common/src/lib.rs) | Characters and sprites drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
 
 Everything in the documentation is tested: each code block compiles, each example and
 each template runs in VICE, and its picture must be the one you see above. Nothing has been tried on a real

@@ -642,6 +642,112 @@ pub fn raster_line() -> u16 {
     }
 }
 
+/// The first line of the screen, as the raster beam counts. Above it is the border.
+///
+/// ```ignore
+/// vic::wait_line(vic::FIRST_LINE + 10 * 8); // the beam begins to draw row 10 of the text
+/// ```
+pub const FIRST_LINE: u16 = 51;
+/// The last line of the screen.
+///
+/// ```ignore
+/// vic::wait_line(vic::LAST_LINE + 1); // now you can change the picture without flicker
+/// ```
+pub const LAST_LINE: u16 = 250;
+/// How many lines a picture has on a PAL C64 (Europe), with the border and the lines nobody
+/// sees: they count from 0 to 311.
+///
+/// ```ignore
+/// // The time between two pictures, as clock cycles: 63 for each line.
+/// const FRAME: u16 = vic::PAL_LINES * 63; // 19,656
+/// ```
+pub const PAL_LINES: u16 = 312;
+/// How many lines a picture has on an NTSC C64 (America): they count from 0 to 262. (The
+/// very first ones, with the chip 6567R56A, have one less.)
+///
+/// ```ignore
+/// let lines = if kernal::is_pal() { vic::PAL_LINES } else { vic::NTSC_LINES };
+/// ```
+pub const NTSC_LINES: u16 = 263;
+
+/// How the VIC draws the screen: text or a picture, and with how many colours. For
+/// [`set_mode`].
+///
+/// | | Dots | Colours |
+/// |---|---|---|
+/// | `Text` | 8 × 8 in each character | one for each character, one background |
+/// | `MulticolorText` | 4 × 8, twice as wide | up to four in each character, three of them the same everywhere |
+/// | `ExtendedColorText` | 8 × 8 | one for each character, four backgrounds, but only 64 different characters |
+/// | `Bitmap` | 320 × 200, each on its own | two in each field of 8 × 8 |
+/// | `MulticolorBitmap` | 160 × 200, twice as wide | four in each field, one of them the same everywhere |
+///
+/// ```ignore
+/// use c64::vic::Mode;
+/// vic::set_mode(Mode::MulticolorText); // a game's landscape
+/// vic::set_mode(Mode::ExtendedColorText); // a menu with coloured rows
+/// vic::set_mode(Mode::Bitmap); // a drawing with fine lines
+/// vic::set_mode(Mode::MulticolorBitmap); // a colourful title picture
+/// vic::set_mode(Mode::Text); // as at the start
+/// ```
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// Text, as at the start.
+    Text = 0b000,
+    /// Text whose characters can have several colours. A character is drawn this way if its
+    /// colour in the colour RAM has a number of 8 or more; its own colour is then that number
+    /// minus 8. The others stay as they were, so both kinds can be on one screen.
+    MulticolorText = 0b001,
+    /// Every dot on its own. Where the dots are: `VideoLayout::bitmap` in `c64-mem`.
+    Bitmap = 0b010,
+    /// Every dot on its own, in more colours.
+    MulticolorBitmap = 0b011,
+    /// Text on four different background colours: [`BACKGROUND3`] shows how.
+    ExtendedColorText = 0b100,
+}
+
+impl Mode {
+    /// This mode's bits for [`CONTROL1`]: `EXTENDED_COLOR` and `BITMAP`.
+    ///
+    /// ```ignore
+    /// assert_eq!(vic::Mode::Bitmap.control1(), vic::Control1::BITMAP);
+    /// ```
+    #[inline(always)]
+    pub const fn control1(self) -> Control1 {
+        Control1::from_bits_retain((self as u8 & 0b110) << 4)
+    }
+
+    /// This mode's bit for [`CONTROL2`]: `MULTICOLOR`.
+    ///
+    /// ```ignore
+    /// assert_eq!(vic::Mode::MulticolorText.control2(), vic::Control2::MULTICOLOR);
+    /// ```
+    #[inline(always)]
+    pub const fn control2(self) -> Control2 {
+        Control2::from_bits_retain((self as u8 & 0b001) << 4)
+    }
+}
+
+/// Switches between text and picture, and between few and many colours. What the screen
+/// shows then has to be in the memory already.
+///
+/// Call it between two pictures, after [`wait_frames`], or you see half of each for a moment.
+/// While raster interrupts run, and in their functions, use `irq::set_mode` instead.
+///
+/// ```ignore
+/// const PICTURE: VideoLayout = VideoLayout::bitmap(0xC000, 0xE000);
+/// mem::fill(0xE000, 8000, 0b1010_1010); // the dots: thin vertical lines
+/// mem::fill(0xC000, 1000, 0x16); // the colours: white on blue
+/// vic::wait_frames(1);
+/// PICTURE.apply();
+/// vic::set_mode(vic::Mode::Bitmap);
+/// ```
+#[inline]
+pub fn set_mode(mode: Mode) {
+    CONTROL2.modify(|c| (c - Control2::MULTICOLOR) | mode.control2());
+    CONTROL1.modify(|c| (c - Control1::EXTENDED_COLOR - Control1::BITMAP) | mode.control1());
+}
+
 /// Sets the line at which the VIC raises its raster interrupt. The crate
 /// `c64-irq` does this for you, with a table of lines and functions.
 ///

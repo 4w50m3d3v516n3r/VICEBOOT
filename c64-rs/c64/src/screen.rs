@@ -147,6 +147,24 @@ pub fn move_to(column: u8, row: u8) {
     ROW.set(row);
 }
 
+/// The number of a place on the screen: `column` (0–39) and `row` (0–24), counted from the top
+/// left corner, row by row. It is the same for the character and for its colour.
+///
+/// Panics if that is outside the screen (in a `const`: the program doesn't compile).
+///
+/// ```ignore
+/// // A red star in column 10 of row 3. The screen begins at $0400.
+/// const PLACE: u16 = screen::cell(10, 3);
+/// mem::ram_write(0x0400 + PLACE, b'*');
+/// color_ram::write(PLACE, Color::Red);
+/// ```
+#[inline]
+pub const fn cell(column: u8, row: u8) -> u16 {
+    assert!(column < COLUMNS, "screen::cell: the column must be 0 to 39");
+    assert!(row < ROWS, "screen::cell: the row must be 0 to 24");
+    row as u16 * COLUMNS as u16 + column as u16
+}
+
 /// Where the next character goes: (column, row).
 ///
 /// After a character in the last column this is the start of the next row; after

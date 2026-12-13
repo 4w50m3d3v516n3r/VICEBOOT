@@ -130,187 +130,187 @@ Entries: 309
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `CIA1` | constant | | | open |
-| `CIA1_DATA_PORT_A` | constant | | | open |
-| `CIA1_DATA_PORT_B` | constant | | | open |
-| `CIA1_DATA_DIR_A` | constant | | | open |
-| `CIA1_DATA_DIR_B` | constant | | | open |
-| `CIA1_TIMER_A_LO` | constant | | | open |
-| `CIA1_TIMER_A_HI` | constant | | | open |
-| `CIA1_TIMER_B_LO` | constant | | | open |
-| `CIA1_TIMER_B_HI` | constant | | | open |
-| `CIA1_TOD_SEC10` | constant | | | open |
-| `CIA1_TOD_SEC` | constant | | | open |
-| `CIA1_TOD_MIN` | constant | | | open |
-| `CIA1_TOD_HOUR` | constant | | | open |
-| `CIA1_IO_BUFFER` | constant | | | open |
-| `CIA1_IRQ_CONTROL` | constant | | | open |
-| `CIA1_CONTROL_A` | constant | | | open |
-| `CIA1_CONTROL_B` | constant | | | open |
-| `CIA2` | constant | | | open |
-| `CIA2_DATA_PORT_A` | constant | | | open |
-| `CIA2_DATA_PORT_B` | constant | | | open |
-| `CIA2_DATA_DIR_A` | constant | | | open |
-| `CIA2_DATA_DIR_B` | constant | | | open |
-| `CIA2_TIMER_A_LO` | constant | | | open |
-| `CIA2_TIMER_A_HI` | constant | | | open |
-| `CIA2_TIMER_B_LO` | constant | | | open |
-| `CIA2_TIMER_B_HI` | constant | | | open |
-| `CIA2_TOD_SEC10` | constant | | | open |
-| `CIA2_TOD_SEC` | constant | | | open |
-| `CIA2_TOD_MIN` | constant | | | open |
-| `CIA2_TOD_HOUR` | constant | | | open |
-| `CIA2_IO_BUFFER` | constant | | | open |
-| `CIA2_IRQ_CONTROL` | constant | | | open |
-| `CIA2_CONTROL_A` | constant | | | open |
-| `CIA2_CONTROL_B` | constant | | | open |
-| `JOY_UP` | constant | | | open |
-| `JOY_DOWN` | constant | | | open |
-| `JOY_LEFT` | constant | | | open |
-| `JOY_RIGHT` | constant | | | open |
-| `JOY_FIRE` | constant | | | open |
-| `BANK_0` | constant | | | open |
-| `BANK_1` | constant | | | open |
-| `BANK_2` | constant | | | open |
-| `BANK_3` | constant | | | open |
-| `setVICBank` | macro | | | open |
-| `disableCIAInterrupts` | macro | | | open |
+| `CIA1` | constant | `cia::CIA1`, `map::CIA1` | `chipset_c64lib` | done |
+| `CIA1_DATA_PORT_A` | constant | `CIA1.pra()` | `chipset_c64lib` | done |
+| `CIA1_DATA_PORT_B` | constant | `CIA1.prb()` | `chipset_c64lib` | done |
+| `CIA1_DATA_DIR_A` | constant | `CIA1.ddra()` | `chipset_c64lib` | done |
+| `CIA1_DATA_DIR_B` | constant | `CIA1.ddrb()` | `chipset_c64lib` | done |
+| `CIA1_TIMER_A_LO` | constant | `CIA1.timer_a()`, `set_timer_a()` | `sys_cia` | done |
+| `CIA1_TIMER_A_HI` | constant | `CIA1.timer_a()`, `set_timer_a()` | `sys_cia` | done |
+| `CIA1_TIMER_B_LO` | constant | `CIA1.timer_b()`, `set_timer_b()` | `sys_cia` | done |
+| `CIA1_TIMER_B_HI` | constant | `CIA1.timer_b()`, `set_timer_b()` | `sys_cia` | done |
+| `CIA1_TOD_SEC10` | constant | `CIA1.tod()`, `set_tod()`, `set_alarm()` | `sys_cia` | done |
+| `CIA1_TOD_SEC` | constant | `CIA1.tod()`, `set_tod()`, `set_alarm()` | `sys_cia` | done |
+| `CIA1_TOD_MIN` | constant | `CIA1.tod()`, `set_tod()`, `set_alarm()` | `sys_cia` | done |
+| `CIA1_TOD_HOUR` | constant | `CIA1.tod()`, `set_tod()`, `set_alarm()` | `sys_cia` | done |
+| `CIA1_IO_BUFFER` | constant | `CIA1.sdr()` | `chipset_c64lib` | done |
+| `CIA1_IRQ_CONTROL` | constant | `CIA1.interrupts()`, `enable_interrupts()`, `disable_interrupts()` | `chipset_c64lib`, `sys_cia` | done |
+| `CIA1_CONTROL_A` | constant | `CIA1.control_a()` | `chipset_c64lib` | done |
+| `CIA1_CONTROL_B` | constant | `CIA1.control_b()` | `chipset_c64lib` | done |
+| `CIA2` | constant | `cia::CIA2`, `map::CIA2` | `chipset_c64lib` | done |
+| `CIA2_DATA_PORT_A` | constant | `CIA2.pra()` | `chipset_c64lib` | done |
+| `CIA2_DATA_PORT_B` | constant | `CIA2.prb()` | `chipset_c64lib` | done |
+| `CIA2_DATA_DIR_A` | constant | `CIA2.ddra()` | `chipset_c64lib` | done |
+| `CIA2_DATA_DIR_B` | constant | `CIA2.ddrb()` | `chipset_c64lib` | done |
+| `CIA2_TIMER_A_LO` | constant | `CIA2.timer_a()`, `set_timer_a()` | `sys_cia` | done |
+| `CIA2_TIMER_A_HI` | constant | `CIA2.timer_a()`, `set_timer_a()` | `sys_cia` | done |
+| `CIA2_TIMER_B_LO` | constant | `CIA2.timer_b()`, `set_timer_b()` | `sys_cia` | done |
+| `CIA2_TIMER_B_HI` | constant | `CIA2.timer_b()`, `set_timer_b()` | `sys_cia` | done |
+| `CIA2_TOD_SEC10` | constant | `CIA2.tod()`, `set_tod()`, `set_alarm()` | `sys_cia` | done |
+| `CIA2_TOD_SEC` | constant | `CIA2.tod()`, `set_tod()`, `set_alarm()` | `sys_cia` | done |
+| `CIA2_TOD_MIN` | constant | `CIA2.tod()`, `set_tod()`, `set_alarm()` | `sys_cia` | done |
+| `CIA2_TOD_HOUR` | constant | `CIA2.tod()`, `set_tod()`, `set_alarm()` | `sys_cia` | done |
+| `CIA2_IO_BUFFER` | constant | `CIA2.sdr()` | `chipset_c64lib` | done |
+| `CIA2_IRQ_CONTROL` | constant | `CIA2.interrupts()`, `enable_interrupts()`, `disable_interrupts()` | `chipset_c64lib`, `sys_cia` | done |
+| `CIA2_CONTROL_A` | constant | `CIA2.control_a()` | `chipset_c64lib` | done |
+| `CIA2_CONTROL_B` | constant | `CIA2.control_b()` | `chipset_c64lib` | done |
+| `JOY_UP` | constant | `joystick::port2().up()` | `c64_joystick` | done |
+| `JOY_DOWN` | constant | `joystick::port2().down()` | `c64_joystick` | done |
+| `JOY_LEFT` | constant | `joystick::port2().left()` | `c64_joystick` | done |
+| `JOY_RIGHT` | constant | `joystick::port2().right()` | `c64_joystick` | done |
+| `JOY_FIRE` | constant | `joystick::port2().fire()` | `c64_joystick` | done |
+| `BANK_0` | constant | `vic::Bank::B0` | `chipset_c64lib` | done |
+| `BANK_1` | constant | `vic::Bank::B1` | `chipset_c64lib` | done |
+| `BANK_2` | constant | `vic::Bank::B2` | `chipset_c64lib` | done |
+| `BANK_3` | constant | `vic::Bank::B3` | `chipset_c64lib` | done |
+| `setVICBank` | macro | `vic::set_bank` | `chipset_c64lib` | done |
+| `disableCIAInterrupts` | macro | `disable_interrupts(CiaInterrupts::all())` for both CIAs | `chipset_c64lib` | done |
 
 ### `lib/mos6510.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `MOS_6510_DIRECTION` | constant | | | open |
-| `MOS_6510_IO` | constant | | | open |
-| `CASETTE_MOTOR_OFF` | constant | | | open |
-| `CASETTE_SWITCH_CLOSED` | constant | | | open |
-| `CASETTE_DATA` | constant | | | open |
-| `PLA_CHAREN` | constant | | | open |
-| `PLA_HIRAM` | constant | | | open |
-| `PLA_LORAM` | constant | | | open |
-| `RAM_RAM_RAM` | constant | | | open |
-| `RAM_CHAR_RAM` | constant | | | open |
-| `RAM_CHAR_KERNAL` | constant | | | open |
-| `BASIC_CHAR_KERNAL` | constant | | | open |
-| `RAM_IO_RAM` | constant | | | open |
-| `RAM_IO_KERNAL` | constant | | | open |
-| `BASIC_IO_KERNAL` | constant | | | open |
-| `configureMemory` | macro | | | open |
-| `disableNMI` | macro | | | open |
+| `MOS_6510_DIRECTION` | constant | `cpu::ddr`, `cpu::set_ddr` | `sys_cpu` | done |
+| `MOS_6510_IO` | constant | `cpu::port`, `cpu::set_port` | `sys_cpu` | done |
+| `CASETTE_MOTOR_OFF` | constant | `CpuPort::CASSETTE_MOTOR_OFF` | `chipset_c64lib` | done |
+| `CASETTE_SWITCH_CLOSED` | constant | `CpuPort::CASSETTE_SENSE` | `chipset_c64lib` | done |
+| `CASETTE_DATA` | constant | `CpuPort::CASSETTE_OUT` | `chipset_c64lib` | done |
+| `PLA_CHAREN` | constant | `CpuPort::CHAREN` | `chipset_c64lib` | done |
+| `PLA_HIRAM` | constant | `CpuPort::HIRAM` | `chipset_c64lib` | done |
+| `PLA_LORAM` | constant | `CpuPort::LORAM` | `chipset_c64lib` | done |
+| `RAM_RAM_RAM` | constant | `mem::Config::AllRam` | `chipset_c64lib`, `mem_config` | done |
+| `RAM_CHAR_RAM` | constant | `mem::Config::Char` | `chipset_c64lib`, `mem_config` | done |
+| `RAM_CHAR_KERNAL` | constant | `mem::Config::CharKernal` | `chipset_c64lib`, `mem_config` | done |
+| `BASIC_CHAR_KERNAL` | constant | `mem::Config::BasicCharKernal` | `chipset_c64lib`, `mem_config` | done |
+| `RAM_IO_RAM` | constant | `mem::Config::Io` | `chipset_c64lib`, `mem_config` | done |
+| `RAM_IO_KERNAL` | constant | `mem::Config::IoKernal` | `chipset_c64lib`, `mem_config` | done |
+| `BASIC_IO_KERNAL` | constant | `mem::Config::BasicIoKernal` | `chipset_c64lib`, `mem_config` | done |
+| `configureMemory` | macro | `mem::with`, `mem::prepare!`, `mem::switch` | `mem_config`, `mem_prepared` | done |
+| `disableNMI` | macro | `irq::set_nmi_handler` with a function that does nothing | `chipset_c64lib` | done |
 
 ### `lib/sprites.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `spriteXReg` | function | | | open |
-| `spriteYReg` | function | | | open |
-| `spriteMask` | function | | | open |
-| `spriteColorReg` | function | | | open |
-| `locateSpriteX` | macro | | | open |
-| `locateSpriteY` | macro | | | open |
-| `locateSprite` | macro | | | open |
-| `sh` | macro | | | open |
-| `sm` | macro | | | open |
+| `spriteXReg` | function | `vic::SPRITE_X.get(sprite)` | `chipset_c64lib` | done |
+| `spriteYReg` | function | `vic::SPRITE_Y.get(sprite)` | `chipset_c64lib` | done |
+| `spriteMask` | function | `Sprite::bit` | `chipset_c64lib` | done |
+| `spriteColorReg` | function | `vic::SPRITE_COLOR.get(sprite)` | `chipset_c64lib` | done |
+| `locateSpriteX` | macro | `vic::set_sprite_x`. c64lib 0.5.0 never clears the ninth bit: from 257 to 5 gives 261 | `chipset_c64lib` | done |
+| `locateSpriteY` | macro | `vic::SPRITE_Y.get(sprite).write(y)` | `chipset_c64lib` | done |
+| `locateSprite` | macro | `vic::set_sprite_pos` | `chipset_c64lib` | done |
+| `sh` | macro | `shape::sprite` (all 21 rows) | `chipset_shapes` | done |
+| `sm` | macro | `shape::multicolor_sprite` (all 21 rows) | `chipset_shapes` | done |
 
 ### `lib/vic2.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `VIC2` | constant | | | open |
-| `SPRITE_0_X` | constant | | | open |
-| `SPRITE_0_Y` | constant | | | open |
-| `SPRITE_1_X` | constant | | | open |
-| `SPRITE_1_Y` | constant | | | open |
-| `SPRITE_2_X` | constant | | | open |
-| `SPRITE_2_Y` | constant | | | open |
-| `SPRITE_3_X` | constant | | | open |
-| `SPRITE_3_Y` | constant | | | open |
-| `SPRITE_4_X` | constant | | | open |
-| `SPRITE_4_Y` | constant | | | open |
-| `SPRITE_5_X` | constant | | | open |
-| `SPRITE_5_Y` | constant | | | open |
-| `SPRITE_6_X` | constant | | | open |
-| `SPRITE_6_Y` | constant | | | open |
-| `SPRITE_7_X` | constant | | | open |
-| `SPRITE_7_Y` | constant | | | open |
-| `SPRITE_MSB_X` | constant | | | open |
-| `CONTROL_1` | constant | | | open |
-| `RASTER` | constant | | | open |
-| `LIGHTPEN_X` | constant | | | open |
-| `LIGHTPEN_Y` | constant | | | open |
-| `SPRITE_ENABLE` | constant | | | open |
-| `CONTROL_2` | constant | | | open |
-| `SPRITE_EXPAND_Y` | constant | | | open |
-| `MEMORY_CONTROL` | constant | | | open |
-| `IRR` | constant | | | open |
-| `IMR` | constant | | | open |
-| `SPRITE_PRIORITY` | constant | | | open |
-| `SPRITE_COL_MODE` | constant | | | open |
-| `SPRITE_EXPAND_X` | constant | | | open |
-| `SPRITE_2S_COLLISION` | constant | | | open |
-| `SPRITE_2B_COLLISION` | constant | | | open |
-| `BORDER_COL` | constant | | | open |
-| `BG_COL_0` | constant | | | open |
-| `BG_COL_1` | constant | | | open |
-| `BG_COL_2` | constant | | | open |
-| `BG_COL_3` | constant | | | open |
-| `SPRITE_COL_0` | constant | | | open |
-| `SPRITE_COL_1` | constant | | | open |
-| `SPRITE_0_COLOR` | constant | | | open |
-| `SPRITE_1_COLOR` | constant | | | open |
-| `SPRITE_2_COLOR` | constant | | | open |
-| `SPRITE_3_COLOR` | constant | | | open |
-| `SPRITE_4_COLOR` | constant | | | open |
-| `SPRITE_5_COLOR` | constant | | | open |
-| `SPRITE_6_COLOR` | constant | | | open |
-| `SPRITE_7_COLOR` | constant | | | open |
-| `COLOR_RAM` | constant | | | open |
-| `TOP_SCREEN_RASTER_POS` | constant | | | open |
-| `RASTER_MAX_PAL` | constant | | | open |
-| `RASTER_MAX_NTSC` | constant | | | open |
-| `CONTROL_1_RASTER8` | constant | | | open |
-| `CONTROL_1_ECM` | constant | | | open |
-| `CONTROL_1_BMM` | constant | | | open |
-| `CONTROL_1_DEN` | constant | | | open |
-| `CONTROL_1_RSEL` | constant | | | open |
-| `CONTROL_2_RES` | constant | | | open |
-| `CONTROL_2_MCM` | constant | | | open |
-| `CONTROL_2_CSEL` | constant | | | open |
-| `IRR_IRQ` | constant | | | open |
-| `IRR_LIGHTPEN` | constant | | | open |
-| `IRR_SPR_SPR` | constant | | | open |
-| `IRR_SPR_BG` | constant | | | open |
-| `IRR_RASTER` | constant | | | open |
-| `IMR_LIGHTPEN` | constant | | | open |
-| `IMR_SPR_SPR` | constant | | | open |
-| `IMR_SPR_BG` | constant | | | open |
-| `IMR_RASTER` | constant | | | open |
-| `STANDARD_TEXT_MODE` | constant | | | open |
-| `MULTICOLOR_TEXT_MODE` | constant | | | open |
-| `STANDARD_BITMAP_MODE` | constant | | | open |
-| `MULTICOLOR_BITMAP_MODE` | constant | | | open |
-| `EXTENDED_TEXT_MODE` | constant | | | open |
-| `MODE_ECM` | constant | | | open |
-| `MODE_BMM` | constant | | | open |
-| `MODE_MCM` | constant | | | open |
-| `TEXT_SCREEN_WIDTH` | constant | | | open |
-| `getTextOffset` | function | | | open |
-| `getTextMemory` | function | | | open |
-| `configureTextMemory` | macro | | | open |
-| `getBitmapMemory` | function | | | open |
-| `configureBitmapMemory` | macro | | | open |
-| `calculateControl1ForMode` | function | | | open |
-| `calculateControl2ForMode` | function | | | open |
-| `setVideoMode` | macro | | | open |
-| `setRaster` | macro | | | open |
-| `irqEnter` | macro | | | open |
-| `irqExit` | macro | | | open |
-| `debugBorder` | macro | | | open |
-| `debugBorderStart` | macro | | | open |
-| `debugBorderEnd` | macro | | | open |
-| `detectNtsc` | macro | | | open |
-| `rotateCharRight` | macro | | | open |
-| `rotateCharBottom` | macro | | | open |
+| `VIC2` | constant | `map::VIC` | `chipset_c64lib` | done |
+| `SPRITE_0_X` | constant | `vic::SPRITE_X.get(Sprite::S0)` | `chipset_c64lib` | done |
+| `SPRITE_0_Y` | constant | `vic::SPRITE_Y.get(Sprite::S0)` | `chipset_c64lib` | done |
+| `SPRITE_1_X` | constant | `vic::SPRITE_X.get(Sprite::S1)` | `chipset_c64lib` | done |
+| `SPRITE_1_Y` | constant | `vic::SPRITE_Y.get(Sprite::S1)` | `chipset_c64lib` | done |
+| `SPRITE_2_X` | constant | `vic::SPRITE_X.get(Sprite::S2)` | `chipset_c64lib` | done |
+| `SPRITE_2_Y` | constant | `vic::SPRITE_Y.get(Sprite::S2)` | `chipset_c64lib` | done |
+| `SPRITE_3_X` | constant | `vic::SPRITE_X.get(Sprite::S3)` | `chipset_c64lib` | done |
+| `SPRITE_3_Y` | constant | `vic::SPRITE_Y.get(Sprite::S3)` | `chipset_c64lib` | done |
+| `SPRITE_4_X` | constant | `vic::SPRITE_X.get(Sprite::S4)` | `chipset_c64lib` | done |
+| `SPRITE_4_Y` | constant | `vic::SPRITE_Y.get(Sprite::S4)` | `chipset_c64lib` | done |
+| `SPRITE_5_X` | constant | `vic::SPRITE_X.get(Sprite::S5)` | `chipset_c64lib` | done |
+| `SPRITE_5_Y` | constant | `vic::SPRITE_Y.get(Sprite::S5)` | `chipset_c64lib` | done |
+| `SPRITE_6_X` | constant | `vic::SPRITE_X.get(Sprite::S6)` | `chipset_c64lib` | done |
+| `SPRITE_6_Y` | constant | `vic::SPRITE_Y.get(Sprite::S6)` | `chipset_c64lib` | done |
+| `SPRITE_7_X` | constant | `vic::SPRITE_X.get(Sprite::S7)` | `chipset_c64lib` | done |
+| `SPRITE_7_Y` | constant | `vic::SPRITE_Y.get(Sprite::S7)` | `chipset_c64lib` | done |
+| `SPRITE_MSB_X` | constant | `vic::SPRITE_X_MSB` | `chipset_c64lib` | done |
+| `CONTROL_1` | constant | `vic::CONTROL1` | `chipset_c64lib` | done |
+| `RASTER` | constant | `vic::RASTER`, `vic::raster_line` | `chipset_c64lib` | done |
+| `LIGHTPEN_X` | constant | `vic::LIGHTPEN_X` | `chipset_c64lib` | done |
+| `LIGHTPEN_Y` | constant | `vic::LIGHTPEN_Y` | `chipset_c64lib` | done |
+| `SPRITE_ENABLE` | constant | `vic::SPRITE_ENABLE` | `chipset_c64lib` | done |
+| `CONTROL_2` | constant | `vic::CONTROL2` | `chipset_c64lib` | done |
+| `SPRITE_EXPAND_Y` | constant | `vic::SPRITE_EXPAND_Y` | `chipset_c64lib` | done |
+| `MEMORY_CONTROL` | constant | `vic::MEMORY` | `chipset_c64lib` | done |
+| `IRR` | constant | `vic::IRQ_STATUS` | `chipset_c64lib` | done |
+| `IMR` | constant | `vic::IRQ_ENABLE` | `chipset_c64lib` | done |
+| `SPRITE_PRIORITY` | constant | `vic::SPRITE_PRIORITY` | `chipset_c64lib` | done |
+| `SPRITE_COL_MODE` | constant | `vic::SPRITE_MULTICOLOR` | `chipset_c64lib` | done |
+| `SPRITE_EXPAND_X` | constant | `vic::SPRITE_EXPAND_X` | `chipset_c64lib` | done |
+| `SPRITE_2S_COLLISION` | constant | `vic::SPRITE_SPRITE_COLLISION` | `chipset_c64lib` | done |
+| `SPRITE_2B_COLLISION` | constant | `vic::SPRITE_BACKGROUND_COLLISION` | `chipset_c64lib` | done |
+| `BORDER_COL` | constant | `vic::BORDER` | `chipset_c64lib` | done |
+| `BG_COL_0` | constant | `vic::BACKGROUND0` | `chipset_c64lib` | done |
+| `BG_COL_1` | constant | `vic::BACKGROUND1` | `chipset_c64lib` | done |
+| `BG_COL_2` | constant | `vic::BACKGROUND2` | `chipset_c64lib` | done |
+| `BG_COL_3` | constant | `vic::BACKGROUND3` | `chipset_c64lib` | done |
+| `SPRITE_COL_0` | constant | `vic::SPRITE_MULTICOLOR0` | `chipset_c64lib` | done |
+| `SPRITE_COL_1` | constant | `vic::SPRITE_MULTICOLOR1` | `chipset_c64lib` | done |
+| `SPRITE_0_COLOR` | constant | `vic::SPRITE_COLOR.get(Sprite::S0)` | `chipset_c64lib` | done |
+| `SPRITE_1_COLOR` | constant | `vic::SPRITE_COLOR.get(Sprite::S1)` | `chipset_c64lib` | done |
+| `SPRITE_2_COLOR` | constant | `vic::SPRITE_COLOR.get(Sprite::S2)` | `chipset_c64lib` | done |
+| `SPRITE_3_COLOR` | constant | `vic::SPRITE_COLOR.get(Sprite::S3)` | `chipset_c64lib` | done |
+| `SPRITE_4_COLOR` | constant | `vic::SPRITE_COLOR.get(Sprite::S4)` | `chipset_c64lib` | done |
+| `SPRITE_5_COLOR` | constant | `vic::SPRITE_COLOR.get(Sprite::S5)` | `chipset_c64lib` | done |
+| `SPRITE_6_COLOR` | constant | `vic::SPRITE_COLOR.get(Sprite::S6)` | `chipset_c64lib` | done |
+| `SPRITE_7_COLOR` | constant | `vic::SPRITE_COLOR.get(Sprite::S7)` | `chipset_c64lib` | done |
+| `COLOR_RAM` | constant | `color_ram::BASE`, `map::COLOR_RAM` | `chipset_c64lib` | done |
+| `TOP_SCREEN_RASTER_POS` | constant | `vic::FIRST_LINE` is the first line of the screen, 51; c64lib has the one above, 50 | `chipset_modes` | done |
+| `RASTER_MAX_PAL` | constant | `vic::PAL_LINES` | `machine_c64lib` | done |
+| `RASTER_MAX_NTSC` | constant | `vic::NTSC_LINES` | `machine_c64lib` | done |
+| `CONTROL_1_RASTER8` | constant | `vic::Control1::RASTER8` | `chipset_c64lib` | done |
+| `CONTROL_1_ECM` | constant | `vic::Control1::EXTENDED_COLOR` | `chipset_c64lib` | done |
+| `CONTROL_1_BMM` | constant | `vic::Control1::BITMAP` | `chipset_c64lib` | done |
+| `CONTROL_1_DEN` | constant | `vic::Control1::DISPLAY_ON` | `chipset_c64lib` | done |
+| `CONTROL_1_RSEL` | constant | `vic::Control1::ROWS25` | `chipset_c64lib` | done |
+| `CONTROL_2_RES` | constant | `vic::Control2::RES` | `chipset_c64lib` | done |
+| `CONTROL_2_MCM` | constant | `vic::Control2::MULTICOLOR` | `chipset_c64lib` | done |
+| `CONTROL_2_CSEL` | constant | `vic::Control2::COLS40` | `chipset_c64lib` | done |
+| `IRR_IRQ` | constant | `vic::Interrupts::IRQ` | `chipset_c64lib` | done |
+| `IRR_LIGHTPEN` | constant | `vic::Interrupts::LIGHTPEN` | `chipset_c64lib` | done |
+| `IRR_SPR_SPR` | constant | `vic::Interrupts::SPRITE_SPRITE` | `chipset_c64lib` | done |
+| `IRR_SPR_BG` | constant | `vic::Interrupts::SPRITE_BACKGROUND` | `chipset_c64lib` | done |
+| `IRR_RASTER` | constant | `vic::Interrupts::RASTER` | `chipset_c64lib` | done |
+| `IMR_LIGHTPEN` | constant | `vic::Interrupts::LIGHTPEN` | `chipset_c64lib` | done |
+| `IMR_SPR_SPR` | constant | `vic::Interrupts::SPRITE_SPRITE` | `chipset_c64lib` | done |
+| `IMR_SPR_BG` | constant | `vic::Interrupts::SPRITE_BACKGROUND` | `chipset_c64lib` | done |
+| `IMR_RASTER` | constant | `vic::Interrupts::RASTER` | `chipset_c64lib` | done |
+| `STANDARD_TEXT_MODE` | constant | `vic::Mode::Text` | `chipset_modes` | done |
+| `MULTICOLOR_TEXT_MODE` | constant | `vic::Mode::MulticolorText` | `chipset_modes` | done |
+| `STANDARD_BITMAP_MODE` | constant | `vic::Mode::Bitmap` | `chipset_modes` | done |
+| `MULTICOLOR_BITMAP_MODE` | constant | `vic::Mode::MulticolorBitmap` | `chipset_modes` | done |
+| `EXTENDED_TEXT_MODE` | constant | `vic::Mode::ExtendedColorText` | `chipset_modes` | done |
+| `MODE_ECM` | constant | `vic::Control1::EXTENDED_COLOR` | `chipset_c64lib` | done |
+| `MODE_BMM` | constant | `vic::Control1::BITMAP` | `chipset_c64lib` | done |
+| `MODE_MCM` | constant | `vic::Control2::MULTICOLOR` | `chipset_c64lib` | done |
+| `TEXT_SCREEN_WIDTH` | constant | `screen::COLUMNS` | `c64_screen` | done |
+| `getTextOffset` | function | `screen::cell` | `chipset_c64lib`, `chipset_cell_fail` | done |
+| `getTextMemory` | function | `MemoryPointers::new`, `VideoLayout::pointers` | `chipset_c64lib`, `mem_video` | done |
+| `configureTextMemory` | macro | `VideoLayout::text(...).apply()`, `vic::MEMORY` | `chipset_c64lib`, `mem_video` | done |
+| `getBitmapMemory` | function | `MemoryPointers::new`, `VideoLayout::pointers` | `chipset_c64lib`, `mem_video` | done |
+| `configureBitmapMemory` | macro | `VideoLayout::bitmap(...).apply()`, `vic::MEMORY` | `chipset_c64lib`, `mem_video` | done |
+| `calculateControl1ForMode` | function | `vic::Mode::control1` | `chipset_c64lib` | done |
+| `calculateControl2ForMode` | function | `vic::Mode::control2` | `chipset_c64lib` | done |
+| `setVideoMode` | macro | `vic::set_mode`; with raster interrupts `irq::set_mode` | `chipset_modes`, `irq_raster` | done |
+| `setRaster` | macro | `vic::set_raster_compare` | `chipset_c64lib` | done |
+| `irqEnter` | macro | `irq::set_rasters` (the crate saves the registers) | `irq_raster` | done |
+| `irqExit` | macro | `irq::set_rasters` with a table. c64lib 0.5.0, with the line from memory, changes that memory: the second interrupt comes 256 lines too early | `irq_raster` | done |
+| `debugBorder` | macro | `vic::BORDER.write(color)`, with `if DEBUG` around it | `sys_vic` | done |
+| `debugBorderStart` | macro | as `debugBorder` | `sys_vic` | done |
+| `debugBorderEnd` | macro | as `debugBorder` | `sys_vic` | done |
+| `detectNtsc` | macro | `kernal::is_pal`, `kernal::clock_hz` | `machine_c64lib` | done |
+| `rotateCharRight` | macro | `shape::rotate_right`; also `rotate_left` | `chipset_shapes` | done |
+| `rotateCharBottom` | macro | `shape::rotate_down`; also `rotate_up` | `chipset_shapes` | done |
 
 ## text 0.5.0 (8b01a4e)
 

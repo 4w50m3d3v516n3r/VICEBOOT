@@ -1,5 +1,5 @@
-//! Two helpers for pictures: draw shapes as text ([`shape`]) and pack what has long runs of
-//! the same byte ([`rle`]).
+//! Two helpers for pictures: draw characters and sprites as text ([`shape`]), and pack what has
+//! long runs of the same byte ([`rle`]).
 //!
 //! In a program they come with the crate `c64`: `shape::character(...)` and `rle::pack!(...)`
 //! after `use c64::prelude::*;`.

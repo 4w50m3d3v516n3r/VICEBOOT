@@ -176,11 +176,18 @@ fn d011_changes_keep_the_lines() {
     for i in 0..3000u16 {
         modify_control1(|c| (c - Control1::YSCROLL) | Control1::from_bits_retain(i as u8 & 7));
     }
+    // So does changing the mode.
+    for i in 0..1000u16 {
+        c64_irq::set_mode(if i & 1 == 0 { vic::Mode::ExtendedColorText } else { vic::Mode::Text });
+    }
     // And once per frame below line 255, after the last entry: a plain
     // read-modify-write would leave the compare line for entry 0 at 40 + 256.
     for i in 0..10u8 {
         vic::wait_line(300);
         modify_control1(|c| (c - Control1::YSCROLL) | Control1::from_bits_retain(i & 7));
+        vic::wait_line(10);
+        vic::wait_line(300);
+        c64_irq::set_mode(vic::Mode::Text);
         vic::wait_line(10);
     }
     modify_control1(|c| (c - Control1::YSCROLL) | Control1::from_bits_retain(3));
