@@ -58,6 +58,11 @@ real C64 yet.
 - **A bad line takes about 40 cycles** from the CPU; it moves the code after it by
   the same amount every frame. *Tested* for "the same every frame" (`irq_stable`).
 
+- **Picture files are memory dumps without a mark**: only the length tells the format, so while loading you know it
+  at the end. Park the last part in the RAM under `$D800`. *Tested* (`kernal_disk_picture`, ADR 0049).
+- **A `const fn` can paint a whole Koala picture** (32,000 dots); Rust then wants
+  `#![allow(long_running_const_eval)]`. *Tested* (`sunset`).
+
 ## CIA
 
 - **A timer never shows 0.** Started with N it has a period of N + 1 cycles and
@@ -265,6 +270,8 @@ real C64 yet.
 
 ## Testing on the C64
 
+- **`ram_read` in a loop is slow under the KERNAL**: it switches the memory for each byte, and 18,000 of them broke the
+  20 M cycle limit. `ram_copy_out` 100 bytes at a time. *Tested* (`gfx_picture`).
 - **Border colours can't be read back**: compare pictures (`c64-rs/tests/examples`, ADR 0048). A picture shows one
   moment; for rare errors let sprites watch, whose dots may never touch anything. *Tested*.
 - **Let a test say when it is too slow itself**, and look at the whole log, not at lines picked by a

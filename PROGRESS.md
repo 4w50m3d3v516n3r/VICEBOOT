@@ -558,7 +558,15 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     Found on the way and fixed: `Raster::stable` entries could come a line late after the KERNAL's interrupt or
     with sprites, also in the template `demo`; they now begin 8 lines early (`irq_stable_lines`, ADR 0041
     addendum 1). A stable entry after a `Raster::new` one now needs 12 lines, not 11.
+    Full QEMU suite on 1d9b346: 272 of 272.
 - [ ] **S6 `c64-gfx`, `c64-sound`.**
+  - [x] **S6a pictures** (2026-12-13, ADR 0049): crate `c64-gfx` (`c64::gfx`): Koala, Advanced Art Studio, Art Studio and
+    Doodle, in the program (checked by the compiler) or from disk; example `sunset` (`gfx_picture`, `kernal_disk_picture`).
+    Not tested: files from original paint programs, a real C64.
+  - [ ] S6b drawing on a bitmap, double buffering
+  - [ ] S6c sprite and character set helpers
+  - [ ] S6d `c64-sound`: notes and sound effects
+  - [ ] S6e SID tunes (PSID files, GoatTracker and SID-Wizard exports)
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.

@@ -80,6 +80,7 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | bitflags 2.13.2 | https://crates.io/crates/bitflags (`default-features = false`) | MIT OR Apache-2.0 | Bit registers in `c64-sys` |
 | c64ref | https://github.com/mist64/c64ref (commit `d9e288a9`, 2026-12-01; `src/kernal/`, `src/c64disasm/`, `src/c64mem/`, `src/c64io/` text data) | BSD-2-Clause | I/O map for `c64-sys` (checked against it, nothing copied); KERNAL and BASIC addresses for `c64-kernal` (looked up, no text copied; the table is checked against `c64-rom-src/`, ADR 0043) |
 | c64lib common, chipset, text, copper64 | https://github.com/c64lib/common, /chipset, /text, /copper64 (KickAssembler libraries; latest 0.5.0 / 0.5.0 / 0.5.0 / 0.6.0) | MIT (all four) | all ported (ADRs 0045 to 0048, `c64-rs/c64lib-common`, `c64-rs/c64lib-text`, `c64-rs/c64lib-copper64`, `docs/c64lib-coverage.md`) (SPEC §6) |
+| RECOIL 6.4.5 | https://recoil.sourceforge.net/ (source from SourceForge, fetched 2026-12-13) | GPL-2.0 | read only: the positions of dots and colours in C64 picture files (ADR 0049). No code taken |
 | VICE debug cartridge, userport printer | `vice/src/c64/cart/debugcart.c`, `vice/src/printerdrv/interface-userport.c` (VICE 3.10) | GPL-2.0-or-later (VICE) | Test exit codes (`$D7FF`) and test log (CIA 2 port B + PA2 strobe; `-userportdevice 1` must come after the printer options) |
 
 ## HD Audio reference (ADR 0023, 0024), checked 2026-12-03

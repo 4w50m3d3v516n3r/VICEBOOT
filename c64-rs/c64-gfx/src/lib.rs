@@ -1,0 +1,46 @@
+//! Pictures for the C64: show what you or others have painted.
+//!
+//! With the crate `c64` you have it as `c64::gfx`.
+//!
+//! # Show a picture
+//!
+//! Put the file of the picture next to your program, and:
+//!
+//! ```text
+//! static TOWN: Picture = Picture::new(include_bytes!("town.koa"));
+//!
+//! fn start() {
+//!     TOWN.show();
+//!     loop {}
+//! }
+//! ```
+//!
+//! That is all. The picture becomes a part of the program, and the compiler checks that it is
+//! one. Its 10 KB are a fifth of the memory, though: for more than three or four, leave them on
+//! the disk and bring them in one after the other with [`load`].
+//!
+//! # Where do I get one?
+//!
+//! Paint programs of the C64 wrote such files, and those for the PC still do (Multipaint and
+//! Pixcen, for example). [`Format`] lists what this crate knows.
+//!
+//! # What the C64 can show
+//!
+//! There are two kinds of pictures, and both have a rule of their own:
+//!
+//! - **Multicolor**: 160 x 200 dots, twice as wide as high. In each field of 4 x 8 dots there can be
+//!   three colours, and a fourth, the background, which is the same in the whole picture.
+//! - **Hires** ("high resolution"): 320 x 200 dots, but only two colours in each field of 8 x 8.
+//!
+//! Good painters plan their pictures around these fields, and a paint program for the C64 keeps the
+//! rule for you. Painted in another program, the picture first has to be converted.
+//!
+//! # For experts
+//!
+//! The dots go to $E000, under the KERNAL, and the colours of the fields to $C000 ([`PLACE`]). With
+//! [`Picture::show_at`] and [`load_at`] you choose another place.
+#![no_std]
+
+mod picture;
+
+pub use picture::{Format, LoadError, PLACE, Picture, load, load_at, show_text};

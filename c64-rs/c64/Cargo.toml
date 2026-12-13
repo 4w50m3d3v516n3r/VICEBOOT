@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+c64-gfx.workspace = true
 c64-irq.workspace = true
 c64-kernal.workspace = true
 c64-mem.workspace = true

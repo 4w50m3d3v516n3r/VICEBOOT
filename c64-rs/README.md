@@ -255,6 +255,7 @@ something in each: another colour, another speed, another tune.
 | ![two_colors](c64-irq/examples/two_colors.png) | **[two_colors](c64-irq/examples/two_colors.rs)**: two background colours at once, with a raster interrupt: the trick behind most C64 games. |
 | ![picture_and_text](c64-irq/examples/picture_and_text.png) | **[picture_and_text](c64-irq/examples/picture_and_text.rs)**: a picture of single dots above, text below. Adventure games look like this. |
 | ![scroll_text](c64/examples/scroll_text.png) | **[scroll_text](c64/examples/scroll_text.rs)**: a line of text that runs smoothly through the picture, as in every demo. |
+| ![sunset](c64-gfx/examples/sunset.png) | **[sunset](c64-gfx/examples/sunset.rs)**: a picture on the whole screen, painted by the compiler. Yours comes from a paint program. |
 | ![color_bars](c64lib-copper64/examples/color_bars.png) | **[color_bars](c64lib-copper64/examples/color_bars.rs)**: three bars of colour swing up and down, across the border, too. |
 | ![waving_text](c64lib-copper64/examples/waving_text.png) | **[waving_text](c64lib-copper64/examples/waving_text.rs)**: text that waves like a flag. |
 | ![title_screen](c64lib-copper64/examples/title_screen.png) | **[title_screen](c64lib-copper64/examples/title_screen.rs)**: a picture above, text below, in one list of three lines. |
@@ -291,6 +292,7 @@ something in each: another colour, another speed, another tune.
 | [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run`, `debug` and `test`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 | [`c64lib-common`](c64lib-common/src/lib.rs) | Characters and sprites drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
+| [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk (`gfx`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |
 

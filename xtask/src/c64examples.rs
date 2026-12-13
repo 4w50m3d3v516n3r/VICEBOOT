@@ -485,11 +485,12 @@ fn check_snippets() -> Result<String, String> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
         dep("c64-irq"),
+        dep("c64-gfx"),
         dep("c64-kernal"),
         dep("c64lib-common"),
         dep("c64lib-copper64"),
@@ -683,7 +684,7 @@ fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Optio
 
 fn check_docs() -> Result<String, String> {
     let doc = build_docs()?;
-    const CRATES: [&str; 8] = ["c64", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
+    const CRATES: [&str; 9] = ["c64", "c64_gfx", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
     for c in CRATES {
         if !doc.join(c).join("index.html").exists() {
             return Err(format!("no page for {c}"));

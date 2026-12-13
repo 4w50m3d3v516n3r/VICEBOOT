@@ -162,6 +162,7 @@ fn describe(who: &str, program: &str) -> String {
         "c64_irq" => "interrupts",
         "c64_kernal" => "keyboard, disk, decimals",
         "c64lib_common" => "shapes, unpacking",
+        "c64_gfx" => "pictures",
         "c64lib_copper64" => "colours at chosen lines",
         "c64lib_text" => "scrolling maps",
         w if w == program => "your code, with the small functions it uses",
