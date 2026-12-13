@@ -80,6 +80,12 @@ unsafe extern "C" {
     static mut c64_irq_left: u8;
     static mut c64_irq_chain: u8;
     static mut c64_irq_old: u16;
+    static mut c64_irq_tick_vec: u16;
+    static mut c64_background_vec: unsafe extern "C" fn();
+    static mut c64_background_next: u16;
+    static mut c64_background_busy: u8;
+    fn c64_background_entry();
+    fn c64_irq_exit();
     static mut c64_irq_compare8: u8;
     static mut c64_irq_cia: u8;
     static mut c64_irq_tick: u8;
@@ -323,6 +329,10 @@ static VIC_HANDLER: ZeroPage<Option<extern "C" fn(Interrupts)>> = ZeroPage::new(
 /// The vector in use: 0 = not installed, else its address ($0314 or $FFFE).
 static VECTOR: ZeroPage<u16> = ZeroPage::new(0);
 static mut OLD_NMI: u16 = 0;
+/// Whether the KERNAL's handler gets timer A's interrupts (if the KERNAL is in).
+static mut KERNAL_TICK: bool = false;
+/// What to call when the background function is switched off; `None`: there is none.
+static mut BACKGROUND_END: Option<fn()> = None;
 static mut NMI_INSTALLED: bool = false;
 
 /// Called by the entry code for every interrupt that isn't the raster's.
@@ -416,6 +426,7 @@ pub fn install() {
             c64_irq_old = read16(vector);
             write16(vector, entry);
             VECTOR.set(vector);
+            BACKGROUND_END = None;
             set_kernal_tick(true);
         }
     })
@@ -439,6 +450,13 @@ pub fn uninstall() {
                 vic::acknowledge(Interrupts::all());
                 // Timer A stays: it is the KERNAL's.
                 CIA1.disable_interrupts(CiaInterrupts::all() - CiaInterrupts::TIMER_A);
+                if let Some(end) = BACKGROUND_END {
+                    BACKGROUND_END = None;
+                    end();
+                    if VECTOR.get() == map::IRQ_VECTOR {
+                        CIA1.disable_interrupts(CiaInterrupts::TIMER_A);
+                    }
+                }
                 write16(VECTOR.get(), c64_irq_old);
                 VECTOR.set(0);
                 if CYCLES_PER_LINE.get() != 0 {
@@ -657,9 +675,55 @@ pub fn set_mode(mode: Mode) {
 /// irq::set_kernal_tick(false);
 /// ```
 pub fn set_kernal_tick(on: bool) {
-    let on = on && VECTOR.get() == map::VECTORS;
-    // SAFETY: a single byte the entry code reads.
-    unsafe { core::ptr::addr_of_mut!(c64_irq_tick).write_volatile(on as u8) }
+    critical(|| {
+        // SAFETY: IRQs are blocked, and handlers don't read it.
+        unsafe { KERNAL_TICK = on };
+        route_timer_a();
+    })
+}
+
+/// Tells the entry code where timer A's interrupts go: to the background function, the KERNAL, both or
+/// nowhere. IRQs are blocked.
+fn route_timer_a() {
+    // SAFETY: IRQs are blocked, only the entry code reads these.
+    unsafe {
+        let kernal = KERNAL_TICK && VECTOR.get() == map::VECTORS;
+        let background = matches!(BACKGROUND_END, Some(_));
+        c64_background_next = if kernal { c64_irq_old } else { c64_irq_exit as usize as u16 };
+        c64_irq_tick_vec = if background { c64_background_entry as usize as u16 } else { c64_irq_old };
+        core::ptr::addr_of_mut!(c64_irq_tick).write_volatile((kernal || background) as u8);
+    }
+}
+
+/// For `c64-sound`: calls `f` 60 times per second, on PAL and NTSC, with interrupts allowed: it delays no raster
+/// interrupt. `f` is assembly: A, X and Y are free, everything else it uses it must save itself. `end` is called when that
+/// stops, with interrupts blocked: in [`uninstall`], so also at the end of the program.
+///
+/// # Safety
+///
+/// `f` must do that: compiled Rust doesn't.
+#[doc(hidden)]
+pub unsafe fn set_background(f: unsafe extern "C" fn(), end: fn()) {
+    install();
+    critical(|| {
+        // SAFETY: IRQs are blocked.
+        unsafe {
+            c64_background_vec = f;
+            c64_background_busy = 0;
+            BACKGROUND_END = Some(end);
+        }
+        route_timer_a();
+        // Without the KERNAL its timer still runs at 60 Hz, but nobody wanted to know (`c64_mem::prepare!`).
+        CIA1.enable_interrupts(CiaInterrupts::TIMER_A);
+    })
+}
+
+/// For `c64-sound`: is there a background function?
+#[doc(hidden)]
+#[inline]
+pub fn has_background() -> bool {
+    // SAFETY: IRQs are blocked while it is read.
+    VECTOR.get() != 0 && critical(|| unsafe { matches!(BACKGROUND_END, Some(_)) })
 }
 
 /// The function to call when [`Timer::B1`] (or [`Timer::A1`]) has run down: for
@@ -841,7 +905,8 @@ pub use c64_sys::cpu::{NTSC_HZ, PAL_HZ};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Timer {
     /// CIA 1 timer A: it belongs to the KERNAL, for reading the keyboard. Free only in
-    /// programs without the KERNAL. Calls the function of [`set_cia1_handler`].
+    /// programs without the KERNAL, and not while `c64::sound` plays: it counts the time for it, too. Calls the function
+    /// of [`set_cia1_handler`].
     A1,
     /// CIA 1 timer B: free, except while a disk drive or the tape is working: the KERNAL
     /// uses it then, and it stands still afterwards. [`start`](Timer::start) it again. Calls

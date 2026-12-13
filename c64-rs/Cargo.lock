@@ -16,6 +16,7 @@ dependencies = [
  "c64-irq",
  "c64-kernal",
  "c64-mem",
+ "c64-sound",
  "c64-sys",
  "c64lib-common",
  "c64lib-copper64",
@@ -56,6 +57,16 @@ name = "c64-mem"
 version = "0.1.0"
 dependencies = [
  "c64",
+ "c64-sys",
+]
+
+[[package]]
+name = "c64-sound"
+version = "0.1.0"
+dependencies = [
+ "c64",
+ "c64-irq",
+ "c64-kernal",
  "c64-sys",
 ]
 

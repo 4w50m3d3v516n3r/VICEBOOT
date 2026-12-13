@@ -29,7 +29,7 @@ use crate::{CaseResult, Results, selected};
 const CYCLES: u32 = 9_000_000;
 const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000)];
 /// What somebody types (VICE's notation: `\\x0d` is RETURN).
-const TYPED: &[(&str, &str)] = &[("your_name", "ada\\x0dx")];
+const TYPED: &[(&str, &str)] = &[("your_name", "ada\\x0dx"), ("sound_board", "4")];
 /// What somebody types in the templates.
 const TEMPLATE_KEYS: &[(&str, &str)] = &[("hello", "ada\\x0dx"), ("app", "amilk\\x0dabread\\x0ds")];
 /// The templates start from a disk in a real 1541's time, at 400 bytes per second.
@@ -485,12 +485,13 @@ fn check_snippets() -> Result<String, String> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
         dep("c64-irq"),
         dep("c64-gfx"),
+        dep("c64-sound"),
         dep("c64-kernal"),
         dep("c64lib-common"),
         dep("c64lib-copper64"),
@@ -684,7 +685,7 @@ fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Optio
 
 fn check_docs() -> Result<String, String> {
     let doc = build_docs()?;
-    const CRATES: [&str; 9] = ["c64", "c64_gfx", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
+    const CRATES: [&str; 10] = ["c64", "c64_gfx", "c64_sound", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
     for c in CRATES {
         if !doc.join(c).join("index.html").exists() {
             return Err(format!("no page for {c}"));

@@ -73,6 +73,8 @@ pub mod screen;
 #[doc(inline)]
 pub use c64_gfx as gfx;
 #[doc(inline)]
+pub use c64_sound as sound;
+#[doc(inline)]
 pub use c64_irq as irq;
 #[doc(inline)]
 pub use c64_kernal as kernal;
@@ -93,25 +95,28 @@ pub use c64lib_text::tiles;
 
 /// What most programs need, with one line: `use c64::prelude::*;`
 ///
-/// - the modules [`vic`] (picture), [`sid`] (sound), [`cia`] (timers, joystick lines),
+/// - the modules [`vic`] (picture), [`sid`] (the sound chip), [`cia`] (timers, joystick lines),
 ///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
 ///   [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
-///   pictures), [`tiles`] (scrolling maps), [`copper`] (colours at chosen lines), [`gfx`] (pictures, drawing, sprites and characters), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
+///   pictures), [`tiles`] (scrolling maps), [`copper`] (colours at chosen lines), [`gfx`] (pictures, drawing, sprites and characters),
+///   [`sound`] (tunes and sound effects that play by themselves), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
 ///   [`Sprite`](vic::Sprite), [`Voice`](sid::Voice),
 ///   [`VideoLayout`](mem::VideoLayout), [`Raster`](irq::Raster), [`Key`](keyboard::Key),
 ///   [`File`](file::File), [`Float`], and [`Tile`](tiles::Tile), [`Tiles`](tiles::Tiles),
 ///   [`Map`](tiles::Map), [`View`](tiles::View), [`Copper`](copper::Copper),
 ///   [`Picture`](gfx::Picture), [`Canvas`](gfx::Canvas) with its [`Pen`](gfx::Pen), [`Actor`](gfx::Actor) with its
-///   [`Shapes`](gfx::Shapes), [`Characters`](gfx::Characters);
+///   [`Shapes`](gfx::Shapes), [`Characters`](gfx::Characters), [`Effect`](sound::Effect),
+///   [`Note`](sound::Note), [`Instrument`](sound::Instrument) with its [`Wave`](sound::Wave), [`Tune`](sound::Tune) and [`Part`](sound::Part);
 /// - the clock speeds [`PAL_HZ`](crate::sys::cpu::PAL_HZ) and
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
-/// - the macros [`print!`], [`println!`] and [`zero_page!`](mem::zero_page).
+/// - the macros [`print!`], [`println!`] [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, copper, disk, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, tiles, vic};
+    pub use crate::{cia, clock, color_ram, copper, disk, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, sound, tiles, vic};
     pub use crate::{breakpoint, print, println};
     pub use c64_gfx::{Actor, Canvas, Characters, Pen, Picture, Shapes};
     pub use c64_irq::Raster;
+    pub use c64_sound::{Effect, Instrument, Note, Part, Tune, Wave, notes};
     pub use c64_kernal::file::File;
     pub use c64_kernal::keyboard::Key;
     pub use c64_kernal::{Float, raw};

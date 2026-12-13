@@ -21,7 +21,7 @@ const LIMIT_CYCLES: &str = "20000000";
 const LIMIT_CYCLES_LONG: &str = "300000000";
 
 fn limit_cycles(program: &str) -> &'static str {
-    if program.starts_with("kernal_disk") || program.starts_with("gfx_") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
+    if program.starts_with("kernal_disk") || program.starts_with("gfx_") || program.starts_with("sound_") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
 }
 
 /// The disks for programs named `kernal_disk*`, made new for every run: drive 8 with one

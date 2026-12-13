@@ -570,7 +570,11 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] **S6c sprites and characters** (2026-12-13, ADR 0051): `Shapes`, `Actor` (places like on a canvas, animation, `touches`
     dot by dot), `Characters` (`gfx_actors`, `gfx_characters`, picture test `actors_borders`). Examples `meteors`, `sea`.
     Not tested: files of real editors, a real C64.
-  - [ ] S6d `c64-sound`: notes and sound effects
+    Full QEMU suite on 2f14f82: 297 of 297, pushed.
+  - [x] **S6d notes and sound effects** (2026-12-13, ADR 0052): crate `c64-sound` (`c64::sound`): `play(Effect::COIN)`, tunes as text
+    (`notes!`), instruments. The player is 6502 assembly and runs beside the program, 60 times per second on PAL and NTSC; raster
+    interrupts stay on time (`machine_sound`, `sound_background`, `sound_ram`, `sound_fail`). Examples `music_box`, `sound_board`.
+    Not tested: nobody has listened to it yet; a real C64.
   - [ ] S6e SID tunes (PSID files, GoatTracker and SID-Wizard exports)
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource

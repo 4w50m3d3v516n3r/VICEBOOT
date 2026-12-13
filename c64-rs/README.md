@@ -260,6 +260,8 @@ something in each: another colour, another speed, another tune.
 | ![cube](c64-gfx/examples/cube.png) | **[cube](c64-gfx/examples/cube.rs)**: a cube turns in space, without flicker. |
 | ![sea](c64-gfx/examples/sea.png) | **[sea](c64-gfx/examples/sea.rs)**: hundreds of waves move, and only one character changes. |
 | ![meteors](c64-gfx/examples/meteors.png) | **[meteors](c64-gfx/examples/meteors.rs)**: a small complete game: fly between the meteors with the joystick. |
+| ![music_box](c64-sound/examples/music_box.png) | **[music_box](c64-sound/examples/music_box.rs)**: a minuet with two voices plays by itself, and the program counts meanwhile. |
+| ![sound_board](c64-sound/examples/sound_board.png) | **[sound_board](c64-sound/examples/sound_board.rs)**: ten sound effects on ten keys, with drums behind them. |
 | ![color_bars](c64lib-copper64/examples/color_bars.png) | **[color_bars](c64lib-copper64/examples/color_bars.rs)**: three bars of colour swing up and down, across the border, too. |
 | ![waving_text](c64lib-copper64/examples/waving_text.png) | **[waving_text](c64lib-copper64/examples/waving_text.rs)**: text that waves like a flag. |
 | ![title_screen](c64lib-copper64/examples/title_screen.png) | **[title_screen](c64lib-copper64/examples/title_screen.rs)**: a picture above, text below, in one list of three lines. |
@@ -296,6 +298,7 @@ something in each: another colour, another speed, another tune.
 | [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run`, `debug` and `test`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 | [`c64lib-common`](c64lib-common/src/lib.rs) | Characters and sprites drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
+| [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |

@@ -32,10 +32,15 @@ c64_irq_cur:    .zero 2
         .globl  c64_irq_stack, c64_irq_stack_top
         .globl  c64_nmi_vec, c64_nmi_config, c64_nmi_missed
         .globl  c64_nmi_stack, c64_nmi_stack_top
+        .globl  c64_irq_tick_vec, c64_background_vec, c64_background_next
+        .globl  c64_background_busy
 ; Vectors for `jmp (...)` first, at even addresses: with a vector at $xxFF the 6502
 ; takes the high byte from $xx00 (this happened: ADR 0042).
         .p2align 1
 c64_irq_old:    .zero 2         ; the KERNAL's handler ($0314 before install)
+c64_irq_tick_vec: .zero 2       ; where timer A's interrupts go: c64_irq_old or c64_background_entry
+c64_background_vec: .zero 2     ; the background routine
+c64_background_next: .zero 2    ; where its interrupt goes on: c64_irq_old or c64_irq_exit
 c64_irq_vec:    .zero 2         ; the handler to call
 c64_nmi_vec:    .zero 2         ; the program's NMI handler
 c64_irq_first:  .zero 2         ; the table's first entry
@@ -53,6 +58,7 @@ c64_nmi_config: .zero 1         ; $01 bits 0-2 while it runs
 c64_nmi_missed: .zero 1         ; NMIs that came while it was running
 nmi_busy:       .zero 1
 nmi_flags:      .zero 1
+c64_background_busy: .zero 1    ; not 0: it is running
 c64_nmi_stack:  .zero 128
 c64_nmi_stack_top:
 
@@ -74,6 +80,7 @@ c64_nmi_stack_top:
 
         .section .text.c64_irq_entry,"ax",@progbits
         .globl  c64_irq_entry_ram, c64_irq_entry_kernal, c64_irq_next
+        .globl  c64_background_entry, c64_irq_exit
 
 ; Entry through the CPU's vector $FFFE (KERNAL out).
 c64_irq_entry_ram:
@@ -105,7 +112,7 @@ c64_irq_entry_kernal:
         lda     c64_irq_tick    ; 4
         beq     .Lslow          ; 2
         cli                     ; 2
-        jmp     (c64_irq_old)   ; 5
+        jmp     (c64_irq_tick_vec) ; 5
 
 ; Every other source: `other` (Rust, set by install) acknowledges the VIC,
 ; calls the handlers and sets c64_irq_chain for the KERNAL's interrupt.
@@ -186,6 +193,7 @@ c64_irq_entry_kernal:
         lda     c64_irq_chain   ; 4
         bne     .Lchain         ; 2
 .Lexit:
+c64_irq_exit:
         pla                     ; 4
         tay                     ; 2
         pla                     ; 4
@@ -213,7 +221,22 @@ c64_irq_entry_kernal:
         lda     #0              ; 2
         sta     c64_irq_chain   ; 4
         cli                     ; 2
-        jmp     (c64_irq_old)   ; 5
+        jmp     (c64_irq_tick_vec) ; 5
+
+; The background routine (c64-sound's player), 60 times per second on PAL and NTSC. It comes here in
+; place of the KERNAL's handler, with IRQs allowed: raster interrupts stay on time however long it
+; takes. It is assembly: A, X and Y are free, what else it uses it saves itself. If one is still
+; running when the next one comes (handlers took all the time), that one is left out.
+c64_background_entry:
+        lda     c64_background_busy ; 4
+        bne     .Lbackground_done ; 2
+        inc     c64_background_busy ; 6
+        jsr     .Lbackground    ; 6
+        dec     c64_background_busy ; 6
+.Lbackground_done:
+        jmp     (c64_background_next) ; 5
+.Lbackground:
+        jmp     (c64_background_vec) ; 5
 
 ; The end of a direct entry. If the next one is a direct entry, too, and its interrupt is less than 3
 ; lines away or over, handle it at once: its routine waits for the right line by itself. That saves

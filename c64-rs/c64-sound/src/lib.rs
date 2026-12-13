@@ -1,0 +1,56 @@
+//! Sound for the C64: tunes and sound effects that play by themselves while your program does something else.
+//!
+//! With the crate `c64` you have it as `c64::sound`.
+//!
+//! # One line for a sound
+//!
+//! ```ignore
+//! sound::play(Effect::COIN);
+//! ```
+//!
+//! That is all. Your program goes on at once, and the sound plays beside it. There are more ready-made ones in
+//! [`Effect`], and [`Effect::new`] makes your own.
+//!
+//! # A tune
+//!
+//! Write down the notes with their names. This is a complete program:
+//!
+//! ```ignore
+#![doc = include_str!("../examples/music_box.rs")]
+//! ```
+//!
+//! [`notes!`] explains how to write notes, [`Instrument`] what they sound like. A tune has up to three parts, for
+//! example a melody, a bass and a rhythm.
+//!
+//! # Three voices
+//!
+//! The C64's sound chip, the SID, has three voices: three tones can sound at the same time. A tune with two parts
+//! leaves one free for effects. If all are busy, an effect borrows the voice of a tune's last part, and gives it back
+//! afterwards.
+//!
+//! # Good to know
+//!
+//! - It sounds the same on every C64: the SID of an American one (NTSC) runs 4 % faster, and the tones are
+//!   corrected for that. Tunes have the same speed, too.
+//! - You can call everything here from interrupt handlers as well.
+//! - While a disk drive works, the KERNAL blocks interrupts again and again: tunes get slower and stumble. Many
+//!   games are silent while they load.
+//! - The sounds end with the program.
+//!
+//! # For experts
+//!
+//! The player runs 60 times per second from CIA 1's timer A, before the KERNAL's handler, and with interrupts
+//! allowed: raster interrupts stay on time. A voice that you drive with [`c64_sys::sid`] yourself can't be used here at
+//! the same time. A new note begins up to 1/60 second after its call; on a voice that still sounds 2/60 later, because
+//! the SID's envelope needs that time to begin reliably ("hard restart").
+
+#![no_std]
+#![warn(missing_docs)]
+
+mod notes;
+mod player;
+
+pub use notes::{Effect, Instrument, Note, Part, Step, Tune, Wave};
+#[doc(hidden)]
+pub use notes::{count_notes, parse_notes};
+pub use player::{end_note, is_tune_playing, play, play_tune, set_volume, start_note, stop, stop_tune};

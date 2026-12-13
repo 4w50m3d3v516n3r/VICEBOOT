@@ -74,6 +74,19 @@ real C64 yet.
 - **Check your own collision test against `$D01E`**: the VIC is an exact judge, also for multicolor, where every dot but `00`
   counts between sprites. *Tested*, 400 pairs (`gfx_actors`).
 
+## SID
+
+- **The envelope bug is the normal case, not an exception**: the envelope's rate counter compares for "equal". Set to a shorter time
+  than it has already counted, it goes once around, up to 33 ms, before anything is heard. With AD and SR at 0 and GATE off for two
+  60ths of a second before each note, none is late; without it 97 of 120 were. *Tested* with ENV3 (`sound_background`).
+- **Nobody needs a raster interrupt for music**: CIA 1's timer A runs at 60 Hz in every program, on PAL and NTSC, for the KERNAL's
+  keyboard. A player in front of the KERNAL's handler, after the `cli`, delays no raster interrupt, however long it takes.
+  *Tested*: the same line with and without music.
+- **Share a queue with a player by reserving**: block interrupts only to count a slot, fill it afterwards, and write a "full" byte
+  last. Copying 14 bytes with interrupts blocked made raster interrupts up to 3 lines late. *Measured*.
+- **A table per property, the voice in X**: the player in Rust (structures, 16-bit pointers) took 3,300 cycles per tick, the same one in
+  assembly 560, with 4 KB less. Write it in Rust first, with tests; then the assembly was right at once. *Measured*.
+
 ## CIA
 
 - **A timer never shows 0.** Started with N it has a period of N + 1 cycles and

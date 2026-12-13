@@ -126,6 +126,7 @@ fn play(ship_shapes: Shapes, meteor_shape: Shapes, random: &mut Random) {
     }
 
     ship.set_color(Color::Red);
+    sound::play(Effect::EXPLOSION);
     screen::set_text_color(Color::Yellow);
     screen::move_to(8, 11);
     print!("You flew for {} seconds.", time / 50);
