@@ -359,4 +359,34 @@ mod tests {
         let names: Vec<String> = api_items(src).into_iter().map(|(_, n)| n).collect();
         assert_eq!(names, ["a", "b", "c", "d", "E", "F", "H"]);
     }
+
+    /// Functions that use `with_kernal_here` without `#[inline(never)]`.
+    fn unsafe_switches(src: &str) -> (usize, Vec<String>) {
+        let lines: Vec<&str> = src.lines().map(str::trim).collect();
+        let uses: Vec<usize> = (0..lines.len()).filter(|i| lines[*i].contains("with_kernal_here(||")).collect();
+        let is_fn = |l: &str| ["fn ", "pub fn ", "pub(crate) fn "].iter().any(|p| l.starts_with(p));
+        let bad = uses.iter().filter_map(|u| {
+            let f = (0..*u).rev().find(|i| is_fn(lines[*i]))?;
+            let never = lines[..f].iter().rev().take_while(|l| l.starts_with("#[") || l.starts_with("//")).any(|l| *l == "#[inline(never)]");
+            (!never).then(|| lines[f].to_string())
+        });
+        (uses.len(), bad.collect())
+    }
+
+    /// Inlined into a function under the KERNAL (`mem::under_kernal!`), these would hide the
+    /// memory they run in. Whether that happens is the compiler's choice, so a program on the
+    /// C64 can't show it for all of them.
+    #[test]
+    fn kernal_switches_stay_in_low_memory() {
+        let (mut uses, mut bad) = (0, Vec::new());
+        for e in std::fs::read_dir(root().join("c64-rs/c64-kernal/src")).unwrap().flatten() {
+            let (n, b) = unsafe_switches(&std::fs::read_to_string(e.path()).unwrap());
+            uses += n;
+            bad.extend(b);
+        }
+        assert_eq!((uses, bad), (7, Vec::new()));
+        // Control.
+        let (good, missing) = ("#[inline(never)]\nfn a() {\nwith_kernal_here(|| 1)\n}\n", "/// Text.\npub fn b() {\nwith_kernal_here(|| 1)\n}\n");
+        assert_eq!(unsafe_switches(&format!("{good}{missing}")), (2, vec!["pub fn b() {".to_string()]));
+    }
 }

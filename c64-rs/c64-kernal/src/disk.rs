@@ -28,7 +28,7 @@ use core::fmt;
 use c64_mem::ZeroPage;
 
 use crate::file::File;
-use crate::{petscii, raw, read, with_kernal, write};
+use crate::{petscii, raw, read, with_kernal_here, write};
 
 /// Why something with a file or a disk didn't work.
 ///
@@ -184,8 +184,9 @@ fn answers(device: u8) -> bool {
     there
 }
 
+#[inline(never)]
 fn message_of(device: u8, buffer: &mut [u8]) -> Result<&str, Error> {
-    let n = with_kernal(|| {
+    let n = with_kernal_here(|| {
         if !answers(device) {
             return Err(Error::NoDrive);
         }
@@ -273,17 +274,28 @@ pub fn command(text: &str) -> Result<(), Error> {
     send(&[text]).map(|_| ())
 }
 
+#[inline(never)]
 fn send(parts: &[&str]) -> Result<u8, Error> {
     let device = selected();
     assert!(parts.iter().map(|p| p.len()).sum::<usize>() <= 40, "disk::command: a command can have 40 characters at most");
-    with_kernal(|| {
+    // First onto the stack: the text can lie under the KERNAL.
+    let mut command = [0u8; 40];
+    let mut n = 0;
+    for p in parts {
+        for c in p.bytes() {
+            if let Some(to) = command.get_mut(n) {
+                *to = name_byte(c);
+                n += 1;
+            }
+        }
+    }
+    let command = core::hint::black_box(&command);
+    with_kernal_here(|| {
         write(0x90, 0);
         raw::listen(device);
         raw::second(0x6F);
-        for p in parts {
-            for c in p.bytes() {
-                raw::ciout(name_byte(c));
-            }
+        for c in command.iter().take(n) {
+            raw::ciout(*c);
         }
         raw::unlsn();
     });

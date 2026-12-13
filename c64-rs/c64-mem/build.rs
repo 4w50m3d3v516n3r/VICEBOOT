@@ -27,6 +27,10 @@ fn main() {
     run(Command::new("llvm-ar").arg("rcs").arg(&lib).args(&objs));
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=c64mem");
+    // The linker reads a script like a library: programs need no setting of their own.
+    std::fs::copy("asm/under-kernal.ld", out.join("under-kernal.ld")).expect("asm/under-kernal.ld");
+    println!("cargo:rerun-if-changed=asm/under-kernal.ld");
+    println!("cargo:rustc-link-lib=dylib:+verbatim=under-kernal.ld");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=asm"); // a new file in it
 }

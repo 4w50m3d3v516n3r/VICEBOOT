@@ -11,6 +11,8 @@ fn free_memory_is_fine() {
     assert_eq!(ram_read(free), 0x5A);
     ram_write(0x0340, 1); // the tape buffer
     ram_copy_in(0xD000, &[1, 2]); // under the I/O
+    ram_copy_in(0xDFFF, &[3, 4]); // from there to the RAM under the KERNAL
+    assert_eq!((ram_read(0xDFFF), ram_read(0xE000)), (3, 4));
 }
 
 fn the_program_is_not() {

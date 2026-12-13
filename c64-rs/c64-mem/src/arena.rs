@@ -3,7 +3,7 @@
 use core::cell::Cell;
 use core::mem::{align_of, size_of};
 
-use crate::{Area, RAM_UNDER_KERNAL, Region, current, program_end};
+use crate::{Area, Region, current, high, program_end};
 
 /// Bytes that [`claim`] leaves for the stack, where the program keeps its local
 /// variables. Printing numbers needs a few hundred bytes of it.
@@ -182,7 +182,8 @@ pub fn try_claim(len: u16) -> Option<Block> {
     }
 }
 
-/// Gives you the 8186 bytes under the KERNAL, `$E000`–`$FFF9`. Only in programs that
+/// Gives you the 8186 bytes under the KERNAL, `$E000`–`$FFF9`, or what
+/// [`under_kernal!`](macro@crate::under_kernal) left of them. Only in programs that
 /// switched the KERNAL off, and only once: panics otherwise.
 ///
 /// ```ignore
@@ -195,7 +196,7 @@ pub fn try_claim(len: u16) -> Option<Block> {
 pub fn claim_under_kernal() -> Block {
     let Some(b) = try_claim_under_kernal() else {
         panic!(
-            "mem::claim_under_kernal: already claimed, or the KERNAL is still there. Write mem::prepare!(mem::Config::Io) outside of any function, and claim it only once"
+            "mem::claim_under_kernal: already claimed or full, or the KERNAL is still there. Write mem::prepare!(mem::Config::Io) outside of any function, and claim it only once"
         )
     };
     b
@@ -211,12 +212,12 @@ pub fn claim_under_kernal() -> Block {
 pub fn try_claim_under_kernal() -> Option<Block> {
     // SAFETY: single-threaded.
     unsafe {
-        if KERNAL_RAM_TAKEN || current().e000() != Area::Ram {
+        if KERNAL_RAM_TAKEN || high::rest().len == 0 || current().e000() != Area::Ram {
             return None;
         }
         KERNAL_RAM_TAKEN = true;
     }
-    Some(Block(RAM_UNDER_KERNAL))
+    Some(Block(high::rest()))
 }
 
 /// Memory for many things that are all thrown away together, for example everything

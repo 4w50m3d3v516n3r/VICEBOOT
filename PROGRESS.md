@@ -471,7 +471,7 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     handlers, with controls), all PASS. `Config::Io` frees 8,186 bytes at $E000 (16,188 free for
     a 43 KB program). Overflow checks now on in the c64-rs profiles (a wrapped address crashed a
     test far from its cause; they found a real underflow in `report`). Open: code/data placed at
-    $E000 (link script, S4); test programs reach 50 KB (keep them split).
+    $E000 (since S4d: `mem::under_kernal!`); test programs reach 50 KB (keep them split).
   - [x] **S3b allocators and VIC layouts** (2026-12-12, ADR 0039): `zero_page!` (placed by the
     linker, build fails if full), `claim` / `claim_under_kernal` blocks, `Arena`, optional `Heap`
     for `alloc`, `VideoLayout` (checked at compile time), `copy_char_rom`, `paint_stack` /
@@ -503,7 +503,7 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `c64_screen` (5), `sys_div` (7), `mem_guard_fail` (control), more in `sys_vic`, `sys_sid`,
     `mem_video`, `irq_raster`. **Bug found and fixed**: a vector at `$xxFF` hung programs of an
     unlucky size (since S3c). Not tested: a real C64; the new examples on NTSC.
-  - Open from S3: build-time memory map report and code at $E000 (both with `cargo-c64`, S4).
+  - Open from S3: build-time memory map report and code at $E000 (done in S4a and S4d).
 - [ ] **S4 `cargo-c64`** (ADR 0044). Open point: SPEC wants a "Developer mode" with the binary monitor
   **off** by default; VICEBOOT has it **on** by default since ADR 0019.
   - [x] **S4a `new` and `build`** (2026-12-13): four templates (`hello`, `demo`, `game`, `app`), each made,
@@ -524,7 +524,10 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] **S4c `test`** (2026-12-13, ADR 0044 addendum 3): test programs in `tests/`, in VICE on the PC
     (tried with VICE for Windows, too) or with `--target` (`c64rs-test-command`). The tests' log now
     goes through VICE's record of the SID. Not tested: a real VICEBOOT PC.
-  - [ ] S4d code and data at `$E000`.
+  - [x] **S4d functions and tables at `$E000`** (2026-12-13, ADR 0044 addendum 4):
+    `mem::under_kernal!`, free of cost in low memory while the program runs; report and error
+    messages of `cargo c64 build`. Also fixed: `disk::command` and `Float::parse` with a text that
+    lies under the KERNAL. Not tested: a real C64 loading such a program from a real drive.
 - [ ] **S5 c64lib port** (common, chipset, text, copper64) with `docs/c64lib-coverage.md` at 100 %.
 - [ ] **S6 `c64-gfx`, `c64-sound`.**
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.

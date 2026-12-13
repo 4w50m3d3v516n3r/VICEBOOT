@@ -62,7 +62,7 @@ use c64_mem::{Area, current};
 
 pub use crate::disk::Error;
 use crate::disk::{self, check_name, name_byte, status_of};
-use crate::{petscii, raw, read, with_kernal};
+use crate::{petscii, raw, read, with_kernal_here};
 
 /// An open file.
 ///
@@ -99,6 +99,7 @@ impl File {
         Self::begin(number, 0, b"$:", name, b"")
     }
 
+    #[inline(never)]
     fn begin(number: u8, channel: u8, before: &[u8], name: &str, mode: &[u8]) -> Result<File, Error> {
         let device = disk::selected();
         // On the stack: visible also while the KERNAL is in.
@@ -110,7 +111,7 @@ impl File {
                 n += 1;
             }
         }
-        let opened = with_kernal(|| {
+        let opened = with_kernal_here(|| {
             raw::setlfs(number, device, channel);
             raw::setnam(core::hint::black_box(full.get(..n).unwrap_or(&[])));
             raw::open()
@@ -187,11 +188,12 @@ impl File {
     }
 
     /// `line`: stop after a RETURN.
+    #[inline(never)]
     fn read_until(&mut self, buffer: &mut [u8], line: bool) -> Result<usize, Error> {
         if self.at_end || buffer.is_empty() {
             return Ok(0);
         }
-        let r = with_kernal(|| {
+        let r = with_kernal_here(|| {
             if raw::chkin(self.number).is_err() {
                 return Err(Error::NoDrive);
             }
@@ -280,6 +282,7 @@ impl File {
         self.put(data)
     }
 
+    #[inline(never)]
     fn put(&mut self, data: &[u8]) -> Result<(), Error> {
         // After an error the drive has given up the file.
         if let Some(e) = self.failed {
@@ -288,7 +291,7 @@ impl File {
         if data.is_empty() {
             return Ok(());
         }
-        let r = with_kernal(|| {
+        let r = with_kernal_here(|| {
             if raw::chkout(self.number).is_err() {
                 return Err(Error::NoDrive);
             }

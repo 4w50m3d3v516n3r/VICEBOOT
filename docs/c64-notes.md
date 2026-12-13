@@ -167,6 +167,16 @@ real C64 yet.
   like `LEN = end - start` work as operands. *Tested*.
 - **rust-mos can't compile `core` with `opt-level = 3`** (128-bit remainder). Use the
   workspace's profile. *Tested*.
+- **A `MEMORY` region with attributes attracts sections.** `c64_high (rw)` got the BASIC line with the
+  SYS at $E000, because that output section names no region. Without attributes only what is sent
+  there lands there. *Tested* (ADR 0044 addendum 4).
+- **A link script can come from a crate**: `cargo:rustc-link-lib=dylib:+verbatim=x.ld`; lld reads it
+  like one after `-T`, also `MEMORY` and `INSERT`. *Tested*.
+- **A function that switches its own memory off must not be inlined** into one that can lie there:
+  `#[inline(never)]`, also for generic ones. Their code then stays in `.text`. *Tested*: inlined, the
+  program hangs.
+- **`static T: &str` with a `link_section`** moves the address and the length, not the letters; so do
+  texts inside of functions. Bytes (`[u8; N] = *b"..."`) move whole.
 
 ## The screen
 

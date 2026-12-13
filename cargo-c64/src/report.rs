@@ -8,6 +8,10 @@ use crate::elf::Elf;
 
 /// Programs may use the memory up to here; behind it are the chips.
 const TOP: u32 = 0xD000;
+/// The KERNAL, and the RAM under it.
+const HIGH: u32 = 0xE000;
+/// The processor's own addresses at the end of the memory.
+const VECTORS: u32 = 0xFFFA;
 /// Kept free for the stack (`c64_mem::STACK_RESERVE`; a test compares them).
 pub const STACK: u32 = 1024;
 /// The zero page the SDK and the compiler share out (llvm-mos: behind its own 32 bytes, up
@@ -21,6 +25,8 @@ pub struct Report {
     pub program: (u32, u32),
     /// End of the variables that aren't in the file.
     pub end: u32,
+    /// Bytes from $E000 on (`mem::under_kernal!`).
+    pub high: u32,
     pub zero_page: u32,
     /// Bytes per origin, largest first.
     pub parts: Vec<(String, u32)>,
@@ -44,7 +50,8 @@ impl Report {
         let mut known: Vec<String> = crates.to_vec();
         known.extend(["core", "alloc", "compiler_builtins"].map(String::from));
         known.push(program.to_string());
-        let in_memory = |zp: bool| elf.sections.iter().filter(move |s| s.alloc && s.size > 0 && (s.addr < 0x100) == zp);
+        let in_memory = |zp: bool| elf.sections.iter().filter(move |s| s.alloc && s.size > 0 && s.addr < HIGH && (s.addr < 0x100) == zp);
+        let high = elf.sections.iter().filter(|s| s.alloc && s.size > 0 && s.addr >= HIGH).map(|s| s.addr + s.size - HIGH).max().unwrap_or(0);
         let loaded = || in_memory(false).filter(|s| s.in_file);
         let start = loaded().map(|s| s.addr).min().ok_or("the program is empty")?;
         let file_end = loaded().map(|s| s.addr + s.size).max().unwrap_or(start);
@@ -84,13 +91,13 @@ impl Report {
             *parts.entry(who).or_default() += size;
         }
         // Without a name of their own: texts, and parts the compiler took from a function.
-        let rest = (end - start).saturating_sub(sum);
+        let rest = (end - start + high).saturating_sub(sum);
         if rest > 0 {
             *parts.entry(CONSTANTS.into()).or_default() += rest;
         }
         let mut parts: Vec<(String, u32)> = parts.into_iter().filter(|(_, n)| *n > 0).collect();
         parts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        Ok(Report { program: (start, file_end), end, zero_page: in_memory(true).map(|s| s.size).sum(), parts })
+        Ok(Report { program: (start, file_end), end, high, zero_page: in_memory(true).map(|s| s.size).sum(), parts })
     }
 
     /// What is too big, if something is.
@@ -121,8 +128,14 @@ impl Report {
         line(file_end, self.end, "variables");
         line(self.end, limit, "free (mem::claim gives you some of it)");
         line(self.end.max(limit), TOP, "stack: the local variables of your functions");
-        line(TOP, 0xE000, "the chips: picture, sound, keyboard");
-        line(0xE000, 0x10000, "KERNAL: the C64's built-in routines");
+        line(TOP, HIGH, "the chips: picture, sound, keyboard");
+        if self.high > 0 {
+            line(HIGH, HIGH + self.high, "more of your program: mem::under_kernal!");
+            line(HIGH + self.high, VECTORS, "free (mem::claim_under_kernal gives it to you)");
+            line(VECTORS, 0x10000, "where the processor finds the interrupt handlers");
+        } else {
+            line(HIGH, 0x10000, "KERNAL: the C64's built-in routines");
+        }
         let _ = writeln!(t, "  Zero page (the fastest memory): {} of {} bytes used", self.zero_page, ZERO_PAGE.1 - ZERO_PAGE.0);
         let _ = writeln!(t, "\nWhat takes the space (bytes):");
         let most = self.parts.first().map_or(1, |p| p.1.max(1));
@@ -216,6 +229,20 @@ mod tests {
         assert!(t.contains("  $0801-$1800   4,096  your program"), "{t}");
         assert!(t.contains("  $1801-$1900     256  variables"), "{t}");
         assert!(t.contains("  $1901-$CBFF  45,823  free"), "{t}");
+    }
+
+    #[test]
+    fn under_the_kernal() {
+        let mut e = elf();
+        e.sections.push(Section { name: ".c64_high".into(), addr: 0xE000, size: 0x200, alloc: true, in_file: true });
+        e.symbols.push(Symbol { name: "_ZN7my_game5TITLE17hE".into(), addr: 0xE000, size: 0x180, section: Some(3) });
+        let r = Report::new(&e, "my_game", &crates()[..3]).unwrap();
+        assert_eq!((r.program, r.end, r.high), ((0x801, 0x1801), 0x1901, 0x200));
+        assert_eq!(r.parts.iter().map(|p| p.1).sum::<u32>(), 0x1300);
+        let t = r.text("my_game");
+        assert!(t.contains("  $E000-$E1FF     512  more of your program"), "{t}");
+        assert!(t.contains("  $E200-$FFF9   7,674  free"), "{t}");
+        assert!(!t.contains("KERNAL: the C64"), "{t}");
     }
 
     #[test]

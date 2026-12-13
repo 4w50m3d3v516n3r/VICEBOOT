@@ -199,8 +199,19 @@ const NMI: u16 = 0x0318;
 ///     }
 /// });
 /// ```
-#[inline]
+///
+/// `f` must not use what you put into `mem::under_kernal!`.
+// Not inlined: in a function of `under_kernal!` the KERNAL would cover the call itself.
+#[inline(never)]
 pub fn with_kernal<R>(f: impl FnOnce() -> R) -> R {
+    with_kernal_here(f)
+}
+
+/// [`with_kernal`] without a function of its own: only in functions with
+/// `#[inline(never)]`, which are then always in the memory below the KERNAL. Saves 2 KB in a
+/// program that uses files.
+#[inline(always)]
+pub(crate) fn with_kernal_here<R>(f: impl FnOnce() -> R) -> R {
     // `f` stands here only once: it can be big.
     let before = if kernal_is_in() { None } else { Some(enter()) };
     let r = f();

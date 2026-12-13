@@ -5,7 +5,7 @@ use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAss
 
 use c64_mem::without_irqs;
 
-use crate::{read, with_kernal, write};
+use crate::{read, with_kernal_here, write};
 
 unsafe extern "C" {
     fn c64_basic(routine: u16, x: *mut Float, mem: *const Float) -> u8;
@@ -90,7 +90,7 @@ const FIN: u16 = 0;
 #[inline(never)]
 fn basic(routine: u16, x: Float, mem: Float) -> Result<Float, u8> {
     let mut r = x;
-    with_kernal(|| {
+    with_kernal_here(|| {
         without_irqs(|| {
             // An NMI during the calculation must find its handler.
             let nmi = crate::read16(crate::NMI);
@@ -167,16 +167,23 @@ impl Float {
     ///     None => println!("That is not a number"),
     /// }
     /// ```
+    #[inline(never)]
     pub fn parse(text: &str) -> Option<Float> {
         let t = text.trim_ascii().as_bytes();
         if !is_number(t) || t.len() > 30 {
             return None;
         }
-        with_kernal(|| {
+        // First onto the stack: the text can lie under the KERNAL.
+        let mut copy = [0u8; 31];
+        for (to, from) in copy.iter_mut().zip(t) {
+            *to = from.to_ascii_uppercase();
+        }
+        let copy = core::hint::black_box(&copy);
+        with_kernal_here(|| {
             // Nobody may use this end of the stack before BASIC has read it. (It is far
             // away: 200 bytes from where the stack is now.)
-            for (i, c) in t.iter().chain(&[0]).enumerate() {
-                write(TEXT + i as u16, c.to_ascii_uppercase());
+            for (i, c) in copy.iter().enumerate().take(t.len() + 1) {
+                write(TEXT + i as u16, *c);
             }
         });
         basic(FIN, Float::ZERO, Float::ZERO).ok()

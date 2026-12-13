@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::d64::{self, Disk, Kind};
 use crate::elf::Elf;
 use crate::names::Names;
-use crate::report::Report;
+use crate::report::{Report, thousands};
 use crate::toolchain::Toolchain;
 use crate::{R, mkdirs, write};
 
@@ -224,12 +224,18 @@ impl Project {
         let mut child = c.stdout(Stdio::piped()).spawn().map_err(|e| format!("cannot start the C64's cargo: {e}"))?;
         let mut built = Vec::new();
         let mut no_harness = false;
+        let mut too_much = None;
         for line in BufReader::new(child.stdout.take().expect("piped")).lines() {
             let line = line.map_err(|e| format!("cargo: {e}"))?;
             // A build script can print other things.
             let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
             if m["reason"] == "compiler-message" && !is_noise(&m["message"]) {
-                eprint!("{}", m["message"]["rendered"].as_str().unwrap_or(""));
+                let text = m["message"]["rendered"].as_str().unwrap_or("");
+                // Rust shows the linker's whole command line with it.
+                too_much = too_much.or_else(|| does_not_fit(text));
+                if too_much.is_none() {
+                    eprint!("{text}");
+                }
                 no_harness |= m["message"]["message"].as_str().is_some_and(|t| t.contains("can't find crate for `test`"));
             } else if let (Some(name), Some(file)) = (m["target"]["name"].as_str(), m["executable"].as_str()) {
                 // Cargo builds the program along with its tests.
@@ -240,6 +246,9 @@ impl Project {
             }
         }
         if !child.wait().map_err(|e| format!("cargo: {e}"))?.success() {
+            if let Some(t) = too_much {
+                return Err(t);
+            }
             if no_harness {
                 return Err("a test in tests/ has no entry in Cargo.toml. It needs these lines, with its name:\n\n[[test]]\nname = \"rules\"\nharness = false".into());
             }
@@ -287,6 +296,26 @@ fn cut(name: &str) -> String {
     name.chars().take(16).collect()
 }
 
+/// The linker's error about a program that is too big, in plain words.
+fn does_not_fit(error: &str) -> Option<String> {
+    let of = |region: &str| {
+        let (_, rest) = error.split_once(&format!("will not fit in region '{region}': overflowed by "))?;
+        rest.split(' ').next()?.parse::<u32>().ok()
+    };
+    if let Some(n) = of("c64_high") {
+        return Some(format!("what is in mem::under_kernal! is {} bytes too big: there is room for 8,186 bytes. Take something out of it", thousands(n)));
+    }
+    if let Some(n) = of("ram") {
+        return Some(format!(
+            "the program is too big: {} bytes more than fit into the C64's memory. Large static arrays are a good place to begin. \
+             Pictures and levels can be loaded from the disk into memory the program gets with mem::claim(), \
+             and what is in mem::under_kernal! counts as well while the program is loaded",
+            thousands(n)
+        ));
+    }
+    of("zp").map(|n| format!("the variables in zero_page! are {n} bytes too big. Make the less important ones ordinary: mem::ZeroPage::new(...)"))
+}
+
 /// The compiler's warning about an option it knows but doesn't list. It comes for every
 /// crate and helps nobody.
 fn is_noise(message: &Value) -> bool {
@@ -317,6 +346,15 @@ fn find_elf(file: &Path, data: &[u8]) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn linker_errors() {
+        let e = |s: &str, r: &str| does_not_fit(&format!("error: linking failed\n ld.lld: error: section '{s}' will not fit in region '{r}': overflowed by 1234 bytes\n"));
+        assert!(e(".c64_high", "c64_high").unwrap().starts_with("what is in mem::under_kernal! is 1,234 bytes too big"));
+        assert!(e(".c64_high", "ram").unwrap().starts_with("the program is too big: 1,234 bytes"));
+        assert!(e(".zp.data", "zp").unwrap().contains("1234 bytes too big"));
+        assert_eq!(does_not_fit("error: undefined symbol: x"), None);
+    }
 
     fn meta(c64: Value) -> Value {
         json!({

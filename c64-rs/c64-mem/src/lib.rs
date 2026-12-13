@@ -51,7 +51,15 @@
 //!
 //! From then on `$E000`–`$FFF9` is yours ([`claim_under_kernal`]). What you give up:
 //! keyboard, disk and the KERNAL's clock. When your program ends, everything is as
-//! before.
+//! before. (With the crate `c64-kernal` you can have both: it brings the KERNAL back for as
+//! long as a call takes.)
+//!
+//! If your program itself gets too big, put some of it there. [`under_kernal!`] does it, for
+//! functions and tables. The example `title_under_kernal` is a complete program:
+//!
+//! ```ignore
+#![doc = include_str!("../examples/title_under_kernal.rs")]
+//! ```
 //!
 //! # For experts
 //!
@@ -78,11 +86,14 @@
 
 mod arena;
 mod heap;
+mod high;
 mod video;
 mod zp;
 
 pub use arena::{Arena, Block, STACK_RESERVE, claim, claim_under_kernal, free_low, paint_stack, stack_used, try_claim, try_claim_under_kernal};
 pub use heap::Heap;
+#[doc(hidden)]
+pub use high::check_under_kernal;
 pub use video::{CharSet, VideoLayout, copy_char_rom, vic_sees};
 pub use zp::ZeroPage;
 
@@ -319,6 +330,8 @@ fn check_basic(c: Config) {
 /// out, they go to a handler that acknowledges CIA 2 and returns. If the KERNAL was
 /// out before, the vectors at $FFFA–$FFFF stay as they are (a handler of the
 /// program's own must then cope with I/O switched out).
+// Not inlined: in a function of `under_kernal!` this would hide itself.
+#[inline(never)]
 pub fn with<R>(c: Config, f: impl FnOnce() -> R) -> R {
     check_basic(c);
     // SAFETY: assembly; returns the status register and sets I.
@@ -501,8 +514,10 @@ fn check_target(start: u16, len: u16) {
     let last = start.saturating_add(len.max(1) - 1);
     let hits_program = last >= 0x0801 && start < program_end();
     let hits_stack = last >= arena::stack_pointer() && start < 0xD000;
+    let high_end = high::rest().start;
+    let hits_high = high_end > 0xE000 && last >= 0xE000 && start < high_end;
     assert!(
-        start >= 0x0200 && !hits_program && !hits_stack,
+        start >= 0x0200 && !hits_program && !hits_stack && !hits_high,
         "c64_mem: writing there would destroy the program itself. Free memory begins at mem::program_end(); mem::claim() gives you some"
     );
 }
@@ -525,7 +540,8 @@ pub const RAM_UNDER_BASIC: Region = Region { start: 0xA000, len: 0x2000 };
 /// (use [`ram_read`] / [`ram_write`] or [`with`]).
 pub const RAM_UNDER_IO: Region = Region { start: 0xD000, len: 0x1000 };
 /// RAM under the KERNAL, without the 6 vector bytes $FFFA–$FFFF. Plain RAM
-/// in [`Config::Io`]; otherwise writable, readable with [`ram_read`].
+/// in [`Config::Io`]; otherwise writable, readable with [`ram_read`]. It begins with what
+/// you put into [`under_kernal!`].
 pub const RAM_UNDER_KERNAL: Region = Region { start: 0xE000, len: 0x1FFA };
 
 /// Reads one byte of memory, also where a ROM or the chips hide it.
@@ -629,7 +645,7 @@ pub fn free_ram(c: Config) -> u16 {
         n -= 0x2000;
     }
     if c.e000() == Area::Ram {
-        n += RAM_UNDER_KERNAL.len;
+        n += high::rest().len;
     }
     n
 }
@@ -657,7 +673,13 @@ pub fn report(c: Config, w: &mut impl fmt::Write) -> fmt::Result {
     }
     writeln!(w, "  $D000-$DFFF {:?} (RAM below: 4096 bytes through ram_read/ram_write)", c.d000())?;
     match c.e000() {
-        Area::Ram => writeln!(w, "  $E000-$FFF9 free, 8186 bytes; $FFFA-$FFFF IRQ/NMI vectors")?,
+        Area::Ram => {
+            let rest = high::rest();
+            if rest.start > 0xE000 {
+                writeln!(w, "  $E000-${:04X} program (under_kernal!), {} bytes", rest.start - 1, rest.start - 0xE000)?;
+            }
+            writeln!(w, "  ${:04X}-$FFF9 free, {} bytes; $FFFA-$FFFF IRQ/NMI vectors", rest.start, rest.len)?
+        }
         a => writeln!(w, "  $E000-$FFFF {:?}", a)?,
     }
     writeln!(w, "  free in total: {} bytes", free_ram(c))

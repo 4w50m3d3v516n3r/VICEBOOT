@@ -84,6 +84,36 @@ What takes the space (bytes):
 That is the whole C64, all 64 KB of it, and your place in it. If a program gets too big, the
 tool says so, and the second list shows where to look.
 
+**Not enough?** Under the KERNAL, the C64's built-in routines, lie another 8 KB of memory. A game
+that switches the KERNAL off can put tables and functions there:
+
+```rust
+#![no_std]
+#![no_main]
+
+use c64::prelude::*;
+
+mem::prepare!(mem::Config::Io); // without the KERNAL
+c64::main!(start);
+
+mem::under_kernal! {
+    static ROAD: [u8; 8] = *b"--/  \\--";
+
+    fn draw_road() {
+        for c in &ROAD {
+            print!("{}", *c as char);
+        }
+    }
+}
+
+fn start() {
+    draw_road();
+}
+```
+
+Everything else works as before; [title_under_kernal](c64-mem/examples/title_under_kernal.rs) is
+a bigger program that does it.
+
 ### A disk
 
 `cargo c64 build --d64` also makes `target/c64/my-game.d64`: a floppy disk with your program on
@@ -226,6 +256,7 @@ something in each: another colour, another speed, another tune.
 | ![stopwatch](c64-irq/examples/stopwatch.png) | **[stopwatch](c64-irq/examples/stopwatch.rs)**: a function that runs 100 times per second beside your program. |
 | ![back_to_basic](c64/examples/back_to_basic.png) | **[back_to_basic](c64/examples/back_to_basic.rs)**: a program that ends, and leaves the C64 as it found it. |
 | ![own_characters](c64-mem/examples/own_characters.png) | **[own_characters](c64-mem/examples/own_characters.rs)**: characters you draw yourself. Whole landscapes are made of them. |
+| ![title_under_kernal](c64-mem/examples/title_under_kernal.png) | **[title_under_kernal](c64-mem/examples/title_under_kernal.rs)**: a title picture in the memory under the KERNAL, so that it takes none from the program. |
 | ![free_memory](c64-mem/examples/free_memory.png) | **[free_memory](c64-mem/examples/free_memory.rs)**: how much memory you have, and how to share it out. |
 | ![stable_split](c64-irq/examples/stable_split.png) | **[stable_split](c64-irq/examples/stable_split.rs)**: colours that change in the middle of a line, exact to the clock cycle. For demo makers. |
 
