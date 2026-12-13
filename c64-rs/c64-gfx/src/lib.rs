@@ -48,6 +48,12 @@
 //! With a second picture behind the first one, things move without flicker: [`Canvas::double`]. The
 //! examples `chart` and `cube` are complete programs.
 //!
+//! # Let things move
+//!
+//! An [`Actor`] is a sprite with a role: a ship, a ball. It has one or several [`Shapes`], moves over text and
+//! pictures, and knows whom it touches. With [`Characters`] you paint your own letters, walls and trees. The examples
+//! `meteors` and `sea` show both.
+//!
 //! # For experts
 //!
 //! The dots go to $E000, under the KERNAL, and the colours of the fields to $C000 ([`PLACE`]). With
@@ -55,7 +61,11 @@
 #![no_std]
 
 mod canvas;
+mod characters;
 mod picture;
+mod sprites;
 
 pub use canvas::{Canvas, Pen, SECOND_PLACE};
+pub use characters::{Characters, TEXT_PLACE};
 pub use picture::{Format, LoadError, PLACE, Picture, load, load_at, show_text};
+pub use sprites::{Actor, Shapes};

@@ -69,6 +69,10 @@ real C64 yet.
   *Tested* (`gfx_canvas_lines`).
 - **Turning a solid body**: turn the three axes and add them up for the corners (20 multiplications for a cube, not 80).
   *Measured* (`cube`).
+- **The RAM under the chips, $D000-$DFFF, is the best place for sprite shapes and characters**: the VIC sees RAM there, and no program
+  misses it. Screen at $C000, bitmap at $E000: everything in one bank. *Tested* (`gfx_actors`, ADR 0051).
+- **Check your own collision test against `$D01E`**: the VIC is an exact judge, also for multicolor, where every dot but `00`
+  counts between sprites. *Tested*, 400 pairs (`gfx_actors`).
 
 ## CIA
 
@@ -282,6 +286,8 @@ real C64 yet.
 
 ## Testing on the C64
 
+- **The samples in the documentation are compiled, not run**: one used `~`, which the C64 doesn't have, and only the example program
+  with the same mistake showed it. Run a new sample once. *Happened* (S6c).
 - **Count interrupts against a clock, not against each other**: a lost raster interrupt makes a table wait for a whole
   picture, so a multiple of its length is missing and "divisible by six" still holds. With a CIA timer as the clock, the test
   found that half of them were gone without `sei`. *Happened* (`gfx_canvas_irq`).

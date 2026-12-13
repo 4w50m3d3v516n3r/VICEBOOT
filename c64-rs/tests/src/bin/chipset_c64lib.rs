@@ -7,7 +7,7 @@ use c64::cia::{CIA1, CIA2, CiaInterrupts};
 use c64::prelude::*;
 use c64::sys::cpu::CpuPort;
 use c64::sys::map;
-use c64::vic::{Bank, Control1, Control2, Interrupts, MemoryPointers, Mode, Sprites};
+use c64::vic::{Bank, Control1, Control2, Interrupts, MemoryPointers, Mode};
 
 /// The addresses of vic2.asm, in its order.
 fn vic_addresses() {

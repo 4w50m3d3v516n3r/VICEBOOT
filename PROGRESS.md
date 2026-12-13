@@ -566,7 +566,10 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] **S6b drawing** (2026-12-13, ADR 0050): `Canvas`: dots, lines, rectangles, circles, text, five pens, hires and
     multicolor, double buffering. Compared with a model in every byte; interrupts go on (`gfx_canvas_*`, 8 programs, picture test
     `canvas_pens` on three machines). Examples `chart`, `cube`. Quick suite 149 of 149. Not tested: a real C64.
-  - [ ] S6c sprite and character set helpers
+    Full QEMU suite on 3a40c56: 289 of 289.
+  - [x] **S6c sprites and characters** (2026-12-13, ADR 0051): `Shapes`, `Actor` (places like on a canvas, animation, `touches`
+    dot by dot), `Characters` (`gfx_actors`, `gfx_characters`, picture test `actors_borders`). Examples `meteors`, `sea`.
+    Not tested: files of real editors, a real C64.
   - [ ] S6d `c64-sound`: notes and sound effects
   - [ ] S6e SID tunes (PSID files, GoatTracker and SID-Wizard exports)
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.

@@ -240,7 +240,8 @@ impl From<file::Error> for LoadError {
 /// nice before. If there is an error, the screen doesn't change.
 ///
 /// Names and drives: see [`disk`](c64_kernal::disk). Besides the place for the picture ([`PLACE`]) it uses
-/// 1016 bytes of the memory under the chips, from $D800 on, while it loads.
+/// 1016 bytes of the memory under the chips, from $D800 on, while it loads. So [`Characters`](crate::Characters) of your
+/// own are gone afterwards, and there can't be more than 32 [`Shapes`](crate::Shapes).
 ///
 /// ```ignore
 /// println!("Loading...");
@@ -266,6 +267,7 @@ pub fn load(name: &str) -> Result<Format, LoadError> {
 pub fn load_at(name: &str, place: VideoLayout) -> Result<Format, LoadError> {
     check(place);
     assert!(place.screen() != color_ram::BASE, "gfx::load_at: the memory under the chips from $D800 on is needed while loading; choose another place for the screen");
+    assert!(crate::sprites::used() <= 32, "gfx::load: the memory under the chips from $D800 on is needed while loading, but there are more than 32 sprite shapes. Load the picture before them");
     let mut f = File::open(name)?;
     let mut buffer = [0u8; 64];
     // Koala or Advanced Art Studio? Only the length tells. So everything after dots and screen goes
