@@ -9,7 +9,7 @@ use crate::new::TEMPLATES;
 use crate::project::{Program, Project, What};
 use crate::report::thousands;
 use crate::run::Start;
-use crate::{R, debug, new, run, toolchain};
+use crate::{R, debug, new, run, testing, toolchain};
 
 fn help() -> String {
     let mut t = String::from(
@@ -37,6 +37,13 @@ fn help() -> String {
   cargo c64 debug                  start it, and stop where it calls c64::breakpoint(), or at
                                    its beginning: in VICE's monitor window, or with --target
                                    here in the terminal. Options as with run
+
+  cargo c64 test [<name>]          run the tests in tests/, all or one, in VICE on this PC
+      --new <name>                 make a first one: tests/<name>.rs
+      --target <address>           run them on a VICEBOOT machine
+      --seconds <n>                the most a test program may take of the C64's time;
+                                   without it 60
+      -p                           as with build
 
 Begin with:  cargo c64 new my-program
              cd my-program
@@ -84,6 +91,36 @@ pub struct RunArgs {
     pub prg: bool,
     /// Another machine; None: VICE on this PC.
     pub target: Option<String>,
+}
+
+/// What the command line of `test` says.
+#[derive(Debug, PartialEq)]
+pub struct TestArgs {
+    pub name: Option<String>,
+    pub new: Option<String>,
+    pub target: Option<String>,
+    pub seconds: u32,
+    pub package: Option<String>,
+}
+
+fn test_args(args: &[String]) -> R<TestArgs> {
+    let mut t = TestArgs { name: None, new: None, target: None, seconds: 60, package: None };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match option(a) {
+            "--new" => t.new = Some(value(a, &mut it)?.into()),
+            "--target" => t.target = Some(value(a, &mut it)?.into()),
+            "--seconds" => {
+                // VICE counts the cycles of at most an hour.
+                let v = value(a, &mut it)?;
+                t.seconds = v.parse().ok().filter(|n| (1..=3600).contains(n)).ok_or_else(|| format!("--seconds needs a number from 1 to 3600, not \"{v}\""))?;
+            }
+            "-p" | "--package" => t.package = Some(value(a, &mut it)?.into()),
+            o if o.starts_with('-') || t.name.is_some() => return Err(unknown("test", a)),
+            _ => t.name = Some(a.clone()),
+        }
+    }
+    Ok(t)
 }
 
 /// `command`: run or debug.
@@ -139,11 +176,12 @@ pub fn main(args: &[String]) -> R<()> {
         "new" => cmd_new(rest),
         "build" => cmd_build(&build_args(rest)?),
         "run" | "debug" => cmd_run(&run_args(command, rest)?, command == "debug"),
+        "test" => cmd_test(&test_args(rest)?),
         "help" | "--help" | "-h" => {
             print!("{}", help());
             Ok(())
         }
-        _ => Err(format!("there is no command \"{command}\". There are: new, build, run, debug, help")),
+        _ => Err(format!("there is no command \"{command}\". There are: new, build, run, debug, test, help")),
     }
 }
 
@@ -230,6 +268,61 @@ fn cmd_run(r: &RunArgs, debug: bool) -> R<()> {
     Ok(())
 }
 
+fn cmd_test(t: &TestArgs) -> R<()> {
+    let tc = toolchain::ensure()?;
+    let here = std::env::current_dir().map_err(|e| format!("the current folder: {e}"))?;
+    let project = Project::open(&tc, &here, t.package.as_deref())?;
+    if let Some(name) = &t.new {
+        let file = testing::new_test(&project.dir, &project.name, name, &new::sdk())?;
+        println!("Made {}. Now: cargo c64 test", file.display());
+        return Ok(());
+    }
+    if project.tests.is_empty() {
+        return Err("there are no tests yet. Make the first one with: cargo c64 test --new rules".into());
+    }
+    if let Some(n) = t.name.as_ref().filter(|n| !project.tests.contains(n)) {
+        return Err(format!("there is no test program \"{n}\"; there are {}", project.tests.join(", ")));
+    }
+    let mut programs = project.build(&tc, &What::Tests(t.name.clone()))?;
+    programs.sort_by(|a, b| a.name.cmp(&b.name));
+    // Before the first test, so that a mistake here is seen at once.
+    let mut machine = t.target.as_ref().map(|t| Monitor::connect(t, Duration::from_secs(10))).transpose()?;
+    let vice = if machine.is_none() { run::find_vice()? } else { Default::default() };
+    let mut failed = Vec::new();
+    for p in &programs {
+        println!("\n{} ({} bytes)", p.name, thousands(p.data.len() as u32));
+        let r = match p.report.problem() {
+            Some(e) => Err(e),
+            None => {
+                // New for every program: a test may write on it.
+                let disk = if project.files.is_empty() { None } else { Some(project.disk(p)?.0) };
+                match &mut machine {
+                    Some(m) => testing::run_there(m, p, disk.as_deref(), t.seconds),
+                    None => testing::run_here(&vice, p, disk.as_deref(), t.seconds, &project.out().join("tests")).and_then(|o| {
+                        print!("{}", testing::readable(&o.log));
+                        // The log has shown the message already.
+                        o.verdict().map(|_| ()).map_err(|e| if o.log.contains("FAILED\n") { String::new() } else { e })
+                    }),
+                }
+            }
+        };
+        match r {
+            Ok(()) => println!("{}: passed", p.name),
+            Err(e) => {
+                println!("{}: FAILED{}{e}", p.name, if e.is_empty() { "" } else { ": " });
+                failed.push(p.name.as_str());
+            }
+        }
+    }
+    println!();
+    if failed.is_empty() {
+        println!("Passed: {0} of {0} test programs.", programs.len());
+        Ok(())
+    } else {
+        Err(format!("{} of {} test programs failed: {}", failed.len(), programs.len(), failed.join(", ")))
+    }
+}
+
 /// The report, and the disk if wanted.
 fn show(project: &Project, p: &Program, d64: bool) -> R<()> {
     println!("\n{}: {} bytes\n\nMemory:", p.name, thousands(p.data.len() as u32));
@@ -276,6 +369,17 @@ mod tests {
         assert!(run_args("run", &args("--prg --d64")).unwrap_err().contains("choose one"));
         assert!(run_args("debug", &args("--fast")).unwrap_err().contains("cargo c64 debug doesn't know"));
         assert!(run_args("run", &args("--fast")).unwrap_err().contains("cargo c64 run doesn't know \"--fast\""));
+    }
+
+    #[test]
+    fn test_options() {
+        let d = test_args(&[]).unwrap();
+        assert_eq!(d, TestArgs { name: None, new: None, target: None, seconds: 60, package: None });
+        let t = test_args(&args("rules --target c64 --seconds 300 -p x")).unwrap();
+        assert_eq!((t.name.as_deref(), t.target.as_deref(), t.seconds, t.package.as_deref()), (Some("rules"), Some("c64"), 300, Some("x")));
+        assert_eq!(test_args(&args("--new rules")).unwrap().new.as_deref(), Some("rules"));
+        assert!(test_args(&args("--seconds 0")).unwrap_err().contains("1 to 3600"));
+        assert!(test_args(&args("a b")).unwrap_err().contains("doesn't know \"b\""));
     }
 
     #[test]

@@ -114,7 +114,7 @@ fn in_path(dirs: Vec<PathBuf>) -> Option<PathBuf> {
 }
 
 /// The path as this VICE understands it.
-fn path_for(vice: &Path, file: &Path) -> R<OsString> {
+pub(crate) fn path_for(vice: &Path, file: &Path) -> R<OsString> {
     if vice.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
         return Ok(output(Command::new("wslpath").arg("-w").arg(file))?.trim_end().into());
     }

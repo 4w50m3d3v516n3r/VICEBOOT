@@ -145,7 +145,7 @@ fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown, Ve
     }
     let f = std::fs::read(&frame).map_err(|e| format!("VICE wrote no picture: {e}"))?;
     let (width, height, rgb) = parse_frame(&f)?;
-    let sid = crate::c64rs::parse_sid_dump(&std::fs::read_to_string(&sid).unwrap_or_default());
+    let sid = cargo_c64::testing::parse_record(&std::fs::read_to_string(&sid).unwrap_or_default()).1;
     Ok((Shown { width, height, rgb, sid: Vec::new() }, sid))
 }
 
@@ -391,7 +391,7 @@ impl Generated {
     }
 }
 
-/// The source files with all snippets. One with `c64::main!` is a program: compiled
+/// The source files with all snippets. One with `c64::main!` or `c64_test::tests!` is a program: compiled
 /// exactly as it stands in the documentation. The others go into `src/lib.rs`, each in a
 /// function of its own after `use c64::prelude::*;`.
 fn snippet_sources(all: &[Snippet]) -> Vec<Generated> {
@@ -400,7 +400,7 @@ fn snippet_sources(all: &[Snippet]) -> Vec<Generated> {
     lib.push("#![allow(warnings)]", None);
     let mut files = Vec::new();
     for (n, s) in all.iter().enumerate() {
-        if s.code.iter().any(|l| l.starts_with("c64::main!")) {
+        if s.code.iter().any(|l| l.starts_with("c64::main!") || l.starts_with("c64_test::tests!")) {
             let mut g = Generated::new(format!("src/bin/program_{n}.rs"));
             g.code(s);
             files.push(g);
@@ -425,7 +425,8 @@ fn snippet_sources(all: &[Snippet]) -> Vec<Generated> {
 fn check_snippets() -> Result<String, String> {
     let rs = root().join("c64-rs");
     let mut files = vec![rs.join("README.md")];
-    for c in crates() {
+    // c64-test has no examples of its own, but its documentation has.
+    for c in crates().into_iter().chain([rs.join("c64-test")]) {
         files.extend(std::fs::read_dir(c.join("src")).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")));
     }
     files.sort();
@@ -443,12 +444,13 @@ fn check_snippets() -> Result<String, String> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
         dep("c64-irq"),
-        dep("c64-kernal")
+        dep("c64-kernal"),
+        dep("c64-test")
     );
     let put = |p: PathBuf, s: &str| std::fs::write(&p, s).map_err(|e| format!("{}: {e}", p.display()));
     put(dir.join("Cargo.toml"), &manifest)?;
@@ -560,7 +562,7 @@ pub fn suite(results: &mut Results) {
             push(name.clone(), timed(&name, &|| check_template(t)));
         }
     }
-    for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local)] {
+    for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local), ("c64rs-test-command", crate::c64run::test_command)] {
         if selected(name) {
             push(name.into(), timed(name, &f));
         }

@@ -71,7 +71,7 @@ pub fn output(cmd: &mut Command) -> R<String> {
     let d = describe(cmd);
     let out = cmd.output().map_err(|e| format!("cannot start `{d}`: {e}"))?;
     if !out.status.success() {
-        return Err(format!("`{d}` failed ({}):\n{}", out.status, String::from_utf8_lossy(&out.stderr)));
+        return Err(format!("`{d}` failed ({}):\n{}{}", out.status, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }

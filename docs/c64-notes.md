@@ -139,6 +139,9 @@ real C64 yet.
   about 12 KB. One `assert_eq!` on an array or a slice index that can fail is enough to
   pull in number formatting. Where size counts: `get()` instead of `[]`, fixed messages.
   *Tested* (ADR 0042: 5 KB of 15).
+- **`{:?}` of a text costs about 20 KB** (Unicode tables for the quotation marks), and
+  `assert_eq!` of two texts contains it: a program with three small tests had 49,236 bytes, with
+  `assert!(a == b)` 27,229. *Tested* (`c64rs-test-command`).
 - **Cutting a `str` with `[a..b]` costs 12 KB or more** (the error message for a cut inside a
   character): the demo had 31,493 bytes, with `get(a..b)` 12,885. *Tested* (size report).
 - **`opt-level = "z"` makes programs larger than `"s"`** here: 37,113 bytes instead of 35,169,
@@ -208,6 +211,9 @@ real C64 yet.
 - **A picture of something that moves needs a fixed start.** Loading from a disk takes longer or
   shorter with every change of the program, and a seed from the clock changes with it. *Tested*
   (the `game` template's second apple).
+- **A log from the C64 that works in every VICE**: bytes written to $D41F (no SID register) are in the
+  file of `-sounddev dump -soundarg <file>`. The userport printer's file is never written by VICE 3.8
+  for Windows. *Tested* (ADR 0044 addendum 3).
 - **A still picture doesn't show a lost frame.** Count frames against the KERNAL's clock: 500
   frames are 599 ticks on PAL. *Tested* (`demo` template).
 - **Check that a repeated test really ran**: a script printed the same old log five times,

@@ -5,6 +5,8 @@
 //!   port 2 moves the game template's basket; the app template's disk brings its file.
 //! - `c64rs-debug-linux`: `cargo c64 debug --target` with commands from a file.
 //! - `c64rs-debug-local`: `cargo c64 debug` with VICE on this PC, and VICE's own monitor.
+//! - `c64rs-test-command`: `cargo c64 test`, with tests that pass, fail, hang and use the disk,
+//!   in VICE on this PC and with `--target`.
 //! - `c64rs-run-viceboot-bios`: a whole VICEBOOT machine in QEMU.
 
 use std::path::{Path, PathBuf};
@@ -206,23 +208,27 @@ fn debugged(name: &str) -> R<PathBuf> {
     Ok(project)
 }
 
+/// A script that starts our x64sc, as the VICE the user has on this PC. `first`: options
+/// before those of the tool; `pid`: where it writes its process number.
+fn users_vice(script: &Path, first: &str, pid: &Path) -> R<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let (sys, home) = crate::vice::stage_linux()?;
+    // The folder last: -default would forget it.
+    let text = format!("#!/bin/sh\necho $$ > {}\nexec env -i HOME={} {} {first} \"$@\" -directory {}\n", pid.display(), home.display(), crate::vice::x64sc()?.display(), sys.display());
+    std::fs::write(script, text).and_then(|()| std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755))).map_err(|e| format!("{}: {e}", script.display()))
+}
+
 /// `c64rs-debug-local`. The user's VICE is a script here that starts ours, with the text
 /// monitor on the network: it answers as the one in VICE's window.
 pub fn debug_local() -> Result<String, String> {
     use std::io::{Read, Write};
-    use std::os::unix::fs::PermissionsExt;
     let port = crate::runner::port();
     let project = debugged("c64rs-debug-local")?;
-    let (sys, home) = crate::vice::stage_linux()?;
+    // Without end: the stops before this test is connected go by unseen.
+    let endless = DEBUGGED.replace("for n in 1..=3 {\n        add(100 * n);", "loop {\n        add(0);").replace("    println!(\"Done {}\", SCORE.get());\n", "");
+    std::fs::write(project.join("src/main.rs"), endless).map_err(|e| e.to_string())?;
     let (script, pid) = (project.join("x64sc"), project.join("pid"));
-    let text = format!(
-        "#!/bin/sh\necho $$ > {}\nexec env -i HOME={} {} -default -sounddev dummy -directory {} -autostartprgmode 1 -remotemonitor -remotemonitoraddress ip4://127.0.0.1:{port} \"$@\"\n",
-        pid.display(),
-        home.display(),
-        crate::vice::x64sc()?.display(),
-        sys.display()
-    );
-    std::fs::write(&script, text).and_then(|()| std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))).map_err(|e| format!("{}: {e}", script.display()))?;
+    users_vice(&script, &format!("-default -sounddev dummy -autostartprgmode 1 -remotemonitor -remotemonitoraddress ip4://127.0.0.1:{port}"), &pid)?;
     let run = || -> R<String> {
         let said = cargo_c64_env(&project, &["debug"], "", &[("C64_VICE", &script)])?;
         if !said.contains("It stops at c64_breakpoint") {
@@ -249,7 +255,6 @@ pub fn debug_local() -> Result<String, String> {
             }
             Ok(())
         };
-        // The program calls breakpoint() three times; one at least is still to come.
         ask("bk\n", "(Stop on exec)")?;
         ask("shl\n", ".add")?;
         ask("d .add\n", ".add:")?;
@@ -290,6 +295,103 @@ pub fn debug() -> Result<String, String> {
     let mut m = connect(&addr)?;
     wait_for(&mut m, "DONE 1300", PATIENCE)?;
     Ok(format!("{} commands answered as expected, the changed variable counted", SESSION.len() - 1))
+}
+
+/// Passes: the project's own function, the file on its disk, and a new file that is
+/// looked for on the disk by the PC.
+const TEST_GOOD: &str = r#"#![no_std]
+#![no_main]
+use c64::prelude::*;
+
+fn doubles() {
+    assert_eq!(run_tests::double(4), 8);
+}
+fn has_its_disk() {
+    let mut notes = [0; 40];
+    let length = file::load("notes", &mut notes).unwrap();
+    assert!(notes.get(..length) == Some(b"call ada\n"));
+}
+fn saves() {
+    static NEW: [u8; 3] = [1, 2, 3];
+    file::save("new", &NEW).unwrap();
+    // The address of the bytes comes first.
+    let address = NEW.as_ptr() as u16;
+    c64_test::expect_file(8, "NEW", 0x82, address.to_le_bytes().into_iter().chain(NEW));
+    c64_test::expect_no_file(8, "OTHER");
+}
+c64_test::tests!(doubles, has_its_disk, saves);
+"#;
+
+/// The second test fails, the third mustn't run.
+const TEST_BAD: &str = r#"#![no_std]
+#![no_main]
+fn good() {}
+fn bad() {
+    c64_test::log!("looking at {}\n", 4);
+    assert_eq!(run_tests::double(4), 9);
+}
+fn never() {}
+c64_test::tests!(good, bad, never);
+"#;
+
+const TEST_HANGS: &str = r#"#![no_std]
+#![no_main]
+fn waits() {
+    loop {}
+}
+c64_test::tests!(waits);
+"#;
+
+/// `c64rs-test-command`.
+pub fn test_command() -> Result<String, String> {
+    let project = new_project(&projects("c64rs-test-command")?, "run-tests", "app")?;
+    let put = |f: &str, t: &str| std::fs::write(project.join(f), t).map_err(|e| format!("{f}: {e}"));
+    let script = project.join("x64sc");
+    users_vice(&script, "", &project.join("pid"))?;
+    let local = |args: &[&str]| cargo_c64_env(&project, args, "", &[("C64_VICE", &script)]);
+    // What it says must contain all of these, in this order.
+    let check = |said: &str, want: &[&str]| -> R<()> {
+        let mut rest = said;
+        for w in want {
+            rest = rest.split_once(w).ok_or_else(|| format!("no {w:?} in: {said}"))?.1;
+        }
+        Ok(())
+    };
+    let failure = |r: R<String>| r.err().ok_or("a test that has to fail has passed".to_string());
+
+    check(&failure(local(&["test"]))?, &["no tests yet", "--new rules"])?;
+    local(&["test", "--new", "rules"])?;
+    check(&local(&["test"])?, &["the_c64_can_count ... ok", "rules: passed", "Passed: 1 of 1 test programs"])?;
+
+    put("src/lib.rs", "#![no_std]\npub fn double(n: u16) -> u16 {\n    n * 2\n}\n")?;
+    for (name, text) in [("good", TEST_GOOD), ("bad", TEST_BAD), ("hangs", TEST_HANGS)] {
+        local(&["test", "--new", name])?;
+        put(&format!("tests/{name}.rs"), text)?;
+    }
+    let all = failure(local(&["test", "--seconds", "60"]))?;
+    check(&all, &["bad ... looking at 4", "FAILED", "left: 8", "right: 9 at tests/bad.rs:6", "bad: FAILED\n"])?;
+    check(&all, &["doubles ... ok", "has_its_disk ... ok", "saves ... ok", "good: passed"])?;
+    check(&all, &["hangs: FAILED: no result after 60 seconds", ", in waits", "--seconds 300"])?;
+    check(&all, &["2 of 4 test programs failed"])?;
+    if all.contains("never ...") {
+        return Err(format!("a test ran after one that failed: {all}"));
+    }
+
+    // The same over the network.
+    let port = crate::runner::port();
+    let addr = format!("127.0.0.1:{port}");
+    let vice = start_vice(port, &["-warp"])?;
+    drop(connect(&addr)?);
+    let there = |name: &str| local(&["test", name, "--target", &addr, "--seconds", "30"]);
+    check(&there("good")?, &["good: passed", "Passed: 1 of 1 test programs"])?;
+    check(&failure(there("bad"))?, &["bad: FAILED: the C64's screen shows:\n  FAILED: bad\n", "left: 8\n", "right: 9\n", "tests/bad.rs:6\n"])?;
+    check(&failure(there("hangs"))?, &["hangs: FAILED: no result after 30 seconds"])?;
+    drop(vice);
+
+    // Last, because nothing can be built any more then.
+    put("tests/lost.rs", TEST_HANGS)?;
+    check(&failure(local(&["test", "lost"]))?, &["has no entry in Cargo.toml", "harness = false"])?;
+    Ok("tests that pass, fail, hang and use the disk; here and over the network".into())
 }
 
 /// `c64rs-run-viceboot-*`.

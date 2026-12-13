@@ -275,18 +275,23 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Where the VIC takes its text from, and which of the two character sets.
     fn screen(&mut self) -> R<()> {
-        let d018 = self.m.read(Bank::Cpu, 0xD018, 0xD018)?[0];
-        let dd00 = self.m.read(Bank::Cpu, 0xDD00, 0xDD00)?[0];
-        let at = (3 - (dd00 as u16 & 3)) * 0x4000 + (d018 as u16 >> 4) * 0x400;
-        let small = d018 & 2 != 0;
-        let mem = self.m.read(Bank::Ram, at, at + 999)?;
-        for row in mem.chunks(40) {
-            println!("  |{}|", row.iter().map(|c| letter(*c, small)).collect::<String>());
+        for row in screen_rows(self.m)? {
+            println!("  |{row}|");
         }
         Ok(())
     }
+}
+
+/// The 25 lines of text on the C64's screen. It stands still then.
+pub fn screen_rows(m: &mut Monitor) -> R<Vec<String>> {
+    // Where the VIC takes its text from, and which of the two character sets.
+    let d018 = m.read(Bank::Cpu, 0xD018, 0xD018)?[0];
+    let dd00 = m.read(Bank::Cpu, 0xDD00, 0xDD00)?[0];
+    let at = (3 - (dd00 as u16 & 3)) * 0x4000 + (d018 as u16 >> 4) * 0x400;
+    let small = d018 & 2 != 0;
+    let mem = m.read(Bank::Ram, at, at + 999)?;
+    Ok(mem.chunks(40).map(|row| row.iter().map(|c| letter(*c, small)).collect()).collect())
 }
 
 /// A screen code as a character. `small`: the set with small letters.

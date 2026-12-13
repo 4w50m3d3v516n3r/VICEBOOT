@@ -1,12 +1,13 @@
 //! The `c64-rs` test programs (Step 2, ADR 0036): built for the 6502 with
 //! the rust-mos toolchain, each run in our own x64sc on Linux (the binary
-//! VICEBOOT runs) with the debug cartridge (exit code) and the userport
-//! printer (log file). One case per program: `c64rs-<name>`.
+//! VICEBOOT runs) with the debug cartridge (exit code) and its record of
+//! the SID (the log, and what the SID got: `cargo_c64::testing`). One case per program: `c64rs-<name>`.
 //!
 //! Programs whose name ends in `_fail` are positive controls: they must
 //! fail in their second test (exit code 2, `FAILED` in the log). Those
 //! ending in `_sidfail` must pass on the C64 but fail the SID write check.
 
+use cargo_c64::testing::{check_files, check_sid, parse_record, reporting};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -93,7 +94,7 @@ fn machines(program: &str) -> &'static [(&'static str, &'static [&'static str])]
 pub struct Run {
     /// VICE's exit code (the byte written to `$D7FF`), None if killed.
     pub code: Option<i32>,
-    /// The userport printer's output (the harness's log).
+    /// What the program wrote with `c64_test::log!`.
     pub log: String,
     /// VICE's own output.
     pub vice: String,
@@ -111,9 +112,7 @@ pub fn run_prg(prg: &Path, name: &str, video: &[&str]) -> R<Run> {
     let (sys, home) = crate::vice::stage_linux()?;
     let dir = cache().join("c64rs-runs");
     mkdirs(&dir)?;
-    let log = dir.join(format!("{name}.log"));
     let sid = dir.join(format!("{name}.sid"));
-    let _ = std::fs::remove_file(&log);
     let _ = std::fs::remove_file(&sid);
     let (disks, disk_args) = disks(name, &dir)?;
     let out = Command::new(&x64sc)
@@ -122,19 +121,11 @@ pub fn run_prg(prg: &Path, name: &str, video: &[&str]) -> R<Run> {
         .current_dir(&dir)
         .env_clear()
         .env("HOME", &home)
-        .args(["-default", "-warp", "-debugcart", "-seed", "1", "-limitcycles", limit_cycles(name)])
+        .arg("-default")
+        .args(reporting(&x64sc, &sid)?)
+        .args(["-limitcycles", limit_cycles(name)])
         .args(video)
         .args(&disk_args)
-        // Sound emulated (OSC3/ENV3 work), every SID write recorded:
-        // "<cycles since the last write> <register> <value>" per line.
-        .args(["-sounddev", "dump", "-soundarg"])
-        .arg(&sid)
-        // The userport printer, raw bytes into a file: the test log. The
-        // device last: selecting it opens the output at once, with the
-        // settings given so far (before them, no file is ever written).
-        .args(["-pruserdrv", "raw", "-pruseroutput", "text", "-prusertxtdev", "0", "-prtxtdev1"])
-        .arg(&log)
-        .args(["-userportdevice", "1"])
         .arg("-directory")
         .arg(&sys)
         .args(["-autostartprgmode", "1", "-autostart"])
@@ -142,84 +133,11 @@ pub fn run_prg(prg: &Path, name: &str, video: &[&str]) -> R<Run> {
         .output()
         .map_err(|e| format!("run {}: {e}", x64sc.display()))?;
     let vice = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
-    let text = std::fs::read(&log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
     std::fs::write(dir.join(format!("{name}.vice.log")), &vice).map_err(|e| e.to_string())?;
-    let sid = parse_sid_dump(&std::fs::read_to_string(&sid).unwrap_or_default());
+    let (log, sid) = parse_record(&std::fs::read_to_string(&sid).unwrap_or_default());
+    std::fs::write(dir.join(format!("{name}.log")), &log).map_err(|e| e.to_string())?;
     let disks = disks.iter().map(|p| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))).collect::<R<_>>()?;
-    Ok(Run { code: out.status.code(), log: text, vice, sid, disks })
-}
-
-/// VICE's SID dump: "<cycles> <register> <value>" per line.
-pub fn parse_sid_dump(text: &str) -> Vec<(u8, u8)> {
-    text.lines()
-        .filter_map(|l| {
-            let mut w = l.split_whitespace().skip(1).map(|x| x.parse::<u32>().ok());
-            Some(((w.next()?? & 0x1F) as u8, w.next()?? as u8))
-        })
-        .collect()
-}
-
-/// Checks the program's `expect-sid:` lines (c64_test::expect_sid_writes):
-/// each list of writes must appear in the dump, in order, one right after
-/// the other, and after the previous list.
-fn check_sid(log: &str, sid: &[(u8, u8)]) -> Result<usize, String> {
-    let mut from = 0;
-    let mut n = 0;
-    for line in log.lines() {
-        // The first line of a test also holds "test <name> ... ".
-        let Some(at) = line.find("expect-sid:") else { continue };
-        let rest = &line[at + "expect-sid:".len()..];
-        let want: Vec<(u8, u8)> = rest
-            .split_whitespace()
-            .filter_map(|p| p.split_once('=').and_then(|(r, v)| Some((r.parse().ok()?, v.parse().ok()?))))
-            .collect();
-        match (from..=sid.len().saturating_sub(want.len())).find(|&i| sid[i..].starts_with(&want)) {
-            Some(i) => from = i + want.len(),
-            None => {
-                let near: Vec<String> = sid[from..].iter().take(12).map(|(r, v)| format!("{r}={v}")).collect();
-                return Err(format!("SID writes{rest} not found (next writes in the dump: {})", near.join(" ")));
-            }
-        }
-        n += 1;
-    }
-    Ok(n)
-}
-
-/// Checks the program's `expect-file:` lines (c64_test::expect_file): drive, type byte, name
-/// and contents in hexadecimal. The disk image is read here on the PC: nothing the C64
-/// believes about its own files counts. `expect-no-file:`: drive and name.
-fn check_files(log: &str, disks: &[Vec<u8>]) -> Result<usize, String> {
-    let hex = |s: &str| (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|e| format!("{s}: {e}"))).collect::<Result<Vec<u8>, _>>();
-    let mut n = 0;
-    for line in log.lines() {
-        let (rest, wanted) = match (line.split_once("expect-file: "), line.split_once("expect-no-file: ")) {
-            (Some((_, r)), _) => (r, true),
-            (_, Some((_, r))) => (r, false),
-            _ => continue,
-        };
-        n += 1;
-        let w: Vec<&str> = rest.split_whitespace().collect();
-        let (Some(drive), Some(name)) = (w.first().and_then(|d| d.parse::<usize>().ok()), w.get(1)) else { return Err(format!("bad line {line:?}")) };
-        let name = hex(name)?;
-        let shown = String::from_utf8_lossy(&name).into_owned();
-        let img = drive.checked_sub(8).and_then(|i| disks.get(i)).ok_or(format!("no disk for drive {drive}"))?;
-        match (crate::c64media::d64::read(img, &name), wanted) {
-            (None, false) => {}
-            (Some(_), false) => return Err(format!("{shown} is on the disk in drive {drive}, and shouldn't be")),
-            (None, true) => return Err(format!("{shown} is not on the disk in drive {drive}")),
-            (Some((kind, data)), true) => {
-                let (want_kind, want) = (hex(w.get(2).unwrap_or(&""))?, hex(w.get(3).unwrap_or(&""))?);
-                if want_kind != [kind] {
-                    return Err(format!("{shown} has type {kind:02X}, want {want_kind:02X?}"));
-                }
-                if data != want {
-                    let at = data.iter().zip(&want).position(|(a, b)| a != b).unwrap_or(data.len().min(want.len()));
-                    return Err(format!("{shown}: {} bytes on the disk, want {}; the first difference at {at}", data.len(), want.len()));
-                }
-            }
-        }
-    }
-    Ok(n)
+    Ok(Run { code: out.status.code(), log, vice, sid, disks })
 }
 
 /// Judges one program's run.
@@ -382,34 +300,6 @@ pub fn suite(results: &mut Results) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sid_dump_and_expectations() {
-        let sid = parse_sid_dump("12 21 5\n3 22 180\n40 24 15\n7 54293 1\nbad line\n");
-        // Register numbers are taken modulo $20 (mirrors).
-        assert_eq!(sid, vec![(21, 5), (22, 180), (24, 15), (21, 1)]);
-        assert_eq!(check_sid("x\nexpect-sid: 21=5 22=180\nexpect-sid: 21=1\n", &sid), Ok(2));
-        // Not one right after the other.
-        assert!(check_sid("expect-sid: 21=5 24=15\n", &sid).is_err());
-        // In order: the second list must come after the first.
-        assert!(check_sid("expect-sid: 24=15\nexpect-sid: 22=180\n", &sid).is_err());
-        assert_eq!(check_sid("no expectations\n", &sid), Ok(0));
-        // After the test name on the same line (the harness logs it so).
-        assert_eq!(check_sid("test t ... expect-sid: 22=180 24=15\n", &sid), Ok(1));
-        assert!(check_sid("test t ... expect-sid: 22=181\n", &sid).is_err());
-        assert!(check_sid("expect-sid: 1=1\n", &[]).is_err());
-    }
-
-    #[test]
-    fn files_on_the_disk_are_compared() {
-        let disks = [crate::c64media::d64("D", "AB", &[1, 2, 3])];
-        assert_eq!(check_files("test x ... expect-file: 8 4142 82 010203\nexpect-no-file: 8 4143\n", &disks), Ok(2));
-        assert_eq!(check_files("nothing\n", &disks), Ok(0));
-        // Another byte, another length, another type, a missing file, one too many, no disk.
-        for bad in ["expect-file: 8 4142 82 010204", "expect-file: 8 4142 82 0102", "expect-file: 8 4142 81 010203", "expect-file: 8 4143 82 01", "expect-no-file: 8 4142", "expect-file: 9 4142 82 010203"] {
-            assert!(check_files(bad, &disks).is_err(), "{bad}");
-        }
-    }
 
     /// c64_kernal::raw against the KERNAL's source: the function at $FF81 + 3 * n is the
     /// n-th JMP of the table.

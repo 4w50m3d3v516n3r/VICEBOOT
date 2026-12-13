@@ -1,29 +1,54 @@
-//! Test harness for c64-rs programs (ADR 0036).
+//! Tests that run on the C64.
 //!
-//! A test program is a C64 `.prg` that runs a list of test functions and
-//! reports to the host through two VICE devices:
-//!
-//! - the **debug cartridge** (`x64sc -debugcart`): a byte written to `$D7FF`
-//!   ends VICE with that byte as its exit code. 0 = every test passed,
-//!   `n` = test number `n` (counted from 1) failed, 255 = a panic outside a
-//!   test;
-//! - the **userport printer** (`-userportdevice 1 -pruserdrv raw
-//!   -pruseroutput text -prusertxtdev 0 -prtxtdev1 <file>`): every byte put
-//!   on CIA 2 port B and latched by a high-to-low edge on PA2 lands in the
-//!   file. The harness logs each test's name and result there, and a
-//!   failure's message and location.
-//!
-//! A failing test also prints its message on the C64 screen.
+//! `cargo c64 test --new rules` makes the first one in your project, `tests/rules.rs`;
+//! `cargo c64 test` runs them all. A test is a function that stops with a message when
+//! something is wrong, as `assert!` and `assert_eq!` do:
 //!
 //! ```ignore
 //! #![no_std]
 //! #![no_main]
-//! fn adds() { assert_eq!(2u8 + 2, 4); }
-//! fn logs() { c64_test::log!("value {}", 42u8); }
-//! c64_test::tests!(adds, logs);
+//!
+//! fn adds() {
+//!     assert_eq!(2 + 2, 4);
+//! }
+//!
+//! fn looks_at_the_screen() {
+//!     c64::screen::clear();
+//!     c64_test::log!("the cursor is at {:?}\n", c64::screen::cursor());
+//!     assert_eq!(c64::screen::cursor(), (0, 0));
+//! }
+//!
+//! c64_test::tests!(adds, looks_at_the_screen);
 //! ```
 //!
-//! Only for test programs: it brings its own panic handler.
+//! Each file in `tests/` is a C64 program of its own, so it starts on a freshly switched on
+//! machine. Inside of a file the tests run one after the other, and the first that fails ends
+//! the program. [`log!`] writes into the output of `cargo c64 test`, not on the C64's screen.
+//!
+//! **Compare texts with `assert!(a == b)`**, not with `assert_eq!`: to show two texts in
+//! quotation marks, Rust brings along tables for all the world's alphabets, about 20 KB. For
+//! numbers `assert_eq!` is fine. If a test program gets too big all the same, make two files of it.
+//!
+//! What only the PC can see is checked there afterwards: [`expect_sid_writes`] (a program
+//! can't read the SID's registers) and [`expect_file`] (is the file really on the disk?).
+//!
+//! Only for test programs: this crate has its own answer to errors, and so has
+//! `c64::main!`. Both together don't work.
+//!
+//! # How the result gets to the PC
+//!
+//! Through two devices that VICE can plug into the C64:
+//!
+//! - the **debug cartridge** (`x64sc -debugcart`): a byte written to `$D7FF` ends VICE with
+//!   that byte as its exit code. 0 = every test passed, `n` = test number `n` (counted from 1)
+//!   failed, 255 = an error outside of a test;
+//! - the **record of the SID** (`-sounddev dump -soundarg <file>`): VICE writes down every
+//!   write into the sound chip. [`log!`] writes to `$D41F`, where the SID has no register: you
+//!   hear nothing, but the byte is in the file.
+//!
+//! A test that fails also shows its message on the C64's screen. With
+//! `cargo c64 test --target` the result comes from there, and from [`exit`], where the C64 is
+//! stopped.
 
 #![no_std]
 
@@ -31,12 +56,9 @@ use core::fmt::{self, Write};
 use core::ptr::{read_volatile, write_volatile};
 
 const DEBUGCART: *mut u8 = 0xD7FF as *mut u8;
-const CIA2_PRA: *mut u8 = 0xDD00 as *mut u8;
-const CIA2_PRB: *mut u8 = 0xDD01 as *mut u8;
-const CIA2_DDRA: *mut u8 = 0xDD02 as *mut u8;
-const CIA2_DDRB: *mut u8 = 0xDD03 as *mut u8;
+/// The last of the three addresses after the SID's registers.
+const NO_REGISTER: *mut u8 = 0xD41F as *mut u8;
 const SCREEN: *mut u8 = 0x0400 as *mut u8;
-const PA2: u8 = 0x04;
 
 /// One test: its name (for the log) and its function. A test fails by
 /// panicking (`assert!`, `assert_eq!`, `panic!`).
@@ -49,6 +71,8 @@ pub struct Test {
 static mut CURRENT: (u8, &str) = (0, "");
 
 /// Ends the program: VICE exits with `code` (needs `-debugcart`).
+// `cargo c64 test --target` stops here and looks into A, where a single byte is handed over.
+#[inline(never)]
 pub fn exit(code: u8) -> ! {
     // SAFETY: $D7FF is the debug cartridge's register; writing it ends VICE.
     unsafe { write_volatile(DEBUGCART, code) };
@@ -56,22 +80,13 @@ pub fn exit(code: u8) -> ! {
     loop {}
 }
 
-/// The userport printer as a log: bytes on CIA 2 port B, latched by PA2
-/// going from high to low. VIC bank and serial lines on port A are kept.
+/// The log: bytes for `$D41F`, which VICE writes into its record of the SID.
 pub struct Log;
 
 impl Log {
     pub fn byte(b: u8) {
-        // SAFETY: CIA 2 registers; port A is changed bit by bit (PA2 only).
-        unsafe {
-            write_volatile(CIA2_DDRB, 0xFF);
-            write_volatile(CIA2_DDRA, read_volatile(CIA2_DDRA) | PA2);
-            write_volatile(CIA2_PRB, b);
-            let a = read_volatile(CIA2_PRA);
-            write_volatile(CIA2_PRA, a | PA2);
-            write_volatile(CIA2_PRA, a & !PA2);
-            write_volatile(CIA2_PRA, a | PA2);
-        }
+        // SAFETY: there is no register at this address of the SID.
+        unsafe { write_volatile(NO_REGISTER, b) };
     }
 }
 
@@ -82,7 +97,7 @@ impl Write for Log {
     }
 }
 
-/// Writes to the test log (the userport printer), like `print!`.
+/// Writes into the output of `cargo c64 test`, like `print!`: end a line with `\n`.
 #[macro_export]
 macro_rules! log {
     ($($arg:tt)*) => {{
@@ -91,7 +106,7 @@ macro_rules! log {
 }
 
 /// Asks the runner to check, after the program ended, that the SID got
-/// exactly these writes (register offset 0–$1F, value), in this order and
+/// exactly these writes (register offset 0–$1E, value), in this order and
 /// one right after the other. VICE records every SID write
 /// (`-sounddev dump`); the SID's registers are write-only, so this is the
 /// only way to see what reached them. Call it right before the writes.
@@ -104,7 +119,7 @@ pub fn expect_sid_writes(writes: &[(u8, u8)]) {
 }
 
 /// Asks the runner to check, after the program ended, that this file is on the disk in
-/// `drive` (8 to 10, programs named `kernal_disk*`): name as it is on the disk (PETSCII),
+/// `drive` (8 in your projects; the SDK's own tests have more): name as it is on the disk (PETSCII),
 /// type byte ($81 SEQ, $82 PRG), contents.
 pub fn expect_file(drive: u8, name: &str, kind: u8, data: impl Iterator<Item = u8>) {
     log!("\nexpect-file: {} ", drive);
@@ -164,6 +179,7 @@ impl Write for Screen {
                 b'a'..=b'z' => c - 0x60,
                 b'@' | b'['..=b'_' => c - 0x40,
                 0x20..=0x3F => c,
+                b'`' => b'\'', // the C64 has no backquote
                 _ => b'?',
             };
             // SAFETY: screen RAM at $0400 (the default), self.at < 1000.
@@ -189,7 +205,7 @@ unsafe extern "C" {
 pub fn run(suite: &str, tests: &[Test]) -> ! {
     log!("suite {}: {} tests\n", suite, tests.len());
     let room = 0xD000 - core::ptr::addr_of!(__heap_start) as u16;
-    assert!(room >= MIN_STACK, "only {} bytes left for the stack: split this test program", room);
+    assert!(room >= MIN_STACK, "only {} bytes left for the stack. Use assert!(a == b) for texts, not assert_eq!, or make two test programs of this one", room);
     for (i, t) in tests.iter().enumerate() {
         // SAFETY: single-threaded; the panic handler only reads it.
         unsafe { CURRENT = (i as u8 + 1, t.name) };
@@ -208,7 +224,7 @@ macro_rules! tests {
     ($($t:ident),* $(,)?) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn main() -> i16 {
-            $crate::run(env!("CARGO_BIN_NAME"), &[$($crate::Test { name: stringify!($t), run: $t }),*])
+            $crate::run(env!("CARGO_CRATE_NAME"), &[$($crate::Test { name: stringify!($t), run: $t }),*])
         }
     };
 }
@@ -224,6 +240,10 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
         file = l.file();
     }
     log!("FAILED\n  {} at {}:{}\n", info.message(), file, line);
+    for i in 0..1000 {
+        // SAFETY: screen RAM at $0400 (the default).
+        unsafe { write_volatile(SCREEN.add(i), b' ') };
+    }
     let _ = write!(Screen { at: 0 }, "FAILED: {}\n{}\nAT {}:{}", name, info.message(), file, line);
     exit(if n == 0 { 255 } else { n })
 }

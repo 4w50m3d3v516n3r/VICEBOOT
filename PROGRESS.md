@@ -521,7 +521,9 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] **S4b2 `debug`** (2026-12-13, ADR 0044 addendum 2): VICE's monitor window with the program's
     names, or with `--target` a prompt here; `c64::breakpoint()` (`c64rs-debug-linux`,
     `c64rs-debug-local`, `c64_breakpoint`). No source lines. Not tested: a real VICEBOOT PC.
-  - [ ] S4c `test`.
+  - [x] **S4c `test`** (2026-12-13, ADR 0044 addendum 3): test programs in `tests/`, in VICE on the PC
+    (tried with VICE for Windows, too) or with `--target` (`c64rs-test-command`). The tests' log now
+    goes through VICE's record of the SID. Not tested: a real VICEBOOT PC.
   - [ ] S4d code and data at `$E000`.
 - [ ] **S5 c64lib port** (common, chipset, text, copper64) with `docs/c64lib-coverage.md` at 100 %.
 - [ ] **S6 `c64-gfx`, `c64-sound`.**

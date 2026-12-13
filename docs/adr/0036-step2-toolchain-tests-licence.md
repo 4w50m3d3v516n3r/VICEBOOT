@@ -69,3 +69,6 @@ in about 8.5 minutes; later builds reuse them.
   host-side tools (`cargo-c64`, generators) build with the normal toolchain.
 - Timing-critical routines are hand-written 6502 assembly with cycle counts (SPEC §6), assembled
   by the SDK's clang and linked into the Rust code.
+
+**Changed 2026-12-13**: the log no longer goes through the userport printer, but through $D41F into
+VICE's record of the SID (ADR 0044 addendum 3).

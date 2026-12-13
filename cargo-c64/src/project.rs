@@ -89,6 +89,8 @@ pub struct Project {
     pub disk_name: String,
     pub disk_id: String,
     pub files: Vec<DiskFile>,
+    /// The names of the programs in `tests/`.
+    pub tests: Vec<String>,
     /// All crates that can be in the program, as Rust writes them.
     crates: Vec<String>,
 }
@@ -100,6 +102,8 @@ pub enum What {
     #[default]
     Programs,
     Example(String),
+    /// The programs in `tests/`: all, or one.
+    Tests(Option<String>),
 }
 
 pub struct Program {
@@ -186,6 +190,7 @@ impl Project {
             files,
             target: PathBuf::from(meta["target_directory"].as_str().ok_or("cargo metadata: no target directory")?),
             crates: packages.iter().filter_map(|p| p["name"].as_str()).map(|n| n.replace('-', "_")).collect(),
+            tests: p["targets"].as_array().into_iter().flatten().filter(|t| t["kind"][0] == "test").filter_map(|t| t["name"].as_str()).map(String::from).collect(),
             name,
             dir,
         })
@@ -206,6 +211,7 @@ impl Project {
         match what {
             What::Programs => c.arg("--bins"),
             What::Example(n) => c.args(["--example", n]),
+            What::Tests(n) => c.args(["--test", n.as_deref().unwrap_or("*")]),
         };
         // Cargo finds the file by itself in c64-rs; twice would link two things twice.
         if !self.dir.ancestors().any(|d| std::fs::read_to_string(d.join(".cargo/config.toml")).is_ok_and(|t| t == CONFIG)) {
@@ -217,31 +223,44 @@ impl Project {
         }
         let mut child = c.stdout(Stdio::piped()).spawn().map_err(|e| format!("cannot start the C64's cargo: {e}"))?;
         let mut built = Vec::new();
+        let mut no_harness = false;
         for line in BufReader::new(child.stdout.take().expect("piped")).lines() {
             let line = line.map_err(|e| format!("cargo: {e}"))?;
             // A build script can print other things.
             let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
             if m["reason"] == "compiler-message" && !is_noise(&m["message"]) {
                 eprint!("{}", m["message"]["rendered"].as_str().unwrap_or(""));
+                no_harness |= m["message"]["message"].as_str().is_some_and(|t| t.contains("can't find crate for `test`"));
             } else if let (Some(name), Some(file)) = (m["target"]["name"].as_str(), m["executable"].as_str()) {
+                // Cargo builds the program along with its tests.
+                if matches!(what, What::Tests(_)) && !m["target"]["kind"].as_array().is_some_and(|k| k.iter().any(|k| k == "test")) {
+                    continue;
+                }
                 built.push((name.to_string(), PathBuf::from(file)));
             }
         }
         if !child.wait().map_err(|e| format!("cargo: {e}"))?.success() {
+            if no_harness {
+                return Err("a test in tests/ has no entry in Cargo.toml. It needs these lines, with its name:\n\n[[test]]\nname = \"rules\"\nharness = false".into());
+            }
             return Err("the program wasn't built; the messages above say why".into());
         }
         if built.is_empty() {
             return Err(format!("{} has no program: it needs a src/main.rs", self.name));
         }
-        built.into_iter().map(|(name, file)| self.finish(name, &file)).collect()
+        built.into_iter().map(|(name, file)| self.finish(name, &file, matches!(what, What::Tests(_)))).collect()
     }
 
-    fn finish(&self, name: String, file: &Path) -> R<Program> {
+    fn finish(&self, name: String, file: &Path, test: bool) -> R<Program> {
         let data = std::fs::read(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-        let elf = find_elf(file, &data).ok_or_else(|| format!("the linker left no .elf file for {}", file.display()))?;
+        // Tests lie beside their .elf file.
+        let beside = PathBuf::from(format!("{}.elf", file.display()));
+        let elf = Some(beside).filter(|p| p.is_file()).or_else(|| find_elf(file, &data)).ok_or_else(|| format!("the linker left no .elf file for {}", file.display()))?;
         let parsed = Elf::parse(&std::fs::read(&elf).map_err(|e| format!("cannot read {}: {e}", elf.display()))?)?;
         let report = Report::new(&parsed, &name.replace('-', "_"), &self.crates)?;
-        let prg = self.out().join(format!("{name}.prg"));
+        let dir = if test { self.out().join("tests") } else { self.out() };
+        mkdirs(&dir)?;
+        let prg = dir.join(format!("{name}.prg"));
         write(&prg, &data)?;
         Ok(Program { name, prg, elf, report, data })
     }
@@ -256,7 +275,7 @@ impl Project {
             let (kind, data) = f.content.store(data).map_err(|e| format!("a file for the disk, {}: {e}", f.path.display()))?;
             d.add(&f.name, kind, &data)?;
         }
-        let path = self.out().join(format!("{}.d64", p.name));
+        let path = p.prg.with_extension("d64");
         let free = d.free();
         write(&path, d.image())?;
         Ok((path, free))

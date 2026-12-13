@@ -3,7 +3,8 @@
 //! The commands are in [`cli`]; the rest can be used by other tools, as this repository's
 //! `xtask` does: [`toolchain`] installs the compiler, [`project`] builds programs,
 //! [`report`] shows where they are in memory, [`d64`] makes disks, [`run`]
-//! starts programs, [`monitor`] talks to VICE, [`debug`] looks into running programs.
+//! starts programs, [`monitor`] talks to VICE, [`debug`] looks into running programs,
+//! [`testing`] runs tests.
 
 use std::path::Path;
 use std::process::Command;
@@ -19,6 +20,7 @@ pub mod new;
 pub mod project;
 pub mod report;
 pub mod run;
+pub mod testing;
 pub mod toolchain;
 
 /// Errors are sentences for the person at the keyboard: what is wrong, and what to do.

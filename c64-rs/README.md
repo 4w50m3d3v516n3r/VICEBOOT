@@ -137,6 +137,51 @@ Stop: SCORE ($0022) when it is written to
 - Variables inside of functions are mostly in registers and have no name in the memory. A
   `static` has one. Or print the value, which is often the fastest way.
 
+### Tests that run on the C64
+
+A test tells you at once when a change breaks something that worked yesterday. Make the first one
+with
+
+```sh
+cargo c64 test --new rules
+cargo c64 test
+```
+
+```text
+rules (16,904 bytes)
+  the_c64_can_count ... ok
+rules: passed
+
+Passed: 1 of 1 test programs.
+```
+
+That was a whole C64: switched on, program loaded, tests run, switched off, in two or three
+seconds. The tests are in `tests/rules.rs`, a list of small functions:
+
+```rust
+#![no_std]
+#![no_main]
+
+fn the_c64_can_count() {
+    assert_eq!(40 + 2, 42);
+}
+
+fn clear_puts_the_cursor_into_the_corner() {
+    c64::screen::clear();
+    assert_eq!(c64::screen::cursor(), (0, 0));
+}
+
+// Every test has to be in this list.
+c64_test::tests!(the_c64_can_count, clear_puts_the_cursor_into_the_corner);
+```
+
+To test functions of your own, put them into `src/lib.rs` (its first line: `#![no_std]`) and
+make them `pub`. Then `src/main.rs` and the tests can both use them, as `my_game::...`. A test
+can also look at what reached the sound chip or the disk: see
+[`c64-test`](c64-test/src/lib.rs).
+
+With `--target` and an address the tests run on a VICEBOOT machine.
+
 ### On a VICEBOOT machine
 
 Do you have a PC that starts as a C64, with VICEBOOT? Send your program there:
@@ -203,7 +248,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-sys`](c64-sys/src/lib.rs) | The chips: graphics (`vic`), sound (`sid`), timers and ports (`cia`), the processor (`cpu`). |
 | [`c64-mem`](c64-mem/src/lib.rs) | Memory: which part is free, own characters and sprites, switching off the built-in ROMs. |
 | [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |
-| [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run` and `debug`. |
+| [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run`, `debug` and `test`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 
 Everything in the documentation is tested: each code block compiles, each example and
