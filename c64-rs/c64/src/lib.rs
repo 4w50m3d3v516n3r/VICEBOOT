@@ -36,6 +36,8 @@
 //! | measure time | [`clock`] |
 //! | wait, so that things don't happen too fast | [`vic::wait_frames`] |
 //! | get more memory, put a picture or a character set somewhere | [`mem`] |
+//! | draw characters of your own | [`shape`] |
+//! | pack a picture, so that it needs less memory | [`rle`] |
 //! | do something at an exact line of the screen, or many times per second | [`irq`] |
 //! | call the C64's built-in routines | [`kernal`] |
 //! | stop the program and look inside it | [`breakpoint`] |
@@ -80,12 +82,15 @@ pub use c64_mem as mem;
 pub use c64_sys as sys;
 #[doc(inline)]
 pub use c64_sys::{cia, color_ram, sid, vic};
+#[doc(inline)]
+pub use c64lib_common::{rle, shape};
 
 /// What most programs need, with one line: `use c64::prelude::*;`
 ///
 /// - the modules [`vic`] (picture), [`sid`] (sound), [`cia`] (timers, joystick lines),
 ///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
-///   [`clock`], [`mem`], [`irq`], and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
+///   [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
+///   pictures), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
 ///   [`Sprite`](vic::Sprite), [`Voice`](sid::Voice),
 ///   [`VideoLayout`](mem::VideoLayout), [`Raster`](irq::Raster), [`Key`](keyboard::Key),
@@ -94,7 +99,7 @@ pub use c64_sys::{cia, color_ram, sid, vic};
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, disk, file, irq, joystick, kernal, keyboard, mem, screen, sid, vic};
+    pub use crate::{cia, clock, color_ram, disk, file, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, vic};
     pub use crate::{breakpoint, print, println};
     pub use c64_irq::Raster;
     pub use c64_kernal::file::File;

@@ -444,12 +444,13 @@ fn check_snippets() -> Result<String, String> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
         dep("c64-irq"),
         dep("c64-kernal"),
+        dep("c64lib-common"),
         dep("c64-test")
     );
     let put = |p: PathBuf, s: &str| std::fs::write(&p, s).map_err(|e| format!("{}: {e}", p.display()));
@@ -529,7 +530,8 @@ fn build_docs() -> R<PathBuf> {
 
 fn check_docs() -> Result<String, String> {
     let doc = build_docs()?;
-    for c in ["c64", "c64_sys", "c64_mem", "c64_irq", "c64_kernal"] {
+    const CRATES: [&str; 6] = ["c64", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common"];
+    for c in CRATES {
         if !doc.join(c).join("index.html").exists() {
             return Err(format!("no page for {c}"));
         }
@@ -539,7 +541,7 @@ fn check_docs() -> Result<String, String> {
     if !page.contains("Hello, C64!") {
         return Err("the start page doesn't show the hello example".into());
     }
-    Ok("5 crates, no warnings".into())
+    Ok(format!("{} crates, no warnings", CRATES.len()))
 }
 
 pub fn suite(results: &mut Results) {

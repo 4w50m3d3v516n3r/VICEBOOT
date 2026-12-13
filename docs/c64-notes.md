@@ -118,6 +118,12 @@ real C64 yet.
   handler several lines late. Add instead. *Tested*.
 - **The KERNAL's interrupt entry takes 29 cycles** (`$FF48` to `jmp ($0314)`),
   after the CPU's 7. Counted from the ROM source.
+- **`dey` / `sta (zp),y` / `bne`**: a store leaves the flags alone, so the branch still sees `dey`.
+  11 cycles per byte to fill memory, 8.75 with four stores per loop. *Tested* (`sys_mem`).
+- **Multiplying without `clc`**: keep the factor minus 1. `bcc` skips the addition, so the carry is
+  always set when `adc` runs and adds the missing 1. The factor must not be 0. *Tested* (`sys_mul`).
+- **Moving overlapping memory**: upwards is right unless `to - from`, as a `u16`, is smaller than the
+  length; one comparison covers all cases. *Tested* (`sys_mem`).
 
 ## rust-mos and llvm-mos
 
@@ -177,6 +183,13 @@ real C64 yet.
   program hangs.
 - **`static T: &str` with a `link_section`** moves the address and the length, not the letters; so do
   texts inside of functions. Bytes (`[u8; N] = *b"..."`) move whole.
+- **llvm-mos fills memory with `__memset`** (value in A, length in X and `__rc4`), not `memset`; it took
+  30 cycles per byte, `memmove` 48. A multiplication with overflow check, the normal `*` for `u16`,
+  is a 32-bit one: 1,190 cycles, 590 with our `__mulsi3`. *Tested* (ADR 0045).
+- **Rust's `rotate_left(1)` of a slice takes 84 cycles per byte, `rotate_right(1)` 62.** By one place,
+  `mem::rotate_left` takes 18. *Tested*.
+- **A copy of fixed arrays at 8 cycles per byte** needs volatile accesses with constant places;
+  otherwise the compiler makes a loop. *Tested* (`mem::copy_fast`, `mem_copy`).
 
 ## The screen
 
@@ -205,6 +218,8 @@ real C64 yet.
 
 ## Testing on the C64
 
+- **Look at the byte behind the data.** c64lib's own test of `rotateMemRight` passes although it
+  rotates one byte too many: the right letter happens to follow. *Tested* (ADR 0045).
 - **Show that the test can fail.** Run it once without the protection it checks.
   Three of four first versions in ADR 0040 passed without it.
 - **Use a control in the same run**: `irq_stable` has ordinary entries that must

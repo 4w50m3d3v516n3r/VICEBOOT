@@ -1,0 +1,17 @@
+[package]
+name = "c64lib-common"
+description = "Shapes drawn as text, and run-length packing, after c64lib's `common` for KickAssembler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+links = "c64libcommon"
+
+[dependencies]
+c64-mem.workspace = true
+
+[dev-dependencies]
+# For the programs in examples/.
+c64.workspace = true

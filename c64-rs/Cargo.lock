@@ -16,6 +16,7 @@ dependencies = [
  "c64-kernal",
  "c64-mem",
  "c64-sys",
+ "c64lib-common",
 ]
 
 [[package]]
@@ -66,4 +67,12 @@ dependencies = [
  "c64-mem",
  "c64-sys",
  "c64-test",
+]
+
+[[package]]
+name = "c64lib-common"
+version = "0.1.0"
+dependencies = [
+ "c64",
+ "c64-mem",
 ]

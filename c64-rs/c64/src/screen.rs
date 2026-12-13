@@ -95,9 +95,8 @@ fn special_code(rest: &[u8]) -> u8 {
 /// ```
 pub fn clear() {
     let base = base();
-    for i in 0..CELLS {
-        poke(base + i, b' ');
-    }
+    // SAFETY: the 1000 cells of the screen.
+    unsafe { (base as *mut u8).write_bytes(b' ', CELLS as usize) };
     color_ram::fill(TEXT_COLOR.get());
     COLUMN.set(0);
     ROW.set(0);

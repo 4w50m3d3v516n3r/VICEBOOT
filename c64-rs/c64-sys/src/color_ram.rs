@@ -54,7 +54,6 @@ pub fn write(offset: u16, c: Color) {
 /// ```
 #[inline(never)]
 pub fn fill(c: Color) {
-    for i in 0..CELLS {
-        write(i, c);
-    }
+    // SAFETY: the 1000 cells are RAM of the chips' area; nobody has references to them.
+    unsafe { (BASE as *mut u8).write_bytes(c as u8, CELLS as usize) }
 }

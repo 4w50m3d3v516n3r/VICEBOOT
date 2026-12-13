@@ -18,110 +18,110 @@ Entries: 309
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `neg` | function | | | open |
-| `incArgument` | function | | | open |
-| `fbne` | macro | | | open |
-| `fbmi` | macro | | | open |
-| `toBytes` | function | | | open |
-| `convertHires` | function | | | open |
-| `convertMultic` | function | | | open |
-| `ch` | macro | | | open |
-| `cm` | macro | | | open |
+| `neg` | function | `!x` | `common_c64lib` | done |
+| `incArgument` | function | not needed: the compiler finds the high byte of a `u16` | `common_c64lib` | done |
+| `fbne` | macro | `if`; assembler and compiler choose the jump | `common_c64lib` | done |
+| `fbmi` | macro | as `fbne` | `common_c64lib` | done |
+| `toBytes` | function | `mem::kb` | `mem_copy` | done |
+| `convertHires` | function | `shape::hires`; a space is an error | `common_shape_rle` | done |
+| `convertMultic` | function | `shape::multicolor`; unknown characters are an error | `common_shape_rle` | done |
+| `ch` | macro | `shape::character` (all 8 rows) | `common_shape_rle` | done |
+| `cm` | macro | `shape::multicolor_character` (all 8 rows) | `common_shape_rle` | done |
 
 ### `lib/compress.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `compressRLE` | macro | | | open |
+| `compressRLE` | macro | `rle::pack!`, same format | `common_shape_rle` | done |
 
 ### `lib/invoke.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `invokeStackBegin` | macro | | | open |
-| `invokeStackEnd` | macro | | | open |
-| `pushParamB` | macro | | | open |
-| `pushParamW` | macro | | | open |
-| `pushParamBInd` | macro | | | open |
-| `pushParamWInd` | macro | | | open |
-| `pullParamB` | macro | | | open |
-| `pullParamW` | macro | | | open |
-| `pullParamWList` | macro | | | open |
+| `invokeStackBegin` | macro | the parameters of a function | `common_c64lib` | done |
+| `invokeStackEnd` | macro | as above | `common_c64lib` | done |
+| `pushParamB` | macro | a `u8` parameter | `common_c64lib` | done |
+| `pushParamW` | macro | a `u16` parameter | `common_c64lib` | done |
+| `pushParamBInd` | macro | a `u8` variable or `&u8` as parameter | `common_c64lib` | done |
+| `pushParamWInd` | macro | a `u16` variable or `&u16` as parameter | `common_c64lib` | done |
+| `pullParamB` | macro | a `u8` parameter | `common_c64lib` | done |
+| `pullParamW` | macro | a `u16` parameter | `common_c64lib` | done |
+| `pullParamWList` | macro | a parameter can be used many times | `common_c64lib` | done |
 
 ### `lib/math.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `add16` | macro | | | open |
-| `sub16` | macro | | | open |
-| `addMem16` | macro | | | open |
-| `add16` | pseudocommand | | | open |
-| `subMem16` | macro | | | open |
-| `sub16` | pseudocommand | | | open |
-| `asl16` | macro | | | open |
-| `asl16` | pseudocommand | | | open |
-| `inc16` | macro | | | open |
-| `inc16` | pseudocommand | | | open |
-| `dec16` | macro | | | open |
-| `dec16` | pseudocommand | | | open |
-| `mulAndAdd` | macro | | | open |
+| `add16` | macro | `+`, `wrapping_add`; with the carry `overflowing_add` | `common_c64lib` | done |
+| `sub16` | macro | `-`, `wrapping_sub`, `overflowing_sub` | `common_c64lib` | done |
+| `addMem16` | macro | as `add16` | `common_c64lib` | done |
+| `add16` | pseudocommand | `+`, `wrapping_add`; with the carry `overflowing_add` | `common_c64lib` | done |
+| `subMem16` | macro | as `sub16` | `common_c64lib` | done |
+| `sub16` | pseudocommand | `-`, `wrapping_sub`, `overflowing_sub` | `common_c64lib` | done |
+| `asl16` | macro | `<< 1`. c64lib 0.5.0 forgets the high byte if bit 7 of the low one is 0 | `common_c64lib` | done |
+| `asl16` | pseudocommand | `<< 1`. c64lib 0.5.0 forgets the high byte if bit 7 of the low one is 0 | `common_c64lib` | done |
+| `inc16` | macro | `+= 1` | `common_c64lib` | done |
+| `inc16` | pseudocommand | `+= 1` | `common_c64lib` | done |
+| `dec16` | macro | `-= 1` | `common_c64lib` | done |
+| `dec16` | pseudocommand | `-= 1` | `common_c64lib` | done |
+| `mulAndAdd` | macro | `t += a as u16 * b as u16` (shift and add, not b additions) | `common_c64lib`, `sys_mul` | done |
 
 ### `lib/mem.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `NMI_LO` | constant | | | open |
-| `NMI_HI` | constant | | | open |
-| `RESET_LO` | constant | | | open |
-| `RESET_HI` | constant | | | open |
-| `IRQ_LO` | constant | | | open |
-| `IRQ_HI` | constant | | | open |
-| `copyFast` | macro | | | open |
-| `copy16` | pseudocommand | | | open |
-| `copy8` | pseudocommand | | | open |
-| `fillScreen` | macro | | | open |
-| `set8` | macro | | | open |
-| `set8` | pseudocommand | | | open |
-| `set16` | macro | | | open |
-| `copyWordIndirect` | macro | | | open |
-| `cmp16` | macro | | | open |
-| `rotateMemRightFast` | macro | | | open |
+| `NMI_LO` | constant | `map::NMI_VECTOR` | `common_c64lib` | done |
+| `NMI_HI` | constant | `map::NMI_VECTOR + 1` | `common_c64lib` | done |
+| `RESET_LO` | constant | `map::RESET_VECTOR` | `common_c64lib` | done |
+| `RESET_HI` | constant | `map::RESET_VECTOR + 1` | `common_c64lib` | done |
+| `IRQ_LO` | constant | `map::IRQ_VECTOR` | `common_c64lib` | done |
+| `IRQ_HI` | constant | `map::IRQ_VECTOR + 1` | `common_c64lib` | done |
+| `copyFast` | macro | `mem::copy_fast`, up to 256 bytes | `mem_copy` | done |
+| `copy16` | pseudocommand | `=` | `common_c64lib` | done |
+| `copy8` | pseudocommand | `=` | `common_c64lib` | done |
+| `fillScreen` | macro | `mem::fill(address, 1024, value)` | `mem_copy` | done |
+| `set8` | macro | `=` | `common_c64lib` | done |
+| `set8` | pseudocommand | `=` | `common_c64lib` | done |
+| `set16` | macro | `=` | `common_c64lib` | done |
+| `copyWordIndirect` | macro | `*pointer = x` | `common_c64lib` | done |
+| `cmp16` | macro | `==` | `common_c64lib` | done |
+| `rotateMemRightFast` | macro | `mem::rotate_left_fast`: in spite of its name it goes to the left | `mem_copy` | done |
 
 ### `lib/sub/copy-large-mem-backward.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `copyLargeMemBackward` | subroutine | | | open |
+| `copyLargeMemBackward` | subroutine | `mem::copy`, `copy_within`; chooses the direction itself | `mem_copy`, `sys_mem` | done |
 
 ### `lib/sub/copy-large-mem-forward.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `copyLargeMemForward` | subroutine | | | open |
+| `copyLargeMemForward` | subroutine | as above | `mem_copy`, `sys_mem` | done |
 
 ### `lib/sub/decompress-rle.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `decompressRLE` | subroutine | | | open |
+| `decompressRLE` | subroutine | `rle::unpack`, `rle::unpack_to` | `common_shape_rle` | done |
 
 ### `lib/sub/fill-mem.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `fillMem` | subroutine | | | open |
+| `fillMem` | subroutine | `mem::fill`, `fill` of a slice | `mem_copy`, `sys_mem` | done |
 
 ### `lib/sub/fill-screen.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `fillScreen` | subroutine | | | open |
+| `fillScreen` | subroutine | `mem::fill(address, 1024, value)` | `mem_copy` | done |
 
 ### `lib/sub/rotate-mem-right.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `rotateMemRight` | subroutine | | | open |
+| `rotateMemRight` | subroutine | `mem::rotate_right`. c64lib 0.5.0 takes one byte too many | `mem_copy` | done |
 
 ## chipset 0.5.0 (533b26c)
 

@@ -12,29 +12,27 @@ c64::main!(start);
 // The compiler checks that the VIC can see these addresses.
 const GAME: VideoLayout = VideoLayout::text(0xE000, 0xE800);
 
-// A character has 8 rows of 8 dots.
-#[rustfmt::skip]
-static HEART: [u8; 8] = [
-    0b01100110,
-    0b11111111,
-    0b11111111,
-    0b11111111,
-    0b01111110,
-    0b00111100,
-    0b00011000,
-    0b00000000,
-];
-#[rustfmt::skip]
-static ROCKET: [u8; 8] = [
-    0b00011000,
-    0b00111100,
-    0b00100100,
-    0b00111100,
-    0b00111100,
-    0b01111110,
-    0b11011011,
-    0b00100100,
-];
+// A character has 8 rows of 8 dots. The compiler makes 8 bytes of them.
+static HEART: [u8; 8] = shape::character([
+    ".##..##.",
+    "########",
+    "########",
+    "########",
+    ".######.",
+    "..####..",
+    "...##...",
+    "........",
+]);
+static ROCKET: [u8; 8] = shape::character([
+    "...##...",
+    "..####..",
+    "..#..#..",
+    "..####..",
+    "..####..",
+    ".######.",
+    "##.##.##",
+    "..#..#..",
+]);
 
 fn start() {
     // Begin with the built-in characters, then replace two of them.

@@ -28,6 +28,17 @@
 //! - [`Heap`]: if you want Rust's `Vec`, `Box` and `String`;
 //! - [`zero_page!`]: a few variables in the fastest memory the C64 has.
 //!
+//! # Moving memory
+//!
+//! - [`copy`] and [`fill`] work with addresses: the screen, the colours, a bitmap;
+//! - [`rotate_left`] and [`rotate_right`] turn a row of bytes in a circle;
+//! - [`copy_fast`] and [`rotate_left_fast`] are for the moments when every clock cycle counts;
+//! - [`ram_copy_in`] and [`ram_copy_out`] also reach the memory under the chips and the
+//!   KERNAL.
+//!
+//! For your own arrays use what Rust has: `copy_from_slice`, `copy_within` and `fill` are as
+//! fast.
+//!
 //! # Pictures, characters, sprites
 //!
 //! The VIC, the chip that draws the picture, sees only 16 KB at a time and wants
@@ -85,12 +96,14 @@
 #![warn(missing_docs)]
 
 mod arena;
+mod copy;
 mod heap;
 mod high;
 mod video;
 mod zp;
 
 pub use arena::{Arena, Block, STACK_RESERVE, claim, claim_under_kernal, free_low, paint_stack, stack_used, try_claim, try_claim_under_kernal};
+pub use copy::{copy, copy_fast, fill, kb, rotate_left, rotate_left_fast, rotate_right};
 pub use heap::Heap;
 #[doc(hidden)]
 pub use high::check_under_kernal;
@@ -510,7 +523,8 @@ pub fn run_exit_hook() {
 
 /// Catches the mistake of writing over the program, its stack or the variables
 /// of compiler and processor.
-fn check_target(start: u16, len: u16) {
+#[doc(hidden)]
+pub fn check_target(start: u16, len: u16) {
     let last = start.saturating_add(len.max(1) - 1);
     let hits_program = last >= 0x0801 && start < program_end();
     let hits_stack = last >= arena::stack_pointer() && start < 0xD000;

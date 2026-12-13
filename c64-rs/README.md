@@ -256,6 +256,7 @@ something in each: another colour, another speed, another tune.
 | ![stopwatch](c64-irq/examples/stopwatch.png) | **[stopwatch](c64-irq/examples/stopwatch.rs)**: a function that runs 100 times per second beside your program. |
 | ![back_to_basic](c64/examples/back_to_basic.png) | **[back_to_basic](c64/examples/back_to_basic.rs)**: a program that ends, and leaves the C64 as it found it. |
 | ![own_characters](c64-mem/examples/own_characters.png) | **[own_characters](c64-mem/examples/own_characters.rs)**: characters you draw yourself. Whole landscapes are made of them. |
+| ![packed_picture](c64lib-common/examples/packed_picture.png) | **[packed_picture](c64lib-common/examples/packed_picture.rs)**: a picture of 720 bytes that needs only 125 in the program. |
 | ![title_under_kernal](c64-mem/examples/title_under_kernal.png) | **[title_under_kernal](c64-mem/examples/title_under_kernal.rs)**: a title picture in the memory under the KERNAL, so that it takes none from the program. |
 | ![free_memory](c64-mem/examples/free_memory.png) | **[free_memory](c64-mem/examples/free_memory.rs)**: how much memory you have, and how to share it out. |
 | ![stable_split](c64-irq/examples/stable_split.png) | **[stable_split](c64-irq/examples/stable_split.rs)**: colours that change in the middle of a line, exact to the clock cycle. For demo makers. |
@@ -281,6 +282,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |
 | [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run`, `debug` and `test`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
+| [`c64lib-common`](c64lib-common/src/lib.rs) | Characters drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
 
 Everything in the documentation is tested: each code block compiles, each example and
 each template runs in VICE, and its picture must be the one you see above. Nothing has been tried on a real

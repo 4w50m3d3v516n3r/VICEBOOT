@@ -161,6 +161,7 @@ fn describe(who: &str, program: &str) -> String {
         "c64_mem" => "memory",
         "c64_irq" => "interrupts",
         "c64_kernal" => "keyboard, disk, decimals",
+        "c64lib_common" => "shapes, unpacking",
         w if w == program => "your code, with the small functions it uses",
         _ => "",
     };
