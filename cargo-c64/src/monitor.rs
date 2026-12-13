@@ -27,6 +27,13 @@ mod cmd {
     pub const CHECKPOINT_SET: u8 = 0x12;
     pub const CHECKPOINT_DELETE: u8 = 0x13;
     pub const CHECKPOINT_LIST: u8 = 0x14;
+    pub const REGISTERS_GET: u8 = 0x31;
+    pub const JAM: u8 = 0x61;
+    pub const STOPPED: u8 = 0x62;
+    pub const ADVANCE: u8 = 0x71;
+    pub const UNTIL_RETURN: u8 = 0x73;
+    pub const PING: u8 = 0x81;
+    pub const REGISTERS_AVAILABLE: u8 = 0x83;
     pub const JOYPORT_SET: u8 = 0xA2;
     pub const EXIT: u8 = 0xAA;
     pub const RESET: u8 = 0xCC;
@@ -41,6 +48,13 @@ pub enum Bank {
     Cpu = 0,
     /// The RAM, also where a ROM or the chips are in front of it.
     Ram = 1,
+}
+
+/// What a stop waits for; the numbers are VICE's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum When {
+    Written = 2,
+    Executed = 4,
 }
 
 #[derive(Debug)]
@@ -58,6 +72,9 @@ pub struct Monitor {
     next_id: u32,
     received: Vec<u8>,
     events: VecDeque<Message>,
+    /// Name and number of the registers, when they were asked for.
+    registers: Vec<(String, u8)>,
+    lost: bool,
 }
 
 /// The first message in `b`, and how long it is. None: not all of it is there yet.
@@ -90,7 +107,7 @@ impl Monitor {
                 Ok(stream) => {
                     let set = stream.set_nodelay(true).and_then(|()| stream.set_write_timeout(Some(timeout)));
                     set.map_err(|e| format!("{addr}: {e}"))?;
-                    return Ok(Monitor { stream, addr, timeout, next_id: 1, received: Vec::new(), events: VecDeque::new() });
+                    return Ok(Monitor { stream, addr, timeout, next_id: 1, received: Vec::new(), events: VecDeque::new(), registers: Vec::new(), lost: false });
                 }
                 Err(e) => why = e.to_string(),
             }
@@ -98,7 +115,13 @@ impl Monitor {
         Err(format!("cannot reach VICE at {addr} ({why}). Is the machine on, is the address right (VICEBOOT shows it in the menu under Network), and is \"Binary monitor\" switched on there?"))
     }
 
-    fn lost(&self, e: impl std::fmt::Display) -> String {
+    /// Has the connection ended?
+    pub fn is_lost(&self) -> bool {
+        self.lost
+    }
+
+    fn lost(&mut self, e: impl std::fmt::Display) -> String {
+        self.lost = true;
         format!("the connection to {} is lost: {e}", self.addr)
     }
 
@@ -179,7 +202,73 @@ impl Monitor {
 
     /// Lets the C64 run on.
     pub fn resume(&mut self) -> R<()> {
-        self.command(cmd::EXIT, &[]).map(|_| ())
+        self.go(cmd::EXIT, &[])
+    }
+
+    /// For the commands after which the C64 runs: what was reported before is of no interest
+    /// any more.
+    fn go(&mut self, command: u8, body: &[u8]) -> R<()> {
+        self.events.clear();
+        self.command(command, body).map(|_| ())
+    }
+
+    /// Stops the C64.
+    pub fn halt(&mut self) -> R<()> {
+        self.command(cmd::PING, &[]).map(|_| ())
+    }
+
+    /// Runs `n` instructions. `over`: a called function counts as one.
+    pub fn step(&mut self, n: u16, over: bool) -> R<()> {
+        let n = n.to_le_bytes();
+        self.go(cmd::ADVANCE, &[over as u8, n[0], n[1]])
+    }
+
+    /// Runs until the function the C64 is in returns.
+    pub fn run_to_return(&mut self) -> R<()> {
+        self.go(cmd::UNTIL_RETURN, &[])
+    }
+
+    /// Waits up to `time` for the C64 to stop after [`resume`](Monitor::resume) and the like.
+    /// `Some(number)` with the stop that was the reason, if it was one.
+    pub fn stopped(&mut self, time: Duration) -> R<Option<Option<u32>>> {
+        let until = Instant::now() + time;
+        loop {
+            let m = match self.events.iter().position(|m| matches!(m.kind, cmd::STOPPED | cmd::JAM)) {
+                Some(_) => {
+                    let hit = self.events.iter().find(|m| m.kind == cmd::CHECKPOINT_INFO && m.body.get(4) == Some(&1)).and_then(|m| number(&m.body));
+                    self.events.clear();
+                    return Ok(Some(hit));
+                }
+                None => self.receive(until)?,
+            };
+            match m {
+                Some(m) if m.id == EVENT => self.events.push_back(m),
+                Some(_) => {}
+                None => return Ok(None),
+            }
+        }
+    }
+
+    /// A register by VICE's name: PC, A, X, Y, SP, FL (the flags), LIN (the raster line).
+    pub fn register(&mut self, name: &str) -> R<u16> {
+        // Each entry has its length first.
+        fn entries(b: &[u8]) -> Vec<&[u8]> {
+            let (mut v, mut rest) = (Vec::new(), b.get(2..).unwrap_or(&[]));
+            while let Some((n, r)) = rest.split_first() {
+                let Some((e, r)) = r.split_at_checked(*n as usize) else { break };
+                v.push(e);
+                rest = r;
+            }
+            v
+        }
+        if self.registers.is_empty() {
+            let b = self.command(cmd::REGISTERS_AVAILABLE, &[0])?;
+            // number, size in bits, length of the name, the name
+            self.registers = entries(&b).iter().filter_map(|e| Some((String::from_utf8_lossy(e.get(3..)?).into_owned(), e[0]))).collect();
+        }
+        let id = self.registers.iter().find(|(n, _)| n == name).map(|(_, i)| *i).ok_or_else(|| format!("VICE has no register {name}"))?;
+        let b = self.command(cmd::REGISTERS_GET, &[0])?;
+        entries(&b).iter().find(|e| e.first() == Some(&id)).and_then(|e| Some(u16::from_le_bytes([*e.get(1)?, *e.get(2)?]))).ok_or_else(|| format!("VICE didn't tell the register {name}"))
     }
 
     /// Switches the C64 off and on again. It runs then.
@@ -187,13 +276,18 @@ impl Monitor {
         self.command(cmd::RESET, &[1]).map(|_| ())
     }
 
-    /// Stops the C64 when it comes to `address`. Gives the stop's number.
-    pub fn stop_at(&mut self, address: u16) -> R<u32> {
-        let a = address.to_le_bytes();
-        // first, last, stop, switched on, for instructions (4), not only once
-        let body = [a[0], a[1], a[0], a[1], 1, 1, 4, 0];
+    /// Stops the C64 when something between `address` and `last` (included) is executed or
+    /// written to. Gives the stop's number.
+    pub fn stop_at(&mut self, address: u16, last: u16, when: When) -> R<u32> {
+        let (a, b) = (address.to_le_bytes(), last.to_le_bytes());
+        // first, last, stop, switched on, for what, not only once
+        let body = [a[0], a[1], b[0], b[1], 1, 1, when as u8, 0];
         let answers = self.ask(cmd::CHECKPOINT_SET, cmd::CHECKPOINT_INFO, &body)?.map_err(|e| format!("VICE can't stop at ${address:04X} (error ${e:02X})"))?;
         answers.last().and_then(|m| number(&m.body)).ok_or_else(|| "VICE gave the stop no number".into())
+    }
+
+    pub fn clear_stop(&mut self, number: u32) -> R<()> {
+        self.command(cmd::CHECKPOINT_DELETE, &number.to_le_bytes()).map(|_| ())
     }
 
     /// Takes all stops away, also those of somebody who was connected before.
@@ -201,7 +295,7 @@ impl Monitor {
         let list = self.ask(cmd::CHECKPOINT_LIST, cmd::CHECKPOINT_LIST, &[])?.map_err(|e| format!("VICE can't list its stops (error ${e:02X})"))?;
         for m in list.iter().filter(|m| m.kind == cmd::CHECKPOINT_INFO) {
             if let Some(n) = number(&m.body) {
-                self.command(cmd::CHECKPOINT_DELETE, &n.to_le_bytes())?;
+                self.clear_stop(n)?;
             }
         }
         Ok(())

@@ -132,7 +132,8 @@ real C64 yet.
   `__rc2`–`__rc19`; it must leave `__rc20`–`__rc31` as they were.
 - **`.include "imag.inc"`** in `.s` files, else `__rc*` are assembled as 16-bit
   addresses.
-- **`compiler_fence` doesn't compile.** Values shared with a handler must be
+- **No inline assembly, and `compiler_fence` doesn't compile** ("cannot select: G_FENCE"). What
+  the compiler must not see through goes into a `.s` file (`breakpoint.s`). Values shared with a handler must be
   volatile (`ZeroPage`); more than one byte is read inside `critical`. *Tested*.
 - **`core::fmt` is big**: test programs with it have 11 to 44 KB; a `BTreeMap` adds
   about 12 KB. One `assert_eq!` on an array or a slice index that can fail is enough to
@@ -185,6 +186,8 @@ real C64 yet.
 - **JOYPORT_SET moves only VICE's device "I/O simulation"** (number 37), not the normal joystick, and
   takes the lines as they are: a 0 bit is a closed switch, and at first all are closed. *Tested*.
 - **Checkpoints survive the connection.** Clear them at the beginning. *Tested* (control run).
+- **A measured difference can be a register loaded again**: after any call the compiler reloads
+  A, 2 cycles. Compare five calls with one, not with none. *Tested* (`c64_breakpoint`).
 - **No `-warp` when something is moved by hand**: a game is over in a second.
 
 ## Testing on the C64
@@ -202,6 +205,9 @@ real C64 yet.
 - **VICE's `-keybuf` works with autostart**: it types when the KERNAL's buffer is empty.
 - **Watch for 8-bit wraps in the check itself**: 256 lines late looks like 0 lines
   late, and line 256 of the next frame like line 256 of this one.
+- **A picture of something that moves needs a fixed start.** Loading from a disk takes longer or
+  shorter with every change of the program, and a seed from the clock changes with it. *Tested*
+  (the `game` template's second apple).
 - **A still picture doesn't show a lost frame.** Count frames against the KERNAL's clock: 500
   frames are 599 ticks on PAL. *Tested* (`demo` template).
 - **Check that a repeated test really ran**: a script printed the same old log five times,

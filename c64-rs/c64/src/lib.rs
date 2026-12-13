@@ -38,6 +38,7 @@
 //! | get more memory, put a picture or a character set somewhere | [`mem`] |
 //! | do something at an exact line of the screen, or many times per second | [`irq`] |
 //! | call the C64's built-in routines | [`kernal`] |
+//! | stop the program and look inside it | [`breakpoint`] |
 //! | reach every last register | [`sys`] |
 //!
 //! Every crate has complete example programs in its `examples` folder; the
@@ -94,7 +95,7 @@ pub use c64_sys::{cia, color_ram, sid, vic};
 /// - the macros [`print!`], [`println!`] and [`zero_page!`](mem::zero_page).
 pub mod prelude {
     pub use crate::{cia, clock, color_ram, disk, file, irq, joystick, kernal, keyboard, mem, screen, sid, vic};
-    pub use crate::{print, println};
+    pub use crate::{breakpoint, print, println};
     pub use c64_irq::Raster;
     pub use c64_kernal::file::File;
     pub use c64_kernal::keyboard::Key;
@@ -145,6 +146,29 @@ macro_rules! main {
             }
         };
     };
+}
+
+/// Stops here when the program was started with `cargo c64 debug`. You can then look at the
+/// registers and the memory, and go on step by step.
+///
+/// ```ignore
+/// let score = 41 + 1;
+/// breakpoint(); // what is in the memory now?
+/// println!("{score}");
+/// ```
+///
+/// Started in any other way, the program just goes on. That costs 12 clock cycles, and some
+/// more where the compiler has to keep values safe from the call.
+///
+/// The compiler keeps many variables only in registers, or works them out in advance. To find
+/// one in the memory, make it a `static`, or print it.
+#[inline(always)]
+pub fn breakpoint() {
+    unsafe extern "C" {
+        fn c64_breakpoint();
+    }
+    // SAFETY: only an RTS (c64-sys/asm/breakpoint.s).
+    unsafe { c64_breakpoint() }
 }
 
 /// The program between start-up and BASIC; called by [`main!`].

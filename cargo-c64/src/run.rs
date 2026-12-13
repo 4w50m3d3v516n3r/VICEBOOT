@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::monitor::{Bank, Monitor};
+use crate::monitor::{Bank, Monitor, When};
 use crate::{R, output};
 
 /// Addresses the C64's BASIC and KERNAL use (Mapping the Commodore 64).
@@ -32,19 +32,30 @@ pub enum Start<'a> {
     Disk(&'a [u8]),
 }
 
-/// Starts a program on the machine `m` is connected to. It runs when this returns.
-pub fn start(m: &mut Monitor, what: &Start) -> R<()> {
+/// Starts a program on the machine `m` is connected to. It runs when this returns. `stops`:
+/// addresses where it will stop; gives their numbers.
+pub fn start(m: &mut Monitor, what: &Start, stops: &[u16]) -> R<Vec<u32>> {
     // One of an earlier session would stop the C64, and nobody would be there.
     m.clear_stops()?;
+    let numbers;
     match what {
-        Start::Disk(image) => m.start_disk(image),
+        Start::Disk(image) => {
+            m.start_disk(image)?;
+            numbers = set(m, stops)?;
+        }
         Start::Program(prg) => {
             m.power_cycle()?;
             wait_for_basic(m)?;
             load(m, prg)?;
-            m.resume()
+            numbers = set(m, stops)?;
         }
     }
+    m.resume()?;
+    Ok(numbers)
+}
+
+fn set(m: &mut Monitor, stops: &[u16]) -> R<Vec<u32>> {
+    stops.iter().map(|a| m.stop_at(*a, *a, When::Executed)).collect()
 }
 
 /// Waits until BASIC says READY. The C64 stands still then.
@@ -111,11 +122,14 @@ fn path_for(vice: &Path, file: &Path) -> R<OsString> {
 }
 
 /// Opens VICE's window with a program or a disk and leaves it open. `log`: where VICE's
-/// messages go.
-pub fn start_here(vice: &Path, file: &Path, log: &Path) -> R<()> {
+/// messages go. `commands`: a file with commands for VICE's monitor.
+pub fn start_here(vice: &Path, file: &Path, log: &Path, commands: Option<&Path>) -> R<()> {
     let out = std::fs::File::create(log).map_err(|e| format!("cannot write {}: {e}", log.display()))?;
     let err = out.try_clone().map_err(|e| format!("{}: {e}", log.display()))?;
     let mut c = Command::new(vice);
+    if let Some(f) = commands {
+        c.arg("-moncommands").arg(path_for(vice, f)?);
+    }
     c.arg("-autostart").arg(path_for(vice, file)?).stdin(Stdio::null()).stdout(out).stderr(err);
     // Ctrl-C in this terminal is not meant for VICE.
     #[cfg(unix)]

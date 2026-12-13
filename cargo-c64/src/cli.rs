@@ -4,11 +4,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::monitor::Monitor;
+use crate::names::Names;
 use crate::new::TEMPLATES;
 use crate::project::{Program, Project, What};
 use crate::report::thousands;
 use crate::run::Start;
-use crate::{R, new, run, toolchain};
+use crate::{R, debug, new, run, toolchain};
 
 fn help() -> String {
     let mut t = String::from(
@@ -32,6 +33,10 @@ fn help() -> String {
       --d64, --prg                 start the disk, or only the program. Without it: the disk,
                                    if Cargo.toml has files for it
       --example, -p                as with build
+
+  cargo c64 debug                  start it, and stop where it calls c64::breakpoint(), or at
+                                   its beginning: in VICE's monitor window, or with --target
+                                   here in the terminal. Options as with run
 
 Begin with:  cargo c64 new my-program
              cd my-program
@@ -64,7 +69,14 @@ fn unknown(command: &str, arg: &str) -> String {
     format!("cargo c64 {command} doesn't know \"{arg}\". See: cargo c64 help")
 }
 
-/// What the command line of `run` says.
+const VICE_MONITOR: &str = "\
+Some of its commands:  x  go on          z  one instruction      n  the same, calls count as one
+                       ret  to the end of this function          r  registers
+                       break .play       stop at the function play
+                       m .score          the memory of score     shl  all names
+The whole list is in VICE's manual: https://vice-emu.sourceforge.io/vice_12.html";
+
+/// What the command line of `run` and `debug` says.
 #[derive(Debug, Default, PartialEq)]
 pub struct RunArgs {
     pub build: BuildArgs,
@@ -74,7 +86,8 @@ pub struct RunArgs {
     pub target: Option<String>,
 }
 
-fn run_args(args: &[String]) -> R<RunArgs> {
+/// `command`: run or debug.
+fn run_args(command: &str, args: &[String]) -> R<RunArgs> {
     let mut r = RunArgs::default();
     let (mut others, mut local) = (Vec::new(), false);
     let mut it = args.iter();
@@ -89,7 +102,7 @@ fn run_args(args: &[String]) -> R<RunArgs> {
     if local && r.target.is_some() {
         return Err("--local is this PC and --target another machine: choose one".into());
     }
-    r.build = build_args(&others).map_err(|e| e.replace("cargo c64 build doesn't", "cargo c64 run doesn't"))?;
+    r.build = build_args(&others).map_err(|e| e.replace("cargo c64 build doesn't", &format!("cargo c64 {command} doesn't")))?;
     if r.prg && r.build.d64 {
         return Err("--prg starts the program without a disk and --d64 with one: choose one".into());
     }
@@ -125,12 +138,12 @@ pub fn main(args: &[String]) -> R<()> {
     match command {
         "new" => cmd_new(rest),
         "build" => cmd_build(&build_args(rest)?),
-        "run" => cmd_run(&run_args(rest)?),
+        "run" | "debug" => cmd_run(&run_args(command, rest)?, command == "debug"),
         "help" | "--help" | "-h" => {
             print!("{}", help());
             Ok(())
         }
-        _ => Err(format!("there is no command \"{command}\". There are: new, build, run, help")),
+        _ => Err(format!("there is no command \"{command}\". There are: new, build, run, debug, help")),
     }
 }
 
@@ -160,7 +173,15 @@ fn cmd_build(b: &BuildArgs) -> R<()> {
     Ok(())
 }
 
-fn cmd_run(r: &RunArgs) -> R<()> {
+/// Where `debug` stops first: at every `breakpoint()`, or else at the beginning.
+fn first_stop(p: &Program) -> R<(Names, (String, u16))> {
+    let names = p.names()?;
+    let stop = names.find(debug::BREAKPOINT).or_else(|_| names.find("main")).map(|n| (n.text.clone(), n.addr))?;
+    Ok((names, stop))
+}
+
+/// `debug`: with stops.
+fn cmd_run(r: &RunArgs, debug: bool) -> R<()> {
     let tc = toolchain::ensure()?;
     let here = std::env::current_dir().map_err(|e| format!("the current folder: {e}"))?;
     let project = Project::open(&tc, &here, r.build.package.as_deref())?;
@@ -178,16 +199,32 @@ fn cmd_run(r: &RunArgs) -> R<()> {
     match &r.target {
         None => {
             let vice = run::find_vice()?;
-            run::start_here(&vice, file, &project.out().join("vice.log"))?;
-            println!("{} runs in VICE{slow}", p.name);
+            let log = project.out().join("vice.log");
+            if debug {
+                let (names, stop) = first_stop(p)?;
+                let commands = project.out().join(format!("{}.labels", p.name));
+                crate::write(&commands, format!("{}break exec {:04x}\n", names.labels(), stop.1))?;
+                run::start_here(&vice, file, &log, Some(&commands))?;
+                println!("{} starts in VICE{slow}. It stops at {}, and VICE's monitor opens.\n{}", p.name, stop.0, VICE_MONITOR);
+            } else {
+                run::start_here(&vice, file, &log, None)?;
+                println!("{} runs in VICE{slow}", p.name);
+            }
         }
         Some(t) => {
             let mut m = Monitor::connect(t, Duration::from_secs(10))?;
-            match &disk {
-                None => run::start(&mut m, &Start::Program(&p.data))?,
-                Some(d) => run::start(&mut m, &Start::Disk(&std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()))?))?,
+            let image = disk.as_ref().map(|d| std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()))).transpose()?;
+            let what = image.as_deref().map_or(Start::Program(&p.data), Start::Disk);
+            if debug {
+                let (names, stop) = first_stop(p)?;
+                let numbers = run::start(&mut m, &what, &[stop.1])?;
+                println!("{} starts on {t}{slow}", p.name);
+                let stops = numbers.into_iter().map(|n| (n, format!("{} (${:04X})", stop.0, stop.1))).collect();
+                debug::session(&mut m, &names, stops)?;
+            } else {
+                run::start(&mut m, &what, &[])?;
+                println!("{} runs on {t}{slow}", p.name);
             }
-            println!("{} runs on {t}{slow}", p.name);
         }
     }
     Ok(())
@@ -229,15 +266,16 @@ mod tests {
 
     #[test]
     fn run_options() {
-        assert_eq!(run_args(&[]).unwrap(), RunArgs::default());
-        let r = run_args(&args("--target 10.0.0.7 --d64 -p x")).unwrap();
+        assert_eq!(run_args("run", &[]).unwrap(), RunArgs::default());
+        let r = run_args("run", &args("--target 10.0.0.7 --d64 -p x")).unwrap();
         assert_eq!((r.target.as_deref(), r.build.d64, r.build.package.as_deref(), r.prg), (Some("10.0.0.7"), true, Some("x"), false));
-        assert_eq!(run_args(&args("--local")).unwrap(), RunArgs::default());
-        assert!(run_args(&args("--prg")).unwrap().prg);
-        assert!(run_args(&args("--target")).unwrap_err().contains("--target needs something"));
-        assert!(run_args(&args("--local --target a")).unwrap_err().contains("choose one"));
-        assert!(run_args(&args("--prg --d64")).unwrap_err().contains("choose one"));
-        assert!(run_args(&args("--fast")).unwrap_err().contains("cargo c64 run doesn't know \"--fast\""));
+        assert_eq!(run_args("run", &args("--local")).unwrap(), RunArgs::default());
+        assert!(run_args("run", &args("--prg")).unwrap().prg);
+        assert!(run_args("run", &args("--target")).unwrap_err().contains("--target needs something"));
+        assert!(run_args("run", &args("--local --target a")).unwrap_err().contains("choose one"));
+        assert!(run_args("run", &args("--prg --d64")).unwrap_err().contains("choose one"));
+        assert!(run_args("debug", &args("--fast")).unwrap_err().contains("cargo c64 debug doesn't know"));
+        assert!(run_args("run", &args("--fast")).unwrap_err().contains("cargo c64 run doesn't know \"--fast\""));
     }
 
     #[test]

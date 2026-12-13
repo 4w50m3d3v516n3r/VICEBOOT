@@ -1,7 +1,7 @@
 //! Reads the C64's screen through VICE's binary monitor. The client itself is
 //! `cargo c64`'s: the same code users have.
 
-pub use cargo_c64::monitor::{Bank, Monitor};
+pub use cargo_c64::monitor::{Bank, Monitor, When};
 
 use crate::util::R;
 

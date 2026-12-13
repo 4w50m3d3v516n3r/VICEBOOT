@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::d64::{self, Disk, Kind};
 use crate::elf::Elf;
+use crate::names::Names;
 use crate::report::Report;
 use crate::toolchain::Toolchain;
 use crate::{R, mkdirs, write};
@@ -108,6 +109,14 @@ pub struct Program {
     pub report: Report,
     /// The bytes of `prg`.
     pub data: Vec<u8>,
+}
+
+impl Program {
+    /// Its functions and variables.
+    pub fn names(&self) -> R<Names> {
+        let elf = std::fs::read(&self.elf).map_err(|e| format!("cannot read {}: {e}", self.elf.display()))?;
+        Ok(Names::new(&Elf::parse(&elf)?, &self.name.replace('-', "_")))
+    }
 }
 
 impl Project {

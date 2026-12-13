@@ -3,15 +3,18 @@
 //! The commands are in [`cli`]; the rest can be used by other tools, as this repository's
 //! `xtask` does: [`toolchain`] installs the compiler, [`project`] builds programs,
 //! [`report`] shows where they are in memory, [`d64`] makes disks, [`run`]
-//! starts programs, [`monitor`] talks to VICE.
+//! starts programs, [`monitor`] talks to VICE, [`debug`] looks into running programs.
 
 use std::path::Path;
 use std::process::Command;
 
 pub mod cli;
 pub mod d64;
+pub mod debug;
+pub mod dis;
 pub mod elf;
 pub mod monitor;
+pub mod names;
 pub mod new;
 pub mod project;
 pub mod report;

@@ -3,15 +3,17 @@
 //!
 //! - `c64rs-run-linux`: our x64sc on this PC, with its binary monitor. The joystick in
 //!   port 2 moves the game template's basket; the app template's disk brings its file.
+//! - `c64rs-debug-linux`: `cargo c64 debug --target` with commands from a file.
+//! - `c64rs-debug-local`: `cargo c64 debug` with VICE on this PC, and VICE's own monitor.
 //! - `c64rs-run-viceboot-bios`: a whole VICEBOOT machine in QEMU.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::c64examples::{cargo_c64, new_project};
+use crate::c64examples::{cargo_c64, cargo_c64_env, new_project};
 use crate::util::{R, cache, mkdirs};
-use crate::vicemon::{self, Bank, Monitor};
+use crate::vicemon::{self, Bank, Monitor, When};
 use crate::{CaseResult, Fw, qemu};
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -121,7 +123,7 @@ pub fn linux() -> Result<String, String> {
     // Somebody was connected before and left a stop in the KERNAL's print routine: with it
     // the C64 wouldn't get as far as READY.
     let mut m = connect(&addr)?;
-    m.stop_at(0xFFD2)?;
+    m.stop_at(0xFFD2, 0xFFD2, When::Executed)?;
     m.joystick(2, 0)?;
     m.resume()?;
     drop(m);
@@ -144,6 +146,150 @@ pub fn linux() -> Result<String, String> {
     let mut m = connect(&addr)?;
     wait_for(&mut m, "CALL ADA", Duration::from_secs(90))?;
     Ok(format!("game sent, basket with the stick in port 2: {begin} -> {right} -> {left}; disk sent, its file is on the screen"))
+}
+
+const DEBUGGED: &str = r#"#![no_std]
+#![no_main]
+use c64::prelude::*;
+c64::main!(start);
+
+zero_page! { static SCORE: u16 = 0; }
+
+#[inline(never)]
+fn add(points: u16) {
+    SCORE.set(SCORE.get() + points);
+}
+
+fn start() {
+    for n in 1..=3 {
+        add(100 * n);
+        breakpoint();
+    }
+    println!("Done {}", SCORE.get());
+}
+"#;
+
+/// What is typed, and what must be in the answer (in this order).
+const SESSION: &[(&str, &[&str])] = &[
+    // The program was started and has come to its first breakpoint().
+    ("", &["c64::breakpoint() was called", "PC $", "raster line"]),
+    ("m SCORE", &["64 00", "= 100"]),
+    ("b add", &["Stop ", "add ($"]),
+    ("c", &["Stop: add ($", "add:"]),
+    ("f", &["PC $"]),
+    ("m SCORE", &["= 300"]),
+    ("c", &["c64::breakpoint() was called"]),
+    ("set SCORE $E8 3", &[]),
+    ("m SCORE 2", &["E8 03"]),
+    ("w SCORE", &["when it is written to"]),
+    ("b", &["c64_breakpoint", "add", "SCORE"]),
+    ("c", &["Stop: add"]),
+    ("c", &["Stop: SCORE", "when it is written to", "add+"]),
+    ("d all", &[]),
+    ("b", &["There are no stops."]),
+    ("s 3", &["PC $"]),
+    ("n", &["PC $"]),
+    ("l $E5CD", &["$E5CD  A5 C6     LDA $C6", "$E5D4  F0 F7     BEQ $E5CD"]),
+    ("l add", &["add:"]),
+    ("screen", &["|"]),
+    ("jump", &["\"jump\" is no command"]),
+    ("m lives", &["has no \"lives\""]),
+    ("set SCORE 256", &["is no byte"]),
+    ("d 99", &["there is no stop 99"]),
+    ("m", &["It goes like this:", "m <where> [n]"]),
+    ("q", &["goes on without stops"]),
+];
+
+fn debugged(name: &str) -> R<PathBuf> {
+    let project = new_project(&projects(name)?, "run-debug", "hello")?;
+    std::fs::write(project.join("src/main.rs"), DEBUGGED).map_err(|e| e.to_string())?;
+    Ok(project)
+}
+
+/// `c64rs-debug-local`. The user's VICE is a script here that starts ours, with the text
+/// monitor on the network: it answers as the one in VICE's window.
+pub fn debug_local() -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    let port = crate::runner::port();
+    let project = debugged("c64rs-debug-local")?;
+    let (sys, home) = crate::vice::stage_linux()?;
+    let (script, pid) = (project.join("x64sc"), project.join("pid"));
+    let text = format!(
+        "#!/bin/sh\necho $$ > {}\nexec env -i HOME={} {} -default -sounddev dummy -directory {} -autostartprgmode 1 -remotemonitor -remotemonitoraddress ip4://127.0.0.1:{port} \"$@\"\n",
+        pid.display(),
+        home.display(),
+        crate::vice::x64sc()?.display(),
+        sys.display()
+    );
+    std::fs::write(&script, text).and_then(|()| std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))).map_err(|e| format!("{}: {e}", script.display()))?;
+    let run = || -> R<String> {
+        let said = cargo_c64_env(&project, &["debug"], "", &[("C64_VICE", &script)])?;
+        if !said.contains("It stops at c64_breakpoint") {
+            return Err(format!("cargo c64 debug said: {said}"));
+        }
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("the text monitor: {e}"))?;
+        s.set_read_timeout(Some(Duration::from_millis(500))).map_err(|e| e.to_string())?;
+        let mut all = String::new();
+        // Sends a line and waits for `want`.
+        let mut ask = |line: &str, want: &str| -> R<()> {
+            s.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+            let from = all.len();
+            let until = Instant::now() + PATIENCE;
+            while !all[from..].contains(want) {
+                if Instant::now() > until {
+                    return Err(format!("no {want:?} after {line:?}: {}", &all[from..]));
+                }
+                let mut b = [0; 4096];
+                match s.read(&mut b) {
+                    Ok(0) => return Err("VICE closed the text monitor".into()),
+                    Ok(n) => all += &String::from_utf8_lossy(&b[..n]),
+                    Err(_) => {}
+                }
+            }
+            Ok(())
+        };
+        // The program calls breakpoint() three times; one at least is still to come.
+        ask("bk\n", "(Stop on exec)")?;
+        ask("shl\n", ".add")?;
+        ask("d .add\n", ".add:")?;
+        ask("x\n", "60          RTS")?;
+        Ok("VICE's monitor has the names and stops at breakpoint()".into())
+    };
+    let r = run();
+    // The tool leaves VICE open, as it should.
+    if let Ok(p) = std::fs::read_to_string(&pid) {
+        let _ = Command::new("kill").arg(p.trim()).status();
+    }
+    r
+}
+
+/// `c64rs-debug-linux`.
+pub fn debug() -> Result<String, String> {
+    let port = crate::runner::port();
+    let addr = format!("127.0.0.1:{port}");
+    let project = debugged("c64rs-debug-linux")?;
+    let _vice = start_vice(port, &[])?;
+    drop(connect(&addr)?);
+    let typed: String = SESSION.iter().skip(1).map(|(t, _)| format!("{t}\n")).collect();
+    let said = cargo_c64_env(&project, &["debug", "--target", &addr], &typed, &[])?;
+    std::fs::write(cache().join("c64rs-runs/debug-linux.txt"), &said).map_err(|e| e.to_string())?;
+    // "> " begins the echo of each command.
+    let mut answers = said.split("\n> ");
+    for (i, (command, want)) in SESSION.iter().enumerate() {
+        let answer = answers.next().ok_or_else(|| format!("the session ended before {command:?}:\n{said}"))?;
+        let mut rest = match i {
+            0 => answer,
+            _ => answer.strip_prefix(command).ok_or_else(|| format!("{answer:?} isn't the answer to {command:?}"))?,
+        };
+        for w in *want {
+            rest = rest.split_once(w).ok_or_else(|| format!("no {w:?} in the answer to {command:?}: {answer}"))?.1;
+        }
+    }
+    // 1000 was written into SCORE, and the last round adds 300.
+    let mut m = connect(&addr)?;
+    wait_for(&mut m, "DONE 1300", PATIENCE)?;
+    Ok(format!("{} commands answered as expected, the changed variable counted", SESSION.len() - 1))
 }
 
 /// `c64rs-run-viceboot-*`.

@@ -518,7 +518,9 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `c64rs-run-viceboot-bios`); joystick in port 2 tested. VICE for Windows from WSL2 tried once by
     hand. Not tested: a real VICEBOOT PC. Release v0.1.0 takes programs, but not disks (it lacks
     the VICE patch).
-  - [ ] S4b2 `debug`.
+  - [x] **S4b2 `debug`** (2026-12-13, ADR 0044 addendum 2): VICE's monitor window with the program's
+    names, or with `--target` a prompt here; `c64::breakpoint()` (`c64rs-debug-linux`,
+    `c64rs-debug-local`, `c64_breakpoint`). No source lines. Not tested: a real VICEBOOT PC.
   - [ ] S4c `test`.
   - [ ] S4d code and data at `$E000`.
 - [ ] **S5 c64lib port** (common, chipset, text, copper64) with `docs/c64lib-coverage.md` at 100 %.

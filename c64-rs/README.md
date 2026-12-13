@@ -99,6 +99,44 @@ The program reads it with `file::load("level1", &mut buffer)`. For a text that i
 line with `File::open`, add `type = "text"`: the C64 has its own codes for letters, and the
 tool translates.
 
+### Looking inside
+
+What is my program doing there? Write `breakpoint();` into a line that interests you, and start
+the program with
+
+```sh
+cargo c64 debug
+```
+
+When the program comes to that line, it stops, and VICE opens its monitor: a window in which
+you see every register and every byte of the C64. `x` lets it go on, `z` executes a single
+instruction of the processor, `shl` lists your functions and variables by name. Without a
+`breakpoint()` it stops at the beginning.
+
+For a [VICEBOOT machine](#on-a-viceboot-machine), add `--target` and its address. Then you type
+here in the terminal. This program counts points in a `static` called `SCORE`:
+
+```text
+c64::breakpoint() was called
+PC $0B43  A $00  X $64  Y $00  SP $F2  ........  raster line 296
+main+269:
+  $0B43  A0 00     LDY #$00
+> m SCORE
+  $0022  64 00
+  = 100
+> w SCORE
+Stop 2: SCORE ($0022) when it is written to
+> c
+Stop: SCORE ($0022) when it is written to
+```
+
+`h` shows all commands. Two things to know:
+
+- The compiler builds small functions into those that call them; `start` becomes a part of
+  `main`. With `#[inline(never)]` in the line above, a function keeps its name.
+- Variables inside of functions are mostly in registers and have no name in the memory. A
+  `static` has one. Or print the value, which is often the fastest way.
+
 ### On a VICEBOOT machine
 
 Do you have a PC that starts as a C64, with VICEBOOT? Send your program there:
@@ -165,7 +203,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-sys`](c64-sys/src/lib.rs) | The chips: graphics (`vic`), sound (`sid`), timers and ports (`cia`), the processor (`cpu`). |
 | [`c64-mem`](c64-mem/src/lib.rs) | Memory: which part is free, own characters and sprites, switching off the built-in ROMs. |
 | [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |
-| [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build` and `run`. |
+| [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run` and `debug`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 
 Everything in the documentation is tested: each code block compiles, each example and

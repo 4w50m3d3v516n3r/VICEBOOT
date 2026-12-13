@@ -32,7 +32,7 @@ const TYPED: &[(&str, &str)] = &[("your_name", "ada\\x0dx")];
 /// What somebody types in the templates.
 const TEMPLATE_KEYS: &[(&str, &str)] = &[("hello", "ada\\x0dx"), ("app", "amilk\\x0dabread\\x0ds")];
 /// The templates start from a disk in a real 1541's time, at 400 bytes per second.
-const TEMPLATE_CYCLES: &[(&str, u32)] = &[("hello", 60_000_000), ("demo", 45_000_000), ("game", 52_000_000), ("app", 130_000_000)];
+const TEMPLATE_CYCLES: &[(&str, u32)] = &[("hello", 60_000_000), ("demo", 14_000_000), ("game", 4_200_000), ("app", 130_000_000)];
 /// Examples with an empty disk in drive 8.
 const WITH_DISK: &[&str] = &["start_counter"];
 
@@ -240,12 +240,23 @@ fn template_picture(name: &str) -> PathBuf {
 
 /// `cargo c64 ...` in `dir`, as a user starts it.
 pub fn cargo_c64(dir: &Path, args: &[&str]) -> R<String> {
+    cargo_c64_env(dir, args, "", &[])
+}
+
+/// The same with somebody who types `input`, and with more environment variables.
+pub fn cargo_c64_env(dir: &Path, args: &[&str], input: &str, env: &[(&str, &Path)]) -> R<String> {
     let tool = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     run(Command::new(tool).current_dir(root()).args(["build", "-q", "-p", "cargo-c64"]))?;
     // Beside this program: cargo puts both into the same folder.
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = me.parent().expect("is a file").join("cargo-c64");
-    crate::util::output(Command::new(&exe).current_dir(dir).env("CARGO_TARGET_DIR", target_dir()).arg("c64").args(args))
+    // From a file: a pipe would have to be written to while the output is read.
+    let typed = cache().join(format!("c64-typed-{}.txt", crate::runner::port()));
+    std::fs::write(&typed, input).map_err(|e| format!("{}: {e}", typed.display()))?;
+    let stdin = std::fs::File::open(&typed).map_err(|e| format!("{}: {e}", typed.display()))?;
+    let r = crate::util::output(Command::new(&exe).current_dir(dir).env("CARGO_TARGET_DIR", target_dir()).envs(env.iter().copied()).arg("c64").args(args).stdin(stdin));
+    let _ = std::fs::remove_file(&typed);
+    r
 }
 
 /// Makes a project from a template in `dir`, as a user does; gives its folder. `app` gets a
@@ -278,7 +289,17 @@ fn run_template(name: &str) -> R<(Shown, String, Vec<u8>)> {
         more.extend(["-keybuf".into(), keys.to_string()]);
     }
     let cycles = TEMPLATE_CYCLES.iter().find(|(n, _)| *n == name).ok_or_else(|| format!("no time for the template {name} in TEMPLATE_CYCLES"))?.1;
-    let (shown, _) = run_file(&format!("template-{name}"), &disk, cycles, &more)?;
+    // What moves has to start at the same time in every run, and loading from the disk takes
+    // longer or shorter with every change of the SDK: the game's dice then roll other numbers.
+    let prg = target_dir().join("c64").join(format!("{package}.prg"));
+    let moves = matches!(name, "demo" | "game");
+    if moves {
+        let (want, on_disk) = (std::fs::read(&prg).map_err(|e| e.to_string())?, std::fs::read(&disk).map_err(|e| e.to_string())?);
+        if crate::c64media::d64::read(&on_disk, package.to_uppercase().as_bytes()) != Some((0x82, want)) {
+            return Err("the program on the disk isn't the one that was built".into());
+        }
+    }
+    let (shown, _) = run_file(&format!("template-{name}"), if moves { &prg } else { &disk }, cycles, &more)?;
     Ok((shown, said, std::fs::read(&disk).map_err(|e| e.to_string())?))
 }
 
@@ -539,8 +560,10 @@ pub fn suite(results: &mut Results) {
             push(name.clone(), timed(&name, &|| check_template(t)));
         }
     }
-    if selected("c64rs-run-linux") {
-        push("c64rs-run-linux".into(), timed("c64rs-run-linux", &crate::c64run::linux));
+    for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local)] {
+        if selected(name) {
+            push(name.into(), timed(name, &f));
+        }
     }
     let list = match examples() {
         Ok(l) => l,
