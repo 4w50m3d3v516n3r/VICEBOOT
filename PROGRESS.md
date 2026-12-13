@@ -530,6 +530,8 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     lies under the KERNAL. Not tested: a real C64 loading such a program from a real drive.
   - Full QEMU suite on 8d6df69 (2026-12-13): 221 of 221. What is open in S4 is the owner's answer to Q6.
 - [ ] **S5 c64lib port** (common, chipset, text, copper64) with `docs/c64lib-coverage.md` at 100 %.
+  - [x] S5a the complete list (309 entries, all still open) and a host test for it (2026-12-13).
+  - [ ] S5b common · S5c chipset · S5d text · S5e copper64
 - [ ] **S6 `c64-gfx`, `c64-sound`.**
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource

@@ -389,4 +389,28 @@ mod tests {
         let (good, missing) = ("#[inline(never)]\nfn a() {\nwith_kernal_here(|| 1)\n}\n", "/// Text.\npub fn b() {\nwith_kernal_here(|| 1)\n}\n");
         assert_eq!(unsafe_switches(&format!("{good}{missing}")), (2, vec!["pub fn b() {".to_string()]));
     }
+
+    /// docs/c64lib-coverage.md: nothing has fallen out of the list, and what is done has a test.
+    #[test]
+    fn c64lib_coverage_is_honest() {
+        let text = std::fs::read_to_string(root().join("docs/c64lib-coverage.md")).unwrap();
+        let said: usize = text.lines().find_map(|l| l.strip_prefix("Entries: ")).unwrap().parse().unwrap();
+        let mut entries = 0;
+        for l in text.lines().filter(|l| l.starts_with("| `")) {
+            let c: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
+            let &[_, _, rust, test, status] = &c[..] else { panic!("five columns: {l}") };
+            entries += 1;
+            match status {
+                "open" => {}
+                "done" => {
+                    assert!(!rust.is_empty() && !test.is_empty(), "done, but with what, and tested where? {l}");
+                    for t in test.split(", ") {
+                        assert!(root().join(format!("c64-rs/tests/src/bin/{}.rs", t.trim_matches('`'))).exists(), "no such test program: {l}");
+                    }
+                }
+                _ => panic!("status is open or done: {l}"),
+            }
+        }
+        assert_eq!(entries, said);
+    }
 }
