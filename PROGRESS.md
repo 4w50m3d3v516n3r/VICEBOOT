@@ -528,6 +528,7 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `mem::under_kernal!`, free of cost in low memory while the program runs; report and error
     messages of `cargo c64 build`. Also fixed: `disk::command` and `Float::parse` with a text that
     lies under the KERNAL. Not tested: a real C64 loading such a program from a real drive.
+  - Full QEMU suite on 8d6df69 (2026-12-13): 221 of 221. What is open in S4 is the owner's answer to Q6.
 - [ ] **S5 c64lib port** (common, chipset, text, copper64) with `docs/c64lib-coverage.md` at 100 %.
 - [ ] **S6 `c64-gfx`, `c64-sound`.**
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
