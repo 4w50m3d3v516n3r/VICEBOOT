@@ -188,7 +188,7 @@ impl<'a> Picture<'a> {
             mem::copy(part(colors, SIZE_SCREEN).as_ptr() as u16, color_ram::BASE, SIZE_SCREEN);
             part(background, 1).first().copied().unwrap_or(0)
         });
-        light(self.format, place, background);
+        light(self.format.mode(), place, background);
     }
 }
 
@@ -310,7 +310,7 @@ pub fn load_at(name: &str, place: VideoLayout) -> Result<Format, LoadError> {
         }
         mem::ram_read(under_chips(background))
     });
-    light(format, place, background);
+    light(format.mode(), place, background);
     Ok(format)
 }
 
@@ -340,27 +340,27 @@ pub fn show_text() {
     VideoLayout::START.apply();
 }
 
-fn check(place: VideoLayout) {
+pub(crate) fn check(place: VideoLayout) {
     let dots = place.chars();
     assert!(dots & 0x1FFF == 0 && dots & 0x7FFF != 0, "gfx: this place is for text. One for a picture is made with VideoLayout::bitmap");
 }
 
 /// Whether writing to `place` changes what is on the screen now.
-fn overlaps(now: VideoLayout, place: VideoLayout) -> bool {
+pub(crate) fn overlaps(now: VideoLayout, place: VideoLayout) -> bool {
     let meet = |a: u16, a_len: u16, b: u16, b_len: u16| a <= b.saturating_add(b_len - 1) && b <= a.saturating_add(a_len - 1);
     // Characters have 2 KB, the dots of a picture 8: the larger number is right for both.
     [(place.chars(), 0x2000), (place.screen(), 0x400)].into_iter().any(|(a, len)| meet(a, len, now.screen(), 0x400) || meet(a, len, now.chars(), 0x2000))
 }
 
 /// Nothing but the border, from the next picture on.
-fn dark() {
+pub(crate) fn dark() {
     vic::wait_line(vic::LAST_LINE + 1);
     modify_control1(|c| c - Control1::DISPLAY_ON);
 }
 
-fn light(format: Format, place: VideoLayout, background: Option<u8>) {
+pub(crate) fn light(mode: Mode, place: VideoLayout, background: Option<u8>) {
     vic::wait_line(vic::LAST_LINE + 1);
-    c64_irq::set_mode(format.mode());
+    c64_irq::set_mode(mode);
     place.apply();
     if let Some(b) = background {
         vic::BACKGROUND0.write(Color::from_nibble(b));

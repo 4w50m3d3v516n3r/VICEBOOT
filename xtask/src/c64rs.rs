@@ -17,11 +17,11 @@ use crate::{CaseResult, Results, selected};
 /// C64 cycles a test program may run (PAL: ~20 s of C64 time; warp makes
 /// that well under a second for most programs).
 const LIMIT_CYCLES: &str = "20000000";
-/// For the programs that use the disk drive: about 5 minutes.
-const LIMIT_CYCLES_DISK: &str = "300000000";
+/// For the programs that use the disk drive, and those that check drawings dot by dot: about 5 minutes.
+const LIMIT_CYCLES_LONG: &str = "300000000";
 
 fn limit_cycles(program: &str) -> &'static str {
-    if program.starts_with("kernal_disk") { LIMIT_CYCLES_DISK } else { LIMIT_CYCLES }
+    if program.starts_with("kernal_disk") || program.starts_with("gfx_canvas") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
 }
 
 /// The disks for programs named `kernal_disk*`, made new for every run: drive 8 with one

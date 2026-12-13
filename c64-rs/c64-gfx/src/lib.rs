@@ -1,4 +1,4 @@
-//! Pictures for the C64: show what you or others have painted.
+//! Pictures for the C64: show what you or others have painted, or let your program draw.
 //!
 //! With the crate `c64` you have it as `c64::gfx`.
 //!
@@ -35,12 +35,27 @@
 //! Good painters plan their pictures around these fields, and a paint program for the C64 keeps the
 //! rule for you. Painted in another program, the picture first has to be converted.
 //!
+//! # Let the program draw
+//!
+//! A [`Canvas`] is an empty picture that your program draws on:
+//!
+//! ```ignore
+//! let mut canvas = Canvas::hires(Color::White, Color::Blue);
+//! canvas.circle(160, 100, 80);
+//! canvas.text(120, 96, "Hello!");
+//! ```
+//!
+//! With a second picture behind the first one, things move without flicker: [`Canvas::double`]. The
+//! examples `chart` and `cube` are complete programs.
+//!
 //! # For experts
 //!
 //! The dots go to $E000, under the KERNAL, and the colours of the fields to $C000 ([`PLACE`]). With
 //! [`Picture::show_at`] and [`load_at`] you choose another place.
 #![no_std]
 
+mod canvas;
 mod picture;
 
+pub use canvas::{Canvas, Pen, SECOND_PLACE};
 pub use picture::{Format, LoadError, PLACE, Picture, load, load_at, show_text};

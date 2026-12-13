@@ -563,7 +563,9 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] **S6a pictures** (2026-12-13, ADR 0049): crate `c64-gfx` (`c64::gfx`): Koala, Advanced Art Studio, Art Studio and
     Doodle, in the program (checked by the compiler) or from disk; example `sunset` (`gfx_picture`, `kernal_disk_picture`).
     Not tested: files from original paint programs, a real C64.
-  - [ ] S6b drawing on a bitmap, double buffering
+  - [x] **S6b drawing** (2026-12-13, ADR 0050): `Canvas`: dots, lines, rectangles, circles, text, five pens, hires and
+    multicolor, double buffering. Compared with a model in every byte; interrupts go on (`gfx_canvas_*`, 8 programs, picture test
+    `canvas_pens` on three machines). Examples `chart`, `cube`. Quick suite 149 of 149. Not tested: a real C64.
   - [ ] S6c sprite and character set helpers
   - [ ] S6d `c64-sound`: notes and sound effects
   - [ ] S6e SID tunes (PSID files, GoatTracker and SID-Wizard exports)

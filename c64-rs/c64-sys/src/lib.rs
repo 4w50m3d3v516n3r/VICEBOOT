@@ -47,5 +47,7 @@ pub mod color_ram;
 pub mod cpu;
 pub mod map;
 pub mod reg;
+#[doc(hidden)]
+pub mod screen_codes;
 pub mod sid;
 pub mod vic;

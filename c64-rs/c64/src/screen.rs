@@ -35,8 +35,8 @@ use core::fmt;
 
 use c64_kernal::keyboard::{self, Key};
 use c64_mem::{Area, VideoLayout, ZeroPage};
-use c64_sys::color_ram;
 use c64_sys::vic::Color;
+use c64_sys::{color_ram, screen_codes};
 
 /// Characters per row.
 ///
@@ -72,30 +72,6 @@ fn base() -> u16 {
     let visible = s < 0xD000 || (s >= 0xE000 && c64_mem::current().e000() == Area::Ram);
     assert!(visible, "c64::screen: the processor can't see a screen at $D000-$DFFF, and one at $E000-$FFFF only without the KERNAL: mem::prepare!(mem::Config::Io)");
     s
-}
-
-/// The screen code of an ASCII character in the character set the VIC shows now.
-const fn screen_code(c: u8, capitals_only: bool) -> u8 {
-    match c {
-        b'a'..=b'z' => c - 0x60,
-        b'A'..=b'Z' if capitals_only => c - 0x40,
-        b' '..=b'?' | b'A'..=b'Z' => c,
-        // \ is a pound sign, ^ an arrow: as on the C64's keyboard.
-        b'@' | b'['..=b'^' => c - 0x40,
-        b'_' => 0x64,
-        b'|' => 0x5D,
-        _ => b'?',
-    }
-}
-
-/// The screen code of a character with more than one byte, from its bytes on.
-fn special_code(rest: &[u8]) -> u8 {
-    match rest {
-        [0xC2, 0xA3, ..] => 0x1C,       // £
-        [0xE2, 0x86, 0x91, ..] => 0x1E, // ↑
-        [0xE2, 0x86, 0x90, ..] => 0x1F, // ←
-        _ => b'?',
-    }
 }
 
 /// Empties the screen and puts the cursor into the top left corner. The
@@ -218,11 +194,11 @@ pub(crate) fn print_bytes(text: &[u8]) {
     for (i, &c) in text.iter().enumerate() {
         let code = match c {
             b'\n' => 0,
-            0..=0x7F => screen_code(c, capitals_only),
+            0..=0x7F => screen_codes::ascii(c, capitals_only),
             // The further bytes of a character that is done already.
             0x80..=0xBF => continue,
             // get: no panic with numbers in its message, see print_number.
-            _ => special_code(text.get(i..).unwrap_or(&[])),
+            _ => screen_codes::special(text.get(i..).unwrap_or(&[])),
         };
         if row == ROWS {
             scroll_up(base);
@@ -283,7 +259,7 @@ pub const fn codes<const N: usize>(text: &str, add: u8) -> [u8; N] {
     let mut i = 0;
     while i < N {
         assert!(text[i].is_ascii(), "screen::codes: only letters, digits and signs that ASCII has");
-        codes[i] = screen_code(text[i], false).wrapping_add(add);
+        codes[i] = screen_codes::ascii(text[i], false).wrapping_add(add);
         i += 1;
     }
     codes
@@ -370,7 +346,7 @@ impl Scroller {
         let rest = text.get(self.next..).unwrap_or(&[]);
         let c = rest.first().copied().unwrap_or(b' ');
         let capitals_only = VideoLayout::current().chars() & 0x7FFF == 0x1000;
-        let code = if c < 0x80 { screen_code(c, capitals_only) } else { special_code(rest) };
+        let code = if c < 0x80 { screen_codes::ascii(c, capitals_only) } else { screen_codes::special(rest) };
         poke(start + COLUMNS as u16 - 1, code);
         // Behind this character, which can have more than one byte.
         self.next += 1;

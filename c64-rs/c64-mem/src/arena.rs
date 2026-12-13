@@ -194,6 +194,14 @@ pub fn try_claim(len: u16) -> Option<Block> {
     }
 }
 
+/// Whether [`claim`] has given away something in this area.
+#[doc(hidden)]
+pub fn is_claimed(start: u16, len: u16) -> bool {
+    // SAFETY: single-threaded.
+    let end = unsafe { LOW_AT };
+    start < end && start.saturating_add(len - 1) >= program_end()
+}
+
 /// Gives you the 8186 bytes under the KERNAL, `$E000`–`$FFF9`, or what
 /// [`under_kernal!`](macro@crate::under_kernal) left of them. Only in programs that
 /// switched the KERNAL off, and only once: panics otherwise.

@@ -106,7 +106,7 @@ pub use arena::{Arena, Block, STACK_RESERVE, claim, claim_under_kernal, free_low
 pub use copy::{copy, copy_fast, fill, kb, rotate_left, rotate_left_fast, rotate_right};
 pub use heap::Heap;
 #[doc(hidden)]
-pub use high::check_under_kernal;
+pub use {arena::is_claimed, high::check_under_kernal};
 pub use video::{CharSet, VideoLayout, copy_char_rom, vic_sees};
 pub use zp::ZeroPage;
 

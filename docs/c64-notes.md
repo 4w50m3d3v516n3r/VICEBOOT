@@ -62,6 +62,13 @@ real C64 yet.
   at the end. Park the last part in the RAM under `$D800`. *Tested* (`kernal_disk_picture`, ADR 0049).
 - **A `const fn` can paint a whole Koala picture** (32,000 dots); Rust then wants
   `#![allow(long_running_const_eval)]`. *Tested* (`sunset`).
+- **Drawing on a bitmap under the KERNAL**: writing reaches the RAM, reading shows the ROM. Switching for each dot costs
+  25 cycles and keeps interrupts within a line of their time; whole bytes need no switching. *Measured* (ADR 0050).
+- **Clip a line by calculation, not dot by dot**: with the first visible step and its error value the fast routine draws
+  exactly the dots of the whole line. 16 bits are enough up to 319 x 199 steps; 32-bit division cost 6000 cycles per line.
+  *Tested* (`gfx_canvas_lines`).
+- **Turning a solid body**: turn the three axes and add them up for the corners (20 multiplications for a cube, not 80).
+  *Measured* (`cube`).
 
 ## CIA
 
@@ -165,6 +172,11 @@ real C64 yet.
 
 ## rust-mos and llvm-mos
 
+- **`i16` arithmetic in a loop with more than about ten live bytes goes to the soft stack and is slow**: a circle's loop
+  took 2700 cycles per step, with `u8` in a function of its own half of the whole time. Look at the type of each
+  variable before you think about assembly. *Measured* (ADR 0050).
+- **A CIA timer read as 16 bits wraps at 65,536 cycles**: a measured 39,000 were 104,000. Chain timer A and B for anything longer
+  than three pictures. *Happened* (S6b).
 - **No interrupt calling convention, no inline assembly.** 6502 code lives in `.s`
   files; interrupt entries are assembly that saves A, X, Y and `__rc2`–`__rc19`
   and switches the soft stack (ADR 0040). *Tested* (`irq_stress`).
@@ -270,6 +282,11 @@ real C64 yet.
 
 ## Testing on the C64
 
+- **Count interrupts against a clock, not against each other**: a lost raster interrupt makes a table wait for a whole
+  picture, so a multiple of its length is missing and "divisible by six" still holds. With a CIA timer as the clock, the test
+  found that half of them were gone without `sei`. *Happened* (`gfx_canvas_irq`).
+- **Test drawing with a second, simple program of the same shapes** and compare all 8000 bytes. `Pen::Invert` shows dots drawn
+  twice. *Tested* (`gfx_model.rs`).
 - **`ram_read` in a loop is slow under the KERNAL**: it switches the memory for each byte, and 18,000 of them broke the
   20 M cycle limit. `ram_copy_out` 100 bytes at a time. *Tested* (`gfx_picture`).
 - **Border colours can't be read back**: compare pictures (`c64-rs/tests/examples`, ADR 0048). A picture shows one
