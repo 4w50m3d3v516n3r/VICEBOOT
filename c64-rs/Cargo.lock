@@ -17,6 +17,7 @@ dependencies = [
  "c64-mem",
  "c64-sys",
  "c64lib-common",
+ "c64lib-text",
 ]
 
 [[package]]
@@ -75,4 +76,14 @@ version = "0.1.0"
 dependencies = [
  "c64",
  "c64-mem",
+]
+
+[[package]]
+name = "c64lib-text"
+version = "0.1.0"
+dependencies = [
+ "c64",
+ "c64-irq",
+ "c64-mem",
+ "c64-sys",
 ]

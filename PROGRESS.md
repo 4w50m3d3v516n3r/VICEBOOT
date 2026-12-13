@@ -542,7 +542,13 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] **S5c `chipset`** (2026-12-13, ADR 0046): all 166 entries. New: `vic::Mode`, `set_mode` (also in
     `irq`), `shape::sprite`, `multicolor_sprite`, `rotate_*`, `screen::cell`, the lines of the screen;
     examples `picture_and_text` and `waterfall` (`chipset_*`, `machine_c64lib`). Not tested: a real C64.
-  - [ ] S5d text · S5e copper64
+    Full QEMU suite on 679f9a0: 239 of 239.
+  - [x] **S5d `text`** (2026-12-13, ADR 0047): all 52 entries. New crate `c64lib-text` (`c64::tiles`:
+    maps of tiles that scroll smoothly in eight directions), in `screen` `print_hex`, `codes`,
+    `draw_block`, `Scroller`, and `shape::tile`; examples `world_map`, `side_scroller`, `scroll_text`
+    (`text_*`, `machine_tiles`). Known limits: on NTSC diagonal scrolling shows some pictures twice, and
+    the lowest rows can get their colours late; a map can't change while it runs. Not tested: a real C64.
+  - [ ] S5e copper64
 - [ ] **S6 `c64-gfx`, `c64-sound`.**
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource

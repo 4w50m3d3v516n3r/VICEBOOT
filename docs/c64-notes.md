@@ -31,6 +31,16 @@ real C64 yet.
 - **A raster function starts 4 to 5 lines late** (`Raster::new`), and changing mode and memory takes
   about 3 more. Leave an empty row of text for it, and ask 5 lines earlier. *Tested*: the first
   version of `picture_and_text` had a stray line.
+- **38 columns hide column 39 whole** if the fine scrolling is 7 minus the dots: the new column can
+  come in there. The first dot we see is at sprite X 31 and Y 54. *Tested* for sprites (`text_tiles_sprite`:
+  a dot of a sprite meets a dot of the map).
+- **Moving 1000 characters takes 11,248 cycles**, more than half a PAL picture and, with bad lines and
+  the KERNAL's interrupt, about 13,000. So two screens, and the work in advance. *Tested* (ADR 0047).
+- **Colours for a scrolling map: row by row from the top.** 6,491 cycles to the side for a whole
+  screen if only every second column changes. The beam needs 8 lines for a row, so any routine with
+  less than 500 cycles per row stays ahead of it. *Tested* (`machine_tiles`).
+- **Never read behind `$DBFF` by accident**: `$DC0D` acknowledges the CIA's interrupts. Before `$D800`
+  is the SID, where reading changes nothing. *Known*.
 - **Unused bits of `$D019` and `$D01A` read as 1.** Mask them before comparing
   with 0. *Tested* (ADR 0040: a fast path that was never taken).
 - **A bad line takes about 40 cycles** from the CPU; it moves the code after it by
@@ -198,6 +208,13 @@ real C64 yet.
   `mem::rotate_left` takes 18. *Tested*.
 - **A copy of fixed arrays at 8 cycles per byte** needs volatile accesses with constant places;
   otherwise the compiler makes a loop. *Tested* (`mem::copy_fast`, `mem_copy`).
+
+- **Compiled Rust keeps its values on the stack in big functions**, and the compiler makes them
+  big by inlining. `#[inline(never)]` for functions that must be fast, and
+  loops over the screen in assembly. *Measured*: 1,400 cycles for twenty additions and comparisons in
+  `View::scroll_to`.
+- **Names like `.Lrow` are for the whole `.s` file**, not for the section. *Tested* (the assembler
+  says so).
 
 ## The screen
 

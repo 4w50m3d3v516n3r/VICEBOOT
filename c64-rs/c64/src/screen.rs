@@ -75,7 +75,7 @@ fn base() -> u16 {
 }
 
 /// The screen code of an ASCII character in the character set the VIC shows now.
-fn screen_code(c: u8, capitals_only: bool) -> u8 {
+const fn screen_code(c: u8, capitals_only: bool) -> u8 {
     match c {
         b'a'..=b'z' => c - 0x60,
         b'A'..=b'Z' if capitals_only => c - 0x40,
@@ -246,6 +246,166 @@ pub(crate) fn print_bytes(text: &[u8]) {
     COLUMN.set(column);
     ROW.set(row);
     USED.set(true);
+}
+
+/// Prints a byte as two hexadecimal digits: 255 is `FF`. `print!("{:02X}", byte)` does the same,
+/// but this one doesn't need Rust's number formatting, which takes several KB.
+///
+/// It also prints **BCD** numbers, which have one decimal digit in each half of a byte. Many games
+/// count their points that way, because the 6502 can add such numbers directly.
+///
+/// ```ignore
+/// screen::print_hex(0xD0); // D0
+/// screen::print_hex(0x20); // 20
+/// ```
+pub fn print_hex(byte: u8) {
+    let digit = |d: u8| if d < 10 { b'0' + d } else { b'A' - 10 + d };
+    print_bytes(&[digit(byte >> 4), digit(byte & 15)]);
+}
+
+/// Text as the numbers of its characters in the C64's character set with small letters, its
+/// **screen codes**. For everything that writes into the screen's memory itself.
+///
+/// `add` is added to each of them. With 128 you get the characters with inverted colours, and
+/// with 64, 128 and 192 the other backgrounds of [`Mode::ExtendedColorText`](c64_sys::vic::Mode).
+///
+/// Panics if the length is wrong or a character is not ASCII (in a `const`: the program doesn't
+/// compile).
+///
+/// ```ignore
+/// const MENU: [u8; 6] = screen::codes(" MENU ", 128); // dark on a light bar
+/// mem::ram_copy_in(0x0400 + screen::cell(17, 0), &MENU);
+/// ```
+pub const fn codes<const N: usize>(text: &str, add: u8) -> [u8; N] {
+    let text = text.as_bytes();
+    assert!(text.len() == N, "screen::codes: the array must have as many places as the text has characters");
+    let mut codes = [0; N];
+    let mut i = 0;
+    while i < N {
+        assert!(text[i].is_ascii(), "screen::codes: only letters, digits and signs that ASCII has");
+        codes[i] = screen_code(text[i], false).wrapping_add(add);
+        i += 1;
+    }
+    codes
+}
+
+/// Draws a block of characters: a title, a frame, a big letter. `codes` has the characters
+/// ([screen codes](codes)), row by row, `width` in each. `color` says which colour a
+/// character has: a function that gets its code.
+///
+/// The cursor stays where it is. Panics if the block doesn't fit on the screen there.
+///
+/// ```ignore
+/// // A house of 4 x 3 characters, from the built-in ones.
+/// static HOUSE: [u8; 12] = screen::codes("/--*I[]II[]I", 0);
+/// screen::draw_block(18, 10, 4, &HOUSE, |code| match code {
+///     0x1B | 0x1D => Color::Yellow, // [ and ]: a window
+///     _ => Color::Brown,
+/// });
+/// ```
+///
+/// With many colours a table is faster: `|code| COLORS[code as usize]`.
+pub fn draw_block(column: u8, row: u8, width: u8, codes: &[u8], color: impl Fn(u8) -> Color) {
+    assert!(width > 0 && codes.len() as u16 % width as u16 == 0, "screen::draw_block: the last row of the block is not complete");
+    let height = codes.len() as u16 / width as u16;
+    assert!(column as u16 + width as u16 <= COLUMNS as u16, "screen::draw_block: the block is too wide for this column");
+    assert!(row as u16 + height <= ROWS as u16, "screen::draw_block: the block is too high for this row");
+    let base = base();
+    let mut at = row as u16 * COLUMNS as u16 + column as u16;
+    for line in codes.chunks_exact(width as usize) {
+        for (at, &code) in (at..).zip(line) {
+            poke(base + at, code);
+            color_ram::write(at, color(code));
+        }
+        at += COLUMNS as u16;
+    }
+    USED.set(true);
+}
+
+/// One line of text that runs from the right to the left, without an end: the demo scene's
+/// favourite. Its colours are yours, see [`color_ram`].
+///
+/// ```ignore
+/// let mut news = screen::Scroller::new("PRESS FIRE TO START ...   ", 24); // in the last row
+/// while !joystick::port2().fire() {
+///     vic::wait_frames(6);
+///     news.step();
+/// }
+/// ```
+pub struct Scroller {
+    text: &'static str,
+    /// The next character that comes in.
+    next: usize,
+    row: u8,
+    fine: u8,
+}
+
+impl Scroller {
+    /// A scroller in this row (0–24). It starts with what is there now. After the end of the text
+    /// it begins again: put some spaces there.
+    ///
+    /// ```ignore
+    /// static HELLO: &str = "Hello, world! This is a Commodore 64 ...          ";
+    /// let mut scroller = screen::Scroller::new(HELLO, 12);
+    /// ```
+    pub const fn new(text: &'static str, row: u8) -> Scroller {
+        assert!(!text.is_empty(), "Scroller::new: the text is empty");
+        assert!(row < ROWS, "Scroller::new: the row must be 0 to 24");
+        Scroller { text, next: 0, row, fine: 7 }
+    }
+
+    /// Moves the row by one character, and the next one comes in on the right.
+    ///
+    /// ```ignore
+    /// let mut scroller = screen::Scroller::new("Hello!   ", 24);
+    /// for _ in 0..40 {
+    ///     scroller.step(); // faster than you can read it
+    /// }
+    /// ```
+    pub fn step(&mut self) {
+        let start = base() + self.row as u16 * COLUMNS as u16;
+        // SAFETY: one row of the screen, and it is visible (see `base`).
+        unsafe { c64_mem::copy_down(start, start + 1, COLUMNS as u16 - 1) };
+        let text = self.text.as_bytes();
+        let rest = text.get(self.next..).unwrap_or(&[]);
+        let c = rest.first().copied().unwrap_or(b' ');
+        let capitals_only = VideoLayout::current().chars() & 0x7FFF == 0x1000;
+        let code = if c < 0x80 { screen_code(c, capitals_only) } else { special_code(rest) };
+        poke(start + COLUMNS as u16 - 1, code);
+        // Behind this character, which can have more than one byte.
+        self.next += 1;
+        while matches!(text.get(self.next), Some(0x80..=0xBF)) {
+            self.next += 1;
+        }
+        if self.next >= text.len() {
+            self.next = 0;
+        }
+        USED.set(true);
+    }
+
+    /// Moves the text by 1 to 8 dots, for smooth scrolling. Call it once per frame when the raster
+    /// beam is not in the row.
+    ///
+    /// It gives you the number for [`vic::set_scroll_x`](c64_sys::vic::set_scroll_x). That moves
+    /// the whole screen, so a raster interrupt switches it on above this row and off below. The
+    /// example `scroll_text` is a complete program.
+    ///
+    /// ```ignore
+    /// let mut scroller = screen::Scroller::new("Smooth as silk ...   ", 24);
+    /// loop {
+    ///     vic::wait_line(251);
+    ///     vic::set_scroll_x(scroller.advance(2)); // here the whole screen trembles
+    /// }
+    /// ```
+    pub fn advance(&mut self, dots: u8) -> u8 {
+        assert!(dots >= 1 && dots <= 8, "Scroller::advance: 1 to 8 dots");
+        if dots > self.fine {
+            self.step();
+            self.fine += 8;
+        }
+        self.fine -= dots;
+        self.fine
+    }
 }
 
 /// Prints a number without `core::fmt`. For the error screen: it is in every

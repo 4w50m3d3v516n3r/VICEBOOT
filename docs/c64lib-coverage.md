@@ -319,98 +319,98 @@ Entries: 309
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `scroll1x1` | macro | | | open |
+| `scroll1x1` | macro | `screen::Scroller`: `step`, and in dots `advance` | `text_c64lib` | done |
 
 ### `lib/sub/out-hex-nibble.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `outHexNibble` | subroutine | | | open |
+| `outHexNibble` | subroutine | `screen::print_hex` (both digits), `print!("{:x}", n)` | `text_c64lib` | done |
 
 ### `lib/sub/out-hex.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `outHex` | subroutine | | | open |
+| `outHex` | subroutine | `screen::print_hex` | `text_c64lib` | done |
 
 ### `lib/sub/out-text.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `outText` | subroutine | | | open |
+| `outText` | subroutine | `screen::move_to`, `screen::print` | `text_c64lib` | done |
 
 ### `lib/text.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `incText` | macro | | | open |
-| `outHexNibbleOfs` | macro | | | open |
-| `copyScreenBlock` | macro | | | open |
-| `outTextXYC` | macro | | | open |
-| `outNumberXYC` | macro | | | open |
+| `incText` | macro | `screen::codes(text, add)` | `text_c64lib` | done |
+| `outHexNibbleOfs` | macro | `screen::codes("0123456789ABCDEF", add)` and an index | `text_c64lib` | done |
+| `copyScreenBlock` | macro | `screen::draw_block` | `text_c64lib` | done |
+| `outTextXYC` | macro | `screen::set_text_color`, `screen::move_to`, `screen::print`. c64lib 0.5.0 is right only for the first call, and not in row 0 | `text_c64lib` | done |
+| `outNumberXYC` | macro | the same with `screen::print_hex`; the same mistakes in c64lib | `text_c64lib` | done |
 
 ### `lib/tiles-2x2.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `Tile2Config` | struct | | | open |
-| `toTileCommonConfig` | function | | | open |
-| `tile2Init` | macro | | | open |
-| `_t2_initMapOffsets` | macro | | | open |
-| `_t2_decodeTile` | macro | | | open |
-| `decodeTile` | macro | | | open |
-| `drawTile` | macro | | | open |
-| `shiftScreenLeft` | macro | | | open |
-| `shiftColorRamLeft` | macro | | | open |
-| `decodeScreenRight` | macro | | | open |
-| `decodeColorRight` | macro | | | open |
-| `_t2_decodeScreenRight` | macro | | | open |
-| `_t2_decodeColorRight` | macro | | | open |
-| `_t2_validate` | macro | | | open |
+| `Tile2Config` | struct | `tiles::View::new`, `tiles::Map`, `tiles::Tiles` | `text_tiles` | done |
+| `toTileCommonConfig` | function | not needed: one `View` for everything | `text_tiles` | done |
+| `tile2Init` | macro | `tiles::View::new` | `text_tiles` | done |
+| `_t2_initMapOffsets` | macro | not needed: `View` multiplies once for each new row or column | `text_tiles` | done |
+| `_t2_decodeTile` | macro | `tiles::Map::tile` | `text_tiles` | done |
+| `decodeTile` | macro | `tiles::Map::tile`, `tiles::Map::tile_at` (in dots) | `text_tiles` | done |
+| `drawTile` | macro | `tiles::View::draw` draws all of them | `text_tiles` | done |
+| `shiftScreenLeft` | macro | `tiles::View::scroll_to` | `text_tiles_scroll` | done |
+| `shiftColorRamLeft` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `decodeScreenRight` | macro | `tiles::View::scroll_to` | `text_tiles`, `text_tiles_scroll` | done |
+| `decodeColorRight` | macro | `tiles::View::scroll_to` | `text_tiles`, `text_tiles_scroll` | done |
+| `_t2_decodeScreenRight` | macro | `tiles::View::scroll_to`. With half a tile of vertical offset c64lib 0.5.0 writes to row 0 of the screen and the other rows without the offset | `text_tiles`, `text_tiles_scroll` | done |
+| `_t2_decodeColorRight` | macro | `tiles::View::scroll_to`; the same mistake in c64lib | `text_tiles`, `text_tiles_scroll` | done |
+| `_t2_validate` | macro | the checks in `tiles::View::new` | `text_tiles_fail` | done |
 
 ### `lib/tiles-color-ram-shift.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `_t2_calculateXOffset` | macro | | | open |
-| `_t2_calculateYOffset` | macro | | | open |
-| `_t2_shiftColorRamLeft` | macro | | | open |
-| `_t2_shiftColorRamRight` | macro | | | open |
-| `_t2_shiftColorRamTop` | macro | | | open |
-| `_t2_shiftColorRamBottom` | macro | | | open |
-| `_t2_shiftColorRamTopLeft` | macro | | | open |
-| `_t2_shiftColorRamTopRight` | macro | | | open |
-| `_t2_shiftColorRamBottomLeft` | macro | | | open |
-| `_t2_shiftColorRamBottomRight` | macro | | | open |
-| `_t2_shiftInterleavedLeft` | macro | | | open |
-| `_t2_shiftInterleavedRight` | macro | | | open |
-| `_t2_shiftInterleavedTop` | macro | | | open |
-| `_t2_shiftInterleavedBottom` | macro | | | open |
-| `_t2_shiftInterleavedTopLeft` | macro | | | open |
-| `_t2_shiftInterleavedTopRight` | macro | | | open |
-| `_t2_shiftInterleavedBottomLeft` | macro | | | open |
-| `_t2_shiftInterleavedBottomRight` | macro | | | open |
+| `_t2_calculateXOffset` | macro | not needed outside of `View` | `text_tiles_scroll` | done |
+| `_t2_calculateYOffset` | macro | not needed outside of `View` | `text_tiles_scroll` | done |
+| `_t2_shiftColorRamLeft` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftColorRamRight` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftColorRamTop` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftColorRamBottom` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftColorRamTopLeft` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftColorRamTopRight` | macro | `tiles::View::scroll_to`. c64lib 0.5.0 calls the one for top left here | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftColorRamBottomLeft` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftColorRamBottomRight` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftInterleavedLeft` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftInterleavedRight` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftInterleavedTop` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftInterleavedBottom` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftInterleavedTopLeft` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftInterleavedTopRight` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftInterleavedBottomLeft` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
+| `_t2_shiftInterleavedBottomRight` | macro | `tiles::View::scroll_to` | `text_tiles_scroll`, `machine_tiles` | done |
 
 ### `lib/tiles-common.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `TileCommonConfig` | struct | | | open |
-| `_t2_screenAddress` | function | | | open |
-| `_t2_pageToPageNumber` | function | | | open |
+| `TileCommonConfig` | struct | `tiles::View::new`, `tiles::View::with_panel` | `text_tiles`, `text_tiles_scroll` | done |
+| `_t2_screenAddress` | function | `VideoLayout::screen` | `mem_video` | done |
+| `_t2_pageToPageNumber` | function | `VideoLayout::pointers` | `mem_video` | done |
 
 ### `lib/tiles-screen-shift.asm`
 
 | c64lib | Kind | Rust | Test | Status |
 |---|---|---|---|---|
-| `_t2_shiftScreenLeft` | macro | | | open |
-| `_t2_shiftScreenLeftTop` | macro | | | open |
-| `_t2_shiftScreenTop` | macro | | | open |
-| `_t2_shiftScreenRightTop` | macro | | | open |
-| `_t2_shiftScreenRight` | macro | | | open |
-| `_t2_shiftScreenRightBottom` | macro | | | open |
-| `_t2_shiftScreenBottom` | macro | | | open |
-| `_t2_shiftScreenLeftBottom` | macro | | | open |
+| `_t2_shiftScreenLeft` | macro | `tiles::View::scroll_to` | `text_tiles_scroll` | done |
+| `_t2_shiftScreenLeftTop` | macro | `tiles::View::scroll_to` | `text_tiles_scroll` | done |
+| `_t2_shiftScreenTop` | macro | `tiles::View::scroll_to` | `text_tiles_scroll` | done |
+| `_t2_shiftScreenRightTop` | macro | `tiles::View::scroll_to` | `text_tiles_scroll` | done |
+| `_t2_shiftScreenRight` | macro | `tiles::View::scroll_to` | `text_tiles_scroll` | done |
+| `_t2_shiftScreenRightBottom` | macro | `tiles::View::scroll_to` | `text_tiles_scroll` | done |
+| `_t2_shiftScreenBottom` | macro | `tiles::View::scroll_to` | `text_tiles_scroll` | done |
+| `_t2_shiftScreenLeftBottom` | macro | `tiles::View::scroll_to` | `text_tiles_scroll` | done |
 
 ## copper64 0.6.0 (6d4b092)
 

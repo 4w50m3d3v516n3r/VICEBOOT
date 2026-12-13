@@ -208,6 +208,44 @@ pub const fn multicolor_sprite(rows: [&str; 21]) -> [u8; 63] {
     s
 }
 
+/// Four characters that belong together: a picture of 16 × 16 dots, for the maps of `c64::tiles`.
+/// The order is top left, top right, bottom left, bottom right, 8 bytes each. See [`hires`].
+///
+/// ```ignore
+/// static COIN: [u8; 32] = shape::tile([
+///     "................",
+///     "......####......",
+///     "....########....",
+///     "...###....###...",
+///     "..###..##..###..",
+///     "..##..####..##..",
+///     ".###.##..##.###.",
+///     ".###.##.....###.",
+///     ".###.##.....###.",
+///     ".###.##..##.###.",
+///     "..##..####..##..",
+///     "..###..##..###..",
+///     "...###....###...",
+///     "....########....",
+///     "......####......",
+///     "................",
+/// ]);
+/// mem::ram_copy_in(0xE000 + 8 * 128, &COIN); // characters 128 to 131 of a set at $E000
+/// ```
+pub const fn tile(rows: [&str; 16]) -> [u8; 32] {
+    let (mut t, mut i) = ([0; 32], 0);
+    while i < 16 {
+        let row = rows[i].as_bytes();
+        assert!(row.len() == 16, "shape: a row of a tile needs 16 characters");
+        // The lower half is 16 bytes further on.
+        let at = if i < 8 { i } else { i + 8 };
+        t[at] = eight(row, 0);
+        t[at + 8] = eight(row, 8);
+        i += 1;
+    }
+    t
+}
+
 /// Moves the dots of a character to the right by one. What leaves it on the right comes in on
 /// the left: put the character side by side, and something flows without an end. Once per frame
 /// is enough for water, clouds or stars, and all places with this character move at once.
