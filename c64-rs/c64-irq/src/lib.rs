@@ -95,6 +95,18 @@ unsafe extern "C" {
 
 /// The smallest distance between two lines of a raster table: preparing the next
 /// interrupt takes up to 3 lines.
+///
+/// ```ignore
+/// extern "C" fn white() {
+///     vic::BORDER.write(Color::White);
+/// }
+/// extern "C" fn black() {
+///     vic::BORDER.write(Color::Black);
+/// }
+/// // The narrowest bar you can make with two entries.
+/// static BAR: [Raster; 2] = [Raster::new(100, white), Raster::new(100 + irq::MIN_DISTANCE, black)];
+/// irq::set_rasters(&BAR);
+/// ```
 pub const MIN_DISTANCE: u16 = 4;
 
 /// Lines between the interrupt of a [`Raster::stable`] entry and its handler
@@ -628,6 +640,29 @@ pub use c64_sys::cpu::{NTSC_HZ, PAL_HZ};
 ///
 /// A timer counts clock cycles: about a million per second ([`PAL_HZ`], [`NTSC_HZ`]).
 /// `PAL_HZ / 100` cycles are a hundredth of a second.
+///
+/// ```ignore
+/// use c64::cia::CiaInterrupts;
+/// use c64::irq::Timer;
+///
+/// static TICKS: mem::ZeroPage<u16> = mem::ZeroPage::new(0);
+/// extern "C" fn tick(_: CiaInterrupts) {
+///     TICKS.set(TICKS.get().wrapping_add(1));
+/// }
+///
+/// irq::set_cia1_handler(Some(tick));
+/// Timer::B1.start(PAL_HZ / 100, true); // 100 times per second
+///
+/// // The two timers of CIA 2 have a function of their own.
+/// extern "C" fn flash(_: CiaInterrupts) {
+///     vic::BORDER.modify(|c| Color::from_nibble(c as u8 + 1));
+/// }
+/// irq::set_nmi_handler(Some(flash));
+/// Timer::A2.start(PAL_HZ / 50, true);
+/// Timer::B2.start(PAL_HZ / 20, false); // once, in a 20th of a second
+///
+/// Timer::A1.stop(); // the KERNAL's: now it doesn't look at the keyboard any more
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Timer {
     /// CIA 1 timer A: it belongs to the KERNAL, for reading the keyboard. Free only in

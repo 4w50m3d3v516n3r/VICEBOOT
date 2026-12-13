@@ -13,6 +13,35 @@
 use c64_mem::without_irqs;
 
 /// One of the 16 addresses at `$0314`–`$0333`. The value is where it is.
+///
+/// ```ignore
+/// use c64::kernal::vectors::{self, Vector};
+/// const ALL: [(&str, Vector); 16] = [
+///     ("IRQ", Vector::Irq),
+///     ("BRK", Vector::Brk),
+///     ("NMI", Vector::Nmi),
+///     ("OPEN", Vector::Open),
+///     ("CLOSE", Vector::Close),
+///     ("CHKIN", Vector::Chkin),
+///     ("CHKOUT", Vector::Chkout),
+///     ("CLRCHN", Vector::Clrchn),
+///     ("CHRIN", Vector::Chrin),
+///     ("CHROUT", Vector::Chrout),
+///     ("STOP", Vector::Stop),
+///     ("GETIN", Vector::Getin),
+///     ("CLALL", Vector::Clall),
+///     ("USER", Vector::User),
+///     ("LOAD", Vector::Load),
+///     ("SAVE", Vector::Save),
+/// ];
+/// // Has a fast loader or another extension changed one? Then it isn't in the ROM.
+/// for (name, v) in ALL {
+///     let address = vectors::get(v);
+///     if address < 0xE000 {
+///         println!("{name} goes to ${address:04X}");
+///     }
+/// }
+/// ```
 #[repr(u16)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Vector {

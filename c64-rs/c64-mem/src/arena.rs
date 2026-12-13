@@ -7,6 +7,11 @@ use crate::{Area, Region, current, high, program_end};
 
 /// Bytes that [`claim`] leaves for the stack, where the program keeps its local
 /// variables. Printing numbers needs a few hundred bytes of it.
+///
+/// ```ignore
+/// // Nearly all memory there is: the stack keeps 2 KB, twice of what claim() leaves anyway.
+/// let bytes = mem::claim(mem::free_low() - mem::STACK_RESERVE).into_slice(0);
+/// ```
 pub const STACK_RESERVE: u16 = 1024;
 
 /// The first address of low RAM not claimed yet; 0 = nothing claimed.
@@ -16,6 +21,13 @@ static mut KERNAL_RAM_TAKEN: bool = false;
 /// A piece of memory that belongs to you alone, from [`claim`] or
 /// [`claim_under_kernal`]. Turn it into bytes ([`into_slice`](Block::into_slice)), an
 /// [`Arena`] or a [`Heap`](crate::Heap).
+///
+/// ```ignore
+/// let level = mem::claim(1000).into_slice(0); // bytes
+/// let things = mem::Arena::new(mem::claim(500)); // room for things of all kinds
+/// let score = things.alloc(0u16);
+/// *score += level.len() as u16;
+/// ```
 #[derive(PartialEq, Eq, Debug)]
 pub struct Block(Region);
 

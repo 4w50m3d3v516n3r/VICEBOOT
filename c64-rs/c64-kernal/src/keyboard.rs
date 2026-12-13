@@ -41,6 +41,24 @@ use c64_mem::{Area, current, without_irqs};
 use crate::{petscii, raw, read, write};
 
 /// A key, or a key together with SHIFT: what the person meant.
+///
+/// ```ignore
+/// match keyboard::wait_key() {
+///     // Steering
+///     Key::Up | Key::Down | Key::Left | Key::Right => println!("One step"),
+///     Key::Char(' ') => println!("Fire!"),
+///     Key::F(1) => println!("Help"),
+///     Key::F(n) => println!("Function key {n}"),
+///     // Typing
+///     Key::Char(c) => println!("The character {c}"),
+///     Key::Return => println!("Done"),
+///     Key::Delete | Key::Insert => println!("Change the text"),
+///     Key::Home | Key::Clear => println!("Back to the beginning"),
+///     // The rest
+///     Key::Stop | Key::Run => println!("The end"),
+///     Key::Other(code) => println!("PETSCII code {code}"),
+/// }
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
     /// A letter, a digit, a sign or the space. With SHIFT, letters are capitals.
@@ -182,6 +200,13 @@ pub fn stop_pressed() -> bool {
 }
 
 /// Which keys repeat while somebody holds them, for [`set_repeat`].
+///
+/// ```ignore
+/// use c64::keyboard::Repeat;
+/// keyboard::set_repeat(Repeat::All); // a game: steering with letters
+/// keyboard::set_repeat(Repeat::None); // a menu: one step for each press
+/// keyboard::set_repeat(Repeat::CursorKeys); // as at the start
+/// ```
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Repeat {
@@ -204,6 +229,16 @@ pub fn set_repeat(which: Repeat) {
 }
 
 /// The keys that are held together with another one.
+///
+/// ```ignore
+/// let held = keyboard::modifiers();
+/// if held.shift {
+///     println!("SHIFT: faster");
+/// }
+/// if held.commodore || held.control {
+///     println!("C= or CTRL: a special move");
+/// }
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Modifiers {
     /// One of the SHIFT keys, or SHIFT LOCK.

@@ -57,6 +57,22 @@ use crate::reg::{Index, RO, RW, RWArray, Value};
 /// ```ignore
 /// vic::BORDER.write(Color::LightGreen);
 /// ```
+///
+/// They are few, but they go well together:
+///
+/// ```ignore
+/// const FIRE: [Color; 5] = [Color::Red, Color::Orange, Color::Yellow, Color::White, Color::LightRed];
+/// const SEA: [Color; 4] = [Color::Blue, Color::LightBlue, Color::Cyan, Color::White];
+/// const FOREST: [Color; 3] = [Color::Brown, Color::Green, Color::LightGreen];
+/// const METAL: [Color; 5] = [Color::Black, Color::DarkGray, Color::Gray, Color::LightGray, Color::White];
+/// const MAGIC: [Color; 2] = [Color::Purple, Color::LightRed];
+///
+/// // The border glows.
+/// for color in FIRE {
+///     vic::BORDER.write(color);
+///     vic::wait_frames(5);
+/// }
+/// ```
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Color {
@@ -148,6 +164,15 @@ impl Value for Color {
 
 /// One of the 8 sprites. Where two overlap, the one with the lower number is
 /// in front.
+///
+/// ```ignore
+/// // All eight in a row.
+/// let row = [Sprite::S0, Sprite::S1, Sprite::S2, Sprite::S3, Sprite::S4, Sprite::S5, Sprite::S6, Sprite::S7];
+/// for (i, s) in row.into_iter().enumerate() {
+///     vic::set_sprite_pos(s, 40 + 32 * i as u16, 100);
+///     vic::show_sprite(s);
+/// }
+/// ```
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sprite {
@@ -171,6 +196,12 @@ pub enum Sprite {
 
 impl Sprite {
     /// All sprites, 0 to 7.
+    ///
+    /// ```ignore
+    /// for s in Sprite::ALL {
+    ///     vic::hide_sprite(s);
+    /// }
+    /// ```
     pub const ALL: [Sprite; 8] = [Sprite::S0, Sprite::S1, Sprite::S2, Sprite::S3, Sprite::S4, Sprite::S5, Sprite::S6, Sprite::S7];
 
     /// Sprite number `n` (0–7). Of higher numbers only the lower 3 bits count.
@@ -210,7 +241,18 @@ bitflags! {
     /// Combine them with `|`.
     ///
     /// ```ignore
-    /// vic::SPRITE_EXPAND_X.write(vic::Sprites::S0 | vic::Sprites::S1); // twice as wide
+    /// use c64::vic::Sprites;
+    /// let team = Sprites::S0 | Sprites::S1 | Sprites::S2;
+    /// let enemies = Sprites::S3 | Sprites::S4 | Sprites::S5 | Sprites::S6 | Sprites::S7;
+    ///
+    /// vic::SPRITE_ENABLE.write(team | enemies); // all eight are on
+    /// vic::SPRITE_EXPAND_X.write(enemies); // these five are twice as wide
+    /// vic::SPRITE_ENABLE.modify(|on| on - Sprites::S7); // one enemy less
+    ///
+    /// let hit = vic::SPRITE_SPRITE_COLLISION.read();
+    /// if hit.intersects(team) && hit.intersects(enemies) {
+    ///     println!("Ouch!");
+    /// }
     /// ```
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct Sprites: u8 {
@@ -233,6 +275,18 @@ bitflags! {
     }
 
     /// The switches in [`CONTROL1`], $D011.
+    ///
+    /// ```ignore
+    /// use c64::vic::Control1;
+    /// vic::CONTROL1.modify(|c| c - Control1::DISPLAY_ON); // the screen goes dark
+    /// vic::CONTROL1.modify(|c| c | Control1::DISPLAY_ON); // and is back
+    /// vic::CONTROL1.modify(|c| c - Control1::ROWS25); // 24 rows, to scroll up and down
+    /// vic::CONTROL1.modify(|c| c | Control1::EXTENDED_COLOR); // text on four background colours
+    /// vic::CONTROL1.modify(|c| (c - Control1::EXTENDED_COLOR) | Control1::BITMAP); // a picture instead of text
+    ///
+    /// let dots = (vic::CONTROL1.read() & Control1::YSCROLL).bits(); // how far it is scrolled: 0 to 7
+    /// let far_down = vic::CONTROL1.read().contains(Control1::RASTER8); // the beam is at line 256 or below
+    /// ```
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct Control1: u8 {
         /// Vertical fine scroll, 0–7 (see [`set_scroll_y`]).
@@ -250,6 +304,15 @@ bitflags! {
     }
 
     /// The switches in [`CONTROL2`], $D016 (bits 6–7 unused).
+    ///
+    /// ```ignore
+    /// use c64::vic::Control2;
+    /// vic::CONTROL2.modify(|c| c - Control2::COLS40); // 38 columns, to scroll left and right
+    /// vic::CONTROL2.modify(|c| c | Control2::MULTICOLOR); // characters with several colours
+    ///
+    /// let dots = (vic::CONTROL2.read() & Control2::XSCROLL).bits(); // how far it is scrolled: 0 to 7
+    /// vic::CONTROL2.modify(|c| c - Control2::RES); // without an effect: the C64's VIC doesn't use this bit
+    /// ```
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct Control2: u8 {
         /// Horizontal fine scroll, 0–7 (see [`set_scroll_x`]).
@@ -264,6 +327,28 @@ bitflags! {
 
     /// The reasons for which the VIC can interrupt the program
     /// ([`IRQ_STATUS`], [`IRQ_ENABLE`]). The crate `c64-irq` handles them.
+    ///
+    /// ```ignore
+    /// use c64::vic::Interrupts;
+    /// // The VIC notes what happened, also when it doesn't interrupt anybody.
+    /// let what = vic::IRQ_STATUS.read();
+    /// if what.contains(Interrupts::SPRITE_SPRITE) {
+    ///     println!("Two sprites have touched");
+    /// }
+    /// if what.contains(Interrupts::SPRITE_BACKGROUND) {
+    ///     println!("A sprite has touched the picture");
+    /// }
+    /// if what.contains(Interrupts::LIGHTPEN) {
+    ///     println!("The light pen has seen the beam");
+    /// }
+    /// if what.contains(Interrupts::RASTER) {
+    ///     println!("The beam was at the line of set_raster_compare");
+    /// }
+    /// if what.contains(Interrupts::IRQ) {
+    ///     println!("One of them was switched on in IRQ_ENABLE");
+    /// }
+    /// vic::acknowledge(what); // forget it, and wait for the next time
+    /// ```
     #[repr(transparent)]
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct Interrupts: u8 {
@@ -286,6 +371,11 @@ crate::flags_value!(Sprites, Control1, Control2, Interrupts);
 /// The VIC sees only 16 KB of memory at a time, its **bank** ([`set_bank`]); both
 /// addresses here count from the start of the bank. `VideoLayout` in the crate
 /// `c64-mem` takes ordinary addresses, checks them and does both at once: use that.
+///
+/// ```ignore
+/// let now = vic::MEMORY.read();
+/// println!("Screen: {}, characters: {}", now.screen(), now.chars());
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct MemoryPointers(u8);
 
@@ -340,62 +430,197 @@ impl Value for MemoryPointers {
 
 /// Sprite X positions, low 8 bits ($D000, $D002, ...). Positions go past 255, so
 /// there is a ninth bit in [`SPRITE_X_MSB`]. [`set_sprite_x`] handles both.
+///
+/// ```ignore
+/// vic::SPRITE_X.get(Sprite::S0).write(100);
+/// ```
 pub const SPRITE_X: RWArray<u8, Sprite> = unsafe { RWArray::at(0xD000, 2) };
 /// Sprite Y positions ($D001, $D003, ...); [`set_sprite_pos`] sets X and Y.
+///
+/// ```ignore
+/// // Sprite 0 falls by one line.
+/// vic::SPRITE_Y.get(Sprite::S0).modify(|y| y.wrapping_add(1));
+/// ```
 pub const SPRITE_Y: RWArray<u8, Sprite> = unsafe { RWArray::at(0xD001, 2) };
 /// Bit 8 of each sprite's X position.
+///
+/// ```ignore
+/// // Sprite 0 to X position 300, which is 256 + 44.
+/// vic::SPRITE_X.get(Sprite::S0).write(44);
+/// vic::SPRITE_X_MSB.modify(|high| high | vic::Sprites::S0);
+/// ```
 pub const SPRITE_X_MSB: RW<Sprites> = unsafe { RW::at(0xD010) };
 /// Control register 1 ($D011): screen on or off, text or bitmap, vertical
 /// scrolling. While raster interrupts run, change it with
 /// `c64_irq::modify_control1`.
+///
+/// ```ignore
+/// // The screen goes dark. A program runs faster then: the VIC leaves it nearly all clock cycles.
+/// vic::CONTROL1.modify(|c| c - vic::Control1::DISPLAY_ON);
+/// ```
 pub const CONTROL1: RW<Control1> = unsafe { RW::at(0xD011) };
 /// Raster line, low 8 bits (read); raster compare, low 8 bits (write).
 /// [`raster_line`] and [`set_raster_compare`] handle bit 8.
+///
+/// ```ignore
+/// while vic::RASTER.read() != 100 {} // wait until the beam is at line 100
+/// vic::BORDER.write(Color::White);
+/// ```
 pub const RASTER: RW<u8> = unsafe { RW::at(0xD012) };
 /// Light pen X position / 2, latched once per frame.
+///
+/// ```ignore
+/// let x = vic::LIGHTPEN_X.read() as u16 * 2;
+/// ```
 pub const LIGHTPEN_X: RO<u8> = unsafe { RO::at(0xD013) };
 /// Light pen Y position (raster line, low 8 bits), latched once per frame.
+///
+/// ```ignore
+/// let row = vic::LIGHTPEN_Y.read().saturating_sub(51) / 8; // the row of text it points to
+/// ```
 pub const LIGHTPEN_Y: RO<u8> = unsafe { RO::at(0xD014) };
 /// Sprites switched on ($D015); [`show_sprite`], [`hide_sprite`].
+///
+/// ```ignore
+/// use c64::vic::Sprites;
+/// vic::SPRITE_ENABLE.write(Sprites::S0 | Sprites::S1); // these two, all others off
+/// ```
 pub const SPRITE_ENABLE: RW<Sprites> = unsafe { RW::at(0xD015) };
 /// Control register 2 ($D016): 40 or 38 columns, multicolour, horizontal
 /// scrolling.
+///
+/// ```ignore
+/// vic::CONTROL2.modify(|c| c | vic::Control2::MULTICOLOR);
+/// ```
 pub const CONTROL2: RW<Control2> = unsafe { RW::at(0xD016) };
 /// Sprites drawn twice as high ($D017).
+///
+/// ```ignore
+/// // Sprite 0 twice as large, in both directions.
+/// vic::SPRITE_EXPAND_X.modify(|s| s | vic::Sprites::S0);
+/// vic::SPRITE_EXPAND_Y.modify(|s| s | vic::Sprites::S0);
+/// ```
 pub const SPRITE_EXPAND_Y: RW<Sprites> = unsafe { RW::at(0xD017) };
 /// Where the screen and the character set are ($D018), see [`MemoryPointers`].
+///
+/// ```ignore
+/// // Capitals and graphics instead of small letters and capitals.
+/// vic::MEMORY.write(vic::MemoryPointers::new(0x0400, 0x1000));
+/// ```
 pub const MEMORY: RW<MemoryPointers> = unsafe { RW::at(0xD018) };
 /// Interrupt latch: read which sources fired; write 1 bits to acknowledge
 /// them (see [`acknowledge`]).
+///
+/// ```ignore
+/// // Has the beam been at line 200 since the last time?
+/// vic::set_raster_compare(200);
+/// if vic::IRQ_STATUS.read().contains(vic::Interrupts::RASTER) {
+///     vic::acknowledge(vic::Interrupts::RASTER);
+/// }
+/// ```
 pub const IRQ_STATUS: RW<Interrupts> = unsafe { RW::at(0xD019) };
 /// Interrupt sources that pull the IRQ line.
+///
+/// ```ignore
+/// let raster_is_on = vic::IRQ_ENABLE.read().contains(vic::Interrupts::RASTER);
+/// vic::IRQ_ENABLE.write(vic::Interrupts::empty()); // the VIC doesn't interrupt any more
+/// ```
 pub const IRQ_ENABLE: RW<Interrupts> = unsafe { RW::at(0xD01A) };
 /// Sprites that appear behind the text or picture instead of in front ($D01B).
+///
+/// ```ignore
+/// // Sprite 1 walks behind the trees.
+/// vic::SPRITE_PRIORITY.modify(|behind| behind | vic::Sprites::S1);
+/// ```
 pub const SPRITE_PRIORITY: RW<Sprites> = unsafe { RW::at(0xD01B) };
 /// Sprites in multicolour mode ($D01C): three colours, but dots twice as wide.
+///
+/// ```ignore
+/// vic::SPRITE_MULTICOLOR.modify(|s| s | vic::Sprites::S0);
+/// vic::set_sprite_color(Sprite::S0, Color::Green); // a colour of its own
+/// vic::SPRITE_MULTICOLOR0.write(Color::Black); // and two that all sprites share
+/// vic::SPRITE_MULTICOLOR1.write(Color::White);
+/// ```
 pub const SPRITE_MULTICOLOR: RW<Sprites> = unsafe { RW::at(0xD01C) };
 /// Sprites drawn twice as wide ($D01D).
+///
+/// ```ignore
+/// vic::SPRITE_EXPAND_X.write(vic::Sprites::S0 | vic::Sprites::S1);
+/// ```
 pub const SPRITE_EXPAND_X: RW<Sprites> = unsafe { RW::at(0xD01D) };
 /// Sprites that touched another sprite ($D01E). Only visible dots count, not the
 /// empty corners. **Reading clears it**: read it once per frame and keep the value.
+///
+/// ```ignore
+/// let hit = vic::SPRITE_SPRITE_COLLISION.read();
+/// if hit.contains(Sprite::S0.bit()) {
+///     println!("The player has touched another sprite");
+/// }
+/// ```
 pub const SPRITE_SPRITE_COLLISION: RO<Sprites> = unsafe { RO::at(0xD01E) };
 /// Sprites that touched the text or picture ($D01F). **Reading clears it.**
+///
+/// ```ignore
+/// let hit = vic::SPRITE_BACKGROUND_COLLISION.read();
+/// if hit.contains(Sprite::S0.bit()) {
+///     println!("Into the wall!");
+/// }
+/// ```
 pub const SPRITE_BACKGROUND_COLLISION: RO<Sprites> = unsafe { RO::at(0xD01F) };
 /// The border's colour ($D020).
+///
+/// ```ignore
+/// vic::BORDER.write(Color::Black);
+/// ```
 pub const BORDER: RW<Color> = unsafe { RW::at(0xD020) };
 /// The screen's background colour ($D021).
+///
+/// ```ignore
+/// vic::BACKGROUND0.write(Color::Blue);
+/// ```
 pub const BACKGROUND0: RW<Color> = unsafe { RW::at(0xD021) };
 /// Background colour 1 (multicolour / extended colour modes).
+///
+/// ```ignore
+/// // Characters in several colours: this one is for the dots `+` of shape::multicolor_character.
+/// vic::CONTROL2.modify(|c| c | vic::Control2::MULTICOLOR);
+/// vic::BACKGROUND1.write(Color::Gray);
+/// ```
 pub const BACKGROUND1: RW<Color> = unsafe { RW::at(0xD022) };
 /// Background colour 2.
+///
+/// ```ignore
+/// vic::BACKGROUND2.write(Color::Brown); // for the dots `o` of shape::multicolor_character
+/// ```
 pub const BACKGROUND2: RW<Color> = unsafe { RW::at(0xD023) };
 /// Background colour 3 (extended colour mode).
+///
+/// ```ignore
+/// // Four colours behind the text. The screen code of a character chooses: 0 to 63 have
+/// // BACKGROUND0, 64 to 127 BACKGROUND1, 128 to 191 BACKGROUND2, and the rest BACKGROUND3.
+/// vic::CONTROL1.modify(|c| c | vic::Control1::EXTENDED_COLOR);
+/// vic::BACKGROUND3.write(Color::Red);
+/// mem::fill(0x0400, 40, 192 + 32); // 32 is the space: a red row
+/// ```
 pub const BACKGROUND3: RW<Color> = unsafe { RW::at(0xD024) };
 /// Sprite multicolour 0 (bit pair 01).
+///
+/// ```ignore
+/// vic::SPRITE_MULTICOLOR0.write(Color::Black); // the outlines of all multicolour sprites
+/// ```
 pub const SPRITE_MULTICOLOR0: RW<Color> = unsafe { RW::at(0xD025) };
 /// Sprite multicolour 1 (bit pair 11).
+///
+/// ```ignore
+/// vic::SPRITE_MULTICOLOR1.write(Color::LightRed); // and their faces
+/// ```
 pub const SPRITE_MULTICOLOR1: RW<Color> = unsafe { RW::at(0xD026) };
 /// Each sprite's own colour ($D027–$D02E); [`set_sprite_color`].
+///
+/// ```ignore
+/// // Sprite 0 gets the next of the 16 colours.
+/// vic::SPRITE_COLOR.get(Sprite::S0).modify(|c| Color::from_nibble(c as u8 + 1));
+/// ```
 pub const SPRITE_COLOR: RWArray<Color, Sprite> = unsafe { RWArray::at(0xD027, 1) };
 
 /// The line the raster beam is drawing now: 0–311 (PAL) or 0–262 (NTSC).
@@ -592,6 +817,14 @@ pub fn wait_frames(n: u16) {
 
 /// One of the four 16 KB banks of memory. The VIC sees one at a time, and looks
 /// there for screen, characters, bitmap and sprites.
+///
+/// ```ignore
+/// use c64::vic::Bank;
+/// match vic::bank() {
+///     Bank::B0 | Bank::B2 => println!("The VIC sees the built-in characters."),
+///     Bank::B1 | Bank::B3 => println!("It needs characters in memory."),
+/// }
+/// ```
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bank {

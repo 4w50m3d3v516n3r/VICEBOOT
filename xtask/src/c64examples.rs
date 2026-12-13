@@ -7,6 +7,7 @@
 //! - `c64rs-template-<name>`: what a user does: `cargo c64 new --template <name>`, `cargo
 //!   c64 build --d64`, start it from the disk. Its picture is
 //!   `cargo-c64/templates/<name>/picture.png`.
+//! - `c64rs-doc-samples`: every entry of the API has a sample in its documentation.
 //! - `c64rs-doc-snippets`: every code block in the crates' documentation and in
 //!   `c64-rs/README.md` compiles.
 //! - `c64rs-docs`: the documentation builds without a warning (broken links, public items
@@ -495,8 +496,12 @@ fn snippet_errors(log: &str, sources: &[Generated]) -> Vec<String> {
 
 /// Builds the documentation with the PC's rustdoc: rust-mos has none.
 fn build_docs() -> R<PathBuf> {
+    rustdoc("c64rs-doc", "-D warnings", &["--exclude", "c64-test"])
+}
+
+fn rustdoc(dir: &str, flags: &str, more: &[&str]) -> R<PathBuf> {
     let tc = crate::mos::ensure()?;
-    let target = cache().join("c64rs-doc");
+    let target = cache().join(dir);
     let doc = target.join("x86_64-unknown-linux-gnu/doc");
     let _ = std::fs::remove_dir_all(&doc);
     let mut c = Command::new("cargo");
@@ -507,9 +512,10 @@ fn build_docs() -> R<PathBuf> {
         .current_dir(root())
         .env("PATH", path)
         .env("CARGO_TARGET_DIR", &target)
-        .env("RUSTDOCFLAGS", "-D warnings")
-        .args(["doc", "--no-deps", "--target", "x86_64-unknown-linux-gnu", "--workspace", "--exclude", "c64-tests", "--exclude", "c64-test", "--manifest-path"])
+        .env("RUSTDOCFLAGS", flags)
+        .args(["doc", "--no-deps", "--target", "x86_64-unknown-linux-gnu", "--workspace", "--exclude", "c64-tests", "--manifest-path"])
         .arg(root().join("c64-rs/Cargo.toml"))
+        .args(more)
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -526,6 +532,111 @@ fn build_docs() -> R<PathBuf> {
         return Err(format!("rustdoc: {}", lines.join(" ")));
     }
     Ok(doc)
+}
+
+/// Every entry of the API has a sample in its documentation (the owner's rule, SPEC §6).
+/// rustdoc itself says what the entries are, so macros can't hide any.
+fn check_samples() -> Result<String, String> {
+    let doc = rustdoc("c64rs-docjson", "-Z unstable-options --output-format json", &[])?;
+    let (mut entries, mut missing) = (0, Vec::new());
+    for c in crates().into_iter().chain([root().join("c64-rs/c64-test")]) {
+        let name = c.file_name().unwrap_or_default().to_string_lossy().replace('-', "_");
+        let file = doc.join(format!("{name}.json"));
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let api = serde_json::from_str(&text).map_err(|e| format!("{name}.json: {e}"))?;
+        // A path from the workspace, or from the repository.
+        let line = |f: &str, n: usize| {
+            let text = [root(), root().join("c64-rs")].iter().find_map(|d| std::fs::read_to_string(d.join(f)).ok())?;
+            text.lines().nth(n - 1).map(str::to_string)
+        };
+        let (n, m) = without_sample(&api, &line);
+        if n == 0 {
+            return Err(format!("{name}.json has no public entries: has rustdoc's format changed?"));
+        }
+        entries += n;
+        missing.extend(m);
+    }
+    if missing.is_empty() {
+        return Ok(format!("all {entries} entries of the API have a sample"));
+    }
+    Err(format!("{} of {entries} entries without a sample in their documentation: {}", missing.len(), missing.join(", ")))
+}
+
+/// The number of public entries in rustdoc's JSON, and those without a sample: a code block of
+/// its own for functions, macros, types and constants; for variants, flags and fields it is
+/// enough that a code block on the page of their type names them.
+fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Option<String>) -> (usize, Vec<String>) {
+    use serde_json::Value;
+    let empty = serde_json::Map::new();
+    let index = api["index"].as_object().unwrap_or(&empty);
+    let ids = |v: &Value| -> Vec<String> { v.as_array().into_iter().flatten().map(Value::to_string).collect() };
+    let kind = |i: &Value| i["inner"].as_object().and_then(|o| o.keys().next().cloned()).unwrap_or_default();
+    // The type or trait each item belongs to, and what an `impl` of a trait repeats.
+    let (mut owner, mut repeated) = (std::collections::HashMap::new(), std::collections::HashSet::new());
+    for (id, i) in index {
+        let inner = &i["inner"];
+        if inner["impl"].is_object() {
+            let im = &inner["impl"];
+            for x in ids(&im["items"]) {
+                if im["trait"].is_null() {
+                    owner.insert(x, im["for"]["resolved_path"]["id"].to_string());
+                } else {
+                    repeated.insert(x);
+                }
+            }
+        }
+        for x in ids(&inner["trait"]["items"]).into_iter().chain(ids(&inner["enum"]["variants"])).chain(ids(&inner["struct"]["kind"]["plain"]["fields"])) {
+            owner.insert(x, id.clone());
+        }
+    }
+    let code = |i: &Value| {
+        let (mut out, mut inside) = (String::new(), false);
+        for l in i["docs"].as_str().unwrap_or_default().lines() {
+            if l.trim_start().starts_with("```") {
+                inside = !inside;
+            } else if inside {
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+        out
+    };
+    // All code blocks of a type's page.
+    let mut pages: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    for (id, i) in index {
+        let page = owner.get(id).map_or(id.as_str(), String::as_str);
+        pages.entry(page).or_default().push_str(&code(i));
+    }
+    let (mut n, mut missing) = (0, Vec::new());
+    for (id, i) in index {
+        let k = kind(i);
+        let own = matches!(k.as_str(), "function" | "macro" | "constant" | "assoc_const" | "struct" | "enum" | "union" | "trait" | "static" | "type_alias");
+        let part = matches!(k.as_str(), "variant" | "struct_field");
+        let visible = matches!(i["visibility"].as_str(), Some("public" | "default"));
+        if i["crate_id"] != 0 || !visible || repeated.contains(id) || !(own || part) {
+            continue;
+        }
+        let (file, line) = (i["span"]["filename"].as_str().unwrap_or("?"), i["span"]["begin"][0].as_u64().unwrap_or(1) as usize);
+        let bitflags = source(file, line).is_some_and(|l| l.trim_start().starts_with("bitflags!"));
+        let name = i["name"].as_str().unwrap_or("?");
+        // The methods of the crate bitflags, the same for all types, and the fields of tuples.
+        if (bitflags && k == "function") || name.starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        n += 1;
+        let page = owner.get(id);
+        let shown = if part || (bitflags && k == "assoc_const") {
+            page.and_then(|p| pages.get(p.as_str())).is_some_and(|p| p.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == name))
+        } else {
+            !code(i).trim().is_empty()
+        };
+        if !shown {
+            let of = page.and_then(|p| index.get(p)).and_then(|t| t["name"].as_str()).map_or(String::new(), |t| format!("{t}::"));
+            missing.push(format!("{of}{name} ({file}:{line})"));
+        }
+    }
+    missing.sort();
+    (n, missing)
 }
 
 fn check_docs() -> Result<String, String> {
@@ -553,7 +664,7 @@ pub fn suite(results: &mut Results) {
         results.push(CaseResult { suite: "c64", name, ok, detail });
     };
     let timed = |name: &str, f: &dyn Fn() -> Result<String, String>| crate::timing::time(crate::timing::Phase::Host, name, f);
-    for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs)] {
+    for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs), ("c64rs-doc-samples", check_samples)] {
         if selected(name) {
             push(name.into(), timed(name, &f));
         }
@@ -634,6 +745,32 @@ pub fn cmd(args: &[&str]) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_entries_without_a_sample() {
+        let item = |name: &str, vis: &str, line: u32, docs: &str, inner: serde_json::Value| serde_json::json!({"crate_id": 0, "name": name, "visibility": vis, "docs": docs, "inner": inner, "span": {"filename": "a.rs", "begin": [line, 1]}});
+        let sample = "Text.\n\n```ignore\nMode::Fast; // and Mode::FLAG\n```\n";
+        let f = || serde_json::json!({"function": {}});
+        let api = serde_json::json!({"index": {
+            "1": item("good", "public", 1, sample, f()),
+            "2": item("no_docs", "public", 1, "Only text about Fast.", f()),
+            "3": item("private", "crate", 1, "", f()),
+            "4": item("Mode", "public", 1, sample, serde_json::json!({"enum": {"variants": [5, 6]}})),
+            "5": item("Fast", "default", 1, "", serde_json::json!({"variant": {}})),
+            "6": item("Slow", "default", 1, "Text.", serde_json::json!({"variant": {}})),
+            "7": item("", "default", 1, "", serde_json::json!({"impl": {"trait": null, "for": {"resolved_path": {"id": 4}}, "items": [8, 9, 10]}})),
+            "8": item("method", "public", 1, "", f()),
+            "9": item("FLAG", "public", 2, "", serde_json::json!({"assoc_const": {}})),
+            "10": item("contains", "public", 2, "", f()),
+            "11": item("", "default", 1, "", serde_json::json!({"impl": {"trait": {"path": "Clone"}, "for": {"resolved_path": {"id": 4}}, "items": [12]}})),
+            "12": item("clone", "default", 1, "", f()),
+            "13": item("EMPTY", "public", 1, "```ignore\n```", serde_json::json!({"constant": {}})),
+        }});
+        // Line 2 is where bitflags! stands, which makes `contains` and the flags.
+        let (n, missing) = without_sample(&api, &|_, line| Some(if line == 2 { "bitflags! {".into() } else { String::new() }));
+        assert_eq!(missing, ["EMPTY (a.rs:1)", "Mode::Slow (a.rs:1)", "Mode::method (a.rs:1)", "no_docs (a.rs:1)"]);
+        assert_eq!(n, 8);
+    }
 
     #[test]
     fn finds_code_blocks() {

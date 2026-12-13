@@ -44,6 +44,12 @@ use crate::reg::{Index, RO, WO, WOArray};
 
 /// One of the three voices. They sound alike; only voice 3's output can also be
 /// read back ([`OSC3`], [`ENV3`]).
+///
+/// ```ignore
+/// sid::set_envelope(Voice::V1, 0, 9, 4, 8); // the melody
+/// sid::set_envelope(Voice::V2, 0, 10, 8, 4); // the bass
+/// sid::set_envelope(Voice::V3, 0, 4, 0, 0); // the drums
+/// ```
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Voice {
@@ -75,6 +81,37 @@ impl Index for Voice {
 
 bitflags! {
     /// A voice's waveform and switches ([`VOICE_CONTROL`]).
+    ///
+    /// ```ignore
+    /// use c64::sid::VoiceControl;
+    /// sid::set_volume(15);
+    /// sid::set_envelope(Voice::V1, 0, 9, 8, 8);
+    /// sid::set_pulse_width(Voice::V1, 2048); // for PULSE
+    ///
+    /// // The four waveforms, one after the other.
+    /// for wave in [VoiceControl::TRIANGLE, VoiceControl::SAWTOOTH, VoiceControl::PULSE, VoiceControl::NOISE] {
+    ///     sid::start_note(Voice::V1, 7000, wave);
+    ///     vic::wait_frames(25);
+    ///     sid::end_note(Voice::V1, wave);
+    ///     vic::wait_frames(25);
+    /// }
+    ///
+    /// // Two voices together make new sounds. The second tone comes from voice 3, which stays
+    /// // silent itself.
+    /// sid::set_freq(Voice::V3, 4300);
+    /// sid::start_note(Voice::V1, 7000, VoiceControl::TRIANGLE | VoiceControl::RING); // like a bell
+    /// vic::wait_frames(25);
+    /// sid::start_note(Voice::V1, 9000, VoiceControl::SAWTOOTH | VoiceControl::SYNC); // sharp, metallic
+    /// vic::wait_frames(25);
+    ///
+    /// // Without the functions: GATE starts the note, and without it the note fades out.
+    /// let control = sid::VOICE_CONTROL.get(Voice::V1);
+    /// control.write(VoiceControl::TRIANGLE | VoiceControl::GATE);
+    /// vic::wait_frames(25);
+    /// control.write(VoiceControl::TRIANGLE);
+    /// vic::wait_frames(25);
+    /// control.write(VoiceControl::TEST); // the voice stands still
+    /// ```
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct VoiceControl: u8 {
         /// Start the envelope (attack, decay, sustain); clearing it starts the release.
@@ -96,6 +133,13 @@ bitflags! {
     }
 
     /// Which voices go through the filter ($D417 bits 0–3).
+    ///
+    /// ```ignore
+    /// use c64::sid::FilterRoute;
+    /// sid::set_resonance(8, FilterRoute::V1 | FilterRoute::V2); // voice 3 sounds as before
+    /// sid::set_resonance(8, FilterRoute::V3 | FilterRoute::EXT); // voice 3 and what comes from outside
+    /// sid::set_resonance(0, FilterRoute::empty()); // nothing is filtered
+    /// ```
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct FilterRoute: u8 {
         /// Voice 1.
@@ -109,6 +153,21 @@ bitflags! {
     }
 
     /// Filter mode ($D418 bits 4–7; the volume is bits 0–3).
+    ///
+    /// ```ignore
+    /// use c64::sid::{FilterMode, FilterRoute};
+    /// sid::set_resonance(10, FilterRoute::V1);
+    /// for mode in [FilterMode::LOW_PASS, FilterMode::BAND_PASS, FilterMode::HIGH_PASS] {
+    ///     sid::set_mode_volume(mode, 15);
+    ///     // The filter moves through all tones.
+    ///     for cutoff in (0..2048).step_by(32) {
+    ///         sid::set_cutoff(cutoff);
+    ///         vic::wait_frames(1);
+    ///     }
+    /// }
+    /// // Voice 3 is silent, and can make random numbers (see OSC3).
+    /// sid::set_mode_volume(FilterMode::LOW_PASS | FilterMode::VOICE3_OFF, 15);
+    /// ```
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct FilterMode: u8 {
         /// Lets low tones through: dull, warm.
@@ -127,36 +186,113 @@ crate::flags_value!(VoiceControl, FilterRoute, FilterMode);
 // addresses; accessing them never touches program memory.
 
 /// Frequency, low byte ($D400, $D407, $D40E); see [`set_freq`].
+///
+/// ```ignore
+/// const TONE: u16 = sid::frequency(440, PAL_HZ);
+/// sid::VOICE_FREQ_LO.get(Voice::V1).write(TONE as u8);
+/// sid::VOICE_FREQ_HI.get(Voice::V1).write((TONE >> 8) as u8);
+/// ```
 pub const VOICE_FREQ_LO: WOArray<u8, Voice> = unsafe { WOArray::at(0xD400, 7) };
 /// Frequency, high byte ($D401, $D408, $D40F).
+///
+/// ```ignore
+/// // The high byte alone is enough for sound effects: something falls down.
+/// for high in (10..80).rev() {
+///     sid::VOICE_FREQ_HI.get(Voice::V1).write(high);
+///     vic::wait_frames(1);
+/// }
+/// ```
 pub const VOICE_FREQ_HI: WOArray<u8, Voice> = unsafe { WOArray::at(0xD401, 7) };
 /// Pulse width, low byte ($D402, ...); see [`set_pulse_width`].
+///
+/// ```ignore
+/// sid::VOICE_PW_LO.get(Voice::V1).write(0x80);
+/// ```
 pub const VOICE_PW_LO: WOArray<u8, Voice> = unsafe { WOArray::at(0xD402, 7) };
 /// Pulse width, high nibble ($D403, ...).
+///
+/// ```ignore
+/// sid::VOICE_PW_HI.get(Voice::V1).write(8); // 8 * 256 = 2048, a square wave
+/// ```
 pub const VOICE_PW_HI: WOArray<u8, Voice> = unsafe { WOArray::at(0xD403, 7) };
 /// Waveform and gate ($D404, $D40B, $D412).
+///
+/// ```ignore
+/// use c64::sid::VoiceControl;
+/// sid::VOICE_CONTROL.get(Voice::V1).write(VoiceControl::SAWTOOTH | VoiceControl::GATE); // on
+/// vic::wait_frames(10);
+/// sid::VOICE_CONTROL.get(Voice::V1).write(VoiceControl::SAWTOOTH); // it fades out
+/// ```
 pub const VOICE_CONTROL: WOArray<VoiceControl, Voice> = unsafe { WOArray::at(0xD404, 7) };
 /// Attack (high nibble) and decay (low nibble) ($D405, ...).
+///
+/// ```ignore
+/// sid::VOICE_AD.get(Voice::V1).write(0x2A); // attack 2, decay 10
+/// ```
 pub const VOICE_AD: WOArray<u8, Voice> = unsafe { WOArray::at(0xD405, 7) };
 /// Sustain level (high nibble) and release (low nibble) ($D406, ...).
+///
+/// ```ignore
+/// sid::VOICE_SR.get(Voice::V1).write(0xF9); // sustain 15, release 9
+/// ```
 pub const VOICE_SR: WOArray<u8, Voice> = unsafe { WOArray::at(0xD406, 7) };
 /// Filter cutoff, bits 0–2 ($D415); see [`set_cutoff`].
+///
+/// ```ignore
+/// let cutoff: u16 = 1023;
+/// sid::CUTOFF_LO.write(cutoff as u8 & 7);
+/// sid::CUTOFF_HI.write((cutoff >> 3) as u8);
+/// ```
 pub const CUTOFF_LO: WO<u8> = unsafe { WO::at(0xD415) };
 /// Filter cutoff, bits 3–10 ($D416).
+///
+/// ```ignore
+/// sid::CUTOFF_HI.write(128); // the middle; CUTOFF_LO only makes the steps finer
+/// ```
 pub const CUTOFF_HI: WO<u8> = unsafe { WO::at(0xD416) };
 /// Resonance (high nibble) and filter routing (low nibble) ($D417); see
 /// [`set_resonance`].
+///
+/// ```ignore
+/// sid::RESONANCE_ROUTE.write(0x83); // resonance 8, voices 1 and 2 (bits 0 and 1)
+/// ```
 pub const RESONANCE_ROUTE: WO<u8> = unsafe { WO::at(0xD417) };
 /// Filter mode (high nibble) and volume (low nibble) ($D418); see
 /// [`set_mode_volume`].
+///
+/// ```ignore
+/// sid::MODE_VOLUME.write(0x1F); // low-pass filter ($10), volume 15
+/// ```
 pub const MODE_VOLUME: WO<u8> = unsafe { WO::at(0xD418) };
 /// Paddle X (POT X; joystick port selected by CIA 1 port A bits 6–7).
+///
+/// ```ignore
+/// // A paddle in control port 1 moves a sprite.
+/// vic::set_sprite_x(Sprite::S0, 24 + sid::POTX.read() as u16);
+/// ```
 pub const POTX: RO<u8> = unsafe { RO::at(0xD419) };
 /// Paddle Y (POT Y).
+///
+/// ```ignore
+/// let second_paddle = sid::POTY.read(); // 0 to 255
+/// ```
 pub const POTY: RO<u8> = unsafe { RO::at(0xD41A) };
 /// Voice 3's waveform output, upper 8 bits (random numbers with NOISE).
+///
+/// ```ignore
+/// // Voice 3 makes noise, as fast as it can. Nobody hears it: its envelope never starts.
+/// sid::set_freq(Voice::V3, 0xFFFF);
+/// sid::VOICE_CONTROL.get(Voice::V3).write(sid::VoiceControl::NOISE);
+/// let dice = sid::OSC3.read() % 6 + 1;
+/// println!("You have thrown a {dice}");
+/// ```
 pub const OSC3: RO<u8> = unsafe { RO::at(0xD41B) };
 /// Voice 3's envelope level.
+///
+/// ```ignore
+/// // The border flashes with the drum on voice 3.
+/// vic::BORDER.write(if sid::ENV3.read() > 100 { Color::White } else { Color::Black });
+/// ```
 pub const ENV3: RO<u8> = unsafe { RO::at(0xD41C) };
 
 /// The number the SID needs for a tone of `hz` Hertz, on a C64 with this clock

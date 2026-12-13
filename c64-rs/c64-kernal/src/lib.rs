@@ -76,6 +76,17 @@ unsafe extern "C" {
 }
 
 /// The processor's registers before and after a ROM routine, for [`call`].
+///
+/// ```ignore
+/// use c64::kernal::Registers;
+/// // The KERNAL's PLOT at $FFF0: with the carry flag (bit 0 of status) set it tells where its
+/// // cursor is, the row in X and the column in Y. (The module raw has it ready to use.)
+/// let before = Registers { status: 1, ..Default::default() };
+/// // SAFETY: PLOT only reads two variables.
+/// let after = unsafe { kernal::call(0xFFF0, before) };
+/// println!("row {}, column {}", after.x, after.y);
+/// println!("the other registers: {} {}", after.a, after.status);
+/// ```
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Registers {

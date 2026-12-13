@@ -38,6 +38,18 @@ use bitflags::bitflags;
 use crate::reg::{RW, Value};
 
 /// One of the two CIAs: use [`CIA1`] or [`CIA2`].
+///
+/// ```ignore
+/// use c64::cia::{CIA1, CIA2, Cia};
+///
+/// // A function for both of them.
+/// fn print_time(cia: Cia) {
+///     let t = cia.tod();
+///     println!("{}:{:02}:{:02}", t.hours, t.minutes, t.seconds);
+/// }
+/// print_time(CIA1);
+/// print_time(CIA2);
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Cia {
     base: u16,
@@ -45,13 +57,45 @@ pub struct Cia {
 
 /// CIA 1 at $DC00: keyboard matrix (port A columns out, port B rows in),
 /// joystick 2 on port A, joystick 1 on port B; interrupts go to the IRQ.
+///
+/// ```ignore
+/// use c64::cia::CIA1;
+/// // Joystick 2 pulls a line of port A to 0 (joystick::port2() is easier).
+/// let fire = CIA1.pra().read() & 0b0001_0000 == 0;
+/// ```
 pub const CIA1: Cia = Cia { base: 0xDC00 };
 /// CIA 2 at $DD00: VIC bank (port A bits 0–1), serial bus (port A bits
 /// 3–7), userport (port B, PA2); interrupts go to the NMI.
+///
+/// ```ignore
+/// use c64::cia::CIA2;
+/// let vic_bank = 3 - (CIA2.pra().read() & 3); // what vic::bank() does
+/// ```
 pub const CIA2: Cia = Cia { base: 0xDD00 };
 
 bitflags! {
     /// Interrupt control register (ICR, register $0D).
+    ///
+    /// ```ignore
+    /// use c64::cia::{CIA2, CiaInterrupts};
+    /// // Asking clears the answer: ask once, then look for everything.
+    /// let what = CIA2.interrupts();
+    /// if what.intersects(CiaInterrupts::TIMER_A | CiaInterrupts::TIMER_B) {
+    ///     println!("A timer has reached 0");
+    /// }
+    /// if what.contains(CiaInterrupts::TOD_ALARM) {
+    ///     println!("Time to get up!");
+    /// }
+    /// if what.contains(CiaInterrupts::SERIAL) {
+    ///     println!("A byte has been sent or received (sdr)");
+    /// }
+    /// if what.contains(CiaInterrupts::FLAG) {
+    ///     println!("A signal on the userport's FLAG2 line");
+    /// }
+    /// if what.contains(CiaInterrupts::IRQ) {
+    ///     println!("One of them was allowed to interrupt (enable_interrupts)");
+    /// }
+    /// ```
     #[repr(transparent)]
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct CiaInterrupts: u8 {
@@ -70,6 +114,24 @@ bitflags! {
     }
 
     /// Control register A (register $0E).
+    ///
+    /// ```ignore
+    /// use c64::cia::{CIA2, ControlA};
+    /// let a = CIA2.control_a();
+    /// CIA2.set_timer_a(9_999);
+    /// a.write(ControlA::LOAD | ControlA::START); // 10,000 cycles, again and again
+    /// a.write(ControlA::LOAD | ControlA::START | ControlA::ONE_SHOT); // only once
+    /// a.write(ControlA::empty()); // stop
+    ///
+    /// // The timer shows itself on line PB6 of the userport: a square wave.
+    /// a.write(ControlA::LOAD | ControlA::START | ControlA::PB6_ON | ControlA::TOGGLE);
+    /// // It counts signals from outside, on the line CNT2, instead of clock cycles.
+    /// a.write(ControlA::LOAD | ControlA::START | ControlA::COUNT_CNT);
+    /// // It sets the pace for sending bytes (sdr).
+    /// a.write(ControlA::LOAD | ControlA::START | ControlA::SERIAL_OUT);
+    /// // The time of day is right in countries with 50 Hz mains.
+    /// a.modify(|c| c | ControlA::TOD_50HZ);
+    /// ```
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct ControlA: u8 {
         /// Timer A runs.
@@ -91,6 +153,22 @@ bitflags! {
     }
 
     /// Control register B (register $0F).
+    ///
+    /// ```ignore
+    /// use c64::cia::{CIA2, ControlA, ControlB};
+    /// let b = CIA2.control_b();
+    /// // Both timers as one with 32 bits: B counts how often A has reached 0.
+    /// CIA2.set_timer_a(0xFFFF);
+    /// CIA2.set_timer_b(0xFFFF);
+    /// b.write(ControlB::LOAD | ControlB::START | ControlB::COUNT_TIMER_A);
+    /// CIA2.control_a().write(ControlA::LOAD | ControlA::START);
+    ///
+    /// b.write(ControlB::LOAD | ControlB::START | ControlB::ONE_SHOT); // alone, and only once
+    /// b.write(ControlB::LOAD | ControlB::START | ControlB::PB7_ON | ControlB::TOGGLE); // a square wave on PB7
+    /// b.write(ControlB::LOAD | ControlB::START | ControlB::COUNT_CNT); // signals on CNT2
+    /// b.write(ControlB::ALARM); // set_alarm does this: the time written next is the alarm
+    /// b.write(ControlB::empty()); // stop
+    /// ```
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct ControlB: u8 {
         /// Timer B runs.
@@ -115,6 +193,13 @@ bitflags! {
 crate::flags_value!(CiaInterrupts, ControlA, ControlB);
 
 /// A time of day, as the CIA's time-of-day clock counts it.
+///
+/// ```ignore
+/// use c64::cia::{CIA1, Tod};
+/// CIA1.set_tod(Tod { hours: 8, pm: true, minutes: 15, seconds: 0, tenths: 0 }); // a quarter past eight
+/// let t = CIA1.tod();
+/// println!("{}:{:02}:{:02}.{} {}", t.hours, t.minutes, t.seconds, t.tenths, if t.pm { "pm" } else { "am" });
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Tod {
     /// 1–12.

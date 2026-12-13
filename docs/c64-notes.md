@@ -218,6 +218,9 @@ real C64 yet.
 
 ## Testing on the C64
 
+- **A sample that compiles can still be wrong.** One for `File` wrote text with `write`, and reading it
+  gave `BUY MILK?`: only `write!` and `writeln!` translate into PETSCII. Run what claims a result.
+  *Tested* (ADR 0042 addendum).
 - **Look at the byte behind the data.** c64lib's own test of `rotateMemRight` passes although it
   rotates one byte too many: the right letter happens to follow. *Tested* (ADR 0045).
 - **Show that the test can fail.** Run it once without the protection it checks.

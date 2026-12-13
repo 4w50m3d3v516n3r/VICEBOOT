@@ -23,6 +23,10 @@ use crate::raw;
 const DAY: u32 = 24 * 60 * 60 * 60;
 
 /// Ticks per second.
+///
+/// ```ignore
+/// println!("The C64 has been on for {} seconds", clock::ticks() / clock::TICKS_PER_SECOND);
+/// ```
 pub const TICKS_PER_SECOND: u32 = 60;
 
 /// Ticks since the C64 was switched on, 60 per second. After 24 hours it starts at 0 again.

@@ -40,37 +40,98 @@ use c64_sys::cia::CIA1;
 ///
 /// Two directions at once are a diagonal. The same two opposite ones never come from
 /// a real joystick, but some gamepads can do it.
+///
+/// ```ignore
+/// let (mut x, mut y) = (160, 120);
+/// loop {
+///     let stick = joystick::port2(); // ask once per frame
+///     if stick.left() && x > 24 {
+///         x -= 1;
+///     }
+///     if stick.right() && x < 320 {
+///         x += 1;
+///     }
+///     if stick.up() && y > 50 {
+///         y -= 1;
+///     }
+///     if stick.down() && y < 229 {
+///         y += 1;
+///     }
+///     vic::wait_frames(1);
+///     vic::set_sprite_pos(Sprite::S0, x, y);
+/// }
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Joystick(u8);
 
 impl Joystick {
     /// Pushed away from the player.
+    ///
+    /// ```ignore
+    /// if joystick::port2().up() {
+    ///     println!("Climb!");
+    /// }
+    /// ```
     pub fn up(self) -> bool {
         self.0 & 1 != 0
     }
 
     /// Pulled towards the player.
+    ///
+    /// ```ignore
+    /// if joystick::port2().down() {
+    ///     println!("Duck!");
+    /// }
+    /// ```
     pub fn down(self) -> bool {
         self.0 & 2 != 0
     }
 
     /// Pushed to the left.
+    ///
+    /// ```ignore
+    /// let stick = joystick::port2();
+    /// if stick.left() && stick.up() {
+    ///     println!("Jump to the left!");
+    /// }
+    /// ```
     pub fn left(self) -> bool {
         self.0 & 4 != 0
     }
 
     /// Pushed to the right.
+    ///
+    /// ```ignore
+    /// // The car is faster as long as the player pushes to the right.
+    /// let speed = if joystick::port2().right() { 3 } else { 1 };
+    /// ```
     pub fn right(self) -> bool {
         self.0 & 8 != 0
     }
 
     /// The fire button is held down. To react once per press, remember what it was in the
     /// last frame.
+    ///
+    /// ```ignore
+    /// let mut before = false;
+    /// loop {
+    ///     let now = joystick::port2().fire();
+    ///     if now && !before {
+    ///         println!("Bang!"); // once, however long the button is held
+    ///     }
+    ///     before = now;
+    ///     vic::wait_frames(1);
+    /// }
+    /// ```
     pub fn fire(self) -> bool {
         self.0 & 16 != 0
     }
 
     /// Nothing is pressed.
+    ///
+    /// ```ignore
+    /// while !joystick::port2().idle() {} // wait until the player lets go
+    /// ```
     pub fn idle(self) -> bool {
         self.0 == 0
     }

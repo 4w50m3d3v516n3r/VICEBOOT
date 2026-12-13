@@ -27,11 +27,43 @@ use core::marker::PhantomData;
 use core::ptr::{read_volatile, write_volatile};
 
 /// A value that fits in one 8-bit register.
+///
+/// ```ignore
+/// use c64::sys::reg::{RW, Value};
+///
+/// // The eight lights of a cartridge you have built: one bit for each.
+/// #[derive(Clone, Copy)]
+/// struct Lights(u8);
+///
+/// impl Value for Lights {
+///     fn to_byte(self) -> u8 {
+///         self.0
+///     }
+///     fn from_byte(b: u8) -> Self {
+///         Lights(b)
+///     }
+/// }
+///
+/// // SAFETY: the cartridge has its register at $DE00.
+/// const LIGHTS: RW<Lights> = unsafe { RW::at(0xDE00) };
+/// LIGHTS.write(Lights(0b0000_0101));
+/// ```
 pub trait Value: Copy {
     /// The byte written to the register.
+    ///
+    /// ```ignore
+    /// use c64::sys::reg::Value;
+    /// assert_eq!(Color::Yellow.to_byte(), 7);
+    /// ```
     fn to_byte(self) -> u8;
     /// The value for a byte read from the register. Must accept every byte
     /// (unused bits of C64 registers read as 1 or as noise).
+    ///
+    /// ```ignore
+    /// use c64::sys::reg::Value;
+    /// // Colour registers have 4 bits. The others read as 1, and don't count.
+    /// assert_eq!(Color::from_byte(0xF7), Color::Yellow);
+    /// ```
     fn from_byte(b: u8) -> Self;
 }
 
@@ -61,6 +93,20 @@ macro_rules! flags_value {
 }
 
 /// A read-write register.
+///
+/// ```ignore
+/// use c64::sys::reg::RW;
+///
+/// // Works with every colour register.
+/// fn blink(register: RW<Color>) {
+///     let before = register.read();
+///     register.write(Color::White);
+///     vic::wait_frames(5);
+///     register.write(before);
+/// }
+/// blink(vic::BORDER);
+/// blink(vic::BACKGROUND0);
+/// ```
 #[derive(Clone, Copy)]
 pub struct RW<T> {
     addr: u16,
@@ -68,6 +114,16 @@ pub struct RW<T> {
 }
 
 /// A read-only register. Reading may have an effect; the type documents it.
+///
+/// ```ignore
+/// use c64::sys::reg::RO;
+///
+/// fn in_the_lower_half(paddle: RO<u8>) -> bool {
+///     paddle.read() < 128
+/// }
+/// let first = in_the_lower_half(sid::POTX);
+/// let second = in_the_lower_half(sid::POTY);
+/// ```
 #[derive(Clone, Copy)]
 pub struct RO<T> {
     addr: u16,
@@ -75,6 +131,19 @@ pub struct RO<T> {
 }
 
 /// A write-only register (reading it gives no useful value, e.g. the SID's).
+///
+/// ```ignore
+/// use c64::sys::reg::WO;
+///
+/// // The program remembers what can't be read back.
+/// struct Remembered {
+///     register: WO<u8>,
+///     value: u8,
+/// }
+/// let mut volume = Remembered { register: sid::MODE_VOLUME, value: 15 };
+/// volume.value -= 1; // a little softer
+/// volume.register.write(volume.value);
+/// ```
 #[derive(Clone, Copy)]
 pub struct WO<T> {
     addr: u16,
@@ -89,6 +158,18 @@ macro_rules! common {
             /// # Safety
             /// `addr` must be an I/O register (or memory) that may be
             /// accessed with type `T` without breaking the running program.
+            ///
+            /// ```ignore
+            /// use c64::sys::reg::{RO, RW, WO};
+            /// // SAFETY: a cartridge of yours has these registers.
+            /// const COMMAND: WO<u8> = unsafe { WO::at(0xDE00) };
+            /// const STATUS: RO<u8> = unsafe { RO::at(0xDE01) };
+            /// const DATA: RW<u8> = unsafe { RW::at(0xDE02) };
+            ///
+            /// COMMAND.write(1);
+            /// while STATUS.read() & 0x80 == 0 {}
+            /// let answer = DATA.read();
+            /// ```
             #[inline(always)]
             pub const unsafe fn at(addr: u16) -> Self {
                 Self { addr, _t: PhantomData }
@@ -167,12 +248,54 @@ impl<T: Value> RW<T> {
 
 /// An index into a group of equal registers (sprites 0–7, SID voices 1–3).
 /// Every value is in range, so indexing needs no check.
+///
+/// ```ignore
+/// use c64::sys::reg::{Index, RWArray};
+///
+/// // A cartridge with four motors. Their speeds are at $DE00, $DE02, $DE04 and $DE06.
+/// #[derive(Clone, Copy)]
+/// enum Motor {
+///     Left,
+///     Right,
+///     Arm,
+///     Hand,
+/// }
+///
+/// impl Index for Motor {
+///     fn index(self) -> u8 {
+///         self as u8
+///     }
+/// }
+///
+/// // SAFETY: the cartridge's registers.
+/// const SPEED: RWArray<u8, Motor> = unsafe { RWArray::at(0xDE00, 2) };
+/// SPEED.get(Motor::Arm).write(100);
+/// ```
 pub trait Index: Copy {
     /// 0-based position in the group.
+    ///
+    /// ```ignore
+    /// use c64::sys::reg::Index;
+    /// assert_eq!(Sprite::S3.index(), 3);
+    /// assert_eq!(Voice::V1.index(), 0); // counted from 0
+    /// ```
     fn index(self) -> u8;
 }
 
 /// A group of read-write registers: register `i` is at `base + i * stride`.
+///
+/// ```ignore
+/// use c64::sys::reg::RWArray;
+///
+/// // The same for X and Y: every sprite one step further.
+/// fn step(positions: RWArray<u8, Sprite>) {
+///     for s in Sprite::ALL {
+///         positions.get(s).modify(|p| p.wrapping_add(1));
+///     }
+/// }
+/// step(vic::SPRITE_X);
+/// step(vic::SPRITE_Y);
+/// ```
 #[derive(Clone, Copy)]
 pub struct RWArray<T, I> {
     base: u16,
@@ -181,6 +304,18 @@ pub struct RWArray<T, I> {
 }
 
 /// A group of write-only registers: register `i` is at `base + i * stride`.
+///
+/// ```ignore
+/// use c64::sys::reg::WOArray;
+///
+/// fn all_voices(register: WOArray<u8, Voice>, value: u8) {
+///     for v in Voice::ALL {
+///         register.get(v).write(value);
+///     }
+/// }
+/// all_voices(sid::VOICE_AD, 0x09);
+/// all_voices(sid::VOICE_SR, 0x48);
+/// ```
 #[derive(Clone, Copy)]
 pub struct WOArray<T, I> {
     base: u16,
@@ -193,6 +328,13 @@ impl<T: Value, I: Index> RWArray<T, I> {
     ///
     /// # Safety
     /// As [`RW::at`], for every register of the group.
+    ///
+    /// ```ignore
+    /// use c64::sys::reg::RWArray;
+    /// // SAFETY: the sprites' Y positions, at every second address from $D001 on.
+    /// const Y: RWArray<u8, Sprite> = unsafe { RWArray::at(0xD001, 2) };
+    /// Y.get(Sprite::S2).write(100);
+    /// ```
     #[inline(always)]
     pub const unsafe fn at(base: u16, stride: u8) -> Self {
         Self { base, stride, _t: PhantomData }
@@ -215,6 +357,13 @@ impl<T: Value, I: Index> WOArray<T, I> {
     ///
     /// # Safety
     /// As [`WO::at`], for every register of the group.
+    ///
+    /// ```ignore
+    /// use c64::sys::reg::WOArray;
+    /// // SAFETY: the voices' attack and decay. Each voice has 7 registers, one after the other.
+    /// const ATTACK_DECAY: WOArray<u8, Voice> = unsafe { WOArray::at(0xD405, 7) };
+    /// ATTACK_DECAY.get(Voice::V2).write(0x09);
+    /// ```
     #[inline(always)]
     pub const unsafe fn at(base: u16, stride: u8) -> Self {
         Self { base, stride, _t: PhantomData }

@@ -93,3 +93,21 @@ noticed: none had the wrong size by chance.
   Finding out the machine comes with a later crate.
 - Text in a bitmap picture, and text from an interrupt handler, don't work (documented).
 - The division check for 64 bits isn't ours: that code is compiler_builtins'.
+
+## Addendum (2026-12-13): a sample for every entry
+
+The owner wants a sample for each and every entry of the API. Nearly all functions had one, but
+not six methods of `Joystick` and most registers, constants and types. Now all 611 entries
+have one: the number of code blocks grew from 316 to 460.
+
+`c64rs-doc-samples` keeps it so. It takes the list of entries from rustdoc's JSON, because
+macros make many of them (`bitflags!`), which a search in the sources would miss. Functions,
+macros, types, traits and constants need a code block of their own. Variants, flags and fields
+must be named in a code block on the page of their type: 13 little samples for the 13 disk
+errors would help nobody. Not counted: what a derived or implemented trait repeats, and the
+methods `bitflags` gives to every set of flags. The JSON format is unstable; the toolchain is
+pinned, and a crate without any entries fails the test.
+
+`c64rs-doc-snippets` compiles all samples, but compiling isn't running. The new ones that claim
+a result were run once in x64sc by hand (two programs, not kept). One was wrong: it wrote a text
+file with `File::write`, which doesn't translate the characters; `writeln!` does.

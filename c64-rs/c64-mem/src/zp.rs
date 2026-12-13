@@ -12,6 +12,15 @@ use core::cell::UnsafeCell;
 /// it, put [`without_irqs`](crate::without_irqs) around it in the main program.
 ///
 /// (One `lda $zp` or `sta $zp` per byte: 3 cycles, 2 bytes of code.)
+///
+/// ```ignore
+/// zero_page! { static LIVES: u8 = 3; }
+///
+/// LIVES.set(LIVES.get() - 1);
+/// if LIVES.get() == 0 {
+///     println!("Game over");
+/// }
+/// ```
 #[repr(transparent)]
 pub struct ZeroPage<T>(UnsafeCell<T>);
 

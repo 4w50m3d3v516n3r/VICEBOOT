@@ -17,48 +17,191 @@
 //! listings in `c64-rom-src/`.
 
 /// Zero page; $02–$8F are BASIC's, $90–$FF the KERNAL's.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // Address $C5 is the KERNAL's: the number of the key that is held down now, 64 for none.
+/// let key = mem::ram_read(map::ZERO_PAGE + 0xC5);
+/// ```
 pub const ZERO_PAGE: u16 = 0x0000;
 /// The 6502 stack, $0100–$01FF.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // It fills from the top, $01FF, downwards.
+/// let first = mem::ram_read(map::STACK + 0xFF);
+/// ```
 pub const STACK: u16 = 0x0100;
 /// The KERNAL's RAM vectors ($0314 IRQ … $0332 SAVE); `c64-kernal` has them typed.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // The first one: where interrupts go.
+/// let low = mem::ram_read(map::VECTORS);
+/// let high = mem::ram_read(map::VECTORS + 1);
+/// println!("${high:02X}{low:02X}");
+/// ```
 pub const VECTORS: u16 = 0x0314;
 /// Cassette buffer, $033C–$03FB: free while no tape is used.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // Room for three sprites. Their addresses must be multiples of 64: $0340 is the first.
+/// static BALL: [u8; 63] = [0xFF; 63];
+/// VideoLayout::START.load_sprite(Sprite::S0, map::CASSETTE_BUFFER + 4, &BALL);
+/// ```
 pub const CASSETTE_BUFFER: u16 = 0x033C;
 /// The text screen at start-up ($0400–$07E7).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// mem::fill(map::SCREEN, 1000, b'*'); // stars everywhere
+/// ```
 pub const SCREEN: u16 = 0x0400;
 /// The sprite pointers of the start-up screen ($07F8–$07FF).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // Sprite 0 looks like what is at 13 * 64 = $0340 (VideoLayout::load_sprite does it for you).
+/// mem::ram_write(map::SPRITE_POINTERS, 13);
+/// ```
 pub const SPRITE_POINTERS: u16 = 0x07F8;
 /// Start of BASIC programs (and of a `.prg` built with c64-rs, after its
 /// BASIC `SYS` line).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// println!("This program has {} bytes", mem::program_end() - map::BASIC_START);
+/// ```
 pub const BASIC_START: u16 = 0x0801;
 /// BASIC ROM, $A000–$BFFF (RAM below it).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // BASIC is switched off: the memory below it belongs to your program.
+/// if mem::program_end() <= map::BASIC_ROM {
+///     println!("8 KB free from $A000 on");
+/// }
+/// ```
 pub const BASIC_ROM: u16 = 0xA000;
 /// Free RAM, $C000–$CFFF (BASIC doesn't use it).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // With this SDK your program's stack is here: it begins at $CFFF and grows down.
+/// assert!(mem::program_end() < map::UPPER_RAM);
+/// ```
 pub const UPPER_RAM: u16 = 0xC000;
 /// I/O area (or character ROM, or RAM), $D000–$DFFF.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// assert!(vic::BORDER.addr() >= map::IO); // all chips are from here on
+/// ```
 pub const IO: u16 = 0xD000;
 /// Character ROM (the CPU sees it when `$01` bit 2 is clear), $D000–$DFFF.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // The shape of the character with screen code 1: 8 rows of dots.
+/// let shape: [u8; 8] = mem::with(mem::Config::Char, || {
+///     // SAFETY: the character ROM is visible now.
+///     unsafe { core::ptr::read_volatile((map::CHAR_ROM + 8) as *const [u8; 8]) }
+/// });
+/// ```
 pub const CHAR_ROM: u16 = 0xD000;
 /// VIC-II registers ([`crate::vic`]).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// assert_eq!(vic::BORDER.addr(), map::VIC + 0x20); // register 32
+/// ```
 pub const VIC: u16 = 0xD000;
 /// SID registers ([`crate::sid`]).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// assert_eq!(sid::MODE_VOLUME.addr(), map::SID + 24); // register 24
+/// ```
 pub const SID: u16 = 0xD400;
 /// Colour RAM ([`crate::color_ram`]).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// mem::fill(map::COLOR_RAM, 40, Color::Yellow as u8); // the first row of text turns yellow
+/// ```
 pub const COLOR_RAM: u16 = 0xD800;
 /// CIA 1 ([`crate::cia::CIA1`]).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// assert_eq!(cia::CIA1.base(), map::CIA1);
+/// ```
 pub const CIA1: u16 = 0xDC00;
 /// CIA 2 ([`crate::cia::CIA2`]).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// assert_eq!(cia::CIA2.base(), map::CIA2);
+/// ```
 pub const CIA2: u16 = 0xDD00;
 /// Expansion port I/O 1 (cartridges), $DE00–$DEFF.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// use c64::sys::reg::RW;
+/// // SAFETY: your cartridge has a register there.
+/// const LIGHTS: RW<u8> = unsafe { RW::at(map::IO1) };
+/// LIGHTS.write(0xFF);
+/// ```
 pub const IO1: u16 = 0xDE00;
 /// Expansion port I/O 2 (cartridges; VICE's debug cartridge at $D7FF is
 /// separate), $DF00–$DFFF.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// use c64::sys::reg::RO;
+/// // SAFETY: your cartridge has a register there.
+/// const SENSOR: RO<u8> = unsafe { RO::at(map::IO2) };
+/// let value = SENSOR.read();
+/// ```
 pub const IO2: u16 = 0xDF00;
 /// KERNAL ROM, $E000–$FFFF (RAM below it).
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // There is RAM behind the ROM. Writing always reaches it, and ram_read looks there, too.
+/// mem::ram_write(map::KERNAL_ROM, 42);
+/// assert_eq!(mem::ram_read(map::KERNAL_ROM), 42);
+/// ```
 pub const KERNAL_ROM: u16 = 0xE000;
 /// The CPU's NMI vector.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // Where the processor goes when somebody presses RESTORE.
+/// // SAFETY: these two bytes can always be read.
+/// let routine = unsafe { core::ptr::read_volatile(map::NMI_VECTOR as *const u16) };
+/// println!("${routine:04X}");
+/// ```
 pub const NMI_VECTOR: u16 = 0xFFFA;
 /// The CPU's reset vector.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // Where it starts when you switch the C64 on: $FCE2.
+/// // SAFETY: these two bytes can always be read.
+/// let routine = unsafe { core::ptr::read_volatile(map::RESET_VECTOR as *const u16) };
+/// println!("${routine:04X}");
+/// ```
 pub const RESET_VECTOR: u16 = 0xFFFC;
 /// The CPU's IRQ/BRK vector.
+///
+/// ```ignore
+/// use c64::sys::map;
+/// // Where it goes for each interrupt.
+/// // SAFETY: these two bytes can always be read.
+/// let routine = unsafe { core::ptr::read_volatile(map::IRQ_VECTOR as *const u16) };
+/// println!("${routine:04X}");
+/// ```
 pub const IRQ_VECTOR: u16 = 0xFFFE;

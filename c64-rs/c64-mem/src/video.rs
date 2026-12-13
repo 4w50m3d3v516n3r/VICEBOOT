@@ -226,6 +226,14 @@ impl VideoLayout {
 }
 
 /// The C64's two built-in character sets.
+///
+/// ```ignore
+/// use c64::mem::CharSet;
+/// // Both sets, one after the other, at $3000 and $3800.
+/// mem::copy_char_rom(CharSet::UpperGraphics, 0x3000);
+/// mem::copy_char_rom(CharSet::LowerUpper, 0x3800);
+/// VideoLayout::text(0x0400, 0x3000).apply();
+/// ```
 #[repr(u16)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CharSet {

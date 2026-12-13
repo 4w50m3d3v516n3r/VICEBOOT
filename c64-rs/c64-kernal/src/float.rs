@@ -126,12 +126,29 @@ const fn pack(negative: bool, exponent: u8, mantissa: u32) -> Float {
 
 impl Float {
     /// 0
+    ///
+    /// ```ignore
+    /// let mut sum = Float::ZERO;
+    /// for n in 1..=10u8 {
+    ///     sum = sum + Float::ONE / Float::from(n); // 1 + 1/2 + 1/3 ...
+    /// }
+    /// println!("{sum}");
+    /// ```
     pub const ZERO: Float = Float([0; 5]);
     /// 1
+    ///
+    /// ```ignore
+    /// let third = Float::ONE / Float::from(3u8);
+    /// ```
     pub const ONE: Float = Float([0x81, 0, 0, 0, 0]);
     /// π, the circumference of a circle with diameter 1. Half a turn in radians. (The value
     /// in BASIC's ROM: the next bigger `Float` is a little closer, but prints as
     /// 3.14159266.)
+    ///
+    /// ```ignore
+    /// let radius = Float::from(5u8);
+    /// println!("The area of this circle is {}", Float::PI * radius * radius);
+    /// ```
     pub const PI: Float = Float([0x82, 0x49, 0x0F, 0xDA, 0xA1]);
 
     /// A `Float` for a constant, worked out by the compiler.

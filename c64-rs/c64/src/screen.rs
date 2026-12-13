@@ -39,8 +39,19 @@ use c64_sys::color_ram;
 use c64_sys::vic::Color;
 
 /// Characters per row.
+///
+/// ```ignore
+/// let title = "SPACE TAXI";
+/// screen::move_to((screen::COLUMNS - title.len() as u8) / 2, 3); // in the middle of row 3
+/// println!("{title}");
+/// ```
 pub const COLUMNS: u8 = 40;
 /// Rows on the screen.
+///
+/// ```ignore
+/// screen::move_to(0, screen::ROWS - 1); // the last row
+/// print!("Lives: 3");
+/// ```
 pub const ROWS: u8 = 25;
 
 const CELLS: u16 = COLUMNS as u16 * ROWS as u16;

@@ -15,6 +15,27 @@ use bitflags::bitflags;
 
 bitflags! {
     /// The bits of `$01`.
+    ///
+    /// ```ignore
+    /// use c64::sys::cpu::{self, CpuPort};
+    /// let now = cpu::port();
+    /// if now.contains(CpuPort::LORAM | CpuPort::HIRAM) {
+    ///     println!("BASIC is there");
+    /// }
+    /// if now.contains(CpuPort::HIRAM) {
+    ///     println!("the KERNAL is there");
+    /// }
+    /// if now.contains(CpuPort::CHAREN) {
+    ///     println!("the chips are there");
+    /// }
+    ///
+    /// // The tape recorder is connected here, too.
+    /// if !now.contains(CpuPort::CASSETTE_SENSE) {
+    ///     println!("Somebody has pressed PLAY");
+    /// }
+    /// let motor_is_on = !now.contains(CpuPort::CASSETTE_MOTOR_OFF);
+    /// let written_signal = now.contains(CpuPort::CASSETTE_OUT);
+    /// ```
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub struct CpuPort: u8 {
         /// BASIC ROM at $A000 (with HIRAM).
@@ -34,8 +55,19 @@ bitflags! {
 crate::flags_value!(CpuPort);
 
 /// Clock cycles per second of a PAL C64 (Europe).
+///
+/// ```ignore
+/// irq::Timer::B1.start(PAL_HZ / 100, true); // 100 times per second
+/// const A: u16 = sid::frequency(440, PAL_HZ);
+/// ```
 pub const PAL_HZ: u32 = 985_248;
 /// Clock cycles per second of an NTSC C64 (America).
+///
+/// ```ignore
+/// // The same tone for both kinds of C64.
+/// const A_PAL: u16 = sid::frequency(440, PAL_HZ);
+/// const A_NTSC: u16 = sid::frequency(440, NTSC_HZ);
+/// ```
 pub const NTSC_HZ: u32 = 1_022_727;
 
 const DDR: *mut u8 = 0x0000 as *mut u8;

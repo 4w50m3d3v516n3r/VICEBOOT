@@ -62,8 +62,21 @@ const SCREEN: *mut u8 = 0x0400 as *mut u8;
 
 /// One test: its name (for the log) and its function. A test fails by
 /// panicking (`assert!`, `assert_eq!`, `panic!`).
+///
+/// ```ignore
+/// use c64_test::Test;
+/// fn adds() {
+///     assert_eq!(2 + 2, 4);
+/// }
+/// // What tests!(adds) makes of it.
+/// let test = Test { name: "adds", run: adds };
+/// (test.run)();
+/// c64_test::log!("{} is fine\n", test.name);
+/// ```
 pub struct Test {
+    /// What the log calls it.
     pub name: &'static str,
+    /// The test itself.
     pub run: fn(),
 }
 
@@ -71,6 +84,12 @@ pub struct Test {
 static mut CURRENT: (u8, &str) = (0, "");
 
 /// Ends the program: VICE exits with `code` (needs `-debugcart`).
+///
+/// ```ignore
+/// // Leave out the other tests.
+/// c64_test::log!("this is enough for today\n");
+/// c64_test::exit(0);
+/// ```
 // `cargo c64 test --target` stops here and looks into A, where a single byte is handed over.
 #[inline(never)]
 pub fn exit(code: u8) -> ! {
@@ -81,9 +100,23 @@ pub fn exit(code: u8) -> ! {
 }
 
 /// The log: bytes for `$D41F`, which VICE writes into its record of the SID.
+///
+/// ```ignore
+/// use core::fmt::Write;
+/// // For functions that want to write somewhere: the memory's report goes to the log.
+/// mem::report(mem::current(), &mut c64_test::Log).unwrap();
+/// writeln!(c64_test::Log, "and one more line").unwrap();
+/// ```
 pub struct Log;
 
 impl Log {
+    /// Writes a single byte.
+    ///
+    /// ```ignore
+    /// for b in b"fast, without format strings\n" {
+    ///     c64_test::Log::byte(*b);
+    /// }
+    /// ```
     pub fn byte(b: u8) {
         // SAFETY: there is no register at this address of the SID.
         unsafe { write_volatile(NO_REGISTER, b) };
@@ -98,6 +131,11 @@ impl Write for Log {
 }
 
 /// Writes into the output of `cargo c64 test`, like `print!`: end a line with `\n`.
+///
+/// ```ignore
+/// let speed = 3;
+/// c64_test::log!("the speed is {speed}\n");
+/// ```
 #[macro_export]
 macro_rules! log {
     ($($arg:tt)*) => {{
@@ -110,6 +148,14 @@ macro_rules! log {
 /// one right after the other. VICE records every SID write
 /// (`-sounddev dump`); the SID's registers are write-only, so this is the
 /// only way to see what reached them. Call it right before the writes.
+///
+/// ```ignore
+/// fn sets_the_volume() {
+///     // $D400 + $18 = $D418 is the volume.
+///     c64_test::expect_sid_writes(&[(0x18, 15)]);
+///     sid::set_volume(15);
+/// }
+/// ```
 pub fn expect_sid_writes(writes: &[(u8, u8)]) {
     log!("expect-sid:");
     for (r, v) in writes {
@@ -121,6 +167,16 @@ pub fn expect_sid_writes(writes: &[(u8, u8)]) {
 /// Asks the runner to check, after the program ended, that this file is on the disk in
 /// `drive` (8 in your projects; the SDK's own tests have more): name as it is on the disk (PETSCII),
 /// type byte ($81 SEQ, $82 PRG), contents.
+///
+/// ```ignore
+/// fn saves_the_score() {
+///     let mut f = File::create("score").unwrap();
+///     f.write(&[1, 2, 3]).unwrap();
+///     f.close().unwrap();
+///     // On the disk, small letters have the codes of our capitals. $81 is the type SEQ.
+///     c64_test::expect_file(8, "SCORE", 0x81, [1, 2, 3].into_iter());
+/// }
+/// ```
 pub fn expect_file(drive: u8, name: &str, kind: u8, data: impl Iterator<Item = u8>) {
     log!("\nexpect-file: {} ", drive);
     name.bytes().for_each(hex);
@@ -132,6 +188,14 @@ pub fn expect_file(drive: u8, name: &str, kind: u8, data: impl Iterator<Item = u
 }
 
 /// The opposite: there must be no file with this name.
+///
+/// ```ignore
+/// fn deletes_the_score() {
+///     file::save("score", &[1, 2, 3]).unwrap();
+///     disk::delete("score").unwrap();
+///     c64_test::expect_no_file(8, "SCORE");
+/// }
+/// ```
 pub fn expect_no_file(drive: u8, name: &str) {
     log!("\nexpect-no-file: {} ", drive);
     name.bytes().for_each(hex);
@@ -146,6 +210,14 @@ fn hex(b: u8) {
 
 /// Busy-waits `n` PAL frames, measured by the raster line passing 0
 /// (no dependency on interrupts or timers).
+///
+/// ```ignore
+/// fn the_clock_runs() {
+///     let before = clock::ticks();
+///     c64_test::wait_frames(10);
+///     assert!(clock::ticks() > before);
+/// }
+/// ```
 pub fn wait_frames(n: u16) {
     for _ in 0..n {
         // Raster line, bit 8 in $D011 bit 7: wait for line >= 256 then < 256.
@@ -202,6 +274,15 @@ unsafe extern "C" {
 
 /// Runs `tests` in order and ends the program: exit code 0 if all pass.
 /// `suite` names the program in the log.
+///
+/// ```ignore
+/// use c64_test::Test;
+/// fn adds() {
+///     assert_eq!(2 + 2, 4);
+/// }
+/// // tests!(adds) writes this for you.
+/// c64_test::run("calculating", &[Test { name: "adds", run: adds }]);
+/// ```
 pub fn run(suite: &str, tests: &[Test]) -> ! {
     log!("suite {}: {} tests\n", suite, tests.len());
     let room = 0xD000 - core::ptr::addr_of!(__heap_start) as u16;
@@ -219,6 +300,21 @@ pub fn run(suite: &str, tests: &[Test]) -> ! {
 }
 
 /// Defines the program's `main`: runs the listed test functions (`fn()`).
+///
+/// ```ignore
+/// #![no_std]
+/// #![no_main]
+///
+/// fn adds() {
+///     assert_eq!(2 + 2, 4);
+/// }
+///
+/// fn wraps_around() {
+///     assert_eq!(255u8.wrapping_add(1), 0);
+/// }
+///
+/// c64_test::tests!(adds, wraps_around);
+/// ```
 #[macro_export]
 macro_rules! tests {
     ($($t:ident),* $(,)?) => {

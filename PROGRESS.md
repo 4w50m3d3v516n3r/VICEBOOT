@@ -535,6 +535,9 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `c64lib-common`, `mem::copy`, `fill`, `rotate_*`, `copy_fast`, `kb` in `c64-mem`, and own routines for
     filling, moving and multiplying in `c64-sys`, 2 to 3 times as fast as before in every program
     (`sys_mem`, `sys_mul`, `mem_copy`, `common_*`). Not tested: a real C64.
+    Full QEMU suite on a79e3bc: 229 of 229.
+  - [x] A sample in the documentation for each of the 611 entries of the API (owner, 2026-12-13), and
+    a test for it, `c64rs-doc-samples` (ADR 0042 addendum).
   - [ ] S5c chipset · S5d text · S5e copper64
 - [ ] **S6 `c64-gfx`, `c64-sound`.**
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.

@@ -227,6 +227,7 @@ Write C64 programs in Rust (via rust-mos/llvm-mos), with zero-cost abstractions 
   - The common case takes a few lines, with safe functions, clear names and sensible defaults. Expert control (exact cycles, registers, `unsafe`) is there, but nobody needs it to get started.
   - The documentation assumes no C64 hardware knowledge: it explains each C64 term where it first appears, and says what a function does, when to use it and what can go wrong.
   - Examples are concrete and complete: programs that build and run as they are, not fragments. Every crate has at least one beginner example, and the tests build and run the examples.
+  - **Every entry of the API has a sample in its documentation** (owner, 2026-12-13): each function, macro, type, constant and register its own; variants, flags and fields appear in the sample of their type. A test checks it.
   - Error messages say what is wrong and how to fix it.
 - `no_std`, no heap by default. A heap only via the opt-in memory library.
 - **Timing-critical code (stable raster, sideborder, FLI, multiplexer IRQ cores, loaders, decrunchers) is hand-written 6502 assembly** with cycle counts in comments, exposed through safe-as-possible Rust APIs. Rust handles setup, logic and data. Don't pretend LLVM output is cycle-exact.

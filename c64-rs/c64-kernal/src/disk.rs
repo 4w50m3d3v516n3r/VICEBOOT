@@ -33,6 +33,26 @@ use crate::{petscii, raw, read, with_kernal_here, write};
 /// Why something with a file or a disk didn't work.
 ///
 /// Print it with `{}` to tell the player, for example `println!("{e}")`.
+///
+/// ```ignore
+/// use c64::disk::Error;
+/// match file::save("score", &[1, 2, 3]) {
+///     Ok(()) => println!("Saved!"),
+///     // What the player can change:
+///     Err(Error::NoDrive) => println!("Please switch the disk drive on"),
+///     Err(Error::NoDisk) => println!("Please put a disk into the drive"),
+///     Err(Error::WriteProtected) => println!("Please take the sticker off the disk"),
+///     Err(Error::DiskFull) => println!("Please take another disk"),
+///     Err(Error::FileExists) => println!("There is a score already"),
+///     // A mistake in the program:
+///     Err(Error::BadName | Error::TooManyFiles | Error::WrongType) => println!("That can't work"),
+///     // These can happen when you load:
+///     Err(Error::NotFound | Error::TooBig | Error::Unfinished) => println!("This isn't our file"),
+///     // And the rest:
+///     Err(Error::ReadError) => println!("The disk is damaged"),
+///     Err(Error::Drive(number)) => println!("The drive says: error {number}"),
+/// }
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// No drive with this number, or it is switched off.

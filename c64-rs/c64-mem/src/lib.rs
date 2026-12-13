@@ -127,6 +127,23 @@ unsafe extern "C" {
 }
 
 /// What the processor sees in one of the areas that can be switched.
+///
+/// ```ignore
+/// use c64::mem::Area;
+/// fn name(area: Area) -> &'static str {
+///     match area {
+///         Area::Ram => "memory",
+///         Area::BasicRom => "BASIC",
+///         Area::KernalRom => "the KERNAL",
+///         Area::Io => "the chips",
+///         Area::CharRom => "the characters",
+///     }
+/// }
+/// let now = mem::current();
+/// println!("$A000: {}", name(now.a000()));
+/// println!("$D000: {}", name(now.d000()));
+/// println!("$E000: {}", name(now.e000()));
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Area {
     /// Memory.
@@ -150,6 +167,19 @@ pub enum Area {
 /// Writing always reaches the RAM, also under a ROM; only the chips catch writes
 /// where they are visible. (The values are bits 0–2 of address `$01`: LORAM, HIRAM,
 /// CHAREN.)
+///
+/// ```ignore
+/// use c64::mem::Config;
+/// let what_for = match mem::current() {
+///     Config::IoKernal => "a program of this SDK: keyboard, disk and the chips",
+///     Config::Io => "games and demos: more memory, no KERNAL",
+///     Config::BasicIoKernal => "BASIC programs",
+///     Config::AllRam => "reaching the memory under the chips",
+///     Config::Char => "looking at the shapes of the characters",
+///     Config::CharKernal | Config::BasicCharKernal => "nothing: take Char",
+/// };
+/// println!("{what_for}");
+/// ```
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Config {
@@ -174,6 +204,12 @@ pub enum Config {
 
 impl Config {
     /// All seven configurations ($30 behaves like $34 and reads as AllRam).
+    ///
+    /// ```ignore
+    /// for c in mem::Config::ALL {
+    ///     println!("{}: {} bytes free", c.bits(), mem::free_ram(c));
+    /// }
+    /// ```
     pub const ALL: [Config; 7] = [Config::BasicIoKernal, Config::IoKernal, Config::Io, Config::AllRam, Config::BasicCharKernal, Config::CharKernal, Config::Char];
 
     /// The configuration for `$01` bits 0–2 (higher bits ignored).
@@ -496,6 +532,11 @@ macro_rules! prepare {
 }
 
 /// A part of the memory: where it starts and how long it is.
+///
+/// ```ignore
+/// let mine = mem::claim(256).region();
+/// println!("{} bytes from ${:04X} on", mine.len, mine.start);
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Region {
     /// The first address.
@@ -549,13 +590,33 @@ impl Region {
 
 /// RAM under the BASIC ROM. In every configuration but those with BASIC it
 /// is plain RAM (and the program may already use it).
+///
+/// ```ignore
+/// let r = mem::RAM_UNDER_BASIC;
+/// println!("${:04X}: {} bytes", r.start, r.len); // $A000: 8192 bytes
+/// ```
 pub const RAM_UNDER_BASIC: Region = Region { start: 0xA000, len: 0x2000 };
 /// RAM under I/O and character ROM: reading and writing need [`Config::AllRam`]
 /// (use [`ram_read`] / [`ram_write`] or [`with`]).
+///
+/// ```ignore
+/// // 4 KB that few programs use: a good place for a level you need later.
+/// static LEVEL: [u8; 100] = [1; 100];
+/// mem::ram_copy_in(mem::RAM_UNDER_IO.start, &LEVEL);
+///
+/// let mut level = [0; 100];
+/// mem::ram_copy_out(mem::RAM_UNDER_IO.start, &mut level);
+/// ```
 pub const RAM_UNDER_IO: Region = Region { start: 0xD000, len: 0x1000 };
 /// RAM under the KERNAL, without the 6 vector bytes $FFFA–$FFFF. Plain RAM
 /// in [`Config::Io`]; otherwise writable, readable with [`ram_read`]. It begins with what
 /// you put into [`under_kernal!`].
+///
+/// ```ignore
+/// let r = mem::RAM_UNDER_KERNAL;
+/// mem::ram_write(r.start, 7);
+/// assert_eq!(mem::ram_read(r.start), 7);
+/// ```
 pub const RAM_UNDER_KERNAL: Region = Region { start: 0xE000, len: 0x1FFA };
 
 /// Reads one byte of memory, also where a ROM or the chips hide it.

@@ -71,6 +71,22 @@ use crate::{petscii, raw, read, with_kernal_here};
 /// you don't hear about problems.
 ///
 /// Up to three files can be open on a 1541 at the same time.
+///
+/// ```ignore
+/// // Write two lines, then read them again.
+/// use core::fmt::Write;
+/// let mut f = File::create("notes")?;
+/// let _ = writeln!(f, "buy milk");
+/// let _ = writeln!(f, "call grandma");
+/// f.close()?; // also tells whether the lines were written
+///
+/// let mut f = File::open("notes")?;
+/// let mut line = [0; 80];
+/// while let Some(text) = f.read_line(&mut line)? {
+///     println!("{text}");
+/// }
+/// # Ok::<(), file::Error>(())
+/// ```
 #[derive(Debug)]
 pub struct File {
     /// KERNAL file number.

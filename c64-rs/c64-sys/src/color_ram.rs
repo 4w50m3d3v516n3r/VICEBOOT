@@ -18,9 +18,20 @@
 use crate::vic::Color;
 
 /// The colour RAM's first address.
+///
+/// ```ignore
+/// // The colours of rows 1 to 24 move up by one row.
+/// mem::copy(color_ram::BASE + 40, color_ram::BASE, 24 * 40);
+/// ```
 pub const BASE: u16 = 0xD800;
 
 /// The number of cells on the screen (40 × 25).
+///
+/// ```ignore
+/// for cell in 0..color_ram::CELLS {
+///     color_ram::write(cell, Color::from_nibble(cell as u8)); // a colourful mess
+/// }
+/// ```
 pub const CELLS: u16 = 1000;
 
 /// The colour of cell `offset` (0–1023; of higher numbers only the lower 10
