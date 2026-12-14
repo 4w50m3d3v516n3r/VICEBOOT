@@ -10,6 +10,7 @@ build = "build.rs"
 links = "c64ui"
 
 [dependencies]
+c64-data.workspace = true
 c64-irq.workspace = true
 c64-kernal.workspace = true
 c64-mem.workspace = true

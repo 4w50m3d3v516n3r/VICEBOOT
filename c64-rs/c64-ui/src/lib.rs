@@ -9,11 +9,14 @@
 
 mod desk;
 mod dialog;
+mod form;
 mod input;
+mod line;
 mod menu;
 mod paint;
 
 pub use desk::Desk;
+pub use form::{Field, checked, choice, field};
 #[doc(hidden)]
 pub use input::{Lines, play_lines};
 pub use menu::{Entry, Menu};

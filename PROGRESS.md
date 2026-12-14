@@ -610,7 +610,11 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     The pointer with a joystick in port 2 or a 1351 mouse in port 1: `ui_pointer` (a mouse and a stick played by the program),
     `c64rs-run-pointer` (the stick of VICE moves it and opens a menu), picture test `ui_mouse`. **Not tested:** a real 1351, or
     that of VICE; only its arithmetic is.
-    **Missing:** forms, lists, the demo program.
+    Forms (`Desk::form` with `field`, `checked`, `choice`): `ui_form`, `ui_form_rules` (somebody types, makes mistakes and
+    clicks), example `new_article`.
+    **Problem, open:** a program with a database and forms doesn't fit. A rough inventory program needs 76,603 bytes, and about
+    47,000 are there; 60,649 without error texts and overflow checks (ADR 0056).
+    **Missing:** lists, the demo program, and the memory for it.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

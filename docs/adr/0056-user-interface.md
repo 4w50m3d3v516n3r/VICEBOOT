@@ -1,7 +1,8 @@
 # ADR 0056: A user interface for business programs (`c64-ui`)
 
 Status: **being built** (design from 2026-12-14). Done: the desk, a window, text, menus, boxes with
-questions, the keyboard and the pointer. The rest is a plan.
+questions, the keyboard, the pointer and forms. The rest is a plan. **Open: a program with a database and forms doesn't fit
+into the memory yet**, see below.
 
 ## The question
 
@@ -54,8 +55,9 @@ A crate `c64-ui`, as `c64::ui`.
   appears. `Text` is a text field, numbers, `Money` and `Date` accept only what fits them, `bool` is a checkbox, an
   `enum` of one's own a choice. This uses `c64_data::Field`, which can already show every type and read it again, so
   the same code serves `export`, `import` and forms.
-- **A form is a list of such fields**, worked on through one `dyn` trait: the code for editing exists once, not once for
-  each type or form. `ui::form!` is the declarative way to write it.
+- **A form is a list of such fields**: `desk.form("New article", &mut [ui::field("Name", &mut item.name), ...])`. The code for
+  editing exists once; for each type there are two small functions (show and read). A macro `form!` was planned, but this is
+  short and declarative already, and a compiler explains mistakes in an array better than those in a macro.
 - **Functions that wait and return an answer**: `ui::menu`, `ui::form`, `ui::ask`, `ui::confirm`, `ui::browse`. No event
   loop and no callbacks for events: a program reads from top to bottom, as a beginner expects.
 - **Windows are placed by the crate**: a menu bar on top, one window for the content, one dialog box above it. A program
@@ -77,6 +79,30 @@ A crate `c64-ui`, as `c64::ui`.
   dots. Halving the positions first doesn't (`ui_pointer` found it, its pointer was one dot off after three ways). A single dot
   can still be hidden by that bit for a moment, until it trembles the other way.
 - **Hidden until somebody moves it**, so it isn't in the way of those who use the keyboard.
+
+### Does it fit? Not yet
+
+A rough inventory program, measured on 2026-12-14: one table on two drives, a form with four fields, a menu, a question, a simple
+list. Available are about 50 KB ($0801 to $CC00), less 3 KB for the 12 blocks of `Memory`.
+
+| Build | Bytes |
+|---|---|
+| as all programs are built now | 76,603 |
+| `opt-level = "z"` instead of `"s"` | 77,313 |
+| without overflow checks | 74,488 |
+| without the texts of error messages (`panic_immediate_abort`) | 62,230 |
+| without both | 60,649 |
+
+What is in the last one: the database 20 KB, `c64-ui` 20 KB, the program itself with what the compiler has put into it 11 KB,
+files and keyboard 5 KB. So at least 14 KB are missing even there.
+
+The first draft of this ADR counted what the picture costs (nothing), but not the code. GEOS had the same amount of memory, and
+was written in assembly, with parts that came from the disk. Both ways are open:
+
+1. A build for finished programs without the texts of errors (14 KB). A program that stops then only shows that it did.
+2. The biggest parts of `c64-ui` and `c64-data` in assembly.
+3. Loading parts when they are needed. A form doesn't need the database's code at the same moment and the other way round. But
+   10 KB take 25 s with the KERNAL: only useful with the fast loader of S8.
 
 ## Alternatives
 
@@ -113,8 +139,7 @@ What a box covers must fit into the 3 KB at $D400. So a question has at most 5 l
 
 ## To be measured before this is accepted
 
-- The size of a program with a database, a form and a list. The goal: the inventory demo on two drives fits, with 12 blocks
-  of `Memory` and 2 KB for the stack.
+- The inventory demo on two drives, when it fits: with 12 blocks of `Memory` and room for the stack.
 - The memory each kind of field needs, for the table SPEC asks for.
 - Whether the RAM under the I/O chips and at $FF40 is really free with `mem::prepare!`, `SidTune` and the database.
 - How long a key takes in a form, and a row in `ui::browse`.

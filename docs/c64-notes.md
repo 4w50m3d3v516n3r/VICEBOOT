@@ -428,4 +428,8 @@ real C64 yet.
 - **A heavy handler starves the main program**: `wait_frames` then misses frames.
 - **`$CC00` to `$CFFF` is not free**: the compiler's stack grows down from `$D000`. In bank 3 the VIC sees the RAM at
   `$D000`, so a picture's colours can lie under the I/O chips. *Tested* (S7c, `ui_paint`).
+- **The texts of error messages cost 14 KB of 77** in a big program: `panic_immediate_abort` in `build-std-features`. Overflow
+  checks cost 2 KB, and `opt-level = "z"` is bigger than `"s"`, by 1 %. *Measured* with a database, menus and a form (S7c).
+- **Measure the whole program early**: two crates that fit alone, with 16 KB of database and 20 KB of interface, didn't fit
+  together. *Happened* (ADR 0056).
 - **Keep 2 KB for the stack**: a test with two 600-byte buffers overwrote itself.

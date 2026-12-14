@@ -263,7 +263,9 @@ fn api_items(src: &str) -> Vec<(usize, String)> {
 fn api_tested() -> Result<String, String> {
     let rs = root().join("c64-rs");
     let mut words = std::collections::HashSet::new();
-    for e in std::fs::read_dir(rs.join("tests/src/bin")).map_err(|e| e.to_string())?.flatten() {
+    // The programs, and the files they share (`tests/src/*.rs`).
+    let files_of = |d: &str| std::fs::read_dir(rs.join(d)).map_err(|e| e.to_string());
+    for e in files_of("tests/src/bin")?.chain(files_of("tests/src")?).flatten().filter(|e| e.path().is_file()) {
         let text = std::fs::read_to_string(e.path()).map_err(|e| e.to_string())?;
         words.extend(text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(String::from));
     }
@@ -296,7 +298,7 @@ fn api_tested() -> Result<String, String> {
         }
     }
     if missing.is_empty() {
-        Ok(format!("all {total} public functions and registers of {} files appear in tests/src/bin", files.len()))
+        Ok(format!("all {total} public functions and registers of {} files appear in tests/src", files.len()))
     } else {
         Err(format!("{} of {total} not in any test program: {}", missing.len(), missing.join(", ")))
     }

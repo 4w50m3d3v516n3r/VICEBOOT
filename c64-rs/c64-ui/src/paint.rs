@@ -105,6 +105,50 @@ fn letter_width(text: &[u8], i: usize) -> u8 {
     }
 }
 
+/// Where a text must begin, so that its letters up to number `end` fit into this many dots. (ASCII only.)
+pub(crate) fn last_part(text: &str, end: usize, dots: u16) -> usize {
+    let text = text.as_bytes();
+    let (mut from, mut x) = (end, 0);
+    while from != 0 {
+        x += letter_width(text, from - 1) as u16;
+        if x > dots {
+            break;
+        }
+        from -= 1;
+    }
+    from
+}
+
+/// The cursor in the strip: a line from top to bottom.
+pub(crate) fn cursor(x: u16) {
+    if x < 320 {
+        for line in 0..HEIGHT as usize {
+            // SAFETY: inside of the strip.
+            unsafe {
+                let at = strip().add(line * COLUMNS as usize + (x >> 3) as usize);
+                *at |= 0x80 >> (x & 7);
+            }
+        }
+    }
+}
+
+/// A sign of 8 x 9 dots into the strip, for example a tick.
+pub(crate) fn sign(x: u16, shape: &[u8; 9]) {
+    if x <= 312 {
+        // SAFETY: inside of the strip, see above.
+        unsafe { c64_ui_letter(x as u8 & 7, shape.as_ptr(), strip().add((x >> 3) as usize)) }
+    }
+}
+
+/// A box around a row of text, 13 lines high, with the strip in it.
+pub(crate) fn boxed(column: u8, y: u8, width: u8, turn: u8) {
+    fill(column, y, width, 1, 0xFF, 0xFF);
+    show(column, y + 1, width, 1, 1, turn);
+    fill(column, y + HEIGHT + 3, width, 1, 0xFF, 0xFF);
+    darken(column, y + 1, HEIGHT + 2, 0x80);
+    darken(column + width - 1, y + 1, HEIGHT + 2, 0x01);
+}
+
 /// Cuts a text in two: what fits into a line of this many dots, and the rest. It is cut at a space (which disappears), or,
 /// if the first word alone is too long, inside of that.
 pub(crate) fn cut(text: &str, dots: u16) -> (&str, &str) {

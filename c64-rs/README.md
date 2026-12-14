@@ -255,6 +255,7 @@ something in each: another colour, another speed, another tune.
 | ![address_book](c64-iec/examples/address_book.png) | **[address_book](c64-iec/examples/address_book.rs)**: cards with names and towns on the disk. The drive finds number 60 as fast as number 1. |
 | ![record_shelf](c64-data/examples/record_shelf.png) | **[record_shelf](c64-data/examples/record_shelf.rs)**: a record collection as a database: sorted by artist, and you can search it. Pull the plug whenever you like. |
 | ![desk](c64-ui/examples/desk.png) | **[desk](c64-ui/examples/desk.rs)**: a desktop with menus, a window and questions, for programs that mean business. |
+| ![new_article](c64-ui/examples/new_article.png) | **[new_article](c64-ui/examples/new_article.rs)**: a form with text, a price, a date and a box to tick. Each field knows what belongs into it. |
 | ![sine_wave](c64-kernal/examples/sine_wave.png) | **[sine_wave](c64-kernal/examples/sine_wave.rs)**: numbers with decimals, calculated by the BASIC in the C64's ROM. |
 | ![two_colors](c64-irq/examples/two_colors.png) | **[two_colors](c64-irq/examples/two_colors.rs)**: two background colours at once, with a raster interrupt: the trick behind most C64 games. |
 | ![picture_and_text](c64-irq/examples/picture_and_text.png) | **[picture_and_text](c64-irq/examples/picture_and_text.rs)**: a picture of single dots above, text below. Adventure games look like this. |
@@ -305,7 +306,7 @@ something in each: another colour, another speed, another tune.
 | [`c64lib-common`](c64lib-common/src/lib.rs) | Characters and sprites drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
 | [`c64-iec`](c64-iec/src/lib.rs) | More from disk drives: directories, card indexes (relative files), single blocks, which drives there are, and programs that run inside a drive (`drive`). |
 | [`c64-data`](c64-data/src/lib.rs) | Databases on one to four disks: records, sorted and searched with indexes, safe against power cuts, import and export for spreadsheets (`data`). |
-| [`c64-ui`](c64-ui/src/lib.rs) | A desktop for business programs, with menus, a window and questions, for keyboard, joystick and mouse (`ui`). Forms and lists are being built. |
+| [`c64-ui`](c64-ui/src/lib.rs) | A desktop for business programs, with menus, questions and forms, for keyboard, joystick and mouse (`ui`). Lists are being built. It doesn't fit together with a database yet. |
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |

@@ -7,9 +7,9 @@ use crate::paint::{self, HEIGHT, PLACE};
 /// The menu bar with the line below it.
 const BAR: u8 = 15;
 /// The window: its first column, line, its width in columns and its height.
-const LEFT: u8 = 1;
-const TOP: u8 = 22;
-const WIDE: u8 = 37;
+pub(crate) const LEFT: u8 = 1;
+pub(crate) const TOP: u8 = 22;
+pub(crate) const WIDE: u8 = 37;
 const HIGH: u8 = 170;
 /// The title bar of a window or box, with the line below it.
 pub(crate) const TITLE: u8 = 15;

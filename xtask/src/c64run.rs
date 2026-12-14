@@ -115,7 +115,7 @@ pub fn pointer() -> Result<String, String> {
     m.joystick(2, 0)?;
     m.resume()?;
     // Looks until it is as it should be: whether the sprites are on, where the pointer is, and the menu's title, dark or not.
-    let mut until = |m: &mut Monitor, what: &str, there: &dyn Fn(bool, (u16, u8), u8) -> bool| {
+    let until = |m: &mut Monitor, what: &str, there: &dyn Fn(bool, (u16, u8), u8) -> bool| {
         let end = Instant::now() + PATIENCE;
         loop {
             let v = m.read(Bank::Cpu, 0xD000, 0xD015)?;
@@ -132,7 +132,7 @@ pub fn pointer() -> Result<String, String> {
         }
     };
     until(&mut m, "the desk, without a pointer", &|on, _, title| !on && title == 0)?;
-    let mut push = |m: &mut Monitor, switches: u8| m.joystick(2, switches).and_then(|_| m.resume());
+    let push = |m: &mut Monitor, switches: u8| m.joystick(2, switches).and_then(|_| m.resume());
     push(&mut m, 8)?;
     let right = until(&mut m, "the stick to the right", &|on, (x, y), _| on && x > 200 && y == 150)?;
     push(&mut m, 1 | 4)?;

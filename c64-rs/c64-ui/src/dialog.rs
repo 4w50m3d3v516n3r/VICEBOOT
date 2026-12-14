@@ -15,8 +15,8 @@ const ROW: u8 = HEIGHT + 2;
 /// With more lines of text, there is no room to keep what the box covers: 3 KB, see `Layer`.
 const MOST: u8 = 5;
 /// The columns and lines of a button.
-const BUTTON: u8 = 9;
-const BUTTON_HIGH: u8 = 15;
+pub(crate) const BUTTON: u8 = 9;
+pub(crate) const BUTTON_HIGH: u8 = 15;
 
 impl Desk {
     /// Shows a box with a text until somebody presses RETURN (or RUN/STOP, or the space bar).
@@ -108,7 +108,7 @@ fn ask(title: &str, text: &str, buttons: &[&str]) -> u8 {
 }
 
 /// A box with a text in its middle; the chosen one is dark.
-fn button(column: u8, y: u8, text: &str, chosen: bool) {
+pub(crate) fn button(column: u8, y: u8, text: &str, chosen: bool) {
     let turn = if chosen { TURNED } else { 0 };
     paint::fill(column, y, BUTTON, BUTTON_HIGH, 0xFF, 0xFF);
     let inside = BUTTON as u16 * 8;
