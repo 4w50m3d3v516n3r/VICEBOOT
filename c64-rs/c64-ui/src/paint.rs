@@ -3,7 +3,7 @@
 //! Text is put together in the strip, a row of 9 lines, and then written as whole bytes. So nothing is read from the picture,
 //! which lies under the KERNAL, and the old text disappears at the same time.
 
-use c64_mem::VideoLayout;
+use c64_mem::{self as mem, Config, VideoLayout};
 
 include!(concat!(env!("OUT_DIR"), "/font.rs"));
 
@@ -24,6 +24,7 @@ unsafe extern "C" {
     fn c64_ui_cells(to: *mut u8, even: u8, odd: u8, n: u8);
     fn c64_ui_darken(to: *mut u8, dots: u8, n: u8);
     fn c64_ui_clear();
+    fn c64_ui_in(from: *const u8, to: *mut u8, n: u8);
     /// 9 lines of 40 bytes.
     static mut c64_ui_strip: [u8; HEIGHT as usize * COLUMNS as usize];
 }
@@ -91,11 +92,50 @@ pub(crate) fn width(text: &str) -> u16 {
     let text = text.as_bytes();
     let mut n = 0;
     for i in 0..text.len() {
-        if let Some(l) = letter(text, i) {
-            n += WIDTHS.get(l).copied().unwrap_or(0) as u16 + 1;
-        }
+        n += letter_width(text, i) as u16;
     }
     n
+}
+
+/// With the empty dot behind it. 0: no letter begins at this byte.
+fn letter_width(text: &[u8], i: usize) -> u8 {
+    match letter(text, i) {
+        Some(l) => WIDTHS.get(l).copied().unwrap_or(0) + 1,
+        None => 0,
+    }
+}
+
+/// Cuts a text in two: what fits into a line of this many dots, and the rest. It is cut at a space (which disappears), or,
+/// if the first word alone is too long, inside of that.
+pub(crate) fn cut(text: &str, dots: u16) -> (&str, &str) {
+    let bytes = text.as_bytes();
+    let (mut x, mut space, mut end) = (0, 0, bytes.len());
+    for (i, c) in bytes.iter().enumerate() {
+        if *c == b' ' {
+            space = i;
+        }
+        x += letter_width(bytes, i) as u16;
+        // The empty dot behind the last letter may be outside. A space there is a good end.
+        if x > dots + 1 && *c != b' ' {
+            end = i;
+            break;
+        }
+    }
+    let next = if end == bytes.len() {
+        end
+    } else if space != 0 {
+        end = space;
+        end + 1
+    } else {
+        end = end.max(1);
+        end
+    };
+    let part = |from: usize, to: usize| {
+        // SAFETY: cut where a character begins: at a space, or where `letter_width` has found one (it gives 0 inside of them, and
+        // then the line can't become too long there).
+        unsafe { core::str::from_utf8_unchecked(bytes.get(from..to).unwrap_or(&[])) }
+    };
+    (part(0, end), part(next, bytes.len()))
 }
 
 /// Empties the strip.
@@ -151,4 +191,71 @@ pub(crate) fn frame(column: u8, y: u8, width: u8, height: u8) {
     darken(column + width, y + 2, height, 0xC0);
     darken(column, y + height, 2, 0x3F);
     fill(column + 1, y + height, width - 1, 2, 0xFF, 0xFF);
+}
+
+/// Where the next layer is kept: the RAM under the I/O chips behind the colours, 3 KB.
+const KEEP: u16 = 0xD400;
+const KEEP_END: u16 = 0xE000;
+static mut KEPT: u16 = KEEP;
+
+/// A part of the picture with what was there before. `close` puts that back. Layers lie on each other: the one opened last
+/// is closed first.
+pub(crate) struct Layer {
+    column: u8,
+    y: u8,
+    width: u8,
+    height: u8,
+}
+
+impl Layer {
+    /// For a [`frame`] of this size: it keeps what the shadow covers, too.
+    pub fn open(column: u8, y: u8, width: u8, height: u8) -> Layer {
+        let layer = Layer { column, y: y.min(200), width: (width + 1).min(COLUMNS.saturating_sub(column)), height: (height + 2).min(200u8.saturating_sub(y)) };
+        // SAFETY: only this and `close` use it, one after the other.
+        let at = unsafe { KEPT };
+        assert!(at + layer.size() <= KEEP_END, "ui: too many boxes on each other, there is no room to keep what they cover");
+        layer.copy(at, true);
+        unsafe { KEPT = at + layer.size() };
+        frame(column, y, width, height);
+        layer
+    }
+
+    pub fn close(self) {
+        // SAFETY: as above.
+        let at = unsafe { KEPT } - self.size();
+        self.copy(at, false);
+        unsafe { KEPT = at };
+    }
+
+    fn size(&self) -> u16 {
+        self.width as u16 * self.height as u16
+    }
+
+    /// Some lines at once, up to 200 bytes: switching the memory takes as long as copying 30. Interrupts wait meanwhile, for
+    /// 7,500 cycles at most (200 x 34, and 80 for each line): a third of a picture.
+    fn copy(&self, mut at: u16, keep: bool) {
+        let mut dots = place(self.column, self.y.min(199));
+        let some = if self.width > 25 { 4 } else { 8 };
+        let mut left = self.height;
+        while left != 0 {
+            let lines = left.min(some);
+            left -= lines;
+            mem::with(Config::AllRam, || {
+                for _ in 0..lines {
+                    // SAFETY: from the picture to the RAM behind the colours, or back; both inside of their areas.
+                    unsafe {
+                        if keep { c64_ui_in(dots as *const u8, at as *mut u8, self.width) } else { c64_ui_out(at as *const u8, dots as *mut u8, self.width, 0) }
+                    }
+                    at += self.width as u16;
+                    dots = next_line(dots);
+                }
+            });
+        }
+    }
+}
+
+/// Nothing is covered: for a new desk.
+pub(crate) fn forget_layers() {
+    // SAFETY: see `Layer::open`.
+    unsafe { KEPT = KEEP };
 }

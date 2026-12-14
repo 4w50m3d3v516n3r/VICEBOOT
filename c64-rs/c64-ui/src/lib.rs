@@ -8,6 +8,9 @@
 #![no_std]
 
 mod desk;
+mod dialog;
+mod menu;
 mod paint;
 
 pub use desk::Desk;
+pub use menu::{Entry, Menu};

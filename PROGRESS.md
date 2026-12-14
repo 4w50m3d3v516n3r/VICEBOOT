@@ -604,7 +604,10 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [ ] **S7c a desktop like GEOS** (from 2026-12-14, ADR 0056): crate `c64-ui` (`c64::ui`). So far: the desk with its bar, one
     window, text with our own proportional font (all of it under the KERNAL and the I/O chips, so programs lose only code and
     font). Tests: `ui_paint` (each letter with all 8 shifts against the font's source, what must not change, times), example
-    `desk`. **Missing:** menus, dialog boxes, buttons, the pointer, forms, lists, the demo program.
+    `desk`. Then menus that drop down (`Desk::choose`) and boxes (`message`, `confirm`), with the keyboard: `ui_menu` types
+    keys and compares the whole picture before and after; picture test `ui_box` on three machines. A menu opens and closes
+    in 0.2 s (the goal, 0.1 s for opening, is missed).
+    **Missing:** the pointer, forms, lists, the demo program.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

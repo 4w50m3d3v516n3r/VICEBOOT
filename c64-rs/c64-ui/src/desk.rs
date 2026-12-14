@@ -11,7 +11,7 @@ const TOP: u8 = 22;
 const WIDE: u8 = 37;
 const HIGH: u8 = 170;
 /// The title bar of a window or box, with the line below it.
-const TITLE: u8 = 15;
+pub(crate) const TITLE: u8 = 15;
 /// The lines of a row of text in the window.
 const ROW: u8 = 11;
 
@@ -44,9 +44,11 @@ impl Desk {
         for row in 0..25 {
             mem::ram_copy_in(PLACE.screen() + row * 40, &[(Color::Black as u8) << 4 | Color::White as u8; 40]);
         }
+        paint::forget_layers();
         paint::fill(0, BAR, 40, 200 - BAR, 0xAA, 0x55);
         paint::clear();
-        paint::text(8, 320, name);
+        // To the right: the menus are at the left.
+        paint::text(312u16.saturating_sub(paint::width(name)), 320, name);
         paint::show(0, 0, 40, 3, 2, 0);
         paint::fill(0, BAR - 1, 40, 1, 0xFF, 0xFF);
         vic::BORDER.write(Color::LightGray);
@@ -86,7 +88,7 @@ impl Desk {
 }
 
 /// The stripes with the title in the middle, for a frame with this place and width.
-fn title_bar(column: u8, y: u8, width: u8, title: &str) {
+pub(crate) fn title_bar(column: u8, y: u8, width: u8, title: &str) {
     for line in [3, 5, 7, 9, 11] {
         paint::fill(column, y + line, 1, 1, 0x9F, 0x9F);
         paint::fill(column + 1, y + line, width - 2, 1, 0xFF, 0xFF);

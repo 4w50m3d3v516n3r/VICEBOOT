@@ -188,3 +188,25 @@ c64_ui_darken:
 .Lnext: dex                     ; 2
         bne     .Ldown          ; 3 = 64 for a line
         rts                     ; 6
+
+        .section .text.c64_ui_in,"ax",@progbits
+        .globl  c64_ui_in
+; void c64_ui_in(const u8 *from, u8 *to, u8 n)
+; n bytes (1 to 40) of a line of the picture to a place where they lie one after the other. The caller has switched all
+; memory to RAM. The way back is c64_ui_out.
+c64_ui_in:
+        tax                     ; 2
+        ldy     #0              ; 2
+.Lread: lda     (__rc2),y       ; 5
+        sta     (__rc4),y       ; 6
+        iny                     ; 2
+        lda     __rc2           ; 3  Y went on by 1, so 7 more
+        clc                     ; 2
+        adc     #7              ; 2
+        sta     __rc2           ; 3
+        bcc     .Lread_page     ; 3/2
+        inc     __rc3           ; 5
+.Lread_page:
+        dex                     ; 2
+        bne     .Lread          ; 3 = 31 for a byte
+        rts                     ; 6

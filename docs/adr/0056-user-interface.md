@@ -1,6 +1,7 @@
 # ADR 0056: A user interface for business programs (`c64-ui`)
 
-Status: **being built** (design from 2026-12-14). Done: the desk, a window, text. The rest is a plan.
+Status: **being built** (design from 2026-12-14). Done: the desk, a window, text, menus, boxes with
+questions, all with the keyboard. The rest is a plan.
 
 ## The question
 
@@ -88,11 +89,21 @@ A crate `c64-ui`, as `c64::ui`.
 So a letter needs 1,200 cycles instead of the 3,100 of `Canvas::text`, and a window full of text two thirds of a second.
 The first version had the loops for areas, the shadow and the empty strip in Rust.
 
+| With the keyboard (`ui_menu`) | |
+|---|---|
+| a menu with three entries opens and closes | 198,500 (0.2 s; 240,100 when each line switched the memory) |
+| one entry further down | 51,800 (0.05 s) |
+| a question opens and closes | 390,900 (0.4 s) |
+
+The goal was to open a menu in under 0.1 s. It isn't reached: most of the time goes into the text of the entries.
+
+What a box covers must fit into the 3 KB at $D400. So a question has at most 5 lines of text (about 190 letters).
+
 ## To be measured before this is accepted
 
 - The size of a program with a database, a form and a list. The goal: the inventory demo on two drives fits, with 12 blocks
   of `Memory` and 2 KB for the stack.
 - The memory each kind of field needs, for the table SPEC asks for.
 - Whether the RAM under the I/O chips and at $FF40 is really free with `mem::prepare!`, `SidTune` and the database.
-- The time for a full window of text, for opening a menu and for closing it (goal: a menu in under 1/10 s).
+- The pointer: none of it is written yet.
 - How long a key takes in a form, and a row in `ui::browse`.
