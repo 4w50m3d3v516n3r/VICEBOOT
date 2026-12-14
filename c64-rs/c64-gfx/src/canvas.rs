@@ -25,7 +25,8 @@ unsafe extern "C" {
 /// A good place for a second picture, for [`Canvas::double`]: the dots at $A000, the colours at $8C00.
 ///
 /// It is free as long as your program ends below $8C00, 33 KB, and you haven't claimed the memory there
-/// ([`mem::claim`](c64_mem::claim) begins right behind the program).
+/// ([`mem::claim`](c64_mem::claim) begins right behind the program). A `SidTune` at $A000 needs another place, or this
+/// picture does.
 ///
 /// ```ignore
 /// let mut canvas = Canvas::hires(Color::White, Color::Black);
@@ -557,6 +558,7 @@ impl Canvas {
             mem::ram_copy_out(self.place.screen() + at, &mut line);
             mem::ram_copy_in(second.screen() + at, &line);
         }
+        mem::set_pictures([Some(self.place), Some(second)]);
         self.shown = Some(core::mem::replace(&mut self.place, second));
         self.clear();
     }

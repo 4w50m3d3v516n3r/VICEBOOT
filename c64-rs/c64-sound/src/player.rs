@@ -11,6 +11,9 @@ unsafe extern "C" {
     static mut c64_sound_over: u8;
     fn c64_sound_tick();
     fn c64_sound_reset(ntsc: bool);
+    static mut c64_sound_music: u8;
+    static mut c64_sound_volume: u8;
+    fn c64_sound_kernal_timer();
 }
 
 /// The SID's numbers for B6 to A#7, on PAL and NTSC; each octave lower is half of it.
@@ -124,8 +127,35 @@ fn wish(w: Wish) {
     }
 }
 
+/// For `sidtune.rs`: waits until the player has done everything it was told, so that nothing of it comes after the
+/// new music. A 60th of a second at most; not for ever, if somebody has stopped timer A.
+pub(crate) fn wait_for_player() {
+    for _ in 0..20000u16 {
+        if shared!(RESERVED) == shared!(c64_sound_done) {
+            break;
+        }
+    }
+}
+
+/// For `sidtune.rs`: for the program, a tune plays from now on.
+pub(crate) fn begin_music() {
+    critical(|| shared!(STARTED, shared!(STARTED).wrapping_add(1)));
+}
+
+/// The program ends, with IRQs blocked.
+fn end() {
+    // SAFETY: the player doesn't run any more.
+    unsafe {
+        if c64_sound_music != 0 {
+            c64_sound_music = 0;
+            c64_sound_kernal_timer();
+        }
+    }
+    sid::clear();
+}
+
 /// The first call switches the player on.
-fn start_player() {
+pub(crate) fn start_player() {
     if c64_irq::has_background() {
         return;
     }
@@ -136,8 +166,10 @@ fn start_player() {
     unsafe { c64_sound_reset(!c64_kernal::is_pal()) };
     sid::clear();
     sid::set_volume(15);
+    // SAFETY: as above.
+    unsafe { (c64_sound_music, c64_sound_volume) = (0, 15) };
     // SAFETY: it is made for this.
-    unsafe { c64_irq::set_background(c64_sound_tick, sid::clear) };
+    unsafe { c64_irq::set_background(c64_sound_tick, end) };
 }
 
 /// Plays a sound effect, beside everything else. The program goes on at once.
@@ -145,6 +177,8 @@ fn start_player() {
 /// It takes a voice by itself: a free one if there is one, otherwise one of the tune's (that of its last part first, so
 /// write the melody as the first one), otherwise the one whose effect is over first. Notes of [`start_note`] are
 /// never interrupted. More than five in the same 60th of a second are too many: the rest is left out.
+/// While a [`SidTune`](crate::SidTune) plays, effects are heard only if it plays
+/// [`with_effects`](crate::SidTune::with_effects).
 ///
 /// ```ignore
 /// sound::play(Effect::LASER);
@@ -233,6 +267,9 @@ pub fn is_tune_playing() -> bool {
 
 /// The loudness of everything, 0 (silent) to 15. It begins with 15.
 ///
+/// (A [`SidTune`](crate::SidTune) sets it as it likes, many times per second, unless it plays
+/// [`with_effects`](crate::SidTune::with_effects).)
+///
 /// Panics above 15.
 ///
 /// ```ignore
@@ -247,6 +284,7 @@ pub fn is_tune_playing() -> bool {
 pub fn set_volume(volume: u8) {
     assert!(volume < 16, "sound::set_volume: the volume goes from 0 to 15");
     start_player();
+    shared!(c64_sound_volume, volume);
     sid::set_volume(volume);
 }
 

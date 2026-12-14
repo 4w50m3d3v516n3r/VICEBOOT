@@ -575,7 +575,13 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     (`notes!`), instruments. The player is 6502 assembly and runs beside the program, 60 times per second on PAL and NTSC; raster
     interrupts stay on time (`machine_sound`, `sound_background`, `sound_ram`, `sound_fail`). Examples `music_box`, `sound_board`.
     Not tested: nobody has listened to it yet; a real C64.
-  - [ ] S6e SID tunes (PSID files, GoatTracker and SID-Wizard exports)
+    Full QEMU suite on 748619b: 305 of 305, pushed.
+  - [x] **S6e SID tunes** (2026-12-14, ADR 0053): `SidTune::new(include_bytes!("music.sid")).play()`, also `.prg` exports; several
+    songs, PAL and NTSC speeds, `with_effects()` for sound effects beside the music. The compiler checks the file; at run time nothing
+    is overwritten (program, `claim`, pictures). Example `sid_player` with a tune of our own; `tools/make_sid.py` builds `.sid` files
+    from assembly. Tests `machine_sidtune`, `machine_sidtune_effects`, `sound_sidtune_*` (7), `gfx_keep`.
+    **Not tested: no file that GoatTracker or SID-Wizard itself has written** (their formats come from their manuals), nobody has
+    listened to it yet, no real C64.
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.

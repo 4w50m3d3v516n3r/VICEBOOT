@@ -28,6 +28,16 @@
 //! leaves one free for effects. If all are busy, an effect borrows the voice of a tune's last part, and gives it back
 //! afterwards.
 //!
+//! # Music from a music program
+//!
+//! Whole songs are written in a music program, a "tracker", with effects that go far beyond notes. A [`SidTune`]
+//! plays its file:
+//!
+//! ```text
+//! static MUSIC: SidTune = SidTune::new(include_bytes!("music.sid"));
+//! MUSIC.play();
+//! ```
+//!
 //! # Good to know
 //!
 //! - It sounds the same on every C64: the SID of an American one (NTSC) runs 4 % faster, and the tones are
@@ -49,8 +59,10 @@
 
 mod notes;
 mod player;
+mod sidtune;
 
 pub use notes::{Effect, Instrument, Note, Part, Step, Tune, Wave};
 #[doc(hidden)]
 pub use notes::{count_notes, parse_notes};
 pub use player::{end_note, is_tune_playing, play, play_tune, set_volume, start_note, stop, stop_tune};
+pub use sidtune::{SidText, SidTune};

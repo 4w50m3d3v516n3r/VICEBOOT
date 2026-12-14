@@ -110,3 +110,15 @@ GPL-2.0, compatible with our GPL-2.0 VICE port anyway).
 | What | Source | License | Used for |
 |---|---|---|---|
 | GNU General Public License, version 2 (text) | https://www.gnu.org/licenses/gpl-2.0.txt (fetched 2026-12-07, 338 lines) | verbatim copying allowed (FSF) | root `LICENSE` (ADR 0004 addendum 1) |
+
+## SID files and music programs (ADR 0053), checked 2026-12-14
+
+Read for the file format and how the exported players are called; no code and no music copied. The test tune and the
+example's tune are our own.
+
+| What | Source | License | Used for |
+|---|---|---|---|
+| HVSC "SID file format" | https://kohina.duckdns.org/HVSC/C64Music/DOCUMENTS/SID_file_format.txt (HTTP 200) | no licence stated (document) | The header of PSID version 1 to 4 and RSID, the meaning of `speed`, `flags` and the SID addresses |
+| GoatTracker 2.72 `readme.txt` | https://raw.githubusercontent.com/leafo/goattracker2/master/readme.txt (HTTP 200) | GPL-2.0 (program) | Start = init, start + 3 = play; start address and two zero page addresses are chosen at the export (F9) |
+| SID-Wizard 1.9 user manual | https://raw.githubusercontent.com/anarkiwi/sid-wizard/HEAD/native/manuals/SID-Wizard-1.9-UserManual.txt (HTTP 200) | "WTF-licensed" by its README | Start = init, start + 3 = play; SID-Maker asks for the address |
+| sidreloc | https://www.linusakesson.net/software/sidreloc/index.php (HTTP 200) | MIT | Recommended in the documentation: moves finished tunes to another address. Not used by us, not tried |

@@ -340,11 +340,16 @@ pub fn show_text() {
     vic::wait_line(vic::LAST_LINE + 1);
     c64_irq::set_mode(Mode::Text);
     VideoLayout::START.apply();
+    mem::set_pictures([None; 2]);
 }
 
 pub(crate) fn check(place: VideoLayout) {
     let dots = place.chars();
     assert!(dots & 0x1FFF == 0 && dots & 0x7FFF != 0, "gfx: this place is for text. One for a picture is made with VideoLayout::bitmap");
+    assert!(
+        !mem::is_kept(dots, SIZE_DOTS) && !mem::is_kept(place.screen(), SIZE_SCREEN),
+        "gfx: a SidTune lies where this picture belongs. Take another place for the picture, or let the music program write the tune for another address"
+    );
 }
 
 /// Whether writing to `place` changes what is on the screen now.

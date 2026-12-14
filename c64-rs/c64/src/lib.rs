@@ -107,7 +107,7 @@ pub use c64lib_text::tiles;
 ///   [`Map`](tiles::Map), [`View`](tiles::View), [`Copper`](copper::Copper),
 ///   [`Picture`](gfx::Picture), [`Canvas`](gfx::Canvas) with its [`Pen`](gfx::Pen), [`Actor`](gfx::Actor) with its
 ///   [`Shapes`](gfx::Shapes), [`Characters`](gfx::Characters), [`Effect`](sound::Effect),
-///   [`Note`](sound::Note), [`Instrument`](sound::Instrument) with its [`Wave`](sound::Wave), [`Tune`](sound::Tune) and [`Part`](sound::Part);
+///   [`Note`](sound::Note), [`Instrument`](sound::Instrument) with its [`Wave`](sound::Wave), [`Tune`](sound::Tune) and [`Part`](sound::Part), [`SidTune`](sound::SidTune);
 /// - the clock speeds [`PAL_HZ`](crate::sys::cpu::PAL_HZ) and
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page).
@@ -116,7 +116,7 @@ pub mod prelude {
     pub use crate::{breakpoint, print, println};
     pub use c64_gfx::{Actor, Canvas, Characters, Pen, Picture, Shapes};
     pub use c64_irq::Raster;
-    pub use c64_sound::{Effect, Instrument, Note, Part, Tune, Wave, notes};
+    pub use c64_sound::{Effect, Instrument, Note, Part, SidTune, Tune, Wave, notes};
     pub use c64_kernal::file::File;
     pub use c64_kernal::keyboard::Key;
     pub use c64_kernal::{Float, raw};

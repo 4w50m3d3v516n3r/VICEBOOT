@@ -46,6 +46,21 @@ fn on_time() {
     let (from2, to2) = (EARLIEST.get(), LATEST.get());
     log!("line {} to {}, with music {} to {} ... ", from, to, from2, to2);
     assert!(to2 <= to + 1 && from2 >= from);
+
+    // A tune from a file: 4000 cycles per call, 60 lines. Only while it starts, interrupts are blocked.
+    static SID: SidTune = SidTune::new(include_bytes!("../../tunes/test.sid")).with_effects();
+    SID.play_song(4);
+    vic::wait_frames(2);
+    EARLIEST.set(255);
+    LATEST.set(0);
+    for _ in 0..40 {
+        sound::play(Effect::LASER);
+        vic::wait_frames(10);
+    }
+    let (from3, to3) = (EARLIEST.get(), LATEST.get());
+    log!("a SID tune {} to {} ... ", from3, to3);
+    assert!(to3 <= to + 1 && from3 >= from);
+    sound::stop();
 }
 
 /// Wishes from the program and a handler that interrupts it and the player.

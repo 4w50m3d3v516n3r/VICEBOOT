@@ -156,7 +156,7 @@ pub(crate) fn place_text() -> bool {
     }
     assert!(!vic::CONTROL1.read().contains(Control1::BITMAP), "Characters: there is a picture on the screen. Call gfx::show_text() before");
     assert!(sprites::used() <= 32, "Characters: there are so many sprite shapes in memory that they lie where the characters belong. Up to 32 are possible with them, see Shapes");
-    assert!(!mem::is_claimed(TEXT_PLACE.screen(), 1000), "Characters: mem::claim has given the memory at $C000 away already. Claim less");
+    assert!(!mem::is_claimed(TEXT_PLACE.screen(), 1000), "Characters: mem::claim has given the memory at $C000 away already, or a SidTune lies there. Claim less, or let the music program write the tune for $A000");
     mem::copy_char_rom(CharSet::LowerUpper, TEXT_PLACE.chars());
     let mut line = [0; 40];
     for at in (0..1000).step_by(40) {

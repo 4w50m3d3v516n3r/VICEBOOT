@@ -148,6 +148,7 @@ macro_rules! log {
 /// one right after the other. VICE records every SID write
 /// (`-sounddev dump`); the SID's registers are write-only, so this is the
 /// only way to see what reached them. Call it right before the writes.
+/// It takes its time, about 9 ms per value: if something plays in the background, it goes on meanwhile.
 ///
 /// ```ignore
 /// fn sets_the_volume() {

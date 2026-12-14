@@ -696,7 +696,8 @@ fn route_timer_a() {
 }
 
 /// For `c64-sound`: calls `f` 60 times per second, on PAL and NTSC, with interrupts allowed: it delays no raster
-/// interrupt. `f` is assembly: A, X and Y are free, everything else it uses it must save itself. `end` is called when that
+/// interrupt. `f` is assembly: A, X and Y are free, everything else it uses it must save itself. With
+/// carry set at its end the KERNAL has its turn, too. `end` is called when that
 /// stops, with interrupts blocked: in [`uninstall`], so also at the end of the program.
 ///
 /// # Safety

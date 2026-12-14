@@ -225,7 +225,8 @@ c64_irq_exit:
 
 ; The background routine (c64-sound's player), 60 times per second on PAL and NTSC. It comes here in
 ; place of the KERNAL's handler, with IRQs allowed: raster interrupts stay on time however long it
-; takes. It is assembly: A, X and Y are free, what else it uses it saves itself. If one is still
+; takes. It is assembly: A, X and Y are free, what else it uses it saves itself. It may make timer
+; A faster, and leaves the KERNAL out with carry clear: so that one still gets its 60 per second. If one is still
 ; running when the next one comes (handlers took all the time), that one is left out.
 c64_background_entry:
         lda     c64_background_busy ; 4
@@ -233,6 +234,8 @@ c64_background_entry:
         inc     c64_background_busy ; 6
         jsr     .Lbackground    ; 6
         dec     c64_background_busy ; 6
+        bcs     .Lbackground_done ; 3
+        jmp     c64_irq_exit    ; 3
 .Lbackground_done:
         jmp     (c64_background_next) ; 5
 .Lbackground:

@@ -115,12 +115,34 @@ c64_sound_reset:
         sty     ntsc            ; 4
         rts                     ; 6
 
+; --- A tune from a music program (sidtune.rs). It isn't in the block above: c64_sound_reset has no room.
+        .section .bss.c64_sound_music,"aw",@nobits
+        .globl  c64_sound_music, c64_sound_play, c64_sound_count, c64_sound_every, c64_sound_effects
+        .globl  c64_sound_period, c64_sound_clock, c64_sound_kernal, c64_sound_ghost, c64_sound_volume
+c64_sound_music: .zero 1        ; not 0: it plays, and timer A runs at its speed
+c64_sound_play: .zero 2         ; its routine for the next moment of music
+c64_sound_count: .zero 1        ; ticks until then
+c64_sound_every: .zero 1        ; it is called in every one of so many ticks (1 or 2)
+c64_sound_effects: .zero 1      ; not 0: it writes to c64_sound_ghost, and effects may take voices
+c64_sound_period: .zero 2       ; clock cycles of a tick
+c64_sound_kernal: .zero 2       ; those of the KERNAL's, 60 per second
+c64_sound_clock: .zero 2        ; cycles since the last of 60
+c64_sound_volume: .zero 1       ; what the program has set
+c64_sound_ghost: .zero 25       ; stands for $D400 to $D418
+
 ; --- The tick. A, X and Y are free; whoever uses __rc2 to __rc5 saves them.
-; Nothing to do: 80 cycles; measured with everything around it (interrupt, c64-irq): 222.
+; Nothing to do: 87 cycles; with everything around it (interrupt, c64-irq) 232: 222 were measured, and 10 counted
+; for the question whether a SidTune plays, which came later.
 ; A tune with three voices: 560 on average.
         .section .text.c64_sound_tick,"ax",@progbits
         .globl  c64_sound_tick
 c64_sound_tick:
+        lda     c64_sound_music ; 4
+        beq     .Lsixty         ; 3
+        jsr     .Lmusic         ; 6
+        bcs     .Lsixty         ; 3
+        rts                     ; 6  not one of the 60 per second
+.Lsixty:
 ; 1. The wishes, in their order.
 .Lwishes:
         lda     c64_sound_done  ; 4
@@ -168,7 +190,7 @@ c64_sound_tick:
 .Lnext: inx                     ; 2
         cpx     #3              ; 2
         bne     .Lvoice         ; 3
-        rts                     ; 6
+        rts                     ; 6  carry set: now the KERNAL
 
 .Lready:                        ; RESTING or WAITING, and the time is over
         cmp     #WAITING        ; 2
@@ -315,6 +337,13 @@ c64_sound_tick:
 
 ; --- The wish in slot Y (also in tmp), its kind in A.
 .Lfulfil:
+        ldx     c64_sound_music ; 4
+        beq     .Lall           ; 3
+        ldx     c64_sound_effects ; 4
+        bne     .Lall           ; 3
+        cmp     #TUNE           ; 2
+        bcc     .Lr2            ; 2  the music has all voices
+.Lall:
         cmp     #START          ; 2
         bcc     .Lplay          ; 2
         beq     .Lstart         ; 2
@@ -324,6 +353,7 @@ c64_sound_tick:
         jmp     .Lnew_tune      ; 3
 
 .Lsilence:
+        jsr     .Lend_music     ; 6
         ldx     #0              ; 2
         stx     parts           ; 4
 .Ls1:   jsr     .Lrest          ; 6
@@ -337,7 +367,9 @@ c64_sound_tick:
 .Lend:  ldx     c64_sound_slots+1,y ; 4
         lda     state,x         ; 4
         cmp     #HELD           ; 2
-        beq     .Lfade          ; 3
+        bne     .Lnot_held      ; 3
+        jmp     .Lfade          ; 3
+.Lnot_held:
         cmp     #WAITING        ; 2
         bne     .Lr2            ; 3
         lda     s_ticks,x       ; 4
@@ -351,7 +383,12 @@ c64_sound_tick:
 .Lstart:
         ldx     c64_sound_slots+1,y ; 4
 .Leffect:
-        jsr     .Lbegin         ; 6
+        lda     c64_sound_music ; 4
+        beq     .Lours          ; 3
+        lda     state,x         ; 4
+        bne     .Lours          ; 3
+        jsr     .Lrest          ; 6  the music has used it: its envelope isn't at zero
+.Lours: jsr     .Lbegin         ; 6
         ldy     tmp             ; 4
         lda     #0              ; 2
         sta     of_tune,x       ; 5
@@ -440,6 +477,7 @@ c64_sound_tick:
 
 ; The tune's notes fade.
 .Lend_tune:
+        jsr     .Lend_music     ; 6
         ldx     #0              ; 2
 .Le1:   lda     of_tune,x       ; 4
         beq     .Le2            ; 2
@@ -449,6 +487,120 @@ c64_sound_tick:
         bne     .Le1            ; 3
         lda     #0              ; 2
         sta     parts           ; 4
+        rts                     ; 6
+
+; --- The music from a music program: its next moment, if it is time. 70 cycles, and what the music needs. Carry set:
+; another 60th of a second is over.
+.Lmusic:
+        dec     c64_sound_count ; 6
+        bne     .Lm1            ; 3
+        lda     c64_sound_every ; 4
+        sta     c64_sound_count ; 4
+        jsr     c64_sound_moment ; 6
+        lda     c64_sound_effects ; 4
+        beq     .Lm1            ; 3
+        jsr     .Lghost         ; 6
+.Lm1:   clc                     ; 2
+        lda     c64_sound_clock ; 4
+        adc     c64_sound_period ; 4
+        sta     c64_sound_clock ; 4
+        lda     c64_sound_clock+1 ; 4
+        adc     c64_sound_period+1 ; 4
+        sta     c64_sound_clock+1 ; 4
+        lda     c64_sound_clock ; 4
+        cmp     c64_sound_kernal ; 4
+        lda     c64_sound_clock+1 ; 4
+        sbc     c64_sound_kernal+1 ; 4
+        bcc     .Lr6            ; 3
+        sta     c64_sound_clock+1 ; 4
+        lda     c64_sound_clock ; 4
+        sbc     c64_sound_kernal ; 4  carry is set, and stays so: the whole number is big enough
+        sta     c64_sound_clock ; 4
+        sec                     ; 2
+.Lr6:   rts                     ; 6
+
+; What the music has written goes to the SID, without the voices that we use. 280 cycles.
+        .globl  c64_sound_show
+c64_sound_show:
+.Lghost:
+        ldx     #2              ; 2
+.Lg1:   lda     state,x         ; 4
+        bne     .Lg2            ; 2
+        ldy     offset,x        ; 4
+        .irp    r,6,5,4,3,2,1,0
+        lda     c64_sound_ghost+\r,y ; 4
+        sta     SID+\r,y        ; 5
+        .endr
+.Lg2:   dex                     ; 2
+        bpl     .Lg1            ; 3
+        lda     c64_sound_ghost+21 ; 4
+        sta     SID+21          ; 4
+        lda     c64_sound_ghost+22 ; 4
+        sta     SID+22          ; 4
+        lda     c64_sound_ghost+23 ; 4
+        sta     SID+23          ; 4
+        lda     c64_sound_ghost+24 ; 4
+        and     #$f0            ; 2  the filter's kind
+        ora     c64_sound_volume ; 4  and the program's volume
+        sta     SID+24          ; 4
+        rts                     ; 6
+
+; Calls the music. Where the program has BASIC's ROM on, it makes place for the RAM below: tunes may lie
+; there. (Never switch the KERNAL: interrupts come meanwhile.)
+        .globl  c64_sound_moment
+c64_sound_moment:
+        lda     $01             ; 3
+        pha                     ; 3
+        and     #7              ; 2
+        cmp     #7              ; 2
+        bne     .Lm2            ; 3
+        dec     $01             ; 5
+.Lm2:   jsr     .Lm3            ; 6
+        pla                     ; 4
+        sta     $01             ; 3
+        cld                     ; 2
+        rts                     ; 6
+.Lm3:   jmp     (c64_sound_play) ; 5
+
+; The music ends, if there is one: the timer belongs to the KERNAL again, and the SID to us.
+.Lend_music:
+        lda     c64_sound_music ; 4
+        beq     .Lr6            ; 3
+        lda     #0              ; 2
+        sta     c64_sound_music ; 4
+        sta     SID+23          ; 4  no filter
+        lda     c64_sound_volume ; 4
+        sta     SID+24          ; 4
+        jsr     c64_sound_kernal_timer ; 6
+        ldx     #2              ; 2
+.Lm4:   lda     state,x         ; 4
+        bne     .Lm5            ; 3  an effect goes on
+        jsr     .Lrest          ; 6
+.Lm5:   dex                     ; 2
+        bpl     .Lm4            ; 3
+        rts                     ; 6
+
+; Timer A as the KERNAL wants it, from its next round on.
+        .globl  c64_sound_kernal_timer
+c64_sound_kernal_timer:
+        lda     c64_sound_kernal ; 4  it counts down to 0: one less
+        sec                     ; 2
+        sbc     #1              ; 2
+        sta     $dc04           ; 4
+        lda     c64_sound_kernal+1 ; 4
+        sbc     #0              ; 2
+        sta     $dc05           ; 4
+        rts                     ; 6
+
+; void c64_sound_end_music(void), for the program, with IRQs blocked, before another music begins. No voice is ours
+; afterwards, not even a resting one: the music would be without it, and .Lend_music wouldn't silence it.
+        .globl  c64_sound_end_music
+c64_sound_end_music:
+        jsr     .Lsilence       ; 6
+        lda     #READY          ; 2
+        sta     state           ; 4
+        sta     state+1         ; 4
+        sta     state+2         ; 4
         rts                     ; 6
 
 ; --- Another tune, or none. Rare, so it may take its 1000 cycles.

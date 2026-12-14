@@ -86,6 +86,18 @@ real C64 yet.
   last. Copying 14 bytes with interrupts blocked made raster interrupts up to 3 lines late. *Measured*.
 - **A table per property, the voice in X**: the player in Rust (structures, 16-bit pointers) took 3,300 cycles per tick, the same one in
   assembly 560, with 4 KB less. Write it in Rust first, with tests; then the assembly was right at once. *Measured*.
+- **One timer can serve two speeds**: timer A runs at the tune's speed (50 per second, or 4 times as often), and a sum of its
+  cycles says when the KERNAL's next 60th of a second is over. The KERNAL's clock stays right. *Tested* (`machine_sidtune`).
+- **What timer A counts from can't be read**, only where it is: stop it, set LOAD, read. Needed for tunes that set it
+  themselves. *Tested*.
+- **"Not 0" isn't "busy".** The player's voices rest for 2 ticks after a stop; a tune that began in that time was taken for an
+  effect: its notes hung after `stop_tune`, and its first 50 ms were silent. Only NTSC showed it, where 3 frames are shorter. A longer wait
+  in the test would have hidden it. *Tested* (`stops_at_once`).
+- **BASIC's SQR isn't exact**: SQR(9) isn't 3. Compare with what the same calculation gives without your code. *Tested*.
+- **A tune at `$A000` needs BASIC's ROM out while it plays**, whatever the program has switched in. *Tested*
+  (`sound_sidtune_basic`).
+- **Logging takes time in which music goes on**: 56 values of `expect_sid_writes` take 26 frames. A comparison of "now" looked at
+  the wrong moments and missed an error. Announce later moments. *Measured*.
 
 ## CIA
 

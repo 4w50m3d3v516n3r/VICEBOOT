@@ -3,7 +3,9 @@
 use core::cell::Cell;
 use core::mem::{align_of, size_of};
 
-use crate::{Area, Region, current, high, program_end};
+use c64_sys::vic::{self, Control1};
+
+use crate::{Area, Region, VideoLayout, current, high, program_end};
 
 /// Bytes that [`claim`] leaves for the stack, where the program keeps its local
 /// variables. Printing numbers needs a few hundred bytes of it.
@@ -17,6 +19,67 @@ pub const STACK_RESERVE: u16 = 1024;
 /// The first address of low RAM not claimed yet; 0 = nothing claimed.
 static mut LOW_AT: u16 = 0;
 static mut KERNAL_RAM_TAKEN: bool = false;
+/// What [`keep`] has below the chips: from the first address to the one behind the last. Both 0 = nothing.
+static mut KEPT: (u16, u16) = (0, 0);
+/// Whether [`keep`] has the RAM under the KERNAL.
+static mut HIGH_KEPT: bool = false;
+/// A canvas's two pictures, see [`set_pictures`].
+static mut PICTURES: [Option<VideoLayout>; 2] = [None; 2];
+
+/// Whether two areas have a byte in common. The second one reaches up to `to`, without it.
+fn meets(start: u16, len: u16, from: u32, to: u32) -> bool {
+    (start as u32) < to && from < start as u32 + len as u32
+}
+
+/// For `c64-sound`: things that must lie at a certain address, for as long as the program runs. From now on
+/// [`claim`] gives nothing from there on, and `c64-gfx` draws nothing there. `false`: something else is there.
+#[doc(hidden)]
+pub fn keep(start: u16, len: u16) -> bool {
+    let end = start as u32 + len as u32;
+    let dots = if vic::CONTROL1.read().contains(Control1::BITMAP) { 8000 } else { 2048 };
+    let seen = |p: VideoLayout, dots: u32| meets(start, len, p.screen() as u32, p.screen() as u32 + 1024) || meets(start, len, p.chars() as u32, p.chars() as u32 + dots);
+    // SAFETY: single-threaded.
+    unsafe {
+        let pictures = PICTURES;
+        if seen(VideoLayout::current(), dots) || pictures.into_iter().flatten().any(|p| seen(p, 8000)) {
+            return false;
+        }
+        if start >= 0xE000 {
+            if current().e000() != Area::Ram || start < high::rest().start || end > 0xFFFA || KERNAL_RAM_TAKEN && !HIGH_KEPT {
+                return false;
+            }
+            (KERNAL_RAM_TAKEN, HIGH_KEPT) = (true, true);
+        } else {
+            if start < LOW_AT.max(program_end()) || end > 0xD000 - STACK_RESERVE as u32 {
+                return false;
+            }
+            let (from, to) = KEPT;
+            KEPT = (if to == 0 { start } else { from.min(start) }, to.max(end as u16));
+        }
+    }
+    true
+}
+
+/// Whether [`keep`] has something in this area.
+#[doc(hidden)]
+pub fn is_kept(start: u16, len: u16) -> bool {
+    // SAFETY: single-threaded.
+    let ((from, to), high) = unsafe { (KEPT, HIGH_KEPT) };
+    meets(start, len, from as u32, to as u32) || high && meets(start, len, 0xE000, 0x1_0000)
+}
+
+/// For `c64-gfx`: pictures that [`keep`] mustn't touch though the VIC doesn't show them now.
+#[doc(hidden)]
+pub fn set_pictures(pictures: [Option<VideoLayout>; 2]) {
+    // SAFETY: single-threaded.
+    unsafe { PICTURES = pictures }
+}
+
+/// Where the memory begins that only the stack uses.
+fn stack_end() -> u16 {
+    // SAFETY: single-threaded.
+    unsafe { LOW_AT.max(program_end()).max(KEPT.1) }
+}
 
 /// A piece of memory that belongs to you alone, from [`claim`] or
 /// [`claim_under_kernal`]. Turn it into bytes ([`into_slice`](Block::into_slice)), an
@@ -82,7 +145,9 @@ impl Block {
 pub fn free_low() -> u16 {
     // SAFETY: single-threaded (claims are for the main program, not handlers).
     let at = unsafe { LOW_AT }.max(program_end());
-    (0xD000 - STACK_RESERVE).saturating_sub(at)
+    // SAFETY: as above.
+    let (kept, _) = unsafe { KEPT };
+    (if kept == 0 { 0xD000 - STACK_RESERVE } else { kept }).saturating_sub(at)
 }
 
 /// What [`paint_stack`] fills the free RAM with.
@@ -125,7 +190,7 @@ pub fn paint_stack() {
     // SAFETY: single-threaded; nothing uses the RAM up to the stack pointer.
     // 64 bytes of distance for this function's own calls.
     unsafe {
-        let at = LOW_AT.max(program_end());
+        let at = stack_end();
         let top = stack_pointer() - 64;
         if top > at {
             (at as *mut u8).write_bytes(PAINT, (top - at) as usize);
@@ -146,7 +211,7 @@ pub fn paint_stack() {
 pub fn stack_used() -> u16 {
     // SAFETY: single-threaded; reads RAM below $D000.
     unsafe {
-        let mut at = LOW_AT.max(program_end());
+        let mut at = stack_end();
         while at < 0xD000 && core::ptr::read_volatile(at as *const u8) == PAINT {
             at += 1;
         }
@@ -194,12 +259,12 @@ pub fn try_claim(len: u16) -> Option<Block> {
     }
 }
 
-/// Whether [`claim`] has given away something in this area.
+/// Whether [`claim`] has given away something in this area, or [`keep`] has something there.
 #[doc(hidden)]
 pub fn is_claimed(start: u16, len: u16) -> bool {
     // SAFETY: single-threaded.
     let end = unsafe { LOW_AT };
-    start < end && start.saturating_add(len - 1) >= program_end()
+    start < end && start.saturating_add(len - 1) >= program_end() || is_kept(start, len)
 }
 
 /// Gives you the 8186 bytes under the KERNAL, `$E000`–`$FFF9`, or what

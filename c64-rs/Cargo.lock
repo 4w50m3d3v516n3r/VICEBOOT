@@ -67,6 +67,7 @@ dependencies = [
  "c64",
  "c64-irq",
  "c64-kernal",
+ "c64-mem",
  "c64-sys",
 ]
 
