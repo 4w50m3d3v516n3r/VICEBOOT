@@ -154,6 +154,40 @@ real C64 yet.
 - **A directory with a name (`$:NAME`) is short** and still ends with the free blocks. *Tested*.
 - **Read the drive's message up to its RETURN**, or the next one gets only the rest. *Tested*.
 - A 1541 with the KERNAL's routines: 410 bytes per second. *Tested*.
+- **The bug of relative files, and its cause** (1541; `iec_records_open`, `iec_records_many`). *Tested*, and read in
+  `record.s`, `rel1.s`, `rel4.s` of the DOS. The drive keeps two blocks of the file in memory and believes that the
+  second one follows the first. When it leaves a **changed** block B for B+1 (`nrbuf`), it doesn't read ahead, and the
+  second buffer still holds B. Writing a record that reaches the end of its block is enough, because the drive moves
+  on to the next record by itself. Then:
+  - `P` to a record in B+2 only switches buffers (`posbuf` looks at the link, not at what is in the buffer):
+    reading gives what stands at that place in B, writing **destroys** it.
+  - `P` to a record that goes from B+1 to B+2 finds the data, but looks for its last byte in B: the record comes
+    too short.
+
+  The usual advice, "send `P` twice", cures only the first. What cures both: before the next `P`, one to the
+  record that was just written. Its block isn't active any more, so both are loaded again. It is needed only if
+  something was written and the record reaches the end of its block: `((n-1)*size) % 254 + size >= 254`.
+- **A relative file must not grow while another file is open in the drive.** A 1541 has four buffers, the file
+  needs three, and growing needs more: errors 51 and 66, or written records that were empty. *Tested* (random
+  tests; without the other file, or without growing, all was right). Reading and writing records that exist is fine beside a
+  file that is read or written.
+- **Opening a relative file when buffers are short can hang the drive later**, at the next directory. *Tested* (a
+  second one, then `#`, then `$`). Open it before anything else.
+- **The record size goes as a character behind `,L,`**: 42 (`*`), 58 (`:`) and 63 (`?`) are taken for a part of
+  the name. *Tested* with 27 sizes. Opening with another size than the file's gives error 50. The drive ends the file
+  behind the last whole record in its last block.
+- **`M-R` sends a RETURN behind the bytes**: read on until EOI, or the drive's next message is empty. It counts only
+  within a page. *Tested* (`iec_memory`).
+- **READST only collects**: bit 6 ("last byte") of the message before is still set when the next file sends its
+  first byte. Clear `$90` before TALK, or a loop until EOI ends after one byte. *Tested*.
+- **`UI` resets a 1541** and closes its files; many programs send it to find out what a drive is. `M-R` of `$E5C4`
+  ("1541", "1570", "1571", "V170" for the 1540) and `$A6E7` ("1581"), without bit 7, tells it without side effects.
+  *Tested* with the ROMs of six drives. An SD2IEC answers that like a 1541, so ask it first: `X?` makes it tell its
+  version, for the others it is a syntax error. From its source, *not tested*.
+- **A 1540 works with a C64 only while the screen is off**: its bits are too short for the VIC's bad lines, and the
+  bus hangs. *Tested* (`iec_kind_old`).
+- Records of 37 bytes on a 1541: 0.8 s at random places, 0.13 to 0.16 s each in order, writing 0.9 to 1.0 s; making
+  150 of them 14 s. *Tested*.
 
 ## 6502 and timing
 

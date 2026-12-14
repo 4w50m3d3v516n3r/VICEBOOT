@@ -103,14 +103,35 @@ fn free_number() -> Option<u8> {
     (2..=14).find(|n| (0..open).all(|i| read(0x0259 + i) != *n))
 }
 
+/// For `c64-iec`: how many files are open in this drive.
+#[doc(hidden)]
+pub fn open_in(device: u8) -> usize {
+    // The KERNAL's table again: the devices.
+    (0..read(0x98).min(10) as u16).filter(|i| read(0x0263 + i) == device).count()
+}
+
 impl File {
     fn start(name: &str, mode: &[u8]) -> Result<File, Error> {
         let number = free_number().ok_or(Error::TooManyFiles)?;
         Self::begin(number, number, b"", name, mode)
     }
 
+    /// For `c64-iec`: `before`, the name as the drive wants it, and `mode`; together up to 20 characters.
+    #[doc(hidden)]
+    pub fn special(before: &[u8], name: &str, mode: &[u8]) -> Result<File, Error> {
+        let number = free_number().ok_or(Error::TooManyFiles)?;
+        Self::begin(number, number, before, name, mode)
+    }
+
+    /// For `c64-iec`: the drive, and the file's channel in it.
+    #[doc(hidden)]
+    pub fn place(&self) -> (u8, u8) {
+        (self.device, self.number)
+    }
+
     /// The directory, with only this file. Channel 0: in the form for LOAD.
-    pub(crate) fn directory(name: &str) -> Result<File, Error> {
+    #[doc(hidden)]
+    pub fn directory(name: &str) -> Result<File, Error> {
         let number = free_number().ok_or(Error::TooManyFiles)?;
         Self::begin(number, 0, b"$:", name, b"")
     }

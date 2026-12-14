@@ -559,7 +559,7 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     with sprites, also in the template `demo`; they now begin 8 lines early (`irq_stable_lines`, ADR 0041
     addendum 1). A stable entry after a `Raster::new` one now needs 12 lines, not 11.
     Full QEMU suite on 1d9b346: 272 of 272.
-- [ ] **S6 `c64-gfx`, `c64-sound`.**
+- [x] **S6 `c64-gfx`, `c64-sound`.**
   - [x] **S6a pictures** (2026-12-13, ADR 0049): crate `c64-gfx` (`c64::gfx`): Koala, Advanced Art Studio, Art Studio and
     Doodle, in the program (checked by the compiler) or from disk; example `sunset` (`gfx_picture`, `kernal_disk_picture`).
     Not tested: files from original paint programs, a real C64.
@@ -582,7 +582,14 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     from assembly. Tests `machine_sidtune`, `machine_sidtune_effects`, `sound_sidtune_*` (7), `gfx_keep`.
     **Not tested: no file that GoatTracker or SID-Wizard itself has written** (their formats come from their manuals), nobody has
     listened to it yet, no real C64.
+    Full QEMU suite on e24c987: 320 of 320, pushed.
 - [ ] **S7 `c64-iec`, `c64-data`, `c64-ui`** + the 2-drive business demo app.
+  - [x] **S7a disk drives** (2026-12-14, ADR 0054): crate `c64-iec` (`c64::drive`): `Directory`, `Records` (REL files as a card index),
+    `Sectors`, `all`, `kind`, the drive's memory (`iec_*`, 9 programs). Examples `disk_list`, `address_book`.
+    Found by a random test, then in the drive's DOS: why 1541s mix up records of relative files. `Records` avoids it, and refuses
+    what would confuse the drive (a file that grows beside another open one).
+    Not tested: SD2IEC, 1541 Ultimate, any real drive; records, blocks and directories only with a 1541 in VICE.
+    Quick suite: 192 of 192.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

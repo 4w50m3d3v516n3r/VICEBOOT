@@ -221,8 +221,9 @@ pub fn with_kernal<R>(f: impl FnOnce() -> R) -> R {
 /// [`with_kernal`] without a function of its own: only in functions with
 /// `#[inline(never)]`, which are then always in the memory below the KERNAL. Saves 2 KB in a
 /// program that uses files.
+#[doc(hidden)]
 #[inline(always)]
-pub(crate) fn with_kernal_here<R>(f: impl FnOnce() -> R) -> R {
+pub fn with_kernal_here<R>(f: impl FnOnce() -> R) -> R {
     // `f` stands here only once: it can be big.
     let before = if kernal_is_in() { None } else { Some(enter()) };
     let r = f();

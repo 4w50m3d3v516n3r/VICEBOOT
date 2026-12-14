@@ -251,6 +251,8 @@ something in each: another colour, another speed, another tune.
 | ![melody](c64-sys/examples/melody.png) | **[melody](c64-sys/examples/melody.rs)**: the sound chip plays Beethoven. |
 | ![your_name](c64-kernal/examples/your_name.png) | **[your_name](c64-kernal/examples/your_name.rs)**: the keyboard: the program asks for your name, and you steer a star with the cursor keys. |
 | ![start_counter](c64-kernal/examples/start_counter.png) | **[start_counter](c64-kernal/examples/start_counter.rs)**: a file on the disk: the program knows how many times you have started it. High scores work the same way. |
+| ![disk_list](c64-iec/examples/disk_list.png) | **[disk_list](c64-iec/examples/disk_list.rs)**: which drives are there, and what is on the disk. |
+| ![address_book](c64-iec/examples/address_book.png) | **[address_book](c64-iec/examples/address_book.rs)**: cards with names and towns on the disk. The drive finds number 60 as fast as number 1. |
 | ![sine_wave](c64-kernal/examples/sine_wave.png) | **[sine_wave](c64-kernal/examples/sine_wave.rs)**: numbers with decimals, calculated by the BASIC in the C64's ROM. |
 | ![two_colors](c64-irq/examples/two_colors.png) | **[two_colors](c64-irq/examples/two_colors.rs)**: two background colours at once, with a raster interrupt: the trick behind most C64 games. |
 | ![picture_and_text](c64-irq/examples/picture_and_text.png) | **[picture_and_text](c64-irq/examples/picture_and_text.rs)**: a picture of single dots above, text below. Adventure games look like this. |
@@ -299,6 +301,7 @@ something in each: another colour, another speed, another tune.
 | [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run`, `debug` and `test`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 | [`c64lib-common`](c64lib-common/src/lib.rs) | Characters and sprites drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
+| [`c64-iec`](c64-iec/src/lib.rs) | More from disk drives: directories, card indexes (relative files), single blocks, which drives there are, and programs that run inside a drive (`drive`). |
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |

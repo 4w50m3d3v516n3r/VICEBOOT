@@ -122,3 +122,12 @@ example's tune are our own.
 | GoatTracker 2.72 `readme.txt` | https://raw.githubusercontent.com/leafo/goattracker2/master/readme.txt (HTTP 200) | GPL-2.0 (program) | Start = init, start + 3 = play; start address and two zero page addresses are chosen at the export (F9) |
 | SID-Wizard 1.9 user manual | https://raw.githubusercontent.com/anarkiwi/sid-wizard/HEAD/native/manuals/SID-Wizard-1.9-UserManual.txt (HTTP 200) | "WTF-licensed" by its README | Start = init, start + 3 = play; SID-Maker asks for the address |
 | sidreloc | https://www.linusakesson.net/software/sidreloc/index.php (HTTP 200) | MIT | Recommended in the documentation: moves finished tunes to another address. Not used by us, not tried |
+
+## Disk drives (ADR 0054), checked 2026-12-14
+
+Read to find out how a drive that isn't a 1541 answers; no code copied. The 1541's own behaviour comes from `1541-rom-src/`.
+
+| What | Source | License | Used for |
+|---|---|---|---|
+| SD2IEC firmware: `README`, `doscmd.c`, `errormsg.c` | https://raw.githubusercontent.com/iszell/sd2iec/master/README (HTTP 200) | GPL-2.0 | `X?` makes it tell its version; `M-R` of the ROM's drive number is answered as a 1541 does |
+| 1541 Ultimate documentation | https://1541u-documentation.readthedocs.io/en/latest/howto/mm_drive.html | not stated (document) | Its drives are emulated 1541, 1571 or 1581, so they call themselves that |

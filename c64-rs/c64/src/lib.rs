@@ -32,6 +32,7 @@
 //! | move something with the joystick | [`joystick`] |
 //! | let somebody type a name | [`screen::read_line`] |
 //! | save and load files | [`file`](mod@file), [`disk`] |
+//! | show a disk's directory, use several drives | [`drive`] |
 //! | calculate with decimals, draw circles and waves | [`Float`] |
 //! | measure time | [`clock`] |
 //! | wait, so that things don't happen too fast | [`vic::wait_frames`] |
@@ -75,6 +76,8 @@ pub use c64_gfx as gfx;
 #[doc(inline)]
 pub use c64_sound as sound;
 #[doc(inline)]
+pub use c64_iec as drive;
+#[doc(inline)]
 pub use c64_irq as irq;
 #[doc(inline)]
 pub use c64_kernal as kernal;
@@ -97,7 +100,7 @@ pub use c64lib_text::tiles;
 ///
 /// - the modules [`vic`] (picture), [`sid`] (the sound chip), [`cia`] (timers, joystick lines),
 ///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
-///   [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
+///   [`drive`] (directories and more from disk drives), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
 ///   pictures), [`tiles`] (scrolling maps), [`copper`] (colours at chosen lines), [`gfx`] (pictures, drawing, sprites and characters),
 ///   [`sound`] (tunes and sound effects that play by themselves), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
@@ -112,7 +115,7 @@ pub use c64lib_text::tiles;
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, copper, disk, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, sound, tiles, vic};
+    pub use crate::{cia, clock, color_ram, copper, disk, drive, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, sound, tiles, vic};
     pub use crate::{breakpoint, print, println};
     pub use c64_gfx::{Actor, Canvas, Characters, Pen, Picture, Shapes};
     pub use c64_irq::Raster;

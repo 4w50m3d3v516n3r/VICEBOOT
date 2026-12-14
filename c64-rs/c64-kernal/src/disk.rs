@@ -50,6 +50,8 @@ use crate::{petscii, raw, read, with_kernal_here, write};
 ///     Err(Error::NotFound | Error::TooBig | Error::Unfinished) => println!("This isn't our file"),
 ///     // And the rest:
 ///     Err(Error::ReadError) => println!("The disk is damaged"),
+///     // Only with the module `drive`:
+///     Err(Error::RecordSize | Error::NoSuchBlock) => println!("Not our disk"),
 ///     Err(Error::Drive(number)) => println!("The drive says: error {number}"),
 /// }
 /// ```
@@ -82,6 +84,10 @@ pub enum Error {
     TooBig,
     /// The disk is damaged, or the cable.
     ReadError,
+    /// A card index whose cards have another size (`drive::Records`).
+    RecordSize,
+    /// The disk has no such track or sector (`drive::Sectors`).
+    NoSuchBlock,
     /// Any other message of the drive: its number, as in the drive's manual.
     Drive(u8),
 }
@@ -101,6 +107,8 @@ impl fmt::Display for Error {
             Error::BadName => "this file name isn't allowed",
             Error::TooBig => "the file is bigger than the memory for it",
             Error::ReadError => "the disk can't be read here",
+            Error::RecordSize => "the cards in this file have another size",
+            Error::NoSuchBlock => "the disk has no such track or sector",
             Error::Drive(n) => return write!(f, "the drive reports error {n}"),
         })
     }
@@ -190,7 +198,8 @@ pub fn message(buffer: &mut [u8]) -> Result<&str, Error> {
 /// drive to talk that isn't there. But after "listen", with ATN released again, only the
 /// drive that was meant holds the DATA line low: it is ready for a byte. The others have let
 /// go of it after less than a millisecond.
-fn answers(device: u8) -> bool {
+#[doc(hidden)]
+pub fn answers(device: u8) -> bool {
     write(0x90, 0);
     raw::listen(device);
     raw::second(0x6F);
@@ -204,8 +213,9 @@ fn answers(device: u8) -> bool {
     there
 }
 
+#[doc(hidden)]
 #[inline(never)]
-fn message_of(device: u8, buffer: &mut [u8]) -> Result<&str, Error> {
+pub fn message_of(device: u8, buffer: &mut [u8]) -> Result<&str, Error> {
     let n = with_kernal_here(|| {
         if !answers(device) {
             return Err(Error::NoDrive);
@@ -234,7 +244,8 @@ fn message_of(device: u8, buffer: &mut [u8]) -> Result<&str, Error> {
 }
 
 /// The drive's answer: its third number, which is how many files a "scratch" deleted.
-pub(crate) fn status_of(device: u8) -> Result<u8, Error> {
+#[doc(hidden)]
+pub fn status_of(device: u8) -> Result<u8, Error> {
     let mut buffer = [0; 40];
     // "62, FILE NOT FOUND,00,00": each number is made new after a comma.
     let (mut code, mut number, mut comma) = (99, 0u8, 0u8);
@@ -251,10 +262,16 @@ pub(crate) fn status_of(device: u8) -> Result<u8, Error> {
             number = number.wrapping_mul(10).wrapping_add(c - b'0');
         }
     }
-    let third = number;
+    error_of(code).map(|_| number)
+}
+
+/// What the drive's error number means.
+#[doc(hidden)]
+#[inline]
+pub fn error_of(code: u8) -> Result<(), Error> {
     Err(match code {
         // 73: who it is, after switching on.
-        0..=19 | 73 => return Ok(third),
+        0..=19 | 73 => return Ok(()),
         20..=25 | 27..=29 => Error::ReadError,
         26 => Error::WriteProtected,
         // Not 30 to 32: those are about commands.
@@ -270,12 +287,14 @@ pub(crate) fn status_of(device: u8) -> Result<u8, Error> {
 }
 
 /// A letter for the drive: the same for small and capital ones.
-pub(crate) fn name_byte(c: u8) -> u8 {
+#[doc(hidden)]
+pub fn name_byte(c: u8) -> u8 {
     petscii::from_ascii(c.to_ascii_lowercase())
 }
 
 /// Is this a name for one file? `*` is fine where a file is only read.
-pub(crate) fn check_name(name: &str, for_reading: bool) -> Result<(), Error> {
+#[doc(hidden)]
+pub fn check_name(name: &str, for_reading: bool) -> Result<(), Error> {
     let special = |c: u8| matches!(c, b'?' | b',' | b':' | b'=' | b'"' | b'$' | b'@' | b'#') || (c == b'*' && !for_reading) || !(b' '..=b'z').contains(&c);
     if name.is_empty() || name.len() > 16 || name.bytes().any(special) { Err(Error::BadName) } else { Ok(()) }
 }
@@ -309,17 +328,24 @@ fn send(parts: &[&str]) -> Result<u8, Error> {
             }
         }
     }
-    let command = core::hint::black_box(&command);
+    send_bytes(device, command.get(..n).unwrap_or(&[]));
+    status_of(device)
+}
+
+/// A command as it is, at most 41 bytes, not from under the KERNAL. Somebody has to ask for the result afterwards.
+#[doc(hidden)]
+#[inline(never)]
+pub fn send_bytes(device: u8, command: &[u8]) {
+    let command = core::hint::black_box(command);
     with_kernal_here(|| {
         write(0x90, 0);
         raw::listen(device);
         raw::second(0x6F);
-        for c in command.iter().take(n) {
+        for c in command {
             raw::ciout(*c);
         }
         raw::unlsn();
     });
-    status_of(device)
 }
 
 /// How much room is left on the disk, in blocks of 254 bytes. An empty disk of a 1541 has

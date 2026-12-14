@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::c64media::d64;
 use crate::c64rs::target_dir;
 use crate::screenshot::Image;
 use crate::util::{R, cache, mkdirs, root, run};
@@ -27,15 +28,19 @@ use crate::{CaseResult, Results, selected};
 /// How long an example runs before its picture is taken: 2.3 s for the start of the
 /// C64, the rest for the program. Enough for most.
 const CYCLES: u32 = 9_000_000;
-const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000)];
+const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000)];
 /// What somebody types (VICE's notation: `\\x0d` is RETURN).
-const TYPED: &[(&str, &str)] = &[("your_name", "ada\\x0dx"), ("sound_board", "4")];
+const TYPED: &[(&str, &str)] = &[("your_name", "ada\\x0dx"), ("sound_board", "4"), ("address_book", "60\\x0dada lovelace\\x0dlondon\\x0d3\\x0dgrace hopper\\x0dnew york\\x0d60\\x0d")];
 /// What somebody types in the templates.
 const TEMPLATE_KEYS: &[(&str, &str)] = &[("hello", "ada\\x0dx"), ("app", "amilk\\x0dabread\\x0ds")];
 /// The templates start from a disk in a real 1541's time, at 400 bytes per second.
 const TEMPLATE_CYCLES: &[(&str, u32)] = &[("hello", 60_000_000), ("demo", 14_000_000), ("game", 4_200_000), ("app", 130_000_000)];
-/// Examples with an empty disk in drive 8.
-const WITH_DISK: &[&str] = &["start_counter"];
+/// Examples with a disk in drive 8, and its files.
+const WITH_DISK: &[(&str, &[(&str, d64::Kind, usize)])] = &[
+    ("start_counter", &[("other", d64::Kind::Prg, 3)]),
+    ("address_book", &[]),
+    ("disk_list", &[("space race", d64::Kind::Prg, 17_000), ("title picture", d64::Kind::Prg, 10_003), ("levels", d64::Kind::Seq, 4_100), ("letter to ada", d64::Kind::Seq, 1_300), ("high scores", d64::Kind::Seq, 50), ("my font", d64::Kind::Usr, 2_048)]),
+];
 
 /// Crate directories with documentation and examples.
 fn crates() -> Vec<PathBuf> {
@@ -144,11 +149,18 @@ fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
     if let Some((_, keys)) = TYPED.iter().find(|(n, _)| *n == name) {
         more.extend(["-keybuf".into(), keys.to_string()]);
     }
-    if WITH_DISK.contains(&name) {
-        // With one file on it that the example doesn't know.
+    if let Some((_, files)) = WITH_DISK.iter().find(|(n, _)| *n == name) {
         let disk = dir.join(format!("example-{name}.d64"));
-        std::fs::write(&disk, crate::c64media::d64("EXAMPLES", "OTHER", &[0; 3])).map_err(|e| format!("{}: {e}", disk.display()))?;
+        let mut d = d64::Disk::new("examples", "01")?;
+        for (name, kind, bytes) in *files {
+            d.add(name, *kind, &vec![0; *bytes])?;
+        }
+        std::fs::write(&disk, d.image()).map_err(|e| format!("{}: {e}", disk.display()))?;
         more.extend(["-drive8type".into(), "1541".into(), "-drive8truedrive".into(), "-8".into(), disk.display().to_string()]);
+        if name == "disk_list" {
+            // A second drive, without a disk.
+            more.extend(["-drive9type".into(), "1581".into(), "-drive9truedrive".into()]);
+        }
     }
     run_file(&format!("example-{name}"), &prg(name), cycles, &more)
 }
@@ -485,13 +497,14 @@ fn check_snippets() -> Result<String, String> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
         dep("c64-irq"),
         dep("c64-gfx"),
         dep("c64-sound"),
+        dep("c64-iec"),
         dep("c64-kernal"),
         dep("c64lib-common"),
         dep("c64lib-copper64"),
@@ -685,7 +698,7 @@ fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Optio
 
 fn check_docs() -> Result<String, String> {
     let doc = build_docs()?;
-    const CRATES: [&str; 10] = ["c64", "c64_gfx", "c64_sound", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
+    const CRATES: [&str; 11] = ["c64", "c64_gfx", "c64_iec", "c64_sound", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
     for c in CRATES {
         if !doc.join(c).join("index.html").exists() {
             return Err(format!("no page for {c}"));

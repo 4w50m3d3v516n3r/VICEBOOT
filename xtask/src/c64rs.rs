@@ -21,20 +21,32 @@ const LIMIT_CYCLES: &str = "20000000";
 const LIMIT_CYCLES_LONG: &str = "300000000";
 
 fn limit_cycles(program: &str) -> &'static str {
-    if program.starts_with("kernal_disk") || program.starts_with("gfx_") || program.starts_with("sound_") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
+    if has_disks(program) || program.starts_with("gfx_") || program.starts_with("sound_") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
 }
 
-/// The disks for programs named `kernal_disk*`, made new for every run: drive 8 with one
+/// Programs with disk drives.
+fn has_disks(program: &str) -> bool {
+    program.starts_with("kernal_disk") || program.starts_with("iec_")
+}
+
+/// The disks for programs named `kernal_disk*` and `iec_*`, made new for every run: drive 8 with one
 /// file, `TEST`; drive 9 with only 5 free blocks, or no disk for `kernal_disk_ram`; drive 10
-/// write-protected (VICE: an image that can't be written). There is no drive 11. Gives the paths and x64sc's options.
+/// write-protected (VICE: an image that can't be written). There is no drive 11. `iec_kind` and `iec_kind_old` have
+/// drives of other kinds. Gives the paths and x64sc's options.
 fn disks(program: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
-    if !program.starts_with("kernal_disk") {
+    if !has_disks(program) {
         return Ok((Vec::new(), Vec::new()));
     }
     // The file: load address $1234, then 300 bytes.
     let file: Vec<u8> = [0x34, 0x12].into_iter().chain((0..300u16).map(|i| (i * 7) as u8)).collect();
     let (mut paths, mut args) = (Vec::new(), Vec::new());
-    for n in 8..=10 {
+    // x64sc's numbers; 1542 is the 1541-II.
+    let kinds: &[&str] = match program {
+        "iec_kind" => &["1541", "1571", "1581", "1570"],
+        "iec_kind_old" => &["1542", "1540"],
+        _ => &["1541"; 3],
+    };
+    for (n, kind) in (8..).zip(kinds) {
         let mut img = crate::c64media::d64("TESTS", "TEST", &file);
         if n == 9 {
             crate::c64media::d64::fill(&mut img, 5);
@@ -47,8 +59,8 @@ fn disks(program: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
             perm.set_readonly(true);
             std::fs::set_permissions(&p, perm).map_err(|e| e.to_string())?;
         }
-        args.extend([format!("-drive{n}type"), "1541".into(), format!("-drive{n}truedrive")]);
-        if !(n == 9 && program == "kernal_disk_ram") {
+        args.extend([format!("-drive{n}type"), (*kind).into(), format!("-drive{n}truedrive")]);
+        if !(n == 9 && program == "kernal_disk_ram" || *kind == "1581") {
             args.extend([format!("-{n}"), p.display().to_string()]);
         }
         paths.push(p);
@@ -363,7 +375,7 @@ mod tests {
     /// Functions that use `with_kernal_here` without `#[inline(never)]`.
     fn unsafe_switches(src: &str) -> (usize, Vec<String>) {
         let lines: Vec<&str> = src.lines().map(str::trim).collect();
-        let uses: Vec<usize> = (0..lines.len()).filter(|i| lines[*i].contains("with_kernal_here(||")).collect();
+        let uses: Vec<usize> = (0..lines.len()).filter(|i| lines[*i].contains("with_kernal_here(")).collect();
         let is_fn = |l: &str| ["fn ", "pub fn ", "pub(crate) fn "].iter().any(|p| l.starts_with(p));
         let bad = uses.iter().filter_map(|u| {
             let f = (0..*u).rev().find(|i| is_fn(lines[*i]))?;
@@ -379,12 +391,14 @@ mod tests {
     #[test]
     fn kernal_switches_stay_in_low_memory() {
         let (mut uses, mut bad) = (0, Vec::new());
-        for e in std::fs::read_dir(root().join("c64-rs/c64-kernal/src")).unwrap().flatten() {
-            let (n, b) = unsafe_switches(&std::fs::read_to_string(e.path()).unwrap());
-            uses += n;
-            bad.extend(b);
+        for dir in ["c64-rs/c64-kernal/src", "c64-rs/c64-iec/src"] {
+            for e in std::fs::read_dir(root().join(dir)).unwrap().flatten() {
+                let (n, b) = unsafe_switches(&std::fs::read_to_string(e.path()).unwrap());
+                uses += n;
+                bad.extend(b);
+            }
         }
-        assert_eq!((uses, bad), (7, Vec::new()));
+        assert_eq!((uses, bad), (14, Vec::new()));
         // Control.
         let (good, missing) = ("#[inline(never)]\nfn a() {\nwith_kernal_here(|| 1)\n}\n", "/// Text.\npub fn b() {\nwith_kernal_here(|| 1)\n}\n");
         assert_eq!(unsafe_switches(&format!("{good}{missing}")), (2, vec!["pub fn b() {".to_string()]));
