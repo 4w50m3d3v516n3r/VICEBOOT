@@ -1,0 +1,102 @@
+use c64_mem as mem;
+use c64_sys::vic::{self, Color, Control1, Mode};
+
+use crate::paint::{self, HEIGHT, PLACE};
+
+/// The menu bar with the line below it.
+const BAR: u8 = 15;
+/// The window: its first column, line, its width in columns and its height.
+const LEFT: u8 = 1;
+const TOP: u8 = 22;
+const WIDE: u8 = 37;
+const HIGH: u8 = 170;
+/// The title bar of a window or box, with the line below it.
+const TITLE: u8 = 15;
+/// The lines of a row of text in the window.
+const ROW: u8 = 11;
+
+/// The desk: the menu bar at the top, and one window on it.
+///
+/// ```ignore
+/// let mut desk = ui::Desk::open("Inventory");
+/// desk.window("Articles");
+/// desk.text(0, 8, "Floppy disks, box of ten");
+/// keyboard::wait_key();
+/// ```
+pub struct Desk(());
+
+impl Desk {
+    /// Switches from the text screen to the desk, with the program's name in the bar at the top.
+    ///
+    /// The picture lies under the KERNAL and under the I/O chips, where it costs your program no memory. So there is no
+    /// room for another picture at `gfx::PLACE` meanwhile.
+    ///
+    /// ```ignore
+    /// let mut desk = ui::Desk::open("My first desk");
+    /// keyboard::wait_key();
+    /// ```
+    pub fn open(name: &str) -> Desk {
+        assert!(!mem::is_kept(0xD000, 0x2000), "ui::Desk: a SidTune lies where the desk belongs. Let the music program write the tune for another address");
+        // Nothing of the program itself there (`under_kernal!`)?
+        mem::check_target(0xE000, 0x1FC0);
+        vic::wait_line(vic::LAST_LINE + 1);
+        c64_irq::modify_control1(|c| c - Control1::DISPLAY_ON);
+        for row in 0..25 {
+            mem::ram_copy_in(PLACE.screen() + row * 40, &[(Color::Black as u8) << 4 | Color::White as u8; 40]);
+        }
+        paint::fill(0, BAR, 40, 200 - BAR, 0xAA, 0x55);
+        paint::clear();
+        paint::text(8, 320, name);
+        paint::show(0, 0, 40, 3, 2, 0);
+        paint::fill(0, BAR - 1, 40, 1, 0xFF, 0xFF);
+        vic::BORDER.write(Color::LightGray);
+        vic::wait_line(vic::LAST_LINE + 1);
+        c64_irq::set_mode(Mode::Bitmap);
+        PLACE.apply();
+        c64_irq::modify_control1(|c| c | Control1::DISPLAY_ON);
+        Desk(())
+    }
+
+    /// An empty window with this title.
+    ///
+    /// ```ignore
+    /// let mut desk = ui::Desk::open("Inventory");
+    /// desk.window("Articles");
+    /// ```
+    pub fn window(&mut self, title: &str) {
+        paint::frame(LEFT, TOP, WIDE, HIGH);
+        title_bar(LEFT, TOP, WIDE, title);
+    }
+
+    /// Text in the window: its row (0 to 13), and how many dots from the window's left border it begins. What else was
+    /// in this row disappears.
+    ///
+    /// ```ignore
+    /// let mut desk = ui::Desk::open("Inventory");
+    /// desk.window("Articles");
+    /// desk.text(0, 8, "Floppy disks");
+    /// desk.text(1, 8, "Joysticks");
+    /// ```
+    pub fn text(&mut self, row: u8, x: u8, text: &str) {
+        paint::clear();
+        let width = WIDE - 2;
+        paint::text(x as u16, width as u16 * 8, text);
+        paint::show(LEFT + 1, (TOP + TITLE).saturating_add(row.saturating_mul(ROW)), width, 1, ROW - HEIGHT - 1, 0);
+    }
+}
+
+/// The stripes with the title in the middle, for a frame with this place and width.
+fn title_bar(column: u8, y: u8, width: u8, title: &str) {
+    for line in [3, 5, 7, 9, 11] {
+        paint::fill(column, y + line, 1, 1, 0x9F, 0x9F);
+        paint::fill(column + 1, y + line, width - 2, 1, 0xFF, 0xFF);
+        paint::fill(column + width - 1, y + line, 1, 1, 0xF9, 0xF9);
+    }
+    paint::fill(column, y + TITLE - 1, width, 1, 0xFF, 0xFF);
+    // Whole bytes for the title, with at least 4 dots to the left and right.
+    let dots = paint::width(title).min((width as u16 - 4) * 8);
+    let bytes = dots.div_ceil(8) as u8 + 1;
+    paint::clear();
+    paint::text((bytes as u16 * 8 - dots) / 2, bytes as u16 * 8, title);
+    paint::show(column + (width - bytes) / 2, y + 3, bytes, 0, 0, 0);
+}

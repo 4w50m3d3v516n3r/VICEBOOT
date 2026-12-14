@@ -421,4 +421,6 @@ real C64 yet.
 - **x64sc for pictures:** `-speed 1000`, not `-warp` (it skips frames by the PC's
   clock). For the SID record (`-sounddev dump`) the other way round. *Tested*.
 - **A heavy handler starves the main program**: `wait_frames` then misses frames.
+- **`$CC00` to `$CFFF` is not free**: the compiler's stack grows down from `$D000`. In bank 3 the VIC sees the RAM at
+  `$D000`, so a picture's colours can lie under the I/O chips. *Tested* (S7c, `ui_paint`).
 - **Keep 2 KB for the stack**: a test with two 600-byte buffers overwrote itself.

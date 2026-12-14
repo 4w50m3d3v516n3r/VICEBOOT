@@ -16,6 +16,7 @@ c64-kernal.workspace = true
 c64-mem.workspace = true
 c64-sound.workspace = true
 c64-sys.workspace = true
+c64-ui.workspace = true
 c64lib-common.workspace = true
 c64lib-copper64.workspace = true
 c64lib-text.workspace = true

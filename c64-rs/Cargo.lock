@@ -20,6 +20,7 @@ dependencies = [
  "c64-mem",
  "c64-sound",
  "c64-sys",
+ "c64-ui",
  "c64lib-common",
  "c64lib-copper64",
  "c64lib-text",
@@ -112,6 +113,17 @@ dependencies = [
  "c64-mem",
  "c64-sys",
  "c64-test",
+]
+
+[[package]]
+name = "c64-ui"
+version = "0.1.0"
+dependencies = [
+ "c64",
+ "c64-irq",
+ "c64-kernal",
+ "c64-mem",
+ "c64-sys",
 ]
 
 [[package]]

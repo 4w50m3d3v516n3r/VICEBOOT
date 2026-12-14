@@ -26,7 +26,7 @@ fn limit_cycles(program: &str) -> &'static str {
     if program.starts_with("data_") {
         return LIMIT_CYCLES_DATA;
     }
-    if has_disks(program) || program.starts_with("gfx_") || program.starts_with("sound_") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
+    if has_disks(program) || program.starts_with("gfx_") || program.starts_with("sound_") || program.starts_with("ui_") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
 }
 
 /// Programs with disk drives.

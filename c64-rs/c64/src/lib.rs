@@ -91,6 +91,8 @@ pub use c64_mem as mem;
 #[doc(inline)]
 pub use c64_sys as sys;
 #[doc(inline)]
+pub use c64_ui as ui;
+#[doc(inline)]
 pub use c64_sys::{cia, color_ram, sid, vic};
 #[doc(inline)]
 pub use c64lib_common::{rle, shape};
@@ -119,7 +121,7 @@ pub use c64lib_text::tiles;
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, copper, data, disk, drive, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, sound, tiles, vic};
+    pub use crate::{cia, clock, color_ram, copper, data, disk, drive, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
     pub use crate::{breakpoint, print, println};
     pub use c64_data::{Database, Date, Id, Money, Text};
     pub use c64_gfx::{Actor, Canvas, Characters, Pen, Picture, Shapes};
