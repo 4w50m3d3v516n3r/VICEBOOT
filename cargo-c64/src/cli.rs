@@ -25,6 +25,8 @@ fn help() -> String {
     t + "
   cargo c64 build                  compile it: target/c64/<name>.prg, and show its memory
       --d64                        also a disk with it: target/c64/<name>.d64
+      --small                      without the texts of error messages: several KB smaller.
+                                   If it stops, it only says at which address
       --example <name>             an example of the package instead of its program
       -p <package>                 which package, if there are several
 
@@ -32,7 +34,7 @@ fn help() -> String {
       --target <address>           start it on a VICEBOOT machine: its IP address or name
       --d64, --prg                 start the disk, or only the program. Without it: the disk,
                                    if Cargo.toml has files for it
-      --example, -p                as with build
+      --small, --example, -p       as with build
 
   cargo c64 debug                  start it, and stop where it calls c64::breakpoint(), or at
                                    its beginning: in VICE's monitor window, or with --target
@@ -55,6 +57,7 @@ Begin with:  cargo c64 new my-program
 #[derive(Debug, Default, PartialEq)]
 pub struct BuildArgs {
     pub d64: bool,
+    pub small: bool,
     pub what: What,
     pub package: Option<String>,
 }
@@ -152,6 +155,7 @@ fn build_args(args: &[String]) -> R<BuildArgs> {
     while let Some(a) = it.next() {
         match option(a) {
             "--d64" => b.d64 = true,
+            "--small" => b.small = true,
             // Programs are always built like this: without it they would be several times
             // larger, and rust-mos can't compile some parts.
             "--release" => {}
@@ -205,7 +209,7 @@ fn cmd_build(b: &BuildArgs) -> R<()> {
     let tc = toolchain::ensure()?;
     let here = std::env::current_dir().map_err(|e| format!("the current folder: {e}"))?;
     let project = Project::open(&tc, &here, b.package.as_deref())?;
-    for p in project.build(&tc, &b.what)? {
+    for p in project.build(&tc, &b.what, b.small)? {
         show(&project, &p, b.d64)?;
     }
     Ok(())
@@ -223,7 +227,7 @@ fn cmd_run(r: &RunArgs, debug: bool) -> R<()> {
     let tc = toolchain::ensure()?;
     let here = std::env::current_dir().map_err(|e| format!("the current folder: {e}"))?;
     let project = Project::open(&tc, &here, r.build.package.as_deref())?;
-    let programs = project.build(&tc, &r.build.what)?;
+    let programs = project.build(&tc, &r.build.what, r.build.small)?;
     let [p] = &programs[..] else {
         return Err(format!("{} has several programs; only packages with one can be started", project.name));
     };
@@ -283,7 +287,7 @@ fn cmd_test(t: &TestArgs) -> R<()> {
     if let Some(n) = t.name.as_ref().filter(|n| !project.tests.contains(n)) {
         return Err(format!("there is no test program \"{n}\"; there are {}", project.tests.join(", ")));
     }
-    let mut programs = project.build(&tc, &What::Tests(t.name.clone()))?;
+    let mut programs = project.build(&tc, &What::Tests(t.name.clone()), false)?;
     programs.sort_by(|a, b| a.name.cmp(&b.name));
     // Before the first test, so that a mistake here is seen at once.
     let mut machine = t.target.as_ref().map(|t| Monitor::connect(t, Duration::from_secs(10))).transpose()?;
@@ -350,7 +354,8 @@ mod tests {
     fn build_options() {
         assert_eq!(build_args(&[]).unwrap(), BuildArgs::default());
         let b = build_args(&args("--release --d64 --example hello -p c64")).unwrap();
-        assert_eq!(b, BuildArgs { d64: true, what: What::Example("hello".into()), package: Some("c64".into()) });
+        assert!(!b.small && build_args(&args("--small")).unwrap().small);
+        assert_eq!(b, BuildArgs { d64: true, small: false, what: What::Example("hello".into()), package: Some("c64".into()) });
         assert_eq!(build_args(&args("--example=hello")).unwrap().what, What::Example("hello".into()));
         assert!(build_args(&args("--example")).unwrap_err().contains("--example needs something"));
         assert!(build_args(&args("--example --d64")).unwrap_err().contains("--example needs something"));

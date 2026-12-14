@@ -128,10 +128,10 @@ fn prg(name: &str) -> PathBuf {
     target_dir().join("mos-unknown-none/release/examples").join(name)
 }
 
-struct Shown {
-    width: u32,
-    height: u32,
-    rgb: Vec<u8>,
+pub struct Shown {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
     sid: Vec<(u8, u8)>,
 }
 
@@ -174,7 +174,7 @@ fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
 
 /// Starts a program or a disk in x64sc for `cycles`; gives the last picture and the SID's
 /// writes. `id`: for the names of the files it leaves in `c64rs-runs`.
-fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown, Vec<(u8, u8)>)> {
+pub fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown, Vec<(u8, u8)>)> {
     let x64sc = crate::vice::x64sc()?;
     let (sys, home) = crate::vice::stage_linux()?;
     let dir = cache().join("c64rs-runs");
@@ -222,7 +222,7 @@ fn parse_frame(f: &[u8]) -> R<(u32, u32, Vec<u8>)> {
     Ok((w, h, f[16..].chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect()))
 }
 
-fn write_png(path: &Path, w: u32, h: u32, rgb: &[u8]) -> R<()> {
+pub fn write_png(path: &Path, w: u32, h: u32, rgb: &[u8]) -> R<()> {
     let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
     e.set_color(png::ColorType::Rgb);
@@ -233,7 +233,7 @@ fn write_png(path: &Path, w: u32, h: u32, rgb: &[u8]) -> R<()> {
 }
 
 /// Every pixel must be the same, and the picture must show something.
-fn compare(want: &Image, w: u32, h: u32, rgb: &[u8]) -> Result<String, String> {
+pub fn compare(want: &Image, w: u32, h: u32, rgb: &[u8]) -> Result<String, String> {
     if (want.width, want.height) != (w, h) {
         return Err(format!("the picture is {w}x{h}, the stored one {}x{}", want.width, want.height));
     }
@@ -741,7 +741,7 @@ pub fn suite(results: &mut Results) {
             push(name.clone(), timed(&name, &|| check_template(t)));
         }
     }
-    for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-run-pointer", crate::c64run::pointer), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local), ("c64rs-test-command", crate::c64run::test_command)] {
+    for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-run-pointer", crate::c64run::pointer), ("c64rs-small", crate::c64run::small), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local), ("c64rs-test-command", crate::c64run::test_command)] {
         if selected(name) {
             push(name.into(), timed(name, &f));
         }

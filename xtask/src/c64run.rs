@@ -4,6 +4,7 @@
 //! - `c64rs-run-linux`: our x64sc on this PC, with its binary monitor. The joystick in
 //!   port 2 moves the game template's basket; the app template's disk brings its file.
 //! - `c64rs-run-pointer`: the joystick in port 2 moves the pointer of the example `desk` into a corner and opens a menu.
+//! - `c64rs-small`: `cargo c64 build --small`: the same picture as ever, and what a program shows that stops.
 //! - `c64rs-debug-linux`: `cargo c64 debug --target` with commands from a file.
 //! - `c64rs-debug-local`: `cargo c64 debug` with VICE on this PC, and VICE's own monitor.
 //! - `c64rs-test-command`: `cargo c64 test`, with tests that pass, fail, hang and use the disk,
@@ -141,6 +142,79 @@ pub fn pointer() -> Result<String, String> {
     until(&mut m, "fire at the menu's title", &|_, _, title| title == 0xFF)?;
     push(&mut m, 0)?;
     Ok(format!("the pointer went to {right:?}, into the corner, and opened the menu"))
+}
+
+/// Stops with an index that is too big: without interrupts, KERNAL or I/O, with a tone and another picture.
+const FAULTY: &str = r#"#![no_std]
+#![no_main]
+use c64::prelude::*;
+c64::main!(start);
+
+#[inline(never)]
+fn third(list: &[u8]) -> u8 {
+    list[2]
+}
+
+fn start() {
+    sid::MODE_VOLUME.write(15);
+    VideoLayout::bitmap(0xC000, 0xE000).apply();
+    vic::SPRITE_ENABLE.write(vic::Sprites::all());
+    let n = mem::with(mem::Config::AllRam, || third(&[1, 2]));
+    println!("{n}");
+}
+"#;
+
+/// `c64rs-small`.
+pub fn small() -> Result<String, String> {
+    use crate::c64examples::{compare, run_file, write_png};
+    let dir = projects("c64rs-small")?;
+    let build = |name: &str, code: &str, options: &[&str]| -> R<(PathBuf, usize)> {
+        let project = dir.join(name);
+        if !project.exists() {
+            new_project(&dir, name, "hello")?;
+        }
+        std::fs::write(project.join("src/main.rs"), code).map_err(|e| e.to_string())?;
+        cargo_c64(&project, &[&["build"], options].concat())?;
+        let built = crate::c64rs::target_dir().join("c64").join(format!("{name}.prg"));
+        let prg = dir.join(format!("{name}{}.prg", options.join("")));
+        crate::util::copy(&built, &prg)?;
+        Ok((prg.clone(), std::fs::metadata(&prg).map_err(|e| e.to_string())?.len() as usize))
+    };
+
+    // The same program, and the same picture.
+    let example = crate::util::root().join("c64-rs/c64-ui/examples/new_article.rs");
+    let code = std::fs::read_to_string(&example).map_err(|e| e.to_string())?;
+    let (_, whole) = build("small-form", &code, &[])?;
+    let (prg, size) = build("small-form", &code, &["--small"])?;
+    if size + 5000 > whole {
+        return Err(format!("--small made {size} bytes of {whole}"));
+    }
+    let (s, _) = run_file("small-form", &prg, 9_000_000, &[])?;
+    let actual = cache().join("c64rs-runs/small-form.png");
+    write_png(&actual, s.width, s.height, &s.rgb)?;
+    compare(&crate::screenshot::Image::load_png(&example.with_extension("png"))?, s.width, s.height, &s.rgb).map_err(|e| format!("{e}; see {}", actual.display()))?;
+
+    // The one that stops: the address must be that of a JSR to the code that shows it, which begins with SEI and CLD.
+    let (prg, _) = build("small-fault", FAULTY, &["--small"])?;
+    let port = crate::runner::port();
+    let _vice = start_vice(port, &["-warp", "-autostartprgmode", "1", "-autostart", &prg.display().to_string()])?;
+    let mut m = connect(&format!("127.0.0.1:{port}"))?;
+    m.resume()?;
+    let rows = wait_for(&mut m, "SAYS WHAT IS WRONG.", PATIENCE)?;
+    let text = rows.join("\n");
+    let at = text.split_once("STOPPED AT $").and_then(|(_, t)| u16::from_str_radix(t.get(..4)?, 16).ok()).ok_or_else(|| format!("no address: {text}"))?;
+    let jsr = m.read(Bank::Ram, at, at + 2)?;
+    let to = u16::from_le_bytes([jsr[1], jsr[2]]);
+    let begin = m.read(Bank::Ram, to, to + 1)?;
+    if jsr[0] != 0x20 || begin != [0x78, 0xD8] {
+        return Err(format!("at ${at:04X} there is {jsr:02x?}, and there {begin:02x?}: not where it stopped"));
+    }
+    // The VIC's bank, the border, no sprites.
+    let (vic, cia) = (m.read(Bank::Cpu, 0xD000, 0xD020)?, m.read(Bank::Cpu, 0xDD00, 0xDD00)?);
+    if vic[0x15] != 0 || vic[0x20] & 15 != 2 || vic[0x11] & 0x60 != 0 || cia[0] & 3 != 3 {
+        return Err(format!("VIC {vic:02x?}, CIA 2 {cia:02x?}"));
+    }
+    Ok(format!("{size} bytes instead of {whole}, the same picture; a wrong index: \"stopped at ${at:04X}\", which is right"))
 }
 
 /// An empty folder.

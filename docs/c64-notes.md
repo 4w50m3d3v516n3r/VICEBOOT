@@ -429,7 +429,13 @@ real C64 yet.
 - **`$CC00` to `$CFFF` is not free**: the compiler's stack grows down from `$D000`. In bank 3 the VIC sees the RAM at
   `$D000`, so a picture's colours can lie under the I/O chips. *Tested* (S7c, `ui_paint`).
 - **The texts of error messages cost 14 KB of 77** in a big program: `panic_immediate_abort` in `build-std-features`. Overflow
-  checks cost 2 KB, and `opt-level = "z"` is bigger than `"s"`, by 1 %. *Measured* with a database, menus and a form (S7c).
+  checks cost 2 KB. (`cargo c64 build --small`; llvm-mos's `abort` hangs silently, so c64-sys has its own.) `opt-level = "z"` is bigger than `"s"`, by 1 %. *Measured* with a database, menus and a form (S7c).
+- **What a library does at the start can hang on something else entirely.** Every program had small letters because llvm-mos's
+  `abort` uses `raise`, that uses `putchar`, and `char-conv` beside it has an `.init` with CHR$(14). With our own `abort` they
+  were gone: 37 cases of the quick suite failed at once. Now c64-mem does it itself (`asm/start.s`, asked for with `EXTERN`
+  in the link script). *Happened*, S7c; to look at: `llvm-objdump -d`, from `_start` to `main`.
+- **The KERNAL can be off before `main` begins**: `mem::prepare!` runs at `.init.300`. Start code that calls the KERNAL
+  belongs before that (`.init.250`), or it hangs. *Happened* with the same two instructions: four examples never started.
 - **Measure the whole program early**: two crates that fit alone, with 16 KB of database and 20 KB of interface, didn't fit
   together. *Happened* (ADR 0056).
 - **Keep 2 KB for the stack**: a test with two 600-byte buffers overwrote itself.

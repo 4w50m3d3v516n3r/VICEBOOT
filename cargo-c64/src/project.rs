@@ -202,8 +202,8 @@ impl Project {
     }
 
     /// Compiles, and copies each program to `target/c64/<name>.prg`. Errors and warnings of
-    /// the compiler go to the screen.
-    pub fn build(&self, tc: &Toolchain, what: &What) -> R<Vec<Program>> {
+    /// the compiler go to the screen. `small`: without the texts of error messages.
+    pub fn build(&self, tc: &Toolchain, what: &What, small: bool) -> R<Vec<Program>> {
         mkdirs(&self.out())?;
         let mut c = tc.cargo();
         c.current_dir(&self.dir).args(["build", "--release", "-p", &self.name]);
@@ -221,6 +221,10 @@ impl Project {
             }
             c.arg("--config").arg(&file);
         }
+        if small {
+            // Every error then is a call of `abort` (c64-sys/asm/abort.s).
+            c.env("CARGO_UNSTABLE_BUILD_STD_FEATURES", "optimize_for_size,panic_immediate_abort");
+        }
         let mut child = c.stdout(Stdio::piped()).spawn().map_err(|e| format!("cannot start the C64's cargo: {e}"))?;
         let mut built = Vec::new();
         let mut no_harness = false;
@@ -232,7 +236,7 @@ impl Project {
             if m["reason"] == "compiler-message" && !is_noise(&m["message"]) {
                 let text = m["message"]["rendered"].as_str().unwrap_or("");
                 // Rust shows the linker's whole command line with it.
-                too_much = too_much.or_else(|| does_not_fit(text));
+                too_much = too_much.or_else(|| does_not_fit(text, small));
                 if too_much.is_none() {
                     eprint!("{text}");
                 }
@@ -297,7 +301,7 @@ fn cut(name: &str) -> String {
 }
 
 /// The linker's error about a program that is too big, in plain words.
-fn does_not_fit(error: &str) -> Option<String> {
+fn does_not_fit(error: &str, small: bool) -> Option<String> {
     let of = |region: &str| {
         let (_, rest) = error.split_once(&format!("will not fit in region '{region}': overflowed by "))?;
         rest.split(' ').next()?.parse::<u32>().ok()
@@ -309,8 +313,9 @@ fn does_not_fit(error: &str) -> Option<String> {
         return Some(format!(
             "the program is too big: {} bytes more than fit into the C64's memory. Large static arrays are a good place to begin. \
              Pictures and levels can be loaded from the disk into memory the program gets with mem::claim(), \
-             and what is in mem::under_kernal! counts as well while the program is loaded",
-            thousands(n)
+             and what is in mem::under_kernal! counts as well while the program is loaded{}",
+            thousands(n),
+            if small { "" } else { ".\nWith --small it is built without the texts of error messages. That makes big programs up to 14 KB smaller" }
         ));
     }
     of("zp").map(|n| format!("the variables in zero_page! are {n} bytes too big. Make the less important ones ordinary: mem::ZeroPage::new(...)"))
@@ -349,11 +354,13 @@ mod tests {
 
     #[test]
     fn linker_errors() {
-        let e = |s: &str, r: &str| does_not_fit(&format!("error: linking failed\n ld.lld: error: section '{s}' will not fit in region '{r}': overflowed by 1234 bytes\n"));
+        let e = |s: &str, r: &str| does_not_fit(&format!("error: linking failed\n ld.lld: error: section '{s}' will not fit in region '{r}': overflowed by 1234 bytes\n"), false);
         assert!(e(".c64_high", "c64_high").unwrap().starts_with("what is in mem::under_kernal! is 1,234 bytes too big"));
         assert!(e(".c64_high", "ram").unwrap().starts_with("the program is too big: 1,234 bytes"));
+        assert!(e(".rodata", "ram").unwrap().contains("--small"));
+        assert!(!does_not_fit("will not fit in region 'ram': overflowed by 9 bytes", true).unwrap().contains("--small"));
         assert!(e(".zp.data", "zp").unwrap().contains("1234 bytes too big"));
-        assert_eq!(does_not_fit("error: undefined symbol: x"), None);
+        assert_eq!(does_not_fit("error: undefined symbol: x", false), None);
     }
 
     fn meta(c64: Value) -> Value {

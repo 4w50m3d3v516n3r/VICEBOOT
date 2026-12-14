@@ -114,6 +114,19 @@ fn start() {
 Everything else works as before; [title_under_kernal](c64-mem/examples/title_under_kernal.rs) is
 a bigger program that does it.
 
+### A smaller program
+
+When something is wrong, your program tells you what, and in which line. The texts for that travel
+along in it. Once your program works, build it without them:
+
+```sh
+cargo c64 build --small
+```
+
+A program with a form becomes 9 KB smaller. All checks stay: if something goes wrong after all, the
+program stops and shows the address (`THE PROGRAM STOPPED AT $0889.`). Build it without `--small`
+and do the same again, and you read the reason.
+
 ### A disk
 
 `cargo c64 build --d64` also makes `target/c64/my-game.d64`: a floppy disk with your program on

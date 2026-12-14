@@ -162,8 +162,10 @@ fn memcpy_lengths() {
     }
 }
 
-/// CPU cycles of f.
+/// CPU cycles of f. Without a picture: the VIC would take 43 cycles in every eighth line.
 fn cycles(f: impl FnOnce()) -> u16 {
+    c64_sys::vic::CONTROL1.write(c64_sys::vic::Control1::empty());
+    c64_test::wait_frames(2);
     c64_mem::without_irqs(|| {
         CIA2.set_timer_a(0xFFFF);
         CIA2.control_b().write(ControlB::empty());

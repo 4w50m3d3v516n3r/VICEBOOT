@@ -99,7 +99,8 @@ files and keyboard 5 KB. So at least 14 KB are missing even there.
 The first draft of this ADR counted what the picture costs (nothing), but not the code. GEOS had the same amount of memory, and
 was written in assembly, with parts that came from the disk. Both ways are open:
 
-1. A build for finished programs without the texts of errors (14 KB). A program that stops then only shows that it did.
+1. A build for finished programs without the texts of errors (14 KB). **Done:** `cargo c64 build --small` (ADR 0044,
+   addendum). A program that stops then shows the address.
 2. The biggest parts of `c64-ui` and `c64-data` in assembly.
 3. Loading parts when they are needed. A form doesn't need the database's code at the same moment and the other way round. But
    10 KB take 25 s with the KERNAL: only useful with the fast loader of S8.

@@ -614,6 +614,7 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     clicks), example `new_article`.
     **Problem, open:** a program with a database and forms doesn't fit. A rough inventory program needs 76,603 bytes, and about
     47,000 are there; 60,649 without error texts and overflow checks (ADR 0056).
+    First step against it: `cargo c64 build --small`, without error texts (`c64rs-small`): 62,230 bytes.
     **Missing:** lists, the demo program, and the memory for it.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
