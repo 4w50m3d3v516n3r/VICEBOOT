@@ -167,6 +167,16 @@ real C64 yet.
   The usual advice, "send `P` twice", cures only the first. What cures both: before the next `P`, one to the
   record that was just written. Its block isn't active any more, so both are loaded again. It is needed only if
   something was written and the record reaches the end of its block: `((n-1)*size) % 254 + size >= 254`.
+- **With records of 254 bytes, the cure is cheaper**: each is a block of its own, so the second error can't happen, and `P`
+  to the new record twice is enough. After that, the two neighbours still are dangerous: the drive loads nothing for them, so the next `P` needs it
+  again. 1.45 instead of 1.88 s per written block. *Tested* (`iec_records_blocks`, with 5 of 8 steps to a near record).
+- **Opening a relative file without saying its type works** (`OPEN 2,8,2,"NAME"`): the drive takes the size from the
+  directory. To find out what a file is, ask for another type: `"NAME,S,R"` gives error 64. *Tested*: the simulated
+  drive of `c64-data`'s PC tests said 64 for both, and so every second opening failed only on a 1541.
+- **A 1541 needs half a second for each new block** of a relative file, however many are made at once. *Tested* (36
+  blocks 18.4 s).
+- **After `UJ` a drive disturbs the bus** while it starts: wait 3 seconds before you talk to another one, or to it.
+  `OPEN` or a status request at once hangs. *Tested* (`data_power`).
 - **A relative file must not grow while another file is open in the drive.** A 1541 has four buffers, the file
   needs three, and growing needs more: errors 51 and 66, or written records that were empty. *Tested* (random
   tests; without the other file, or without growing, all was right). Reading and writing records that exist is fine beside a
@@ -315,6 +325,26 @@ real C64 yet.
   `#[inline(always)]` around it, made `copper::bar` three times as fast. *Tested* (`Raster::placed`).
 - **`%` takes about 550 cycles**, three of them and some multiplications let a loop miss a picture. Add a step and
   subtract the end instead. *Tested* (`machine_copper`).
+- **A big library needs another style than on a PC.** `c64-data` (B+ trees, a journal) had 42 KB as one writes Rust for a
+  PC, now 16 KB in the same program. All of it *measured*, with S7b (ADR 0055). What brought it, the biggest first:
+  - State in `static`s with `Cell`s instead of `&mut self`: an address that is known needs no pointer.
+  - Places in a 256-byte block as `u8`, into a `[Cell<u8>; 256]`: no range check, and the 6502 has `,y` for it.
+  - One function for all types, called with a table that describes them, instead of a generic one per type.
+  - Several arrays of bytes instead of one array of structs: no multiplication to find an entry.
+  - Error messages in a `static` table, not a `match` with a `write!` per error.
+  - No `split`, `trim`, `contains`, no chains of iterators: `split(',').map(..)` alone was 2 KB.
+- **`str::from_utf8(b).unwrap()` costs 6 to 7 KB**: the check 1 KB, the rest is how to print its error. For bytes that are
+  known to be ASCII, `from_utf8_unchecked`. *Measured*.
+- **A single `&b[..n]` costs a program without `println!` about 4 KB**: its message has numbers in it. `b.get(..n)` doesn't.
+  *Measured*: Rust's
+  `core` in `data_database` went from 6,717 to 2,909 bytes, with a few such places gone.
+- **A macro that calls `write_fmt` puts 120 bytes at each place where it is used.** One function that isn't inlined, which takes
+  `fmt::Arguments`, and only a call remains. *Measured* (`println!`, `log!`).
+- **`?` costs about 6 bytes after every call.** With functions that can all fail, an assembly `try`/`throw` (`asm/try.s`, 76
+  bytes) made the functions in between up to a quarter smaller (`split` 868 to 640), but the closures for it
+  ate that up again in a small program. It pays only for deep call trees. *Measured*.
+- **What brings nothing** (1 to 2 % at most): `opt-level = "z"`, no overflow checks, more zero page for the compiler
+  (`-zp-avail=80`), LLVM's outliner flags. *Measured*. Look at the list of functions by size instead.
 - **Names like `.Lrow` are for the whole `.s` file**, not for the section. *Tested* (the assembler
   says so).
 

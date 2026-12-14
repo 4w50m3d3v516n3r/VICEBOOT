@@ -30,6 +30,11 @@ use c64_mem::ZeroPage;
 use crate::file::File;
 use crate::{petscii, raw, read, with_kernal_here, write};
 
+unsafe extern "C" {
+    fn c64_kernal_out(device: u8, second: u8, from: *const u8, count: u8);
+    fn c64_kernal_in(device: u8, second: u8, to: *mut u8, most: u8, until: u8) -> u16;
+}
+
 /// Why something with a file or a disk didn't work.
 ///
 /// Print it with `{}` to tell the player, for example `println!("{e}")`.
@@ -92,25 +97,46 @@ pub enum Error {
     Drive(u8),
 }
 
+static TEXTS: [&str; 15] = [
+    "no disk drive with this number, or it is switched off",
+    "no disk in the drive, or it isn't formatted",
+    "there is no file with this name on the disk",
+    "there is already a file with this name",
+    "the disk is full",
+    "this file was never finished: repair the disk with disk::command(\"v\")",
+    "the disk is write-protected",
+    "this file has another type",
+    "too many files are open",
+    "this file name isn't allowed",
+    "the file is bigger than the memory for it",
+    "the disk can't be read here",
+    "the cards in this file have another size",
+    "the disk has no such track or sector",
+    "the drive reports error ",
+];
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match self {
-            Error::NoDrive => "no disk drive with this number, or it is switched off",
-            Error::NoDisk => "no disk in the drive, or it isn't formatted",
-            Error::NotFound => "there is no file with this name on the disk",
-            Error::FileExists => "there is already a file with this name",
-            Error::DiskFull => "the disk is full",
-            Error::Unfinished => "this file was never finished: repair the disk with disk::command(\"v\")",
-            Error::WriteProtected => "the disk is write-protected",
-            Error::WrongType => "this file has another type",
-            Error::TooManyFiles => "too many files are open",
-            Error::BadName => "this file name isn't allowed",
-            Error::TooBig => "the file is bigger than the memory for it",
-            Error::ReadError => "the disk can't be read here",
-            Error::RecordSize => "the cards in this file have another size",
-            Error::NoSuchBlock => "the disk has no such track or sector",
-            Error::Drive(n) => return write!(f, "the drive reports error {n}"),
-        })
+        // A table: with the texts here, this function had 900 bytes.
+        let (text, number) = match *self {
+            Error::NoDrive => (0, 0),
+            Error::NoDisk => (1, 0),
+            Error::NotFound => (2, 0),
+            Error::FileExists => (3, 0),
+            Error::DiskFull => (4, 0),
+            Error::Unfinished => (5, 0),
+            Error::WriteProtected => (6, 0),
+            Error::WrongType => (7, 0),
+            Error::TooManyFiles => (8, 0),
+            Error::BadName => (9, 0),
+            Error::TooBig => (10, 0),
+            Error::ReadError => (11, 0),
+            Error::RecordSize => (12, 0),
+            Error::NoSuchBlock => (13, 0),
+            Error::Drive(n) => (14, n),
+        };
+        f.write_str(TEXTS[text])?;
+        if number != 0 { fmt::Display::fmt(&number, f) } else { Ok(()) }
     }
 }
 
@@ -199,75 +225,72 @@ pub fn message(buffer: &mut [u8]) -> Result<&str, Error> {
 /// drive that was meant holds the DATA line low: it is ready for a byte. The others have let
 /// go of it after less than a millisecond.
 #[doc(hidden)]
+#[inline(never)]
 pub fn answers(device: u8) -> bool {
-    write(0x90, 0);
-    raw::listen(device);
-    raw::second(0x6F);
-    for _ in 0..200 {
-        // More than 2 milliseconds.
-        read(0xDD00);
-    }
-    // CIA 2, port A, bit 7: DATA in.
-    let there = read(0x90) & 0x80 == 0 && read(0xDD00) & 0x80 == 0;
-    raw::unlsn();
-    there
+    with_kernal_here(|| {
+        write(0x90, 0);
+        raw::listen(device);
+        raw::second(0x6F);
+        for _ in 0..200 {
+            // More than 2 milliseconds.
+            read(0xDD00);
+        }
+        // CIA 2, port A, bit 7: DATA in.
+        let there = read(0x90) & 0x80 == 0 && read(0xDD00) & 0x80 == 0;
+        raw::unlsn();
+        there
+    })
 }
 
 #[doc(hidden)]
 #[inline(never)]
 pub fn message_of(device: u8, buffer: &mut [u8]) -> Result<&str, Error> {
-    let n = with_kernal_here(|| {
-        if !answers(device) {
-            return Err(Error::NoDrive);
-        }
-        write(0x90, 0);
-        raw::talk(device);
-        raw::tksa(0x6F);
-        let mut n = 0;
-        while read(0x90) & 0xC3 == 0 {
-            let c = raw::acptr();
-            if c == 0x0D {
-                break;
-            }
-            if let Some(b) = buffer.get_mut(n) {
-                // "00, OK,00,00": as small letters it would look odd.
-                *b = petscii::to_ascii(c).unwrap_or(b'?').to_ascii_uppercase();
-                n += 1;
-            }
-        }
-        let status = read(0x90);
-        raw::untlk();
-        if status & 0x80 != 0 { Err(Error::NoDrive) } else { Ok(n) }
-    })?;
-    // to_ascii gives nothing else.
-    Ok(core::str::from_utf8(buffer.get(..n).unwrap_or(&[])).unwrap_or(""))
+    if !answers(device) {
+        return Err(Error::NoDrive);
+    }
+    let n = buffer.len().min(255);
+    let (n, status) = bytes_in(device, 0x6F, buffer.get_mut(..n).unwrap_or(&mut []), Until::Return);
+    if status & 0x80 != 0 {
+        return Err(Error::NoDrive);
+    }
+    for b in buffer.iter_mut().take(n as usize) {
+        // "00, OK,00,00": as small letters it would look odd.
+        *b = petscii::to_ascii(*b).unwrap_or(b'?').to_ascii_uppercase();
+    }
+    // SAFETY: `to_ascii` gives nothing but ASCII. (Checking it would cost 1 KB.)
+    Ok(unsafe { core::str::from_utf8_unchecked(buffer.get(..n as usize).unwrap_or(&[])) })
 }
 
 /// The drive's answer: its third number, which is how many files a "scratch" deleted.
 #[doc(hidden)]
 pub fn status_of(device: u8) -> Result<u8, Error> {
+    let [code, number, _] = numbers(device)?;
+    error_of(code).map(|_| number)
+}
+
+/// The numbers in the drive's message: the error's, and the two at the end (mostly track and sector).
+#[doc(hidden)]
+#[inline(never)]
+pub fn numbers(device: u8) -> Result<[u8; 3], Error> {
     let mut buffer = [0; 40];
-    // "62, FILE NOT FOUND,00,00": each number is made new after a comma.
-    let (mut code, mut number, mut comma) = (99, 0u8, 0u8);
+    // "62, FILE NOT FOUND,00,00": each part gets its number, also the text. (The text has digits only in "CBM DOS V2.6".)
+    let (mut parts, mut part) = ([99, 0, 0, 0], 0);
+    let mut number = 0u8;
     for c in message_of(device, &mut buffer)?.bytes() {
         if c == b',' {
-            comma += 1;
-            if comma == 1 {
-                code = number;
-            } else if comma == 3 {
-                break;
-            }
+            part += 1;
             number = 0;
         } else if c.is_ascii_digit() {
             number = number.wrapping_mul(10).wrapping_add(c - b'0');
+            parts[part as usize % 4] = number;
         }
     }
-    error_of(code).map(|_| number)
+    Ok([parts[0], parts[2], parts[3]])
 }
 
 /// What the drive's error number means.
 #[doc(hidden)]
-#[inline]
+#[inline(never)]
 pub fn error_of(code: u8) -> Result<(), Error> {
     Err(match code {
         // 73: who it is, after switching on.
@@ -332,20 +355,40 @@ fn send(parts: &[&str]) -> Result<u8, Error> {
     status_of(device)
 }
 
-/// A command as it is, at most 41 bytes, not from under the KERNAL. Somebody has to ask for the result afterwards.
+/// A command as it is. Somebody has to ask for the result afterwards.
+#[doc(hidden)]
+pub fn send_bytes(device: u8, command: &[u8]) {
+    bytes_out(device, 0x6F, command);
+}
+
+/// How long to receive: until the buffer is full, until a RETURN (it isn't stored), or until the drive marks its last
+/// byte. With the last two, what has no room goes lost.
+#[doc(hidden)]
+pub enum Until {
+    Full = 0,
+    Return = 1,
+    End = 2,
+}
+
+/// Up to 256 bytes to a channel of the drive: `second` is `0x60` + its number. They can lie under the KERNAL.
 #[doc(hidden)]
 #[inline(never)]
-pub fn send_bytes(device: u8, command: &[u8]) {
-    let command = core::hint::black_box(command);
-    with_kernal_here(|| {
-        write(0x90, 0);
-        raw::listen(device);
-        raw::second(0x6F);
-        for c in command {
-            raw::ciout(*c);
-        }
-        raw::unlsn();
-    });
+pub fn bytes_out(device: u8, second: u8, bytes: &[u8]) {
+    if bytes.is_empty() {
+        return;
+    }
+    // SAFETY: assembly that reads this many bytes; 256 is 0.
+    with_kernal_here(|| unsafe { c64_kernal_out(device, second, bytes.as_ptr(), bytes.len() as u8) });
+}
+
+/// Up to 256 bytes from a channel of the drive: their number (256: 0) and the KERNAL's status. They can go under the
+/// KERNAL.
+#[doc(hidden)]
+#[inline(never)]
+pub fn bytes_in(device: u8, second: u8, to: &mut [u8], until: Until) -> (u8, u8) {
+    // SAFETY: assembly that writes no more than this many bytes; 0 is 256 only in `Until::Full`.
+    let [n, status] = with_kernal_here(|| unsafe { c64_kernal_in(device, second, to.as_mut_ptr(), to.len() as u8, until as u8) }).to_le_bytes();
+    (n, status)
 }
 
 /// How much room is left on the disk, in blocks of 254 bytes. An empty disk of a 1541 has

@@ -121,6 +121,36 @@ impl Log {
         // SAFETY: there is no register at this address of the SID.
         unsafe { write_volatile(NO_REGISTER, b) };
     }
+
+    /// Writes a number. `log!("{}", n)` does the same, but this one doesn't need Rust's formatting, which takes 9 KB: for
+    /// [`tests_small!`].
+    ///
+    /// ```ignore
+    /// c64_test::log!("bytes free: ");
+    /// c64_test::Log::number(mem::free_low());
+    /// c64_test::log!("\n");
+    /// ```
+    pub fn number(n: u16) {
+        digits(n, &mut [0; 5]).bytes().for_each(Log::byte);
+    }
+}
+
+/// The digits of a number. (`get`: no panic with numbers in its message, which would need the formatting after all.)
+#[inline(never)]
+fn digits(mut n: u16, to: &mut [u8; 5]) -> &str {
+    let mut at = to.len();
+    loop {
+        at -= 1;
+        if let Some(b) = to.get_mut(at) {
+            *b = b'0' + (n % 10) as u8;
+        }
+        n /= 10;
+        if n == 0 || at == 0 {
+            break;
+        }
+    }
+    // SAFETY: digits are ASCII.
+    unsafe { core::str::from_utf8_unchecked(to.get(at..).unwrap_or(&[])) }
 }
 
 impl Write for Log {
@@ -139,8 +169,24 @@ impl Write for Log {
 #[macro_export]
 macro_rules! log {
     ($($arg:tt)*) => {{
-        let _ = core::fmt::Write::write_fmt(&mut $crate::Log, format_args!($($arg)*));
+        $crate::log_args(format_args!($($arg)*))
     }};
+}
+
+/// For `log!`: fixed text without the formatting code.
+#[doc(hidden)]
+#[inline(always)]
+pub fn log_args(a: fmt::Arguments) {
+    match a.as_str() {
+        Some(text) => text.bytes().for_each(Log::byte),
+        None => log_formatted(a),
+    }
+}
+
+/// Once, instead of at each `log!`: test programs with a database need the memory.
+#[inline(never)]
+fn log_formatted(a: fmt::Arguments) {
+    let _ = Log.write_fmt(a);
 }
 
 /// Asks the runner to check, after the program ended, that the SID got
@@ -285,18 +331,54 @@ unsafe extern "C" {
 /// c64_test::run("calculating", &[Test { name: "adds", run: adds }]);
 /// ```
 pub fn run(suite: &str, tests: &[Test]) -> ! {
-    log!("suite {}: {} tests\n", suite, tests.len());
+    // SAFETY: single-threaded; the panic handler only reads it.
+    unsafe { FORMAT = Some(|both, info| write!(both, "{}", info.message())) };
+    run_small(suite, tests)
+}
+
+/// How to write a message with numbers in it. Only [`run`] sets it: so a program without `run` doesn't need the code for it.
+static mut FORMAT: Option<fn(&mut Both, &core::panic::PanicInfo) -> fmt::Result> = None;
+
+/// [`run`] for [`tests_small!`].
+///
+/// ```ignore
+/// use c64_test::Test;
+/// fn adds() {
+///     assert!(2 + 2 == 4);
+/// }
+/// // tests_small!(adds) writes this for you.
+/// c64_test::run_small("calculating", &[Test { name: "adds", run: adds }]);
+/// ```
+pub fn run_small(suite: &str, tests: &[Test]) -> ! {
+    log!("suite ");
+    let _ = Log.write_str(suite);
+    log!(": ");
+    Log::number(tests.len() as u16);
+    log!(" tests\n");
     let room = 0xD000 - core::ptr::addr_of!(__heap_start) as u16;
-    assert!(room >= MIN_STACK, "only {} bytes left for the stack. Use assert!(a == b) for texts, not assert_eq!, or make two test programs of this one", room);
-    for (i, t) in tests.iter().enumerate() {
+    if room < MIN_STACK {
+        log!("bytes left for the stack: ");
+        Log::number(room);
+        log!("\n");
+        panic!("too few bytes left for the stack. Use assert!(a == b) for texts, not assert_eq!, or tests_small!, or make two test programs of this one");
+    }
+    let mut number = 0;
+    for t in tests {
+        number += 1;
         // SAFETY: single-threaded; the panic handler only reads it.
-        unsafe { CURRENT = (i as u8 + 1, t.name) };
-        log!("test {} ... ", t.name);
+        unsafe { CURRENT = (number, t.name) };
+        log!("test ");
+        let _ = Log.write_str(t.name);
+        log!(" ... ");
         (t.run)();
         log!("ok\n");
     }
     unsafe { CURRENT = (0, "") };
-    log!("suite {}: all {} passed\n", suite, tests.len());
+    log!("suite ");
+    let _ = Log.write_str(suite);
+    log!(": all ");
+    Log::number(number as u16);
+    log!(" passed\n");
     exit(0)
 }
 
@@ -326,21 +408,75 @@ macro_rules! tests {
     };
 }
 
+/// [`tests!`] for programs that need nearly all of the memory, for example with a database: 9 KB smaller, because it doesn't
+/// use Rust's formatting.
+///
+/// So don't use it either: `log!` with fixed texts and [`Log::number`], `assert!(a == b)` instead of `assert_eq!`, and
+/// `expect("...")` on an `Option` instead of `unwrap()` on a `Result` (that would print the error). If a test fails, you
+/// see where, and the message unless it has numbers in it.
+///
+/// ```ignore
+/// #![no_std]
+/// #![no_main]
+///
+/// fn adds() {
+///     assert!(2 + 2 == 4, "this C64 can't add");
+/// }
+///
+/// c64_test::tests_small!(adds);
+/// ```
+#[macro_export]
+macro_rules! tests_small {
+    ($($t:ident),* $(,)?) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn main() -> i16 {
+            $crate::run_small(env!("CARGO_CRATE_NAME"), &[$($crate::Test { name: stringify!($t), run: $t }),*])
+        }
+    };
+}
+
+/// The log and the screen.
+struct Both(Screen);
+
+impl Write for Both {
+    #[inline(never)]
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        Log.write_str(s)?;
+        self.0.write_str(s)
+    }
+}
+
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     // SAFETY: single-threaded read of a value `run` wrote.
     let (n, name) = unsafe { CURRENT };
-    let mut line = 0;
-    let mut file = "";
-    if let Some(l) = info.location() {
-        line = l.line();
-        file = l.file();
-    }
-    log!("FAILED\n  {} at {}:{}\n", info.message(), file, line);
     for i in 0..1000 {
         // SAFETY: screen RAM at $0400 (the default).
         unsafe { write_volatile(SCREEN.add(i), b' ') };
     }
-    let _ = write!(Screen { at: 0 }, "FAILED: {}\n{}\nAT {}:{}", name, info.message(), file, line);
+    let mut both = Both(Screen { at: 0 });
+    let _ = tell(&mut both, name, info);
     exit(if n == 0 { 255 } else { n })
+}
+
+fn tell(both: &mut Both, name: &str, info: &core::panic::PanicInfo) -> fmt::Result {
+    log!("FAILED\n  ");
+    both.0.write_str("FAILED: ")?;
+    both.0.write_str(name)?;
+    both.0.write_str("\n")?;
+    // SAFETY: single-threaded read of a value `run` wrote.
+    match (info.message().as_str(), unsafe { FORMAT }) {
+        (Some(text), _) => both.write_str(text)?,
+        (_, Some(format)) => format(both, info)?,
+        _ => both.write_str("(tests_small! doesn't show messages with numbers)")?,
+    }
+    both.0.write_str("\n")?;
+    both.write_str(" at ")?;
+    if let Some(l) = info.location() {
+        both.write_str(l.file())?;
+        both.write_str(":")?;
+        both.write_str(digits(l.line() as u16, &mut [0; 5]))?;
+    }
+    log!("\n");
+    Ok(())
 }

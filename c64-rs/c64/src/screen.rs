@@ -466,8 +466,8 @@ pub fn read_line(buffer: &mut [u8]) -> &str {
         }
     }
     print_bytes(b"\n");
-    // ASCII only, see above.
-    core::str::from_utf8(buffer.get(..n).unwrap_or(&[])).unwrap_or("")
+    // SAFETY: ASCII only, see above. (Checking it would cost 1 KB.)
+    unsafe { core::str::from_utf8_unchecked(buffer.get(..n).unwrap_or(&[])) }
 }
 
 /// The screen as a target for `write!` and for functions that want a
@@ -492,8 +492,14 @@ pub fn print_args(a: fmt::Arguments) {
     if let Some(s) = a.as_str() {
         print(s);
     } else {
-        let _ = fmt::Write::write_fmt(&mut Screen, a);
+        print_formatted(a);
     }
+}
+
+/// Not where it is called: that would be 120 bytes more for each `println!`.
+#[inline(never)]
+fn print_formatted(a: fmt::Arguments) {
+    let _ = fmt::Write::write_fmt(&mut Screen, a);
 }
 
 /// Puts BASIC's cursor below our text, so that `READY.` doesn't land in it.

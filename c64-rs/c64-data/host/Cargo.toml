@@ -1,0 +1,20 @@
+# The source of c64-data, unchanged, for the PC: with a disk drive that only exists in memory. It is quick, and it can lose
+# its power at any moment. `cargo test` here is the case `host-c64-data`.
+[package]
+name = "c64-data-host"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "c64_data"
+path = "../src/lib.rs"
+doctest = false
+
+[dependencies]
+c64-iec = { package = "c64-iec-host", path = "iec" }
+c64-kernal = { package = "c64-kernal-host", path = "kernal" }
+
+[workspace]
+members = ["iec", "kernal"]

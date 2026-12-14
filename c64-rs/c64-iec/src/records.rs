@@ -1,9 +1,9 @@
 //! Card indexes on disk: relative files.
 
-use c64_kernal::disk::{Error, check_name, error_of, selected, send_bytes, status_of};
+use c64_kernal::disk::{Error, check_name, error_of, numbers, selected, send_bytes, status_of};
 use c64_kernal::file::{File, open_in};
 
-use crate::channel::{numbers, receive, send};
+use crate::channel::{receive, send};
 
 /// A card index on disk: cards of the same size, with numbers from 1 on. Read or write any of them, without touching
 /// the others.
@@ -191,6 +191,13 @@ impl Records {
         self.file.close()
     }
 
+    /// For `c64-data`: goes to a card without reading it. If it is in another block, the drive writes what it has in its
+    /// memory. `false`: there is no such card yet.
+    #[doc(hidden)]
+    pub fn turn_to(&mut self, number: u16) -> Result<bool, Error> {
+        self.go_to(number)
+    }
+
     /// `false`: there is no such card yet.
     fn go_to(&mut self, number: u16) -> Result<bool, Error> {
         assert!(number >= 1, "Records: the first card has the number 1");
@@ -198,9 +205,16 @@ impl Records {
         // thinks that the second one follows the first. That is wrong when it has gone from a changed block to the next: then
         // it gives and changes wrong cards. Going back to the last card makes it load both again.
         if self.written && self.at_border() {
-            self.send_number(self.last);
-            // If the last card wasn't read to its end, the drive may still be in the same block, and loads nothing.
-            self.written = !self.ended;
+            if self.size == 254 {
+                // Each card is a block. Then going to the new one twice is enough, and saves reading two blocks. On the last card
+                // and the next one, the drive doesn't load anything.
+                self.send_number(number);
+                self.written = number.wrapping_sub(self.last) <= 1;
+            } else {
+                self.send_number(self.last);
+                // If the last card wasn't read to its end, the drive may still be in the same block, and loads nothing.
+                self.written = !self.ended;
+            }
         }
         (self.last, self.ended) = (number, false);
         self.send_number(number);

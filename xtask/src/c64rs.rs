@@ -19,20 +19,42 @@ use crate::{CaseResult, Results, selected};
 const LIMIT_CYCLES: &str = "20000000";
 /// For the programs that use the disk drive, and those that check pictures dot by dot: about 5 minutes.
 const LIMIT_CYCLES_LONG: &str = "300000000";
+/// For databases: about 15 minutes.
+const LIMIT_CYCLES_DATA: &str = "900000000";
 
 fn limit_cycles(program: &str) -> &'static str {
+    if program.starts_with("data_") {
+        return LIMIT_CYCLES_DATA;
+    }
     if has_disks(program) || program.starts_with("gfx_") || program.starts_with("sound_") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
 }
 
 /// Programs with disk drives.
 fn has_disks(program: &str) -> bool {
-    program.starts_with("kernal_disk") || program.starts_with("iec_")
+    ["kernal_disk", "iec_", "data_"].iter().any(|p| program.starts_with(p))
+}
+
+/// For `data_import`: a file as a spreadsheet writes it, and one whose second line isn't complete.
+const IN: &str = "number,name,born,lent\n1,Ada,1815-12-10,0.00\n2,\"Babbage, Charles\",1791-12-26,-12.50\n3,Grace,,100.00\n";
+const BAD: &str = "4,Alan,1912-06-23,1.00\n5,Nobody,1900-01-01\n";
+
+/// A text as the C64 stores it.
+fn petscii_text(t: &str) -> Vec<u8> {
+    t.bytes()
+        .map(|c| match c {
+            b'\n' => 13,
+            b'a'..=b'z' => c - 32,
+            b'A'..=b'Z' => c + 128,
+            _ => c,
+        })
+        .collect()
 }
 
 /// The disks for programs named `kernal_disk*` and `iec_*`, made new for every run: drive 8 with one
 /// file, `TEST`; drive 9 with only 5 free blocks, or no disk for `kernal_disk_ram`; drive 10
 /// write-protected (VICE: an image that can't be written). There is no drive 11. `iec_kind` and `iec_kind_old` have
-/// drives of other kinds. Gives the paths and x64sc's options.
+/// drives of other kinds. Programs named `data_*` have three empty disks in drives 8 to 10;
+/// for `data_import`, with two text files. Gives the paths and x64sc's options.
 fn disks(program: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
     if !has_disks(program) {
         return Ok((Vec::new(), Vec::new()));
@@ -47,14 +69,24 @@ fn disks(program: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
         _ => &["1541"; 3],
     };
     for (n, kind) in (8..).zip(kinds) {
-        let mut img = crate::c64media::d64("TESTS", "TEST", &file);
-        if n == 9 {
+        let empty = program.starts_with("data_");
+        let mut img = if empty {
+            let mut d = crate::c64media::d64::Disk::new("empty", "01")?;
+            if program == "data_import" {
+                d.add("in", crate::c64media::d64::Kind::Seq, &petscii_text(IN))?;
+                d.add("bad", crate::c64media::d64::Kind::Seq, &petscii_text(BAD))?;
+            }
+            d.image()
+        } else {
+            crate::c64media::d64("TESTS", "TEST", &file)
+        };
+        if n == 9 && !empty {
             crate::c64media::d64::fill(&mut img, 5);
         }
         let p = dir.join(format!("{program}-{n}.d64"));
         let _ = std::fs::remove_file(&p);
         std::fs::write(&p, &img).map_err(|e| format!("{}: {e}", p.display()))?;
-        if n == 10 {
+        if n == 10 && !empty {
             let mut perm = std::fs::metadata(&p).map_err(|e| e.to_string())?.permissions();
             perm.set_readonly(true);
             std::fs::set_permissions(&p, perm).map_err(|e| e.to_string())?;
@@ -398,7 +430,7 @@ mod tests {
                 bad.extend(b);
             }
         }
-        assert_eq!((uses, bad), (14, Vec::new()));
+        assert_eq!((uses, bad), (9, Vec::new()));
         // Control.
         let (good, missing) = ("#[inline(never)]\nfn a() {\nwith_kernal_here(|| 1)\n}\n", "/// Text.\npub fn b() {\nwith_kernal_here(|| 1)\n}\n");
         assert_eq!(unsafe_switches(&format!("{good}{missing}")), (2, vec!["pub fn b() {".to_string()]));

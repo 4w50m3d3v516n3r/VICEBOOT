@@ -28,9 +28,9 @@ use crate::{CaseResult, Results, selected};
 /// How long an example runs before its picture is taken: 2.3 s for the start of the
 /// C64, the rest for the program. Enough for most.
 const CYCLES: u32 = 9_000_000;
-const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000)];
+const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000)];
 /// What somebody types (VICE's notation: `\\x0d` is RETURN).
-const TYPED: &[(&str, &str)] = &[("your_name", "ada\\x0dx"), ("sound_board", "4"), ("address_book", "60\\x0dada lovelace\\x0dlondon\\x0d3\\x0dgrace hopper\\x0dnew york\\x0d60\\x0d")];
+const TYPED: &[(&str, &str)] = &[("your_name", "ada\\x0dx"), ("sound_board", "4"), ("record_shelf", "jarre\\x0d"), ("address_book", "60\\x0dada lovelace\\x0dlondon\\x0d3\\x0dgrace hopper\\x0dnew york\\x0d60\\x0d")];
 /// What somebody types in the templates.
 const TEMPLATE_KEYS: &[(&str, &str)] = &[("hello", "ada\\x0dx"), ("app", "amilk\\x0dabread\\x0ds")];
 /// The templates start from a disk in a real 1541's time, at 400 bytes per second.
@@ -39,6 +39,7 @@ const TEMPLATE_CYCLES: &[(&str, u32)] = &[("hello", 60_000_000), ("demo", 14_000
 const WITH_DISK: &[(&str, &[(&str, d64::Kind, usize)])] = &[
     ("start_counter", &[("other", d64::Kind::Prg, 3)]),
     ("address_book", &[]),
+    ("record_shelf", &[]),
     ("disk_list", &[("space race", d64::Kind::Prg, 17_000), ("title picture", d64::Kind::Prg, 10_003), ("levels", d64::Kind::Seq, 4_100), ("letter to ada", d64::Kind::Seq, 1_300), ("high scores", d64::Kind::Seq, 50), ("my font", d64::Kind::Usr, 2_048)]),
 ];
 
@@ -497,7 +498,7 @@ fn check_snippets() -> Result<String, String> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
@@ -505,6 +506,7 @@ fn check_snippets() -> Result<String, String> {
         dep("c64-gfx"),
         dep("c64-sound"),
         dep("c64-iec"),
+        dep("c64-data"),
         dep("c64-kernal"),
         dep("c64lib-common"),
         dep("c64lib-copper64"),
@@ -698,7 +700,7 @@ fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Optio
 
 fn check_docs() -> Result<String, String> {
     let doc = build_docs()?;
-    const CRATES: [&str; 11] = ["c64", "c64_gfx", "c64_iec", "c64_sound", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
+    const CRATES: [&str; 12] = ["c64", "c64_data", "c64_gfx", "c64_iec", "c64_sound", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
     for c in CRATES {
         if !doc.join(c).join("index.html").exists() {
             return Err(format!("no page for {c}"));

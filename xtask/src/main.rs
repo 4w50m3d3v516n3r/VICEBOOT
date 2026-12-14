@@ -2906,12 +2906,22 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Results) {
-    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "romset", "cargo-c64", "xtask"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "romset", "cargo-c64", "xtask", "c64-data"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;
         }
-        let out = timing::time(Phase::Host, &name, || std::process::Command::new("cargo").current_dir(util::root()).args(["test", "-q", "-p", krate]).output());
+        let out = timing::time(Phase::Host, &name, || {
+            let mut c = std::process::Command::new("cargo");
+            c.current_dir(util::root()).args(["test", "-q"]);
+            if krate == "c64-data" {
+                // The C64's source, with disk drives that only exist in memory: a workspace of its own.
+                c.args(["--manifest-path", "c64-rs/c64-data/host/Cargo.toml"]).env("CARGO_TARGET_DIR", util::cache().join("c64data-host"));
+            } else {
+                c.args(["-p", krate]);
+            }
+            c.output()
+        });
         let r = match out {
             Ok(o) => {
                 let text = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);

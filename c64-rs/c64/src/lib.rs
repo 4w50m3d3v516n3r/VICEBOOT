@@ -33,6 +33,7 @@
 //! | let somebody type a name | [`screen::read_line`] |
 //! | save and load files | [`file`](mod@file), [`disk`] |
 //! | show a disk's directory, use several drives | [`drive`] |
+//! | keep customers, a stock, a collection: searched, sorted, safe | [`data`] |
 //! | calculate with decimals, draw circles and waves | [`Float`] |
 //! | measure time | [`clock`] |
 //! | wait, so that things don't happen too fast | [`vic::wait_frames`] |
@@ -72,6 +73,8 @@ pub mod joystick;
 pub mod screen;
 
 #[doc(inline)]
+pub use c64_data as data;
+#[doc(inline)]
 pub use c64_gfx as gfx;
 #[doc(inline)]
 pub use c64_sound as sound;
@@ -100,7 +103,7 @@ pub use c64lib_text::tiles;
 ///
 /// - the modules [`vic`] (picture), [`sid`] (the sound chip), [`cia`] (timers, joystick lines),
 ///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
-///   [`drive`] (directories and more from disk drives), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
+///   [`drive`] (directories and more from disk drives), [`data`] (databases), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
 ///   pictures), [`tiles`] (scrolling maps), [`copper`] (colours at chosen lines), [`gfx`] (pictures, drawing, sprites and characters),
 ///   [`sound`] (tunes and sound effects that play by themselves), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
@@ -110,13 +113,15 @@ pub use c64lib_text::tiles;
 ///   [`Map`](tiles::Map), [`View`](tiles::View), [`Copper`](copper::Copper),
 ///   [`Picture`](gfx::Picture), [`Canvas`](gfx::Canvas) with its [`Pen`](gfx::Pen), [`Actor`](gfx::Actor) with its
 ///   [`Shapes`](gfx::Shapes), [`Characters`](gfx::Characters), [`Effect`](sound::Effect),
+///   [`Database`](data::Database) with [`Text`](data::Text), [`Date`](data::Date), [`Money`](data::Money) and [`Id`](data::Id) for its fields,
 ///   [`Note`](sound::Note), [`Instrument`](sound::Instrument) with its [`Wave`](sound::Wave), [`Tune`](sound::Tune) and [`Part`](sound::Part), [`SidTune`](sound::SidTune);
 /// - the clock speeds [`PAL_HZ`](crate::sys::cpu::PAL_HZ) and
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, copper, disk, drive, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, sound, tiles, vic};
+    pub use crate::{cia, clock, color_ram, copper, data, disk, drive, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, sound, tiles, vic};
     pub use crate::{breakpoint, print, println};
+    pub use c64_data::{Database, Date, Id, Money, Text};
     pub use c64_gfx::{Actor, Canvas, Characters, Pen, Picture, Shapes};
     pub use c64_irq::Raster;
     pub use c64_sound::{Effect, Instrument, Note, Part, SidTune, Tune, Wave, notes};

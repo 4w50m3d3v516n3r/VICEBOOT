@@ -1,0 +1,18 @@
+[package]
+name = "c64-data"
+description = "Databases on disk for the Commodore 64: records, indexes, several drives, safe against power cuts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+links = "c64data"
+
+[dependencies]
+c64-iec.workspace = true
+c64-kernal.workspace = true
+
+[dev-dependencies]
+# For the programs in examples/.
+c64.workspace = true

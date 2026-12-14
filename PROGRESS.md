@@ -589,7 +589,17 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     Found by a random test, then in the drive's DOS: why 1541s mix up records of relative files. `Records` avoids it, and refuses
     what would confuse the drive (a file that grows beside another open one).
     Not tested: SD2IEC, 1541 Ultimate, any real drive; records, blocks and directories only with a 1541 in VICE.
-    Quick suite: 192 of 192.
+    Quick suite: 192 of 192. Full QEMU suite on 7c5b261: 332 of 332, pushed.
+  - [x] **S7b databases** (2026-12-14, ADR 0055): crate `c64-data` (`c64::data`): tables from a `struct`, sorted and searched with
+    indexes on disk, 1 to 4 drives, a journal against power cuts, `together`, import and export. Example `record_shelf`.
+    Tests: `host-c64-data` (15 on the PC, with power cuts at every write), and with exact 1541s `data_database`, `data_power`,
+    `data_open`, `data_export`, `data_import`, `data_speed`; `iec_records_blocks` for the faster writing of whole blocks.
+    Times with a 1541: a search 1.5 s, saving 1.5 s, adding many records about 3 s each, making a database 27 s.
+    Known gap: a page that is being written in the moment when the power goes can be lost (not the journal or the catalogue).
+    Not tested: 1571, 1581, SD2IEC, any real drive.
+    Programs with files are 2.2 KB smaller (serial loops in assembly); `c64_test::tests_small!` for tests without formatting.
+    Quick suite: 192 of 201 at first; the other nine (6 pictures with a new program size or time in them, 3 checks of the
+    documentation) after corrections.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

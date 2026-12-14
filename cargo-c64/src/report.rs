@@ -163,6 +163,7 @@ fn describe(who: &str, program: &str) -> String {
         "c64_kernal" => "keyboard, disk, decimals",
         "c64lib_common" => "shapes, unpacking",
         "c64_gfx" => "pictures",
+        "c64_data" => "databases",
         "c64_iec" => "disk drives",
         "c64_sound" => "tunes and sound effects",
         "c64lib_copper64" => "colours at chosen lines",

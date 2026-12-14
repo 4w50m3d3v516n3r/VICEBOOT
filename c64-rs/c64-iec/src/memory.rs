@@ -1,7 +1,6 @@
 //! The memory of the computer in the drive.
 
-use c64_kernal::disk::{Error, answers, selected, send_bytes, status_of};
-use c64_kernal::{raw, with_kernal_here};
+use c64_kernal::disk::{Error, Until, answers, bytes_in, selected, send_bytes, status_of};
 
 /// Reads from the drive's memory, RAM, ROM or chips.
 ///
@@ -36,29 +35,13 @@ pub(crate) fn read_from(device: u8, mut address: u16, buffer: &mut [u8]) -> Resu
 #[inline(never)]
 fn read_part(device: u8, address: u16, part: &mut [u8]) -> Result<(), Error> {
     let [low, high] = address.to_le_bytes();
-    // On the stack: the KERNAL can lie over `part`.
-    let mut copy = [0u8; 32];
-    if !with_kernal_here(|| answers(device)) {
+    if !answers(device) {
         return Err(Error::NoDrive);
     }
     send_bytes(device, &[b'M', b'-', b'R', low, high, part.len() as u8]);
-    let ok = with_kernal_here(|| {
-        raw::talk(device);
-        raw::tksa(0x6F);
-        for b in copy.iter_mut().take(part.len()) {
-            *b = raw::acptr();
-        }
-        // A 1541 sends a RETURN behind it, which would be its next message.
-        while raw::readst() == 0 {
-            raw::acptr();
-        }
-        let ok = raw::readst() & 0x83 == 0;
-        raw::untlk();
-        ok
-    });
-    for (to, from) in part.iter_mut().zip(core::hint::black_box(&copy)) {
-        *to = *from;
-    }
+    // A 1541 sends a RETURN behind it, which would be its next message.
+    let (n, status) = bytes_in(device, 0x6F, part, Until::End);
+    let ok = status & 0x83 == 0 && n as usize == part.len();
     if ok { Ok(()) } else { Err(Error::ReadError) }
 }
 

@@ -12,6 +12,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 name = "c64"
 version = "0.1.0"
 dependencies = [
+ "c64-data",
  "c64-gfx",
  "c64-iec",
  "c64-irq",
@@ -22,6 +23,15 @@ dependencies = [
  "c64lib-common",
  "c64lib-copper64",
  "c64lib-text",
+]
+
+[[package]]
+name = "c64-data"
+version = "0.1.0"
+dependencies = [
+ "c64",
+ "c64-iec",
+ "c64-kernal",
 ]
 
 [[package]]

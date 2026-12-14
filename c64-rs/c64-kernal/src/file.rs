@@ -110,6 +110,15 @@ pub fn open_in(device: u8) -> usize {
     (0..read(0x98).min(10) as u16).filter(|i| read(0x0263 + i) == device).count()
 }
 
+/// One more byte, if there is room.
+#[inline(never)]
+fn add(to: &mut [u8; 20], n: &mut usize, c: u8) {
+    if let Some(b) = to.get_mut(*n) {
+        *b = c;
+        *n += 1;
+    }
+}
+
 impl File {
     fn start(name: &str, mode: &[u8]) -> Result<File, Error> {
         let number = free_number().ok_or(Error::TooManyFiles)?;
@@ -142,11 +151,14 @@ impl File {
         // On the stack: visible also while the KERNAL is in.
         let mut full = [0u8; 20];
         let mut n = 0;
-        for c in before.iter().copied().chain(name.bytes().map(name_byte)).chain(mode.iter().copied()) {
-            if let Some(b) = full.get_mut(n) {
-                *b = c;
-                n += 1;
-            }
+        for c in before {
+            add(&mut full, &mut n, *c);
+        }
+        for c in name.bytes() {
+            add(&mut full, &mut n, name_byte(c));
+        }
+        for c in mode {
+            add(&mut full, &mut n, *c);
         }
         let opened = with_kernal_here(|| {
             raw::setlfs(number, device, channel);
@@ -287,8 +299,8 @@ impl File {
         if buffer.get(n - 1) == Some(&b'\n') {
             n -= 1;
         }
-        // to_ascii gives nothing else.
-        Ok(Some(core::str::from_utf8(buffer.get(..n).unwrap_or(&[])).unwrap_or("")))
+        // SAFETY: `to_ascii` gives nothing but ASCII.
+        Ok(Some(unsafe { core::str::from_utf8_unchecked(buffer.get(..n).unwrap_or(&[])) }))
     }
 
     /// Writes bytes as they are. For texts use `write!(file, ...)`.

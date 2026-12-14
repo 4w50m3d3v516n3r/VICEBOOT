@@ -1,9 +1,9 @@
 //! Single blocks of a disk.
 
-use c64_kernal::disk::{Error, error_of, send_bytes, status_of};
+use c64_kernal::disk::{Error, error_of, numbers, send_bytes, status_of};
 use c64_kernal::file::File;
 
-use crate::channel::{numbers, receive, send};
+use crate::channel::{receive, send};
 use crate::{Kind, kind};
 
 /// The blocks of a disk, without files: for disk tools, and for programs with an order of their own.

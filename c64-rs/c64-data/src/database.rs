@@ -1,0 +1,655 @@
+//! The database as programs see it.
+
+use core::cell::Cell;
+use core::marker::PhantomData;
+
+use c64_kernal::disk;
+use c64_kernal::file::File;
+
+use crate::pages::{self, Memory, copy};
+use crate::store::{self, Action, NUMBER, PAGE};
+use crate::table::{Column, Info, is_names, parse_record, show_names, show_record};
+use crate::tree::{KEY, MAX_KEY, MAX_ENTRY};
+use crate::{Error, Field, Id, Index, Table};
+
+/// Tables on disk, in one file per drive. See the [beginning of this module](crate) for a whole program.
+///
+/// ```ignore
+/// data::table! {
+///     struct Friend in "friends" {
+///         #[index] name: Text<20>,
+///         born: Date,
+///     }
+/// }
+///
+/// // Makes the database if there is none yet.
+/// let mut memory = data::Memory::<12>::new();
+/// let mut book = Database::open("addresses", &mut memory)?;
+///
+/// book.add(&Friend { name: "Ada".into(), born: Date::new(1815, 12, 10).unwrap() })?;
+/// if let Some((_, friend)) = book.find(Friend::name, "ada")? {
+///     println!("{} was born on {}", friend.name, friend.born);
+/// }
+/// book.close()?;
+/// # Ok::<(), data::Error>(())
+/// ```
+///
+/// # When is it on the disk?
+///
+/// - After [`save`](Database::save) or [`close`](Database::close). Until then, changes may be only in the memory.
+/// - Each change is there completely or not at all, even if somebody pulls the plug in the middle of it. For several that belong together, see
+///   [`together`](Database::together).
+/// - Between two `save`s, the database saves by itself when its memory gets full. So after a power cut you can find more than
+///   you have saved, never less.
+///
+/// When something goes wrong (disk full, no disk in the drive), everything is as before that one change. You can let somebody
+/// fix it and try again.
+///
+/// # How long does it take?
+///
+/// Measured with a 1541, 60 records of 63 bytes with two indexes, and `Memory::<12>`:
+///
+/// | | Seconds |
+/// |---|---|
+/// | making a new database, once | 27 |
+/// | opening it later | 3 |
+/// | `find` | 1.5; again, from the memory: 0.03 |
+/// | a list, for each record on the screen | 0.9 |
+/// | `add`, on average | 0.7 at first, about 3 when the memory is full |
+/// | `save` | 1.5 |
+/// | `close`, after many changes | 17 |
+///
+/// So tell people what is going on: "Making the database, half a minute ...". A search or a new address is quick enough to work with.
+/// For many records at once, get a cup of coffee: 100 take about five minutes.
+///
+/// Only one database can be open at a time, otherwise the program stops. It can have 8 tables.
+pub struct Database<'a> {
+    /// Everything has a fixed place in memory: see `pages`.
+    memory: PhantomData<&'a mut ()>,
+}
+
+/// Does something that can throw. `Err`: it has.
+#[inline(always)]
+fn tried(f: impl FnMut()) -> Result<(), Error> {
+    good(pages::catch(f))
+}
+
+/// `false`: `ERROR` says why.
+fn good(good: bool) -> Result<(), Error> {
+    if good { Ok(()) } else { Err(pages::ERROR.get()) }
+}
+
+/// Something that only reads.
+#[inline(never)]
+fn look(action: Action, info: &Info) -> Result<bool, Error> {
+    store::choose(info);
+    let mut found = false;
+    tried(|| {
+        pages::ready();
+        found = action();
+    })?;
+    Ok(found)
+}
+
+/// Something that changes pages: completely, or not at all.
+#[inline(never)]
+fn attempt(action: Action, room: u8) -> Result<bool, Error> {
+    let mut before = 0;
+    tried(|| before = pages::begin(room))?;
+    let mut found = false;
+    if pages::catch(|| found = action()) {
+        return Ok(found);
+    }
+    pages::back(before);
+    Err(pages::ERROR.get())
+}
+
+/// The same, and if it is too much for the memory, the things around it are done first. `keys`: `RECORD` is going to be written.
+#[inline(never)]
+fn change(action: Action, info: &Info, keys: bool) -> Result<bool, Error> {
+    store::choose(info);
+    let place = (PAGE.get(), NUMBER.get());
+    let mut room = pages::FULL;
+    for more in [true, keys, false] {
+        let r = attempt(action, room);
+        if !more || r != Err(Error::TooMuch) || pages::GROUPED.get() {
+            return r;
+        }
+        // Perhaps only because of what was there before. That can go to the disk now.
+        tried(pages::commit)?;
+        let mut again = room == 0;
+        room = 0;
+        loop {
+            PAGE.set(place.0);
+            NUMBER.set(place.1);
+            if !again {
+                break;
+            }
+            // That wasn't enough. So the indexes make room for the record first, step by step.
+            again = attempt(store::make_room, pages::FULL)?;
+            tried(pages::commit)?;
+        }
+    }
+    Err(Error::TooMuch)
+}
+
+fn save() -> Result<(), Error> {
+    tried(|| {
+        pages::ready();
+        if !pages::GROUPED.get() {
+            pages::commit();
+        }
+    })
+}
+
+impl<'a> Database<'a> {
+    /// Opens a database on the [selected](disk::select) drive, or makes a new one. `name`: 1 to 16 characters; the directory shows
+    /// it as a REL file.
+    ///
+    /// It has to be the first file you open in this drive: a 1541 has too little memory of its own for anything else
+    /// before it. One normal [`File`] fits beside it.
+    ///
+    /// ```ignore
+    /// let mut memory = data::Memory::<12>::new();
+    /// match Database::open("shop", &mut memory) {
+    ///     Ok(mut shop) => println!("{:?}", shop.save()),
+    ///     Err(e) => println!("It can't be opened: {e}"),
+    /// }
+    /// ```
+    pub fn open<const N: usize>(name: &str, memory: &'a mut Memory<N>) -> Result<Database<'a>, Error> {
+        Database::open_on(&[disk::selected()], name, memory)
+    }
+
+    /// Opens a database that is spread over the disks in up to four drives, or makes a new one.
+    ///
+    /// Two drives have twice the room. The indexes go to the last one, the records to the others in turns; when a disk is full, the others
+    /// take what is left. It isn't much faster than one drive: the C64 can talk to only one at a time, and the bytes
+    /// on the cable take longer than the ways of the heads.
+    ///
+    /// The disks belong together from then on. If one is missing or in the wrong drive, you get [`Error::WrongDisk`].
+    /// [`Error::Drives`]: the database was made with another number of drives.
+    ///
+    /// ```ignore
+    /// // Records in drives 8 and 9, indexes in drive 10.
+    /// let mut memory = data::Memory::<12>::new();
+    /// let mut shop = Database::open_on(&[8, 9, 10], "shop", &mut memory)?;
+    /// # shop.close()?;
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn open_on<const N: usize>(drives: &[u8], name: &str, memory: &'a mut Memory<N>) -> Result<Database<'a>, Error> {
+        good(pages::open(drives, name, &memory.0))?;
+        Ok(Database { memory: PhantomData })
+    }
+
+    /// Adds a record, and gives its [`Id`]. The table is made when its first record comes.
+    ///
+    /// [`Error::Exists`]: a field marked `#[unique]` has a value that another record has already.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, town: Text<16>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// let ada = book.add(&Friend { name: "Ada".into(), town: "London".into() })?;
+    /// # book.remove(ada)?;
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn add<T: Table>(&mut self, record: &T) -> Result<Id<T>, Error> {
+        record.store();
+        // For `make_room`: it has no place yet.
+        PAGE.set(0);
+        change(store::add, T::INFO, true).map(|_| Id::taken())
+    }
+
+    /// The record with this [`Id`]. `None`: it has been removed.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, town: Text<16>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// # let ada = book.add(&Friend { name: "Ada".into(), town: "London".into() })?;
+    /// if let Some(friend) = book.get(ada)? {
+    ///     println!("{} lives in {}", friend.name, friend.town);
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn get<T: Table>(&mut self, id: Id<T>) -> Result<Option<T>, Error> {
+        id.take();
+        Ok(if look(store::get, T::INFO)? { Some(T::load()) } else { None })
+    }
+
+    /// Writes a record again after you have changed it. Indexes are only touched if their field has changed. `false`: there is
+    /// no record with this [`Id`] any more.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, town: Text<16>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// if let Some((id, mut friend)) = book.find(Friend::name, "Ada")? {
+    ///     friend.town = "Paris".into();
+    ///     book.update(id, &friend)?;
+    ///     book.save()?;
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn update<T: Table>(&mut self, id: Id<T>, record: &T) -> Result<bool, Error> {
+        record.store();
+        id.take();
+        change(store::update, T::INFO, true)
+    }
+
+    /// Removes a record. The next ones that are added get its room. `false`: it wasn't there any more.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// if let Some((id, _)) = book.find(Friend::name, "Ada")? {
+    ///     book.remove(id)?;
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn remove<T: Table>(&mut self, id: Id<T>) -> Result<bool, Error> {
+        id.take();
+        change(store::remove, T::INFO, false)
+    }
+
+    /// Finds the first record whose field has this value, with its [`Id`]. In texts, capital and small letters are the same.
+    ///
+    /// For all that have it, see [`equal`](Database::equal); for "begins with ...", [`from`](Database::from).
+    ///
+    /// ```ignore
+    /// # data::table! { struct Item in "items" { #[unique] number: u16, #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut shop = Database::open("shop", &mut memory)?;
+    /// match shop.find(Item::number, 4711)? {
+    ///     Some((_, item)) => println!("That is {}", item.name),
+    ///     None => println!("We don't have that"),
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn find<T: Table, F: Field>(&mut self, index: Index<T, F>, key: F::Key<'_>) -> Result<Option<(Id<T>, T)>, Error> {
+        self.equal(index, key).next(self)
+    }
+
+    /// All records, sorted by this field. Nothing is read yet: that does [`List::next`].
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, town: Text<16>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// let mut list = book.all(Friend::name);
+    /// while let Some((_, friend)) = list.next(&mut book)? {
+    ///     println!("{:20} {}", friend.name, friend.town);
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn all<T: Table, F: Field>(&self, index: Index<T, F>) -> List<T> {
+        List { cursor: Cursor { index: index.number, at: [0; MAX_ENTRY], only: false }, of: PhantomData }
+    }
+
+    /// All records from this value on, sorted by this field. [`List::previous`] gives those before it.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// // Everybody whose name begins with M.
+    /// let mut list = book.from(Friend::name, "m");
+    /// while let Some((_, friend)) = list.next(&mut book)? {
+    ///     if !friend.name.starts_with(['m', 'M']) {
+    ///         break;
+    ///     }
+    ///     println!("{}", friend.name);
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn from<T: Table, F: Field>(&self, index: Index<T, F>, key: F::Key<'_>) -> List<T> {
+        let mut list = self.all(index);
+        // `table!` has checked the size.
+        F::store_key(key, list.cursor.at.get_mut(..F::SIZE.min(MAX_KEY)).unwrap_or(&mut []));
+        if F::FOLD {
+            list.cursor.at.make_ascii_uppercase();
+        }
+        list
+    }
+
+    /// Only the records whose field has this value: all orders of one customer, for example.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, #[index] town: Text<16>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// let mut list = book.equal(Friend::town, "London");
+    /// while let Some((_, friend)) = list.next(&mut book)? {
+    ///     println!("{} lives in London", friend.name);
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn equal<T: Table, F: Field>(&self, index: Index<T, F>, key: F::Key<'_>) -> List<T> {
+        let mut list = self.from(index, key);
+        list.cursor.only = true;
+        list
+    }
+
+    /// How many records the table has.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// println!("You have {} friends", book.count::<Friend>()?);
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn count<T: Table>(&mut self) -> Result<u16, Error> {
+        look(store::count, T::INFO).map(|_| PAGE.get())
+    }
+
+    /// Writes all changes to the disk. After that, not even a power cut can take them away.
+    ///
+    /// It writes only a journal, mostly a single block. The changes get to their final place later, all together: that makes some changes slower,
+    /// and [`close`](Database::close).
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// book.add(&Friend { name: "Grace".into() })?;
+    /// book.save()?;
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn save(&mut self) -> Result<(), Error> {
+        // In `together`, everything waits for its end.
+        save()
+    }
+
+    /// Makes several changes one: all of them happen, or none. If the function gives an error, or the power goes before the next
+    /// [`save`](Database::save), everything is as before.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Item in "items" { #[unique] number: u16, pieces: u16, } }
+    /// # data::table! { struct Order in "orders" { #[index] item: Id<Item>, pieces: u16, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut shop = Database::open("shop", &mut memory)?;
+    /// if let Some((id, mut item)) = shop.find(Item::number, 4711)? {
+    ///     // Never an order without its pieces taken from the stock.
+    ///     item.pieces -= 1;
+    ///     shop.together(|shop| {
+    ///         shop.update(id, &item)?;
+    ///         shop.add(&Order { item: id, pieces: 1 })
+    ///     })?;
+    ///     shop.save()?;
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    ///
+    /// There is room for about ten records of 60 bytes. If it is too much, you get [`Error::TooMuch`], and nothing has changed.
+    /// `save` inside of the function does nothing.
+    pub fn together<R>(&mut self, f: impl FnOnce(&mut Self) -> Result<R, Error>) -> Result<R, Error> {
+        if pages::GROUPED.get() {
+            return f(self);
+        }
+        let mut before = 0;
+        // What came before goes to the disk: how much has room here must not depend on it.
+        save()?;
+        tried(|| before = pages::begin(pages::HALF_FULL))?;
+        pages::GROUPED.set(true);
+        let r = f(self);
+        pages::GROUPED.set(false);
+        if r.is_err() {
+            pages::back(before);
+        }
+        r
+    }
+
+    /// Makes room for this many more records. You don't need it, but it has two advantages:
+    /// you know now that there is enough room on the disk, and adding goes on without the pauses in which the file grows.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// book.reserve::<Friend>(200)?;
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn reserve<T: Table>(&mut self, records: u16) -> Result<(), Error> {
+        PAGE.set(records);
+        change(store::reserve, T::INFO, false).map(|_| ())
+    }
+
+    /// Writes all records into a text file on the [selected](disk::select) drive, sorted by this field: for a spreadsheet, for another
+    /// program, or to keep them when the table gets other fields.
+    ///
+    /// The first line has the names of the fields, then there is one line per record, with commas between the values:
+    ///
+    /// ```text
+    /// number,name,town,owes
+    /// 1,Ada,London,12.50
+    /// 2,"Babbage, Charles",London,0.00
+    /// ```
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// let lines = book.export(Friend::name, "friends.csv")?;
+    /// println!("{lines} friends written");
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn export<T: Table, F: Field>(&mut self, index: Index<T, F>, file: &str) -> Result<u16, Error> {
+        export(T::INFO, T::COLUMNS, self.all(index).cursor, file)
+    }
+
+    /// Adds the records from a text file on the [selected](disk::select) drive, as [`export`](Database::export) writes it.
+    /// A first line with the names of the fields is skipped. Gives the number of records.
+    ///
+    /// [`Error::BadLine`]: this line has too few or too many values, or one that doesn't fit. [`Error::Exists`]: so
+    /// does a field marked `#[unique]`. The lines before it are in the table then.
+    ///
+    /// If the text file is on one of the database's own disks, it is read twice: a 1541 can't make the database bigger while
+    /// another file is open, so the lines are counted first.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// match book.import::<Friend>("friends.csv") {
+    ///     Ok(n) => println!("{n} new friends"),
+    ///     Err(data::Error::BadLine(n)) => println!("Please look at line {n}"),
+    ///     Err(e) => println!("{e}"),
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn import<T: Table>(&mut self, file: &str) -> Result<u16, Error> {
+        import(T::INFO, T::COLUMNS, file)
+    }
+
+    /// Saves everything and closes the files. If the variable just goes away, the same happens, but you don't hear about problems.
+    ///
+    /// ```ignore
+    /// let mut memory = data::Memory::<12>::new();
+    /// let book = Database::open("addresses", &mut memory)?;
+    /// book.close()?;
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn close(self) -> Result<(), Error> {
+        core::mem::forget(self);
+        good(pages::close())
+    }
+}
+
+impl Drop for Database<'_> {
+    fn drop(&mut self) {
+        pages::close();
+    }
+}
+
+/// For tests: the power goes. Forget the `Database` first. Nothing is sent to the drives any more.
+#[doc(hidden)]
+pub fn power_cut() {
+    pages::forget_files();
+}
+
+/// The longest line that `import` can read.
+const LINE: usize = 255;
+
+#[inline(never)]
+fn export(info: &Info, columns: &[Column], mut cursor: Cursor, file: &str) -> Result<u16, Error> {
+    let mut out = File::create(file)?;
+    // What goes wrong with writing, the file remembers until `close`.
+    let mut fine = show_names(columns, &mut out).is_ok();
+    let mut lines = 0;
+    while fine && cursor.go(info, true)? {
+        fine = show_record(columns, &mut out).is_ok();
+        lines += 1;
+    }
+    out.close()?;
+    Ok(lines)
+}
+
+#[inline(never)]
+fn import(info: &Info, columns: &[Column], file: &str) -> Result<u16, Error> {
+    // A 1541 has room in its memory for one relative file and one other, but the relative one must not grow then. So all the
+    // pages have to be there before.
+    if pages::uses(disk::selected()) {
+        let lines = read_file(info, columns, file, true)?;
+        PAGE.set(lines);
+        change(store::reserve, info, false)?;
+        save()?;
+    }
+    read_file(info, columns, file, false)
+}
+
+#[inline(never)]
+fn read_file(info: &Info, columns: &[Column], file: &str, only_count: bool) -> Result<u16, Error> {
+    let mut f = File::open(file)?;
+    // In a function of its own, so that the code for closing the file is there only once.
+    let r = read_lines(info, columns, &mut f, only_count);
+    drop(f);
+    r
+}
+
+#[inline(never)]
+fn read_lines(info: &Info, columns: &[Column], f: &mut File, only_count: bool) -> Result<u16, Error> {
+    let mut buffer = [0; LINE];
+    let (mut number, mut added) = (0, 0);
+    while let Some(text) = f.read_line(&mut buffer)? {
+        number += 1;
+        let length = text.len();
+        if only_count {
+            added += 1;
+        } else if length != 0 && !(number == 1 && is_names(columns, text)) {
+            if length == LINE || !parse_record(columns, buffer.get_mut(..length).unwrap_or(&mut [])) {
+                return Err(Error::BadLine(number));
+            }
+            PAGE.set(0);
+            change(store::add, info, true)?;
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
+/// A place in a sorted table, to go on from there: what [`all`](Database::all), [`from`](Database::from) and
+/// [`equal`](Database::equal) give you.
+///
+/// It doesn't hold on to the database. So in the middle of a list you can look for something else, and change or remove records.
+///
+/// ```ignore
+/// # data::table! { struct Item in "items" { #[unique] number: u16, pieces: u16, } }
+/// # let mut memory = data::Memory::<12>::new();
+/// # let mut shop = Database::open("shop", &mut memory)?;
+/// // Away with everything that is sold out.
+/// let mut list = shop.all(Item::number);
+/// while let Some((id, item)) = list.next(&mut shop)? {
+///     if item.pieces == 0 {
+///         shop.remove(id)?;
+///     }
+/// }
+/// # Ok::<(), data::Error>(())
+/// ```
+pub struct List<T> {
+    cursor: Cursor,
+    of: PhantomData<fn() -> T>,
+}
+
+struct Cursor {
+    index: u8,
+    /// The entry in the index that was given last, or a place between two.
+    at: [u8; MAX_ENTRY],
+    /// Only records with this key.
+    only: bool,
+}
+
+impl<T: Table> List<T> {
+    /// The next record. `None`: that was the last one. [`previous`](List::previous) goes back to it then.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// let mut list = book.all(Friend::name);
+    /// if let Some((_, friend)) = list.next(&mut book)? {
+    ///     println!("The first one is {}", friend.name);
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn next(&mut self, database: &mut Database) -> Result<Option<(Id<T>, T)>, Error> {
+        self.go(database, true)
+    }
+
+    /// The record before the one you got last. `None`: that was the first one. [`next`](List::next) gives it again then.
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// # let mut memory = data::Memory::<12>::new();
+    /// # let mut book = Database::open("addresses", &mut memory)?;
+    /// // Who comes before M in the alphabet?
+    /// let mut list = book.from(Friend::name, "m");
+    /// if let Some((_, friend)) = list.previous(&mut book)? {
+    ///     println!("{}", friend.name);
+    /// }
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn previous(&mut self, database: &mut Database) -> Result<Option<(Id<T>, T)>, Error> {
+        self.go(database, false)
+    }
+
+    fn go(&mut self, _: &mut Database, forward: bool) -> Result<Option<(Id<T>, T)>, Error> {
+        Ok(if self.cursor.go(T::INFO, forward)? { Some((Id::taken(), T::load())) } else { None })
+    }
+}
+
+impl Cursor {
+    /// Goes on, and gets the record. `false`: the list is at its end.
+    #[inline(never)]
+    fn go(&mut self, info: &Info, forward: bool) -> Result<bool, Error> {
+        store::choose(info);
+        let mut found = false;
+        tried(|| {
+            pages::ready();
+            found = self.step(forward);
+        })?;
+        Ok(found)
+    }
+
+    fn step(&mut self, forward: bool) -> bool {
+        copy(cells(&mut self.at), KEY.as_ptr(), MAX_ENTRY as u8);
+        // All entries belong to it, or only those with this key.
+        let same = if self.only { store::key_size(self.index) } else { 0 };
+        let found = store::step(self.index, forward, &self.at, same);
+        if found {
+            copy(KEY.as_ptr(), cells(&mut self.at), MAX_ENTRY as u8);
+        } else {
+            // Behind the last one or before the first one: from there, the way back begins with exactly that one.
+            for i in same..MAX_ENTRY as u8 {
+                self.at[i as usize % MAX_ENTRY] = if forward { 0xFF } else { 0 };
+            }
+        }
+        found
+    }
+}
+
+/// For `copy`.
+fn cells(b: &mut [u8; MAX_ENTRY]) -> *const Cell<u8> {
+    b.as_mut_ptr() as *const Cell<u8>
+}
