@@ -23,7 +23,7 @@ const LIMIT_CYCLES_LONG: &str = "300000000";
 const LIMIT_CYCLES_DATA: &str = "900000000";
 
 fn limit_cycles(program: &str) -> &'static str {
-    if program.starts_with("data_") {
+    if program.starts_with("data_") || program.starts_with("iec_records_") {
         return LIMIT_CYCLES_DATA;
     }
     if has_disks(program) || program.starts_with("gfx_") || program.starts_with("sound_") || program.starts_with("ui_") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
@@ -148,6 +148,42 @@ pub struct Run {
     pub disks: Vec<Vec<u8>>,
 }
 
+/// A copy of the 1541's ROM with its mistake 100 times as often (docs/c64-notes.md, "decimal mode"), for `iec_records_decimal`:
+/// when it makes a message, it stays in decimal mode for 1,300 cycles more. All else is the same. The copy is only for this PC.
+fn often_decimal(rom: &[u8]) -> R<Vec<u8>> {
+    const BASE: usize = 0xC000;
+    // HEXDEC: TAX, LDA #0, SED. And a place that nothing uses.
+    let (hexdec, free) = (0xE69B - BASE, 0xFF30 - BASE);
+    let mut r = rom.to_vec();
+    if r.len() != 0x4000 || r[hexdec..hexdec + 4] != [0xAA, 0xA9, 0, 0xF8] || r[free..free + 0x70].iter().any(|b| *b != 0xAA) || rom_sum(&r) != 0xE0 {
+        return Err("this isn't the ROM of a 1541 that I know (901229-05)".into());
+    }
+    // TAX, TYA, PHA, LDY #0, SED, DEY, BNE -3, PLA, TAY, LDA #0, JMP $E69F (behind SED)
+    let code = [0xAA, 0x98, 0x48, 0xA0, 0, 0xF8, 0x88, 0xD0, 0xFD, 0x68, 0xA8, 0xA9, 0, 0x4C, 0x9F, 0xE6];
+    r[free..free + code.len()].copy_from_slice(&code);
+    r[hexdec..hexdec + 3].copy_from_slice(&[0x4C, 0x30, 0xFF]);
+    // The drive tests its ROM when it starts.
+    for v in 0..=255 {
+        r[free + 0x60] = v;
+        if rom_sum(&r) == 0xE0 {
+            return Ok(r);
+        }
+    }
+    Err("no checksum fits".into())
+}
+
+/// The drive's own sum of its upper 8 KB: the pages from $FF down, and each carry is added again.
+fn rom_sum(rom: &[u8]) -> u8 {
+    let (mut sum, mut carry) = (0u16, 0u16);
+    for page in rom[0x2000..].chunks(256).rev() {
+        for b in page {
+            sum += *b as u16 + carry;
+            (carry, sum) = (sum >> 8, sum & 0xFF);
+        }
+    }
+    (sum + carry) as u8
+}
+
 /// Runs one `.prg` in x64sc until it writes the debug cartridge or the
 /// cycle limit ends it.
 /// `video`: more x64sc options, e.g. `-ntsc`.
@@ -158,7 +194,13 @@ pub fn run_prg(prg: &Path, name: &str, video: &[&str]) -> R<Run> {
     mkdirs(&dir)?;
     let sid = dir.join(format!("{name}.sid"));
     let _ = std::fs::remove_file(&sid);
-    let (disks, disk_args) = disks(name, &dir)?;
+    let (disks, mut disk_args) = disks(name, &dir)?;
+    if name == "iec_records_decimal" {
+        let (from, to) = (sys.join("DRIVES/dos1541-325302-01+901229-05.bin"), dir.join("often-decimal.bin"));
+        let rom = std::fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
+        std::fs::write(&to, often_decimal(&rom)?).map_err(|e| format!("{}: {e}", to.display()))?;
+        disk_args.extend(["-dos1541".into(), to.display().to_string()]);
+    }
     let out = Command::new(&x64sc)
         // Files VICE writes on its own (e.g. a printer's default
         // `print.dump`) land here, not in the repository.

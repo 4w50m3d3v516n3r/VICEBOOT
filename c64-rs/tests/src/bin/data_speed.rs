@@ -75,7 +75,8 @@ fn work(drives: &[u8], name: &str) {
     ok(db.update(id, &changed));
     time("changing", 1, 6_000);
     ok(db.close());
-    time("closing", 1, 20_000);
+    // About 18 seconds with one drive, 20 with two.
+    time("closing", 1, 30_000);
     let mut db = ok(Database::open_on(drives, name, &mut memory));
     time("opening", 1, 20_000);
     for n in [5, 30, 17, 39, 59, 0, 22, 48] {

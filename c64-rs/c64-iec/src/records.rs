@@ -4,6 +4,32 @@ use c64_kernal::disk::{Error, check_name, error_of, numbers, selected, send_byte
 use c64_kernal::file::{File, open_in};
 
 use crate::channel::{receive, send};
+use crate::memory::read_from;
+
+/// `M-E` with a program for the drive behind it: the command lies at `$0200` there, so the program is at `$0205`. It
+/// waits for all blocks that are being written, and repeats them if necessary. See [`Records::settle`].
+///
+/// ```text
+///         LDY #13         ; the buffers of all open files are at $A7,
+/// next    LDA $00A7,Y     ; with bit 7 if they aren't active, or $FF
+///         AND #$7F
+///         TAX
+///         CPX #5
+///         BCS no
+///         LDA $025B,X     ; its last job: was it to write?
+///         CMP #$90
+///         BNE no
+///         JSR $D599       ; WATJOB: wait, repeat, or make an error message
+/// no      DEY
+///         BPL next
+///         RTS
+/// ```
+#[rustfmt::skip]
+const SETTLE: [u8; 31] = [
+    b'M', b'-', b'E', 0x05, 0x02,
+    0xA0, 13, 0xB9, 0xA7, 0x00, 0x29, 0x7F, 0xAA, 0xE0, 5, 0xB0, 10, 0xBD, 0x5B, 0x02, 0xC9, 0x90, 0xD0, 3,
+    0x20, 0x99, 0xD5, 0x88, 0x10, 0xE9, 0x60,
+];
 
 /// A card index on disk: cards of the same size, with numbers from 1 on. Read or write any of them, without touching
 /// the others.
@@ -47,6 +73,8 @@ pub struct Records {
     last: u16,
     /// Something was written, and the drive may still have it only in its memory.
     written: bool,
+    /// The drive is one that begins to write a block and doesn't wait, and knows `SETTLE`.
+    waits: bool,
     /// The last card was read or written to its end.
     ended: bool,
 }
@@ -72,7 +100,10 @@ impl Records {
             return Err(Error::TooManyFiles);
         }
         match File::special(b"", name, &[b',', b'L', b',', size]) {
-            Ok(file) => Ok(Records { file, size, last: 0, written: false, ended: false }),
+            Ok(file) => {
+                let waits = can_settle(file.place().0);
+                Ok(Records { file, size, last: 0, written: false, waits, ended: false })
+            }
             // "Record not present": so the 1541 says that it has compared the sizes.
             Err(Error::Drive(50)) => Err(Error::RecordSize),
             Err(e) => Err(e),
@@ -118,8 +149,13 @@ impl Records {
     ///
     /// `data` can be shorter than a card: the rest becomes zeros. Longer: the program stops.
     ///
+    /// The drive collects small cards until a block is full or you go to another one. If this card fills its block, `write`
+    /// waits until the block really is on the disk, and has the drive repeat it if something went wrong.
+    /// [`close`](Records::close) makes sure of the rest, so don't forget it.
+    ///
     /// [`Error::DiskFull`]: there is no room for this number; everything else is as before.
     /// [`Error::TooManyFiles`]: the file has to grow for this number, and something else is open in this drive.
+    /// [`Error::WriteProtected`], [`Error::ReadError`]: the drive has tried it several times.
     ///
     /// ```ignore
     /// let mut scores = drive::Records::open("scores", 4)?;
@@ -139,7 +175,11 @@ impl Records {
         match numbers(device)?[0] {
             // "File too large": for what is free on the disk.
             52 => Err(Error::DiskFull),
-            n => error_of(n),
+            n => {
+                error_of(n)?;
+                // At the end of a block, the drive begins to write it, and goes on.
+                if self.at_border() { self.settle() } else { Ok(()) }
+            }
         }
     }
 
@@ -198,6 +238,25 @@ impl Records {
         self.go_to(number)
     }
 
+    /// Waits until the last block is on the disk, and helps if it isn't. A 1541 doesn't care for that by itself, and two
+    /// things can go wrong (docs/c64-notes.md):
+    ///
+    /// - If the next card needs the same block, the drive may read it before it has written it, and gives what was there.
+    /// - Each command makes the drive calculate in decimal mode for some cycles. If its disk controller gets its turn just
+    ///   then, it calculates wrong as well, moves the head away and doesn't find the block. Nobody looks at its error.
+    ///   Commodore has cured that in the 1541-II.
+    ///
+    /// The drive has a routine that does all that is needed, it only doesn't call it here. So we do. Asking from here
+    /// whether the block is written would be wrong: each question is a command, and could disturb it again.
+    fn settle(&self) -> Result<(), Error> {
+        if !self.waits {
+            return Ok(());
+        }
+        let device = self.file.place().0;
+        send_bytes(device, &SETTLE);
+        error_of(numbers(device)?[0])
+    }
+
     /// `false`: there is no such card yet.
     fn go_to(&mut self, number: u16) -> Result<bool, Error> {
         assert!(number >= 1, "Records: the first card has the number 1");
@@ -236,4 +295,10 @@ impl Records {
         let start = self.last.wrapping_sub(1) % 254 * self.size as u16 % 254;
         start + self.size as u16 >= 254
     }
+}
+
+/// Is the routine that `SETTLE` needs at its place? It is in the ROMs of the 1540, 1541, 1541-II, 1570 and 1571.
+fn can_settle(device: u8) -> bool {
+    let mut rom = [0; 5];
+    read_from(device, 0xD599, &mut rom).is_ok() && rom == [0x20, 0xA6, 0xD5, 0xB0, 0xFB]
 }

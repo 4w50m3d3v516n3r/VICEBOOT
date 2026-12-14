@@ -170,6 +170,47 @@ real C64 yet.
 - **With records of 254 bytes, the cure is cheaper**: each is a block of its own, so the second error can't happen, and `P`
   to the new record twice is enough. After that, the two neighbours still are dangerous: the drive loads nothing for them, so the next `P` needs it
   again. 1.45 instead of 1.88 s per written block. *Tested* (`iec_records_blocks`, with 5 of 8 steps to a near record).
+- **A 1541 can read a block again before it has written it.** At the end of a block `nrbuf` (`rel1.s`) starts the job to write
+  it and doesn't wait. If `P` then goes to the same block, `strdbl` adds a job to read it, into the other buffer. The disk
+  controller (`wsect` in `lcc.seek.s`) takes a read if its sector comes within the next 5, but a write only if it is 9 to
+  11 sectors away. So sometimes the **old** block comes, mostly for the last block of a track: the head is on the next one
+  already, for the block loaded in advance. With small records, changing a neighbour then writes the old block back, and
+  the change before is **lost for good**. *Tested*: `iec_records_again` (without the cure, cards 18 and 39 of 45 are old)
+  and `iec_records_pairs` (36 and 78 of 84 are lost). In another order, 30 of 48 were old. The cure: see the next one.
+- **A 1541 can lose a block because of decimal mode.** To make its message ("00, OK,00,00"), the DOS switches to decimal
+  mode (`hexdec` in `erproc.s`: `SED`), twice for each command and after each message that was read. It lets interrupts come
+  meanwhile, and its disk controller, which runs in the interrupt, has no `CLD`. So it calculates wrong, too: for a job in
+  buffer 2, `4 + 6` gives `$10` instead of `$0A` (`setjb` in `lcc.cntrl.s`). There it reads track 0, drives the head against
+  the stop, comes back a track wrong, doesn't find the header and ends the job with error 2. **Nobody looks at that** if it
+  was the job that `nrbuf` started, so the block is never written, and the status says OK. *Seen* in VICE's log of the
+  drive (`trace store 8:$0000 $0004`, flag D in the controller's interrupt), in 1 of 2,850 turns of the controller.
+  - Which drives: 1540, 1541 (ROM 901229-05) and 1570. The 1541-II, 1571 and 1581 have Commodore's cure, "patch 67" of
+    May 1986: `PHP`, `SEI` before the `SED`. *Read* in all six ROMs.
+  - **Asking the drive makes it worse**: each question is a command. My first cure for the error above asked until the job was
+    done and took "bit 7 is clear" for success: 8 of 400 runs of `iec_records_blocks` failed with it.
+  - The cure, in `Records::write`: at the end of a block, **let the drive wait for itself**. Its DOS has all that is needed in
+    `WATJOB` (`$D599`: waits, repeats the job with the data that is still in the buffer, moves the head back, or makes an
+    error message), it only doesn't call it here. 26 bytes of 6502 code do, for each buffer of an open file (`$A7`) whose last
+    job was to write (`$025B`). `WATJOB` is at the same place in the ROMs of the 1540, 1541, 1541-II, 1570 and 1571, not in the
+    1581's. It costs 1.6 to 3 % of the time with cards, and 6 to 9 % for adding records to a database. *Measured*.
+  - **`M-E` can bring its program along**: a command lies at `$0200` in the drive, so code behind `M-E`, `$05`, `$02` runs at
+    `$0205`. Up to 36 bytes, without a buffer, and the next message says how it went. *Tested*.
+  - What I had before that: questions with `M-R`, and the job written again with `M-W` after an error and 2 to 3 seconds of
+    quiet. It worked too, but took 7 % more time and 1.2 KB more, which was too much for the biggest programs.
+  - *Tested*: `iec_records_decimal`, with a copy of the ROM that makes the mistake about 100 times as often: 6 of 30 blocks lost
+    without a cure, 12 with my first one, none now.
+  - Normal files shouldn't be affected: their next block waits for the job and repeats it (`watjob`, `recov`). *Read* only.
+- **A test with a drive or another chip always sees the same timing**: the emulator starts the same way each time. Random
+  pauses between the steps, and many different runs, find what one run can't: 18 errors in 18,000 steps. *Happened* with
+  the errors above; the random test without pauses had missed them. The easiest way: the same program with other
+  values of `-seed`, which changes VICE's delay before a program starts.
+- **A test for an error has to fail without the cure.** Five tests for the error above didn't, although each seemed to aim
+  at it. Only a list of all 18 cases showed what they have in common (15 of them: the last block of a track). *Happened*.
+- **A program that is too big doesn't always say so.** The linker only knows that it ends below `$CC00`. Two databases of 47 KB
+  then overwrote their own variables with the stack, and said "drives have the numbers 8 to 30". Nonsense errors in a big program:
+  look at `__heap_start` first. *Happened*.
+- **60 good runs don't prove a cure** for something that happens once in 50. *Happened*: I had already reported the first cure
+  as complete. For rare errors, find out what happens in a failed run, and make it happen more often.
 - **Opening a relative file without saying its type works** (`OPEN 2,8,2,"NAME"`): the drive takes the size from the
   directory. To find out what a file is, ask for another type: `"NAME,S,R"` gives error 64. *Tested*: the simulated
   drive of `c64-data`'s PC tests said 64 for both, and so every second opening failed only on a 1541.

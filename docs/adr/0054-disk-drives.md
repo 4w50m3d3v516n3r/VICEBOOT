@@ -29,6 +29,15 @@ nothing more.
 The drive also damages the file if it grows while another file is open, and can hang later if a relative file is opened when its buffers are
 short. Both can't be repaired from outside: `Records` refuses them with `Error::TooManyFiles` before anything happens.
 
+Addendum (2026-12-14): two more errors, both in writing. The drive begins to write a block and doesn't wait. So it can read the
+same block again before that, and it doesn't notice if writing fails, which the 1541's ROM causes itself now and then. So
+`Records::write` comes back only when the block is on the disk, and has it written again if necessary. It sends the drive 26 bytes
+of 6502 code that call the DOS's own routine for that. That costs 1.6 to 3 % of the time (`iec_records_blocks`: 300 s instead of 291),
+and more in databases, which write more: adding 60 records takes 6 % longer with one drive and 9 % with two, closing 6 % (`data_speed`).
+Asking from the C64 whether the block is written cost 7 % and 1.2 KB, and each question could disturb the drive again. Waiting only before
+the next access would be faster if the program has something else to do meanwhile. But then commands for another file could come in
+between, and `write` couldn't say that it failed. A 1581 has another DOS; there, `write` doesn't wait.
+
 ## Alternatives
 
 - "Send `P` twice", as many books say: cures one of the two errors. Found out by a random test, then in the DOS source.
@@ -48,6 +57,8 @@ short. Both can't be repaired from outside: `Records` refuses them with `Error::
 `iec_kind` (four drives at once; an open file isn't disturbed), `iec_kind_old`, `iec_memory`, `iec_directory` (two drives),
 `iec_records` (15 sizes, errors), `iec_records_open` (what may be open together; the drive's bug, provoked on purpose),
 `iec_records_many` (130 random steps against a model, beside another file; both files compared byte by byte in the disk's image),
+`iec_records_again`, `iec_records_pairs` and `iec_records_decimal` (the errors in writing; the last one with a copy of the ROM
+that makes its mistake 100 times as often, made by xtask in its cache),
 `iec_sectors`, `iec_high` (program and buffers under the KERNAL).
 
 A one-off stress test ran the same random program with 24 combinations of card size (2 to 254 bytes) and order: all right. Before the cures it
