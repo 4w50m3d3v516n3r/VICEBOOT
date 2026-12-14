@@ -54,6 +54,7 @@ cargo xtask <command>
                                     areas a change touches (default: derived from `git status`);
                                     areas: net usb audio vice user fs time video input core c64
     test ... --only <text>[,<text>] only cases whose name contains one of the texts (e.g. --only ktest-time)
+    test ... --small                the C64's programs with repeated code as subroutines, as cargo c64 build --small
     test ... --jobs <n>             QEMU cases at a time (default 3); timing-sensitive cases always run alone
 ";
 
@@ -78,6 +79,7 @@ fn parse_test_opts(rest: &[&str]) -> R<TestOpts> {
             "--only" => o.only = Some(list(val()?)),
             "--jobs" => o.jobs = Some(val()?.parse().ok().filter(|&n: &usize| n >= 1).ok_or("--jobs needs a number >= 1")?),
             "--area" => o.areas = Some(list(val()?)),
+            "--small" => c64rs::SMALL.store(true, std::sync::atomic::Ordering::Relaxed),
             _ => return Err(format!("unknown test option: {a}\n\n{HELP}")),
         }
     }

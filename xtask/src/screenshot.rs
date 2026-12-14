@@ -14,7 +14,7 @@ use crate::util::R;
 pub struct Image {
     pub width: u32,
     pub height: u32,
-    rgb: Vec<u8>,
+    pub rgb: Vec<u8>,
 }
 
 impl Image {

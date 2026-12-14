@@ -123,7 +123,9 @@ along in it. Once your program works, build it without them:
 cargo c64 build --small
 ```
 
-A program with a form becomes 9 KB smaller. All checks stay: if something goes wrong after all, the
+A program with a form becomes 13 KB smaller, 24 KB instead of 37. `cargo c64` also looks for pieces of
+code that come more than once and keeps only one of each, which makes the program a little slower.
+All checks stay: if something goes wrong after all, the
 program stops and shows the address (`THE PROGRAM STOPPED AT $0889.`). Build it without `--small`
 and do the same again, and you read the reason.
 

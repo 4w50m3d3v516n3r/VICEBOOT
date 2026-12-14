@@ -224,6 +224,9 @@ impl Project {
         if small {
             // Every error then is a call of `abort` (c64-sys/asm/abort.s).
             c.env("CARGO_UNSTABLE_BUILD_STD_FEATURES", "optimize_for_size,panic_immediate_abort");
+            // This program stands before the compiler, and before the linker.
+            let me = std::env::current_exe().map_err(|e| format!("where is cargo-c64? {e}"))?;
+            crate::shrink::use_for(&mut c, &me);
         }
         let mut child = c.stdout(Stdio::piped()).spawn().map_err(|e| format!("cannot start the C64's cargo: {e}"))?;
         let mut built = Vec::new();
@@ -315,7 +318,7 @@ fn does_not_fit(error: &str, small: bool) -> Option<String> {
              Pictures and levels can be loaded from the disk into memory the program gets with mem::claim(), \
              and what is in mem::under_kernal! counts as well while the program is loaded{}",
             thousands(n),
-            if small { "" } else { ".\nWith --small it is built without the texts of error messages. That makes big programs up to 14 KB smaller" }
+            if small { "" } else { ".\nWith --small it is built without the texts of error messages, and with repeated code only once. That makes big programs a third smaller" }
         ));
     }
     of("zp").map(|n| format!("the variables in zero_page! are {n} bytes too big. Make the less important ones ordinary: mem::ZeroPage::new(...)"))

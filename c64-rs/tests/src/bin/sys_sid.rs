@@ -125,9 +125,9 @@ fn osc3_waveforms() {
     assert!(osc3_samples(0, VoiceControl::PULSE).iter().all(|&x| x == 0xFF));
     set_pulse_width(Voice::V3, 0x800);
     assert!(osc3_samples(0, VoiceControl::PULSE).iter().all(|&x| x == 0x00));
-    // Noise: random bytes.
+    // Noise: random bytes. At the highest frequency, a new one every 16 cycles.
     VOICE_CONTROL.get(Voice::V3).write(VoiceControl::empty());
-    let s = osc3_samples(0x4000, VoiceControl::NOISE);
+    let s = osc3_samples(0xFFFF, VoiceControl::NOISE);
     assert!(distinct(&s) > 8, "noise not random: {:?}", s);
     clear();
 }

@@ -471,6 +471,11 @@ real C64 yet.
   `$D000`, so a picture's colours can lie under the I/O chips. *Tested* (S7c, `ui_paint`).
 - **The texts of error messages cost 14 KB of 77** in a big program: `panic_immediate_abort` in `build-std-features`. Overflow
   checks cost 2 KB. (`cargo c64 build --small`; llvm-mos's `abort` hangs silently, so c64-sys has its own.) `opt-level = "z"` is bigger than `"s"`, by 1 %. *Measured* with a database, menus and a form (S7c).
+- **The compiler's code repeats itself**: saving registers, pointers through the zero page. LLVM's outliner doesn't know the
+  6502. Repeated sequences as subroutines (`cargo-c64/src/shrink.rs`) make programs 13 to 18 % smaller and about 13 % slower.
+  `JSR` and `RTS` change no register and no flag; only the stack needs care. *Measured*.
+- **A tool that changes programs has to prove each time that it didn't change them**: `shrink` puts everything back and compares.
+  (The first time that failed, the mistake was in the way back: a subroutine can end with a `JMP` to another one.)
 - **What a library does at the start can hang on something else entirely.** Every program had small letters because llvm-mos's
   `abort` uses `raise`, that uses `putchar`, and `char-conv` beside it has an `.init` with CHR$(14). With our own `abort` they
   were gone: 37 cases of the quick suite failed at once. Now c64-mem does it itself (`asm/start.s`, asked for with `EXTERN`

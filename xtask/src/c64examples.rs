@@ -29,6 +29,10 @@ use crate::{CaseResult, Results, selected};
 /// C64, the rest for the program. Enough for most.
 const CYCLES: u32 = 9_000_000;
 const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000)];
+/// With `--small`, programs are slower, and these show something that moves, blinks or counts, or how much memory is free.
+const OTHER_MOMENT: &[&str] = &[
+    "address_book", "cube", "disk_list", "free_memory", "meteors", "music_box", "record_shelf", "scroll_text", "sea", "stable_split", "title_under_kernal", "two_colors", "waterfall",
+];
 /// What somebody types (VICE's notation: `\\x0d` is RETURN).
 const TYPED: &[(&str, &str)] = &[("desk", "\\x0d\\x11"), ("your_name", "ada\\x0dx"), ("sound_board", "4"), ("record_shelf", "jarre\\x0d"), ("address_book", "60\\x0dada lovelace\\x0dlondon\\x0d3\\x0dgrace hopper\\x0dnew york\\x0d60\\x0d")];
 /// What somebody types in the templates.
@@ -74,8 +78,7 @@ pub fn examples() -> R<Vec<(String, PathBuf)>> {
 }
 
 fn build() -> R<()> {
-    let tc = crate::mos::ensure()?;
-    run(tc.cargo().current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", target_dir()).args(["build", "--release", "--examples", "--workspace", "--exclude", "c64-tests"]))
+    crate::c64rs::cargo_build(&["--examples", "--workspace", "--exclude", "c64-tests"])
 }
 
 /// The finished program of an example.
@@ -102,8 +105,7 @@ fn picture_tests() -> Vec<(String, PathBuf)> {
 const MACHINES: [(&str, &[&str]); 3] = [("", &[]), ("-ntsc", &["-ntsc"]), ("-ntscold", &["-ntscold"])];
 
 fn build_picture_tests() -> R<()> {
-    let tc = crate::mos::ensure()?;
-    run(tc.cargo().current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", target_dir()).args(["build", "--release", "--examples", "-p", "c64-tests"]))
+    crate::c64rs::cargo_build(&["--examples", "-p", "c64-tests"])
 }
 
 fn show_picture_test(name: &str, machine: &(&str, &[&str])) -> R<Shown> {
@@ -281,7 +283,17 @@ fn check_example(name: &str, src: &Path) -> Result<String, String> {
     if !stored.exists() {
         return Err(format!("no picture {}{}", stored.display(), hint()));
     }
-    let mut detail = compare(&Image::load_png(&stored)?, s.width, s.height, &s.rgb).map_err(|e| e + &hint())?;
+    let want = Image::load_png(&stored)?;
+    let mut detail = if crate::c64rs::SMALL.load(std::sync::atomic::Ordering::Relaxed) && OTHER_MOMENT.contains(&name) {
+        let dots = s.rgb.len() / 3;
+        let others = want.rgb.chunks(3).zip(s.rgb.chunks(3)).filter(|(a, b)| a != b).count();
+        if (want.width, want.height) != (s.width, s.height) || others > dots / 5 {
+            return Err(format!("{others} of {dots} pixels differ, which is more than another moment; see {}", actual.display()));
+        }
+        format!("{others} of {dots} pixels differ: another moment, or other numbers")
+    } else {
+        compare(&want, s.width, s.height, &s.rgb).map_err(|e| e + &hint())?
+    };
     if name == "melody" {
         detail += ", ";
         detail += &check_melody(&s.sid)?;
@@ -303,13 +315,18 @@ pub fn cargo_c64(dir: &Path, args: &[&str]) -> R<String> {
     cargo_c64_env(dir, args, "", &[])
 }
 
-/// The same with somebody who types `input`, and with more environment variables.
-pub fn cargo_c64_env(dir: &Path, args: &[&str], input: &str, env: &[(&str, &Path)]) -> R<String> {
-    let tool = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    run(Command::new(tool).current_dir(root()).args(["build", "-q", "-p", "cargo-c64"]))?;
+/// The program `cargo-c64`, built first.
+pub fn tool() -> R<PathBuf> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    run(Command::new(cargo).current_dir(root()).args(["build", "-q", "-p", "cargo-c64"]))?;
     // Beside this program: cargo puts both into the same folder.
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = me.parent().expect("is a file").join("cargo-c64");
+    Ok(me.parent().expect("is a file").join("cargo-c64"))
+}
+
+/// The same with somebody who types `input`, and with more environment variables.
+pub fn cargo_c64_env(dir: &Path, args: &[&str], input: &str, env: &[(&str, &Path)]) -> R<String> {
+    let exe = tool()?;
     // From a file: a pipe would have to be written to while the output is read.
     let typed = cache().join(format!("c64-typed-{}.txt", crate::runner::port()));
     std::fs::write(&typed, input).map_err(|e| format!("{}: {e}", typed.display()))?;

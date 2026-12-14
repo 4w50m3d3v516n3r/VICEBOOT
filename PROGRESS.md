@@ -615,6 +615,7 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     **Problem, open:** a program with a database and forms doesn't fit. A rough inventory program needs 76,603 bytes, and about
     47,000 are there; 60,649 without error texts and overflow checks (ADR 0056).
     First step against it: `cargo c64 build --small`, without error texts (`c64rs-small`): 62,230 bytes.
+    Second step: repeated code becomes subroutines (ADR 0057), also in `--small`: 52,557 bytes. About 10 KB to go.
     Found on the way: two errors of the 1541 that `c64-iec` didn't know, there since S7a (docs/c64-notes.md). It could read
     an **old record** right after writing it, and with small records lose one; and, rarely, **a block was never written**,
     because the drive's ROM calculates wrong in decimal mode. `Records::write` now waits until the block is on the disk, and

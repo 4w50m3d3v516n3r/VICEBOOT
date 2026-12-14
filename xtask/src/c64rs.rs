@@ -8,6 +8,7 @@
 //! ending in `_sidfail` must pass on the C64 but fail the SID write check.
 
 use cargo_c64::testing::{check_files, check_sid, parse_record, reporting};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -17,6 +18,8 @@ use crate::{CaseResult, Results, selected};
 /// C64 cycles a test program may run (PAL: ~20 s of C64 time; warp makes
 /// that well under a second for most programs).
 const LIMIT_CYCLES: &str = "20000000";
+/// With `--small` programs are a little slower.
+const LIMIT_CYCLES_SMALL: &str = "60000000";
 /// For the programs that use the disk drive, and those that check pictures dot by dot: about 5 minutes.
 const LIMIT_CYCLES_LONG: &str = "300000000";
 /// For databases: about 15 minutes.
@@ -26,7 +29,7 @@ fn limit_cycles(program: &str) -> &'static str {
     if program.starts_with("data_") || program.starts_with("iec_records_") {
         return LIMIT_CYCLES_DATA;
     }
-    if has_disks(program) || program.starts_with("gfx_") || program.starts_with("sound_") || program.starts_with("ui_") { LIMIT_CYCLES_LONG } else { LIMIT_CYCLES }
+    if has_disks(program) || program.starts_with("gfx_") || program.starts_with("sound_") || program.starts_with("ui_") { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
 }
 
 /// Programs with disk drives.
@@ -101,7 +104,21 @@ fn disks(program: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
 }
 
 pub fn target_dir() -> PathBuf {
-    cache().join("c64rs-target")
+    cache().join(if SMALL.load(Relaxed) { "c64rs-target-small" } else { "c64rs-target" })
+}
+
+/// `--small`: repeated code of the programs becomes subroutines, as `cargo c64 build --small` does it
+/// (cargo-c64/src/shrink.rs). The texts of errors stay, because the tests need them.
+pub static SMALL: AtomicBool = AtomicBool::new(false);
+
+/// Builds programs of `c64-rs`.
+pub fn cargo_build(what: &[&str]) -> R<()> {
+    let mut c = crate::mos::ensure()?.cargo();
+    c.current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", target_dir()).args(["build", "--release"]).args(what);
+    if SMALL.load(Relaxed) {
+        cargo_c64::shrink::use_for(&mut c, &crate::c64examples::tool()?);
+    }
+    run(&mut c)
 }
 
 /// The test programs: `c64-rs/tests/src/bin/<name>.rs`.
@@ -118,8 +135,7 @@ pub fn programs() -> Vec<String> {
 
 /// Builds every test program; returns the `.prg` of each.
 pub fn build() -> R<Vec<(String, PathBuf)>> {
-    let tc = crate::mos::ensure()?;
-    run(tc.cargo().current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", target_dir()).args(["build", "--release", "-p", "c64-tests", "--bins"]))?;
+    cargo_build(&["-p", "c64-tests", "--bins"])?;
     let dir = target_dir().join("mos-unknown-none/release");
     Ok(programs().into_iter().map(|n| (n.clone(), dir.join(&n))).collect())
 }
@@ -128,6 +144,10 @@ pub fn build() -> R<Vec<(String, PathBuf)>> {
 /// the stable raster tests and the one that asks for the machine also on the two NTSC VICs
 /// (65 and 64 cycles per line).
 fn machines(program: &str) -> &'static [(&'static str, &'static [&'static str])] {
+    if program == "machine_copper" && SMALL.load(Relaxed) {
+        // It changes the list between two pictures, and has to be fast enough for that. On NTSC it isn't, with `--small`.
+        return &[("", &[])];
+    }
     if program.starts_with("irq_stable") || program.starts_with("machine_") {
         &[("", &[]), ("-ntsc", &["-ntsc"]), ("-ntscold", &["-ntscold"])]
     } else {

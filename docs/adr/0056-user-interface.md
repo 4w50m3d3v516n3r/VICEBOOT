@@ -101,8 +101,11 @@ was written in assembly, with parts that came from the disk. Both ways are open:
 
 1. A build for finished programs without the texts of errors (14 KB). **Done:** `cargo c64 build --small` (ADR 0044,
    addendum). A program that stops then shows the address.
-2. The biggest parts of `c64-ui` and `c64-data` in assembly.
-3. Loading parts when they are needed. A form doesn't need the database's code at the same moment and the other way round. But
+2. Repeated code as subroutines. **Done**, also in `--small` (ADR 0057): 52,557 bytes. The linker says
+   1,358 bytes too many, and it doesn't count the stack and the 3 KB of `Memory`. Lists and the rest of the demo come on top:
+   about 10 KB to go.
+3. The biggest parts of `c64-ui` and `c64-data` in assembly.
+4. Loading parts when they are needed. A form doesn't need the database's code at the same moment and the other way round. But
    10 KB take 25 s with the KERNAL: only useful with the fast loader of S8.
 
 ## Alternatives

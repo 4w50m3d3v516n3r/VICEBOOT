@@ -25,7 +25,8 @@ fn help() -> String {
     t + "
   cargo c64 build                  compile it: target/c64/<name>.prg, and show its memory
       --d64                        also a disk with it: target/c64/<name>.d64
-      --small                      without the texts of error messages: several KB smaller.
+      --small                      as small as possible: without the texts of error messages,
+                                   and repeated code only once, which is a little slower.
                                    If it stops, it only says at which address
       --example <name>             an example of the package instead of its program
       -p <package>                 which package, if there are several
