@@ -607,7 +607,10 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `desk`. Then menus that drop down (`Desk::choose`) and boxes (`message`, `confirm`), with the keyboard: `ui_menu` types
     keys and compares the whole picture before and after; picture test `ui_box` on three machines. A menu opens and closes
     in 0.2 s (the goal, 0.1 s for opening, is missed).
-    **Missing:** the pointer, forms, lists, the demo program.
+    The pointer with a joystick in port 2 or a 1351 mouse in port 1: `ui_pointer` (a mouse and a stick played by the program),
+    `c64rs-run-pointer` (the stick of VICE moves it and opens a menu), picture test `ui_mouse`. **Not tested:** a real 1351, or
+    that of VICE; only its arithmetic is.
+    **Missing:** forms, lists, the demo program.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

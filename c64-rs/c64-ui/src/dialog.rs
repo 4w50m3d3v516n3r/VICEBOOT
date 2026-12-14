@@ -1,7 +1,8 @@
-use c64_kernal::keyboard::{self, Key};
+use c64_kernal::keyboard::Key;
 
 use crate::Desk;
 use crate::desk::{TITLE, title_bar};
+use crate::input::{self, Input};
 use crate::paint::{self, HEIGHT, Layer, TURNED};
 
 /// The box: columns, and where the first one is.
@@ -33,7 +34,7 @@ impl Desk {
     /// Asks a question with two buttons: `yes`, for which you give the text, and "Cancel". `true`: somebody has chosen `yes`.
     ///
     /// At first "Cancel" is chosen, so nobody deletes something by pressing RETURN once too often. The cursor keys go to
-    /// the other button, RETURN presses it, and RUN/STOP means "Cancel".
+    /// the other button, RETURN presses it, and RUN/STOP means "Cancel". Or somebody clicks at a button.
     ///
     /// ```ignore
     /// let mut desk = ui::Desk::open("Inventory");
@@ -70,17 +71,28 @@ fn ask(title: &str, text: &str, buttons: &[&str]) -> u8 {
 
     let last = (buttons.len() as u8).saturating_sub(1);
     let y = top + height - 7 - BUTTON_HIGH;
-    let show = |n: u8, chosen: bool| {
-        // One button is in the middle, two are at the left and right.
-        let column = if last == 0 { LEFT + (WIDTH - BUTTON) / 2 } else { LEFT + 2 + n * (WIDTH - 4 - BUTTON) };
-        button(column, y, buttons.get(n as usize).copied().unwrap_or(""), chosen);
-    };
+    // One button is in the middle, two are at the left and right.
+    let place = |n: u8| if last == 0 { LEFT + (WIDTH - BUTTON) / 2 } else { LEFT + 2 + n * (WIDTH - 4 - BUTTON) };
+    let show = |n: u8, chosen: bool| button(place(n), y, buttons.get(n as usize).copied().unwrap_or(""), chosen);
     let mut now = last;
     for n in 0..=last {
         show(n, n == now);
     }
     let answer = loop {
-        match keyboard::wait_key() {
+        let key = match input::wait() {
+            Input::Key(key) => key,
+            Input::Click(column, line) => {
+                let hit = |n: u8| column >= place(n) && column < place(n) + BUTTON && line >= y && line < y + BUTTON_HIGH;
+                if hit(0) {
+                    break 0;
+                }
+                if hit(last) {
+                    break last;
+                }
+                continue;
+            }
+        };
+        match key {
             Key::Return | Key::Char(' ') => break now,
             Key::Stop | Key::Char('←') => break last,
             Key::Left | Key::Right | Key::Up | Key::Down if last != 0 => {

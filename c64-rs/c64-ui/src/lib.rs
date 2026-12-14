@@ -9,8 +9,11 @@
 
 mod desk;
 mod dialog;
+mod input;
 mod menu;
 mod paint;
 
 pub use desk::Desk;
+#[doc(hidden)]
+pub use input::{Lines, play_lines};
 pub use menu::{Entry, Menu};

@@ -1,6 +1,7 @@
 use c64_mem as mem;
 use c64_sys::vic::{self, Color, Control1, Mode};
 
+use crate::input;
 use crate::paint::{self, HEIGHT, PLACE};
 
 /// The menu bar with the line below it.
@@ -55,6 +56,7 @@ impl Desk {
         vic::wait_line(vic::LAST_LINE + 1);
         c64_irq::set_mode(Mode::Bitmap);
         PLACE.apply();
+        input::start();
         c64_irq::modify_control1(|c| c | Control1::DISPLAY_ON);
         Desk(())
     }

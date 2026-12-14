@@ -112,9 +112,10 @@ fn borders() {
     for at in [0xD000, 0xD000 + 999] {
         assert!(mem::ram_read(at) == 0x01);
     }
-    mem::ram_write(0xFF40, 0x5A);
+    mem::ram_write(0xFFC0, 0x5A);
+    let vector = mem::ram_read(0xFFFA);
     let _ = ui::Desk::open("Again");
-    assert!(mem::ram_read(0xFF40) == 0x5A);
+    assert!(mem::ram_read(0xFFC0) == 0x5A && mem::ram_read(0xFFFA) == vector);
 }
 
 /// Clock cycles, with both timers of CIA 2 in a row: the second one counts how often the first went through 0.

@@ -360,6 +360,11 @@ real C64 yet.
   value can't be saved and put back. The KERNAL leaves `$7F` there (`scnrts`), and needs it
   for the STOP key. *Tested* (`c64_joystick`).
 
+- **The 1351 mouse**: POTX and POTY are valid only 1.6 ms after the KERNAL's look at the keyboard (its manual, 2.4). Read them 40
+  lines after the clock at `$A2` has changed, and before you write to `$DC00` yourself. Halve the positions before you subtract
+  them: the manual's MOVCHK halves the difference, with the trembling bit 0 in it, and the pointer drifts. *Tested* with a
+  played mouse (`ui_pointer`), not with a real one.
+
 ## VICE by remote control (binary monitor)
 
 - **Starting a program as `LOAD` and `RUN` do**: write it to RAM (bank 1), its end to $2D and $AE,

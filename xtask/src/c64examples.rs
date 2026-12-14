@@ -78,6 +78,12 @@ fn build() -> R<()> {
     run(tc.cargo().current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", target_dir()).args(["build", "--release", "--examples", "--workspace", "--exclude", "c64-tests"]))
 }
 
+/// The finished program of an example.
+pub fn example(name: &str) -> R<PathBuf> {
+    build()?;
+    Ok(target_dir().join("mos-unknown-none/release/examples").join(name))
+}
+
 /// Test programs whose result is a picture: `c64-rs/tests/examples/<name>.rs`, with a picture for
 /// each machine: `<name>.png`, `<name>-ntsc.png`, `<name>-ntscold.png`.
 fn picture_tests() -> Vec<(String, PathBuf)> {
@@ -735,7 +741,7 @@ pub fn suite(results: &mut Results) {
             push(name.clone(), timed(&name, &|| check_template(t)));
         }
     }
-    for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local), ("c64rs-test-command", crate::c64run::test_command)] {
+    for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-run-pointer", crate::c64run::pointer), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local), ("c64rs-test-command", crate::c64run::test_command)] {
         if selected(name) {
             push(name.into(), timed(name, &f));
         }

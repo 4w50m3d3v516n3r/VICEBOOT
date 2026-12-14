@@ -305,7 +305,7 @@ something in each: another colour, another speed, another tune.
 | [`c64lib-common`](c64lib-common/src/lib.rs) | Characters and sprites drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
 | [`c64-iec`](c64-iec/src/lib.rs) | More from disk drives: directories, card indexes (relative files), single blocks, which drives there are, and programs that run inside a drive (`drive`). |
 | [`c64-data`](c64-data/src/lib.rs) | Databases on one to four disks: records, sorted and searched with indexes, safe against power cuts, import and export for spreadsheets (`data`). |
-| [`c64-ui`](c64-ui/src/lib.rs) | A desktop for business programs, with menus, a window and questions (`ui`). The mouse, forms and lists are being built. |
+| [`c64-ui`](c64-ui/src/lib.rs) | A desktop for business programs, with menus, a window and questions, for keyboard, joystick and mouse (`ui`). Forms and lists are being built. |
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |

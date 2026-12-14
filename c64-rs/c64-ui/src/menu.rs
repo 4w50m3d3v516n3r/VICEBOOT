@@ -1,6 +1,7 @@
-use c64_kernal::keyboard::{self, Key};
+use c64_kernal::keyboard::Key;
 
 use crate::Desk;
+use crate::input::{self, Input};
 use crate::paint::{self, HEIGHT, Layer, TURNED};
 
 /// One line of a [`Menu`]: what it says, the key that does the same, and what [`Desk::choose`] gives you for it.
@@ -78,6 +79,9 @@ impl Desk {
     /// A menu opens with RETURN, cursor down or the key `←`. Then the cursor keys go through it and to the other menus,
     /// RETURN chooses, and RUN/STOP closes it. Or somebody presses the key of an entry at once.
     ///
+    /// The pointer does it too, with a joystick in port 2 or a 1351 mouse in port 1: it appears as soon as somebody moves
+    /// it, and fire or the left button clicks. (It is made of the sprites 0 and 1.)
+    ///
     /// ```ignore
     /// #[derive(Clone, Copy)]
     /// enum Action { New, Delete, End }
@@ -131,12 +135,19 @@ fn choose(menus: &dyn Menus) -> (u8, u8) {
     }
     let mut open = 0;
     loop {
-        let key = keyboard::wait_key();
-        if let Some(found) = with_key(menus, key) {
-            return found;
-        }
-        if !matches!(key, Key::Return | Key::Down | Key::Char('←')) || menu == 0 {
-            continue;
+        match input::wait() {
+            Input::Key(key) => {
+                if let Some(found) = with_key(menus, key) {
+                    return found;
+                }
+                if !matches!(key, Key::Return | Key::Down | Key::Char('←')) || menu == 0 {
+                    continue;
+                }
+            }
+            Input::Click(column, y) => match title_at(menus, column, y) {
+                Some(menu) => open = menu,
+                None => continue,
+            },
         }
         loop {
             match pull_down(menus, open) {
@@ -144,9 +155,23 @@ fn choose(menus: &dyn Menus) -> (u8, u8) {
                 Answer::Closed => break,
                 Answer::Left => open = if open == 0 { menu - 1 } else { open - 1 },
                 Answer::Right => open = if open + 1 == menu { 0 } else { open + 1 },
+                Answer::Other(menu) => open = menu,
             }
         }
     }
+}
+
+/// Whose title is at this place?
+fn title_at(menus: &dyn Menus, column: u8, y: u8) -> Option<u8> {
+    let (mut menu, mut end) = (0, 0);
+    while let Some(title) = menus.title(menu) {
+        end += title_columns(title);
+        if column < end && y < TOP {
+            return Some(menu);
+        }
+        menu += 1;
+    }
+    None
 }
 
 /// Writes the title into the bar. Gives its width in columns.
@@ -168,6 +193,8 @@ enum Answer {
     Closed,
     Left,
     Right,
+    /// Somebody has clicked at this title.
+    Other(u8),
 }
 
 /// An open menu: where it is.
@@ -186,13 +213,17 @@ const ROW: u8 = HEIGHT + 2;
 impl Open<'_> {
     fn show(&self, entry: u8, turn: u8) {
         let Some((text, key)) = self.menus.entry(self.menu, entry) else { return };
-        let dots = (self.width - 2) as u16 * 8;
+        let dots = self.width as u16 * 8 - 8;
+        let y = TOP + 1 + entry * ROW;
         paint::clear();
-        paint::text(2, dots, text);
+        paint::text(10, dots, text);
         let mut name = [0; 8];
         let name = key_name(key, &mut name);
         paint::text(dots - 2 - paint::width(name), dots, name);
-        paint::show(self.column + 1, TOP + 1 + entry * ROW, self.width - 2, 1, 1, turn);
+        paint::show(self.column, y, self.width, 1, 1, turn);
+        // The sides of the frame. The dark entry has them already.
+        paint::darken(self.column, y, ROW, 0x80);
+        paint::darken(self.column + self.width - 1, y, ROW, 0x01);
     }
 }
 
@@ -220,7 +251,20 @@ fn pull_down(menus: &dyn Menus, menu: u8) -> Answer {
     let mut now = 0;
     let answer = loop {
         let before = now;
-        match keyboard::wait_key() {
+        let key = match input::wait() {
+            Input::Key(key) => key,
+            Input::Click(column, y) => {
+                // An entry, another title, or anything else, which closes the menu. So does its own title.
+                if column >= at && column < at + width && y > TOP && y <= TOP + count * ROW {
+                    break Answer::Chosen((y - TOP - 1) / ROW);
+                }
+                match title_at(menus, column, y) {
+                    Some(m) if m != menu => break Answer::Other(m),
+                    _ => break Answer::Closed,
+                }
+            }
+        };
+        match key {
             Key::Return if count != 0 => break Answer::Chosen(now),
             Key::Stop | Key::Char('←') => break Answer::Closed,
             Key::Left => break Answer::Left,

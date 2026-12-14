@@ -1,7 +1,7 @@
 # ADR 0056: A user interface for business programs (`c64-ui`)
 
 Status: **being built** (design from 2026-12-14). Done: the desk, a window, text, menus, boxes with
-questions, all with the keyboard. The rest is a plan.
+questions, the keyboard and the pointer. The rest is a plan.
 
 ## The question
 
@@ -66,6 +66,18 @@ A crate `c64-ui`, as `c64::ui`.
 - **A mistake is shown below the fields, and the cursor stays in the field**, with a text that says what is expected.
 - **No `core::fmt` with its numbers and no panics with numbers in their message** inside the crate (notes: 4 to 12 KB).
 
+### The pointer
+
+- **No interrupt of its own**: the joystick, the mouse and the keyboard are read 60 times per second while a menu or a box
+  waits. While the disk works, the pointer stands still (as in GEOS).
+- **When to read the mouse**: the SID measures its position as two voltages, and the KERNAL's look at the keyboard
+  disturbs that for 1.6 ms (1351 manual, 2.4). So it is read 40 lines, 2.5 ms, after the KERNAL's clock has gone on.
+- **The mouse's button types**: it is a line of the keyboard. While it is down, keys are thrown away.
+- **Not the manual's formula** for the movement: it halves the difference together with the bit that trembles, and loses
+  dots. Halving the positions first doesn't (`ui_pointer` found it, its pointer was one dot off after three ways). A single dot
+  can still be hidden by that bit for a moment, until it trembles the other way.
+- **Hidden until somebody moves it**, so it isn't in the way of those who use the keyboard.
+
 ## Alternatives
 
 - **Objects for each widget with events**, as on a PC: every program needs a loop that distributes events, and each widget
@@ -91,8 +103,8 @@ The first version had the loops for areas, the shadow and the empty strip in Rus
 
 | With the keyboard (`ui_menu`) | |
 |---|---|
-| a menu with three entries opens and closes | 198,500 (0.2 s; 240,100 when each line switched the memory) |
-| one entry further down | 51,800 (0.05 s) |
+| a menu with three entries opens and closes | 208,900 (0.2 s) |
+| one entry further down | 58,100 (0.06 s) |
 | a question opens and closes | 390,900 (0.4 s) |
 
 The goal was to open a menu in under 0.1 s. It isn't reached: most of the time goes into the text of the entries.
@@ -105,5 +117,4 @@ What a box covers must fit into the 3 KB at $D400. So a question has at most 5 l
   of `Memory` and 2 KB for the stack.
 - The memory each kind of field needs, for the table SPEC asks for.
 - Whether the RAM under the I/O chips and at $FF40 is really free with `mem::prepare!`, `SidTune` and the database.
-- The pointer: none of it is written yet.
 - How long a key takes in a form, and a row in `ui::browse`.

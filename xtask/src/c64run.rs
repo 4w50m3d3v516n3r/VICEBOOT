@@ -3,6 +3,7 @@
 //!
 //! - `c64rs-run-linux`: our x64sc on this PC, with its binary monitor. The joystick in
 //!   port 2 moves the game template's basket; the app template's disk brings its file.
+//! - `c64rs-run-pointer`: the joystick in port 2 moves the pointer of the example `desk` into a corner and opens a menu.
 //! - `c64rs-debug-linux`: `cargo c64 debug --target` with commands from a file.
 //! - `c64rs-debug-local`: `cargo c64 debug` with VICE on this PC, and VICE's own monitor.
 //! - `c64rs-test-command`: `cargo c64 test`, with tests that pass, fail, hang and use the disk,
@@ -103,6 +104,43 @@ fn steer(m: &mut Monitor, switches: u8, there: impl Fn(u16) -> bool) -> R<u16> {
     m.joystick(2, 0)?;
     m.resume()?;
     if there(x) { Ok(x) } else { Err(format!("the stick (switches {switches:#x}) left the basket at {x}")) }
+}
+
+/// `c64rs-run-pointer`: the lines of the joystick, which the test program `ui_pointer` can only imitate.
+pub fn pointer() -> Result<String, String> {
+    let prg = crate::c64examples::example("desk")?;
+    let port = crate::runner::port();
+    let _vice = start_vice(port, &["-controlport2device", "37", "-autostartprgmode", "1", "-autostart", &prg.display().to_string()])?;
+    let mut m = connect(&format!("127.0.0.1:{port}"))?;
+    m.joystick(2, 0)?;
+    m.resume()?;
+    // Looks until it is as it should be: whether the sprites are on, where the pointer is, and the menu's title, dark or not.
+    let mut until = |m: &mut Monitor, what: &str, there: &dyn Fn(bool, (u16, u8), u8) -> bool| {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let v = m.read(Bank::Cpu, 0xD000, 0xD015)?;
+            let picture = m.read(Bank::Ram, 0xE000, 0xE001)?;
+            m.resume()?;
+            let at = (v[0] as u16 | (v[16] as u16 & 1) << 8, v[1]);
+            if v[17] & 0x20 != 0 && there(v[21] & 3 == 3, at, picture[1]) {
+                return Ok(at);
+            }
+            if Instant::now() > end {
+                return Err(format!("{what}: VIC {v:02x?}, picture {picture:02x?}"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    until(&mut m, "the desk, without a pointer", &|on, _, title| !on && title == 0)?;
+    let mut push = |m: &mut Monitor, switches: u8| m.joystick(2, switches).and_then(|_| m.resume());
+    push(&mut m, 8)?;
+    let right = until(&mut m, "the stick to the right", &|on, (x, y), _| on && x > 200 && y == 150)?;
+    push(&mut m, 1 | 4)?;
+    until(&mut m, "the stick to the left and up", &|_, at, _| at == (24, 50))?;
+    push(&mut m, 16)?;
+    until(&mut m, "fire at the menu's title", &|_, _, title| title == 0xFF)?;
+    push(&mut m, 0)?;
+    Ok(format!("the pointer went to {right:?}, into the corner, and opened the menu"))
 }
 
 /// An empty folder.
