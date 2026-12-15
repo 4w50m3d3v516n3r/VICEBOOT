@@ -756,7 +756,10 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     stopped our VSP after 6 and 22 pictures. Found on the way: VSP must be AGSP's last line (first version: a crunch
     after it moved `max(1, r − 7)` rows); AGSP needs 14 lines of lead (line 48 must not become a bad line); the camera
     of `wander` first jumped 2 characters at once, and its 22nd row was unwritten. Not tested: a real C64.
-  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8h** (rest) a `docs/effects` page for the hardware scrolling with colour RAM copy (`tiles::View`); **S8i** DYCP,
+  - [x] **S8h (rest): hardware scrolling with colour RAM copy** (2026-12-15): already built as `tiles::View` (ADR 0047,
+    S5d); now explained in `docs/effects/scrolling.md` (fine scrolling, 38 columns / 24 rows, two screens, colours row
+    by row ahead of the beam, the measured cycles, a comparison with AGSP), linked from `tiles` and the README.
+  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8i** DYCP,
     DYSP, sine scroller, tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).

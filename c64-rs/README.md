@@ -224,7 +224,8 @@ static TABLE: [Raster; 1] = [fx::agsp(517, 1)];
 How each trick works, with every cycle counted, is in [`docs/effects`](../docs/effects/borders.md)
 ([borders](../docs/effects/borders.md), [multiplexer](../docs/effects/multiplexer.md),
 [FLI](../docs/effects/fli.md), [FLD and line crunch](../docs/effects/fld.md), [VSP](../docs/effects/vsp.md),
-[AGSP](../docs/effects/agsp.md)).
+[AGSP](../docs/effects/agsp.md)); the classic scrolling of `tiles::View`, by copying, in
+[scrolling](../docs/effects/scrolling.md).
 
 ### A disk
 

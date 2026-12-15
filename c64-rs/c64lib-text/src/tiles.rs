@@ -63,7 +63,8 @@
 //! 1000 bytes are too many for that. The way out is c64lib's: both halves of a tile have the same
 //! colour, so only every second place changes. [`View`] does that from the top to the bottom,
 //! always ahead of the raster beam. The characters for the next step it prepares while it waits
-//! for the beam, in the direction in which the map is moving.
+//! for the beam, in the direction in which the map is moving. The whole story, with the cycles
+//! measured and a comparison with AGSP (`c64::fx::agsp`): `docs/effects/scrolling.md`.
 
 use c64_irq as irq;
 use c64_mem::{Area, VideoLayout, ZeroPage};
