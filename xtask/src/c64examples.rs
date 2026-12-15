@@ -177,15 +177,15 @@ fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
 /// Starts a program or a disk in x64sc for `cycles`; gives the last picture and the SID's
 /// writes. `id`: for the names of the files it leaves in `c64rs-runs`.
 pub fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown, Vec<(u8, u8)>)> {
-    let x64sc = crate::vice::x64sc()?;
-    let (sys, home) = crate::vice::stage_linux()?;
+    let vice = crate::c64rs::vice()?;
+    let (x64sc, sys, home) = (&vice.x64sc, &vice.sys, crate::c64rs::home(id)?);
     let dir = cache().join("c64rs-runs");
     mkdirs(&dir)?;
     let frame = dir.join(format!("{id}.frame"));
     let sid = dir.join(format!("{id}.sid"));
     let _ = std::fs::remove_file(&frame);
     let _ = std::fs::remove_file(&sid);
-    let out = Command::new(&x64sc)
+    let out = Command::new(x64sc)
         .current_dir(&dir)
         .env_clear()
         .env("HOME", &home)
@@ -196,7 +196,7 @@ pub fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown
         .args(["-sounddev", "dump", "-soundarg"])
         .arg(&sid)
         .arg("-directory")
-        .arg(&sys)
+        .arg(sys)
         .args(["-autostartprgmode", "1", "-autostart"])
         .arg(file)
         .output()
@@ -739,57 +739,61 @@ fn check_docs() -> Result<String, String> {
 }
 
 pub fn suite(results: &mut Results) {
-    let mut push = |name: String, r: Result<String, String>| {
+    // `wall`: for cases that ran side by side, their own time.
+    let mut push = |name: String, r: Result<String, String>, wall: Option<std::time::Duration>| {
         let (ok, detail) = match r {
             Ok(d) => (true, d),
             Err(d) => (false, d),
         };
-        results.push(CaseResult { suite: "c64", name, ok, detail });
+        let result = CaseResult { suite: "c64", name, ok, detail };
+        match wall {
+            Some(wall) => results.push_timed(result, wall),
+            None => results.push(result),
+        }
     };
     let timed = |name: &str, f: &dyn Fn() -> Result<String, String>| crate::timing::time(crate::timing::Phase::Host, name, f);
     for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs), ("c64rs-doc-samples", check_samples)] {
         if selected(name) {
-            push(name.into(), timed(name, &f));
+            push(name.into(), timed(name, &f), None);
         }
     }
     for t in templates() {
         let name = format!("c64rs-template-{t}");
         if selected(&name) {
-            push(name.clone(), timed(&name, &|| check_template(t)));
+            push(name.clone(), timed(&name, &|| check_template(t)), None);
         }
     }
     for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-run-pointer", crate::c64run::pointer), ("c64rs-small", crate::c64run::small), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local), ("c64rs-test-command", crate::c64run::test_command)] {
         if selected(name) {
-            push(name.into(), timed(name, &f));
+            push(name.into(), timed(name, &f), None);
         }
     }
     let cases: Vec<_> = picture_tests().into_iter().flat_map(|(n, src)| MACHINES.map(|m| (format!("c64rs-picture-{n}{}", m.0), n.clone(), src.clone(), m))).filter(|c| selected(&c.0)).collect();
     if !cases.is_empty() {
         let built = timed("c64rs-pictures-build", &|| build_picture_tests().map(|()| String::new()));
-        for (name, n, src, m) in cases {
-            let r = match &built {
-                Ok(_) => timed(&name, &|| check_picture_test(&n, &src, &m)),
-                Err(e) => Err(format!("build failed: {e}")),
-            };
-            push(name, r);
+        let done = crate::c64rs::side_by_side(&cases, |c| crate::c64rs::last_time(&c.0), |(name, n, src, m)| match &built {
+            Ok(_) => timed(name, &|| check_picture_test(n, src, m)),
+            Err(e) => Err(format!("build failed: {e}")),
+        });
+        for ((name, ..), (r, wall)) in cases.into_iter().zip(done) {
+            push(name, r, Some(wall));
         }
     }
     let list = match examples() {
         Ok(l) => l,
-        Err(e) => return push("c64rs-examples".into(), Err(e)),
+        Err(e) => return push("c64rs-examples".into(), Err(e), None),
     };
     let list: Vec<_> = list.into_iter().filter(|(n, _)| selected(&format!("c64rs-example-{n}"))).collect();
     if list.is_empty() {
         return;
     }
     let built = timed("c64rs-examples-build", &|| build().map(|()| String::new()));
-    for (n, src) in list {
-        let name = format!("c64rs-example-{n}");
-        let r = match &built {
-            Ok(_) => timed(&name, &|| check_example(&n, &src)),
-            Err(e) => Err(format!("build failed: {e}")),
-        };
-        push(name, r);
+    let done = crate::c64rs::side_by_side(&list, |(n, _)| crate::c64rs::last_time(&format!("c64rs-example-{n}")), |(n, src)| match &built {
+        Ok(_) => timed(&format!("c64rs-example-{n}"), &|| check_example(n, src)),
+        Err(e) => Err(format!("build failed: {e}")),
+    });
+    for ((n, _), (r, wall)) in list.into_iter().zip(done) {
+        push(format!("c64rs-example-{n}"), r, Some(wall));
     }
 }
 

@@ -204,25 +204,61 @@ fn rom_sum(rom: &[u8]) -> u8 {
     (sum + carry) as u8
 }
 
-/// x64sc, built if necessary, and its system files. Once, before the programs run at the same time.
+/// x64sc, built if necessary, and its system files: once for all runs, before some run at the same time.
 pub struct Vice {
-    x64sc: PathBuf,
-    sys: PathBuf,
+    pub x64sc: PathBuf,
+    pub sys: PathBuf,
 }
 
-pub fn vice() -> R<Vice> {
-    Ok(Vice { x64sc: crate::vice::x64sc()?, sys: crate::vice::stage_linux()?.0 })
+pub fn vice() -> R<&'static Vice> {
+    static VICE: std::sync::OnceLock<Result<Vice, String>> = std::sync::OnceLock::new();
+    VICE.get_or_init(|| Ok(Vice { x64sc: crate::vice::x64sc()?, sys: crate::vice::stage_linux()?.0 })).as_ref().map_err(Clone::clone)
 }
 
-/// Runs one `.prg` in x64sc until it writes the debug cartridge or the cycle limit ends it. `video`: more x64sc options,
-/// e.g. `-ntsc`. Each run has its own home for x64sc, so that several can run at the same time.
-pub fn run_with(vice: &Vice, prg: &Path, name: &str, video: &[&str]) -> R<Run> {
-    let (x64sc, sys) = (&vice.x64sc, &vice.sys);
-    let dir = cache().join("c64rs-runs");
-    let home = dir.join("homes").join(name);
+/// A home of its own for a run of x64sc: so several can run at the same time.
+pub fn home(id: &str) -> R<PathBuf> {
+    let home = cache().join("c64rs-runs").join("homes").join(id);
     for d in [".cache/vice", ".config/vice", ".local/state/vice", ".local/share/vice"] {
         mkdirs(&home.join(d))?;
     }
+    Ok(home)
+}
+
+/// `f` for each item, as many at a time as there are processors; those with the greatest `cost` first, so that the slowest
+/// don't come at the end. Gives the results in the order of the items, each with its time.
+///
+/// Only for runs of VICE that don't depend on the PC's speed: VICE counts the C64's cycles, so a busy PC makes them slower, but
+/// doesn't change what the programs see. (Warp mode leaves out pictures by the PC's clock: not for pictures.)
+pub fn side_by_side<T: Sync, X: Send>(items: &[T], cost: impl Fn(&T) -> f64, f: impl Fn(&T) -> X + Sync) -> Vec<(X, std::time::Duration)> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|a, b| cost(&items[*b]).total_cmp(&cost(&items[*a])));
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let next = AtomicUsize::new(0);
+    let done: Vec<std::sync::Mutex<Option<(X, std::time::Duration)>>> = items.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..threads.min(items.len()) {
+            scope.spawn(|| {
+                while let Some(&i) = order.get(next.fetch_add(1, Relaxed)) {
+                    let start = std::time::Instant::now();
+                    let x = f(&items[i]);
+                    *done[i].lock().unwrap() = Some((x, start.elapsed()));
+                }
+            });
+        }
+    });
+    done.into_iter().filter_map(|d| d.into_inner().unwrap()).collect()
+}
+
+/// Times of the last run, to begin with the slowest. A case that is new comes first.
+pub fn last_time(case: &str) -> f64 {
+    static BEFORE: std::sync::OnceLock<std::collections::HashMap<String, f64>> = std::sync::OnceLock::new();
+    BEFORE.get_or_init(crate::timing::durations).get(case).copied().unwrap_or(1000.0)
+}
+
+pub fn run_with(vice: &Vice, prg: &Path, name: &str, video: &[&str]) -> R<Run> {
+    let (x64sc, sys) = (&vice.x64sc, &vice.sys);
+    let dir = cache().join("c64rs-runs");
+    let home = home(name)?;
     mkdirs(&dir)?;
     let sid = dir.join(format!("{name}.sid"));
     let _ = std::fs::remove_file(&sid);
@@ -401,51 +437,25 @@ pub fn suite(results: &mut Results) {
             return;
         }
     };
-    // Each program on each machine, the longest first (times of the last run), so that the slowest don't come at the end.
     let mut jobs: Vec<(String, String, PathBuf, &[&str])> = Vec::new();
     for (n, prg) in built.into_iter().filter(|(n, _)| names.contains(n)) {
         for (suffix, video) in machines(&n) {
             jobs.push((format!("{n}{suffix}"), n.clone(), prg.clone(), video));
         }
     }
-    let before = crate::timing::durations();
-    let mut order: Vec<usize> = (0..jobs.len()).collect();
-    order.sort_by(|a, b| {
-        let t = |i: usize| before.get(&format!("c64rs-{}", jobs[i].0)).copied().unwrap_or(1000.0);
-        t(*b).total_cmp(&t(*a))
+    let done = side_by_side(&jobs, |j| last_time(&format!("c64rs-{}", j.0)), |(run, n, prg, video)| {
+        let name = format!("c64rs-{run}");
+        let r = crate::timing::time(crate::timing::Phase::Host, &name, || run_with(vice()?, prg, run, video));
+        let (ok, detail) = match r.as_ref().map(|r| judge(n, r)) {
+            Ok(Ok(d)) => (true, d),
+            Ok(Err(d)) => (false, d),
+            Err(e) => (false, e.clone()),
+        };
+        let size = std::fs::metadata(prg).map(|m| m.len()).unwrap_or(0);
+        CaseResult { suite: "c64", name, ok, detail: format!("{detail} ({size} bytes)") }
     });
-    let vice = vice();
-    // VICE counts the C64's cycles, not the PC's time: a busy PC makes a program slower, but doesn't change what it sees.
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let next = AtomicUsize::new(0);
-    let done: Vec<std::sync::Mutex<Option<(CaseResult, std::time::Duration)>>> = jobs.iter().map(|_| std::sync::Mutex::new(None)).collect();
-    std::thread::scope(|scope| {
-        for _ in 0..threads.min(jobs.len()) {
-            scope.spawn(|| {
-                while let Some(&i) = order.get(next.fetch_add(1, Relaxed)) {
-                    let (run, n, prg, video) = &jobs[i];
-                    let name = format!("c64rs-{run}");
-                    let start = std::time::Instant::now();
-                    let r = crate::timing::time(crate::timing::Phase::Host, &name, || match &vice {
-                        Ok(v) => run_with(v, prg, run, video),
-                        Err(e) => Err(e.clone()),
-                    });
-                    let (ok, detail) = match r.as_ref().map(|r| judge(n, r)) {
-                        Ok(Ok(d)) => (true, d),
-                        Ok(Err(d)) => (false, d),
-                        Err(e) => (false, e.clone()),
-                    };
-                    let size = std::fs::metadata(prg).map(|m| m.len()).unwrap_or(0);
-                    let result = CaseResult { suite: "c64", name, ok, detail: format!("{detail} ({size} bytes)") };
-                    *done[i].lock().unwrap() = Some((result, start.elapsed()));
-                }
-            });
-        }
-    });
-    for d in done {
-        if let Some((result, wall)) = d.into_inner().unwrap() {
-            results.push_timed(result, wall);
-        }
+    for (result, wall) in done {
+        results.push_timed(result, wall);
     }
 }
 
