@@ -110,6 +110,22 @@ was written in assembly, with parts that came from the disk. Both ways are open:
    Next: the biggest parts of `c64-ui` and `c64-data` in assembly. First the text (`asm/text.s`: width, cutting into lines,
    letters into the strip; the font is assembly data, made by build.rs): 43,515 bytes, and a row of 24 letters takes 43,900
    cycles instead of 49,700.
+   **The demo itself, measured 2026-12-15** (draft `c64-ui/examples/shop.rs` on the local branch `wip/shop-demo`: articles and
+   customers in `Database::open_on(&[8, 9], ..)`, two lists, a form for each, menus): with `--small` the linker finds it
+   **4,224 bytes too big** for `$CC00`. And `Memory<12>` in `work()` would put 3 KB more onto the stack. Against `stock`
+   (one table, one list, no form) the code grows by 13.8 KB:
+
+   | What | Bytes |
+   |---|---|
+   | the forms (`Desk::form` 1,650, `Field::show` 1,079, `parse` 639, `parse_number` 557, `Form::store` 516, the rest) | about 6,900 |
+   | `main`, with what the compiler put into it (both lists' closures, the `match`es) | +1,705 |
+   | the list a second time, for `Customer` (`Records::step`, `shift`, `keep`, `List::go`) | about 1,650 |
+   | the two form functions of the program | 1,173 |
+   | more of `c64-data` (`catch::go`, `add`, `allocate`, ...) | about 1,300 |
+
+   Ways out: (a) `Memory<4>` in the text screen at `$0400`, which is free while the desk is open (`data_browse` does it):
+   3 KB less stack, if four blocks are enough for two tables on two drives; (b) the list without a type parameter (a table
+   that describes the type, as in `c64-data`): about 1.5 KB; (c) smaller forms; (d) item 4.
 4. Loading parts when they are needed. A form doesn't need the database's code at the same moment and the other way round. But
    10 KB take 25 s with the KERNAL: only useful with the fast loader of S8.
 

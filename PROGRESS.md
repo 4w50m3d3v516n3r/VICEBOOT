@@ -647,7 +647,9 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     following pointers: then the case fails, as it must); every program that measures its stack is compared (`data_browse`:
     595 measured, at most 777). Every example must build without the warning. Deepest now: `record_shelf`, 3,734 of 3,760
     bytes of room. Not counted: the processor's own stack in page 1. Quick suite: 222 of 222.
-    **Missing:** the demo program (two drives), and the memory for it.
+    **Missing:** the demo program (two drives), and the memory for it. A first draft (articles and customers on drives 8 and 9,
+    two lists, two forms, menus; local branch `wip/shop-demo`) is **4,224 bytes too big** with `--small`, and its `Memory<12>`
+    would need 3 KB more stack. Measurements and ways out in ADR 0056. Next: decide the way, then make it fit.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
