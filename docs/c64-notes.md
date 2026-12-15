@@ -88,6 +88,15 @@ real C64 yet.
   misses it. Screen at $C000, bitmap at $E000: everything in one bank. *Tested* (`gfx_actors`, ADR 0051).
 - **Check your own collision test against `$D01E`**: the VIC is an exact judge, also for multicolor, where every dot but `00`
   counts between sprites. *Tested*, 400 pairs (`gfx_actors`).
+- **A sprite is drawn on lines Y + 1 to Y + 21; its hardware sprite is free from line Y + 22.** The VIC compares Y in cycle 55;
+  the pointer is fetched from cycle 58 of line Y, X and colour count from line Y + 1. A new Y while the sprite is drawn changes
+  nothing, so a multiplexer writes **Y first**, then pointer, X, `$D010` and colour in the same line. *Tested* (`fx_mux`:
+  every write before line Y, rows and columns complete as the model says).
+- **With 8 sprites in a line the processor gets about 44 of 63 cycles; in a bad line with sprites about 1.** Every rule that
+  plans writes in lines has to take the worst case and a line more for each bad line. *Measured* (`fx_mux`, CPU history in
+  VICE's monitor: a write of 79 cycles over 2 lines, 3 with a bad line).
+- **A multiplexer's density, measured**: rows of 8 from 41 lines apart, a column from 4 lines from sprite to sprite (32 from
+  one to the 8th below), with each write 2 lines (3 when it waits for its line) and interrupts 5 lines ahead. *Tested* (ADR 0063).
 
 ## SID
 
@@ -317,6 +326,26 @@ real C64 yet.
   always set when `adc` runs and adds the missing 1. The factor must not be 0. *Tested* (`sys_mul`).
 - **Moving overlapping memory**: upwards is right unless `to - from`, as a `u16`, is smaller than the
   length; one comparison covers all cases. *Tested* (`sys_mem`).
+- **An interrupt in the middle of a raster effect needs a short way in.** Through the whole table of `c64-irq` a raster
+  interrupt starts its routine about 180 cycles after its line, 3 to 6 lines late with sprites; `c64_irq_again` (same entry,
+  next line, no table) takes about 70. Add 100 for a KERNAL timer interrupt that comes first: ask for the interrupt 5 lines
+  before, then wait in a loop. *Measured* (`fx_mux`, ADR 0063).
+- **Measuring cycles with the screen on but without bad lines**: switch the screen on after line 48 (`DEN` in
+  `$D011`); the VIC makes bad lines only if it was on in line 48, so the rest of that picture has none. *Tested*
+  (`fx_mux`'s `cost`: the plan with bad lines in it, no VIC cycles counted).
+- **No table that a scroller makes stale**: a 256-byte bad-line table rebuilt on a YSCROLL change cost 9,250 cycles,
+  a whole picture in a vertical scroller. From line L the next bad line is L + ((YSCROLL − L) & 7), if it lies in
+  48 to 247: 26 cycles when needed. *Measured* (`fx_mux`).
+- **Zero cycles for an optional path in an interrupt entry**: patch a `jmp` over the first bytes and put the
+  constants back afterwards, instead of a flag that every interrupt checks (6 cycles moved five example pictures).
+  The opcode itself (`$4C`) serves as the flag. *Tested* (`c64_irq_again`, ADR 0063).
+- **A test program right at its memory's end breaks from a few bytes in a library**: `shop` was 2 bytes over and
+  panicked at start (a link-time limit compared in `main`: `ldx #$CC / cpx #$CC`, then the low byte). Find it with
+  `break` at the panic and `chis`. *Happened* (S8e).
+- **`start_stable_timer` with a table running holds its interrupts for about 5 pictures**: an entry for line 160
+  then runs at line 31 of a later picture. Call it before `set_rasters`. *Tested* (`fx_mux`).
+- **A safety rule for timing needs a test that breaks it**: one line less in the multiplexer's model gave 34 to 58 late writes,
+  so the counter really sees them. Keep the test that would fail. *Tested* (ADR 0063).
 
 ## rust-mos and llvm-mos
 
@@ -325,6 +354,13 @@ real C64 yet.
   variable before you think about assembly. *Measured* (ADR 0050).
 - **A CIA timer read as 16 bits wraps at 65,536 cycles**: a measured 39,000 were 104,000. Chain timer A and B for anything longer
   than three pictures. *Happened* (S6b).
+- **llvm-mos assembles addressing modes the 6502 doesn't have**: `sty abs,x` became `$8B`, an illegal opcode, without a
+  word; the program crashed. Every `build.rs` of `c64-rs` now disassembles its object and stops at `<unknown>`
+  (`check_opcodes`). *Happened* (`fx_mux`, found with `watch store` in VICE's monitor).
+- **`.byte mos16lo(sym)` in data is wrong; `.byte sym@mos16lo` is right.** In an instruction it is the other way round:
+  `lda #mos16lo(sym)`; `#sym@mos16lo` fails at link with "IMM8 out of range". *Happened* (`fx_mux`).
+- **In `.irp`, `\n+1` is text, not a number.** For the next block's label use a macro with two parameters
+  (`BLOCK 0, 1`). *Happened*.
 - **No interrupt calling convention, no inline assembly.** 6502 code lives in `.s`
   files; interrupt entries are assembly that saves A, X, Y and `__rc2`–`__rc19`
   and switches the soft stack (ADR 0040). *Tested* (`irq_stress`).
@@ -500,6 +536,10 @@ real C64 yet.
 - **A measured difference can be a register loaded again**: after any call the compiler reloads
   A, 2 cycles. Compare five calls with one, not with none. *Tested* (`c64_breakpoint`).
 - **No `-warp` when something is moved by hand**: a game is over in a second.
+- **VICE's text monitor for a hang or a crash**: x64sc with `-remotemonitor -remotemonitoraddress ip4://127.0.0.1:6599`,
+  commands through `nc`: `break`, `watch store <addr>`, `chis N` (the last N instructions with their clock: cycles per
+  instruction, VIC cycles taken). From WSL it must start with `env -i HOME=<a home of its own>`, otherwise it crashes at
+  start. *Tested* (S8e).
 
 ## Testing on the C64
 

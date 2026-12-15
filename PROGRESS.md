@@ -696,6 +696,24 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     taken out on purpose: 43 lines late, caught), picture tests `fx_borders` (sprites in every part of the border, one
     that must stay hidden) and `fx_borders_full` (8 sprites in the same lines, the whole width), example `no_borders`.
     The cycle is exact: the constant one more or less, and the side borders stay closed. Not tested: a real C64.
+  - [x] **S8e `c64-fx`: sprite multiplexer** (2026-12-15, ADR 0063, `docs/effects/multiplexer.md`): `fx::Multiplexer`
+    (32 virtual sprites: `move_to`, `set_shape`, `set_color`, `hide`, `show`, `late`), `fx::multiplexer(end)` (direct
+    entry at line 8, `asm/mux.s`). `show()` sorts (insertion sort from the last order), maps round-robin and plans each
+    write with a worst-case model in lines (`FALL` 2, `SLOW` 3, +1 per bad line, `AHEAD` 2, `LEAD` 5), leaving out what
+    would be late; double buffer. The interrupt copies in 8 unrolled blocks, Y first, and asks for its next interrupt 5
+    lines ahead through a new short way in `c64-irq` (`c64_irq_again`/`c64_irq_finish`, 70 cycles instead of 180);
+    `Shapes::pointer` in c64-gfx. Every write counts itself if late. Test `fx_mux` (three machines, late 0 everywhere):
+    rows of 8 complete from 41 lines apart, a column from 4 lines per sprite, nine in a line → 8, a random swarm, an
+    entry below `end` at most 6 lines late. `show()` for 32: 9,671 cycles (10,308 screen on, YSCROLL changes free,
+    23,001 reversed); time left for the main program 97.6 % with nothing shown, 68 % PAL / 62 % NTSC with 32 in rows. Positive controls: `FALL` 1 → 34 to 58 late writes;
+    `SLOW` 2 → the entry below 2 lines too late. Picture test `fx_mux` (4 rows of 8), example `swarm`.
+    On the way: llvm-mos assembled `sty abs,x` as the illegal opcode `$8B` (crash); all 14 `build.rs` now disassemble
+    their object and stop at `<unknown>` (`check_opcodes`, proven by putting the instruction back). The short way's
+    flag in every raster interrupt (6 cycles) moved five example pictures, and its saved bytes put `shop` 2 bytes over
+    its memory (panic at the start): now a patched `jmp`, no cycle, 16 bytes; those five pictures are again byte for
+    byte as before. Template `demo` taken again: the bar edge at line 164 now on time, before a line late (where the
+    KERNAL's 60 Hz interrupt meets the raster one depends on the start, which moved by a few bytes; the stars are
+    in the same places).
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
   over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
 

@@ -42,6 +42,7 @@ c64_irq_tick_vec: .zero 2       ; where timer A's interrupts go: c64_irq_old or 
 c64_background_vec: .zero 2     ; the background routine
 c64_background_next: .zero 2    ; where its interrupt goes on: c64_irq_old or c64_irq_exit
 c64_irq_vec:    .zero 2         ; the handler to call
+c64_irq_again_vec: .zero 2      ; the direct routine that waits for its line again (c64_irq_again)
 c64_nmi_vec:    .zero 2         ; the program's NMI handler
 c64_irq_first:  .zero 2         ; the table's first entry
 c64_irq_count:  .zero 1         ; its number of entries
@@ -79,7 +80,8 @@ c64_nmi_stack_top:
         .endm
 
         .section .text.c64_irq_entry,"ax",@progbits
-        .globl  c64_irq_entry_ram, c64_irq_entry_kernal, c64_irq_next
+        .globl  c64_irq_entry_ram, c64_irq_entry_kernal, c64_irq_next, c64_irq_again
+        .globl  c64_irq_finish, c64_irq_again_off, c64_irq_raster
         .globl  c64_background_entry, c64_irq_exit
 
 ; Entry through the CPU's vector $FFFE (KERNAL out).
@@ -125,8 +127,11 @@ c64_irq_entry_kernal:
         sta     irq_flags       ; 4
         jmp     .Lcall          ; 3
 
-; Raster: note the handler, program the next line, then call the handler.
+; Raster: note the handler, program the next line, then call the handler. While a direct routine
+; waits for its own line (c64_irq_again), `jmp .Lagain_in` stands over the first 3 bytes: the
+; ordinary way pays no cycle for it, and c64_irq_raster's first byte, $4C, says that it waits.
 .Lraster:
+c64_irq_raster:
         lda     c64_irq_ptr+1   ; 3
         sta     c64_irq_cur+1   ; 3
         lda     c64_irq_ptr     ; 3
@@ -286,6 +291,92 @@ c64_irq_next:
         tax                     ; 2
         pla                     ; 4
         rti                     ; 6
+
+; Only in programs that use it: its own section.
+        .section .text.c64_irq_again,"ax",@progbits
+; A direct routine that wants to be called again in this picture: `jmp c64_irq_again` with the line
+; in A (bits 0-7) and X (bit 7: bit 8 of the line), and at its end `jmp c64_irq_finish` instead of
+; c64_irq_next. The line must come before the table's next entry, within the routine's lines
+; (Raster::direct_lines). The interrupt for it goes the short way, about 70 cycles from the CPU's
+; vector to the routine (110 less than through the table: c64::fx's multiplexer needs them). If the
+; beam is on the line or past it, the routine is called at once.
+c64_irq_again:
+        sta     .Lline+1        ; 4
+        stx     c64_irq_compare8 ; 4
+        sta     $d012           ; 4
+        lda     $d011           ; 4
+        and     #$7f            ; 2
+        ora     c64_irq_compare8 ; 4
+        sta     $d011           ; 4
+        lda     #1              ; 2
+        sta     $d019           ; 4
+        lda     #$4c            ; 2  jmp
+        cmp     .Lraster        ; 4
+        beq     1f              ; 3/2
+        lda     c64_irq_vec     ; 4  the first time: the routine is the entry's handler
+        sta     c64_irq_again_vec ; 4
+        lda     c64_irq_vec+1   ; 4
+        sta     c64_irq_again_vec+1 ; 4
+        lda     #$4c            ; 2  the raster interrupt's way: straight to .Lagain_in
+        sta     .Lraster        ; 4
+        lda     #mos16lo(.Lagain_in) ; 2
+        sta     .Lraster+1      ; 4
+        lda     #mos16hi(.Lagain_in) ; 2
+        sta     .Lraster+2      ; 4
+; Is the beam on the line or past it? Then its interrupt doesn't come (or came just now: c64_irq_finish
+; acknowledges it).
+1:      lda     $d011           ; 4
+        ldy     $d012           ; 4
+        cmp     $d011           ; 4
+        bne     1b              ; 2  bit 8 has just changed
+        and     #$80            ; 2
+        cmp     c64_irq_compare8 ; 4
+        bne     3f              ; 2
+.Lline: cpy     #0              ; 2  the line, bits 0-7
+        bcs     .Lagain_now     ; 2
+        jmp     .Lexit          ; 3
+3:      bcs     .Lagain_now     ; 2  the beam is past line 255, the line isn't
+        jmp     .Lexit          ; 3
+.Lagain_now:
+        jmp     (c64_irq_again_vec) ; 5
+
+; The short way in: the routine is known, its line too.
+.Lagain_in:
+        lda     #1              ; 2
+        sta     $d019           ; 4
+        jmp     (c64_irq_again_vec) ; 5
+
+; The end of a direct routine that has used c64_irq_again: the VIC waits for the table's next entry
+; again. Also right without c64_irq_again.
+c64_irq_finish:
+        jsr     c64_irq_again_off ; 6
+        ldy     #0              ; 2
+        lda     (c64_irq_ptr),y ; 5
+        sta     $d012           ; 4
+        iny                     ; 2
+        lda     (c64_irq_ptr),y ; 5
+        and     #$80            ; 2
+        sta     c64_irq_compare8 ; 4
+        lda     $d011           ; 4
+        and     #$7f            ; 2
+        ora     c64_irq_compare8 ; 4
+        sta     $d011           ; 4
+        lda     #1              ; 2
+        sta     $d019           ; 4
+        jmp     c64_irq_next    ; 3
+
+        .section .text.c64_irq_again_off,"ax",@progbits
+; The ordinary way for raster interrupts again (c64_irq_finish; set_rasters, for a routine of the old
+; table that waited): the first bytes of .Lraster as they were, `lda c64_irq_ptr+1` and the opcode
+; of `sta zp`. In every program with a raster table: 16 bytes. Changes A.
+c64_irq_again_off:
+        lda     #$a5            ; 2  lda zp
+        sta     .Lraster        ; 4
+        lda     #mos16lo(c64_irq_ptr+1) ; 2
+        sta     .Lraster+1      ; 4
+        lda     #$85            ; 2  sta zp
+        sta     .Lraster+2      ; 4
+        rts                     ; 6
 
         .section .text.c64_nmi_entry,"ax",@progbits
         .globl  c64_nmi_entry

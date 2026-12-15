@@ -15,6 +15,19 @@
 //! irq::set_rasters(&TABLE);
 //! ```
 //!
+//! The VIC has 8 sprites, but it draws each one again further down if somebody moves it in time:
+//! [`Multiplexer`] shows up to 32, sorted from top to bottom, 50 times a second.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! static TABLE: [Raster; 1] = [fx::multiplexer(256)];
+//! let mut sprites = fx::Multiplexer::new();
+//! irq::start_stable_timer();
+//! irq::set_rasters(&TABLE);
+//! sprites.move_to(20, 100, 150);
+//! sprites.show();
+//! ```
+//!
 //! Each effect is an entry of a raster table ([`c64_irq::Raster`]); its 6502 code waits for its
 //! clock cycle by itself. How each one works, with the cycles counted: `docs/effects/` in the
 //! repository.
@@ -30,6 +43,9 @@
 #![warn(missing_docs)]
 
 use c64_irq::Raster;
+
+mod multiplexer;
+pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
 
 unsafe extern "C" {
     safe fn c64_fx_open_borders();

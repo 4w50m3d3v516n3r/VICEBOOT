@@ -20,6 +20,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", src.display());
         let obj = out.join(src.file_stem().unwrap()).with_extension("o");
         run(Command::new("mos-c64-clang").arg("-c").arg(&src).arg("-o").arg(&obj));
+        check_opcodes(&obj, &src);
         objs.push(obj);
     }
     let lib = out.join("libc64data.a");
@@ -29,4 +30,17 @@ fn main() {
     println!("cargo:rustc-link-lib=static=c64data");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=asm"); // a new file in it
+}
+
+/// The assembler takes some modes that the 6502 doesn't have (`sty abs,x`) and writes another
+/// opcode, which the processor then runs (c64-notes, 6502). Code it can't decode again is such a
+/// case. Without llvm-objdump (not on PATH) there is no check.
+fn check_opcodes(obj: &std::path::Path, src: &std::path::Path) {
+    let Ok(out) = Command::new("llvm-objdump").arg("-d").arg(obj).output() else {
+        println!("cargo:warning=llvm-objdump not found: {} not checked for opcodes the 6502 doesn't have", src.display());
+        return;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let bad: Vec<&str> = text.lines().filter(|l| l.contains("<unknown>")).collect();
+    assert!(bad.is_empty(), "{}: code the 6502 doesn't have (an addressing mode it lacks?):\n{}", src.display(), bad.join("\n"));
 }

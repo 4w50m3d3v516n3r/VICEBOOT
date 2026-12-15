@@ -20,7 +20,8 @@ use crate::{CaseResult, Results, selected};
 const LIMIT_CYCLES: &str = "20000000";
 /// With `--small` programs are a little slower.
 const LIMIT_CYCLES_SMALL: &str = "60000000";
-/// For the programs that use the disk drive, and those that check pictures dot by dot: about 5 minutes.
+/// For the programs that use the disk drive, those that check pictures dot by dot, and the effects (`fx_`), which
+/// run through many pictures: about 5 minutes.
 const LIMIT_CYCLES_LONG: &str = "300000000";
 /// For databases: about 15 minutes.
 const LIMIT_CYCLES_DATA: &str = "900000000";
@@ -29,7 +30,7 @@ fn limit_cycles(program: &str) -> &'static str {
     if program.starts_with("data_") || program.starts_with("iec_records_") {
         return LIMIT_CYCLES_DATA;
     }
-    if has_disks(program) || ["gfx_", "sound_", "ui_", "crunch_"].iter().any(|p| program.starts_with(p)) { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
+    if has_disks(program) || ["gfx_", "sound_", "ui_", "crunch_", "fx_"].iter().any(|p| program.starts_with(p)) { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
 }
 
 /// Programs with disk drives.

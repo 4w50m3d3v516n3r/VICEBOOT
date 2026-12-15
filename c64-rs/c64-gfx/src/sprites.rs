@@ -138,6 +138,21 @@ impl Shapes {
         self.count
     }
 
+    /// The number by which the VIC knows shape `frame`: its address in the VIC's 16 KB, divided by 64. For code
+    /// that writes the sprite pointers itself, as the multiplexer of `c64::fx`.
+    ///
+    /// Panics if there is no such shape.
+    ///
+    /// ```ignore
+    /// static WALK: [[u8; 63]; 4] = [[0xFF; 63]; 4];
+    /// let walk = Shapes::load(&WALK);
+    /// assert_eq!(walk.pointer(1), walk.pointer(0) + 1);
+    /// ```
+    pub const fn pointer(&self, frame: u8) -> u8 {
+        assert!(frame < self.count, "Shapes::pointer: there is no shape with this number");
+        self.first + frame
+    }
+
     /// Forgets all shapes: the next ones you load take their place. For a game with levels. Make new
     /// actors then; the old ones would show the new shapes.
     ///

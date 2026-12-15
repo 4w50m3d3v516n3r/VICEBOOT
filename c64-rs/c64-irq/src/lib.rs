@@ -71,6 +71,7 @@ use c64_sys::map;
 use c64_sys::vic::{self, Control1, Control2, Interrupts, Mode};
 
 unsafe extern "C" {
+    fn c64_irq_again_off();
     fn c64_irq_entry_ram();
     fn c64_irq_entry_kernal();
     fn c64_nmi_entry();
@@ -523,6 +524,8 @@ pub unsafe fn start_table(first: *const Raster, count: u8) {
             assert!(CYCLES_PER_LINE.get() != 0 || (0..count).all(|i| entry(i).flags & (STABLE | DIRECT) == 0), "irq::set_rasters: the table has a Raster::stable or a copper entry. Call irq::start_stable_timer() before");
             assert!(VECTOR.get() != 0, "c64_irq::install first");
             let enabled = vic::IRQ_ENABLE.read() & (Interrupts::all() - Interrupts::IRQ - Interrupts::RASTER);
+            // A routine of the old table may have waited for its line (asm/entry.s, c64_irq_again).
+            c64_irq_again_off();
             if count == 0 {
                 vic::IRQ_ENABLE.write(enabled);
                 vic::acknowledge(Interrupts::RASTER);

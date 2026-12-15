@@ -112,6 +112,9 @@ c64_irq_replace:
         sta     (__rc2),y       ; 6
         dey                     ; 2
         bpl     .Lc             ; 3
+        lda     c64_irq_raster  ; 4  $4C (jmp): a direct routine waits for its own line,
+        cmp     #$4c            ; 2  and c64_irq_finish programs the next entry's line
+        beq     .Ldone          ; 2  from the table, new or old
         lda     __rc2           ; 3  does the VIC wait for this one?
         cmp     c64_irq_ptr     ; 3
         bne     .Ldone          ; 3
