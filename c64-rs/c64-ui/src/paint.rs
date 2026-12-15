@@ -81,14 +81,14 @@ pub(crate) fn darken(column: u8, y: u8, height: u8, dots: u8) {
     }
 }
 
-/// How many dots wide a text is, with the empty one behind each letter.
-pub(crate) fn width(text: &str) -> u16 {
+/// How many dots wide a text is, with the empty one behind each letter. The bytes of UTF-8: `&str::as_bytes`.
+pub(crate) fn width(text: &[u8]) -> u16 {
     // SAFETY: the text and its length.
     unsafe { c64_ui_width(text.as_ptr(), text.len() as u16) }
 }
 
 /// Where a text must begin, so that its end fits into this many dots. (ASCII only.)
-pub(crate) fn last_part(text: &str, dots: u16) -> usize {
+pub(crate) fn last_part(text: &[u8], dots: u16) -> usize {
     // SAFETY: as above; only `text.s` uses the two variables, one thing after the other.
     unsafe {
         c64_ui_end = dots;
@@ -118,6 +118,7 @@ pub(crate) fn sign(x: u16, shape: &[u8; 9]) {
 }
 
 /// A box around a row of text, 13 lines high, with the strip in it.
+#[inline(never)]
 pub(crate) fn boxed(column: u8, y: u8, width: u8, turn: u8) {
     fill(column, y, width, 1, 0xFF, 0xFF);
     show(column, y + 1, width, 1, 1, turn);
@@ -147,7 +148,7 @@ pub(crate) fn clear() {
 
 /// Puts text into the strip, `x` dots from its left. A letter that would reach `end` (up to 320) is left out, with all behind
 /// it.
-pub(crate) fn text(x: u16, end: u16, text: &str) {
+pub(crate) fn text(x: u16, end: u16, text: &[u8]) {
     // SAFETY: as above. The letters go into the strip, inside of its 40 bytes in each line.
     unsafe {
         c64_ui_x = x;
@@ -185,6 +186,25 @@ pub(crate) fn frame(column: u8, y: u8, width: u8, height: u8) {
     darken(column + width, y + 2, height, 0xC0);
     darken(column, y + height, 2, 0x3F);
     fill(column + 1, y + height, width - 1, 2, 0xFF, 0xFF);
+}
+
+/// Copies `lines` lines of the picture, `width` bytes from `column` on, from line `from` to line `to`. With `turn` $FF all their
+/// dots are turned around: from the line to itself, that is how a row becomes dark. Overlapping lines are copied in the right
+/// order. Interrupts wait for 1,100 cycles in each line, while it is read from under the KERNAL.
+#[inline(never)]
+pub(crate) fn copy_lines(column: u8, width: u8, from: u8, to: u8, lines: u8, turn: u8) {
+    let width = width.min(COLUMNS.saturating_sub(column));
+    if width == 0 || from.max(to).saturating_add(lines) > 200 {
+        return;
+    }
+    for i in 0..lines {
+        // All below 200: checked above.
+        let n = if to <= from { i } else { lines.wrapping_sub(1).wrapping_sub(i) };
+        let (a, b) = (place(column, from.wrapping_add(n)), place(column, to.wrapping_add(n)));
+        // SAFETY: lines of the picture, and the strip; reading them needs all of the memory as RAM.
+        mem::with(Config::AllRam, || unsafe { c64_ui_in(a as *const u8, strip(), width) });
+        unsafe { c64_ui_out(strip(), b as *mut u8, width, turn) };
+    }
 }
 
 /// Where the next layer is kept: the RAM under the I/O chips behind the colours, 3 KB.

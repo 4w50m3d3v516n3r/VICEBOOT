@@ -37,6 +37,7 @@ pub(crate) const fn without_shift(code: u8) -> u8 {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Input {
     /// One of `code`, or another one of the KERNAL's.
     Key(u8),
@@ -156,6 +157,14 @@ fn moved(old: &ZeroPage<u8>, new: u8) -> i8 {
     if way & 32 == 0 { way as i8 } else { way as i8 - 64 }
 }
 
+/// `at` moved by `by`, but not below 0 or above `most`.
+#[inline(never)]
+fn go(at: u16, by: i8, most: u16) -> u16 {
+    let at = at.wrapping_add(by as i16 as u16);
+    // Below 0, it has come round to 65,535 or so.
+    if at >= 0x8000 { 0 } else { at.min(most) }
+}
+
 /// Looks at the mouse and the joystick and moves the pointer. `true`: the button went down just now.
 fn pointer() -> bool {
     let now = lines();
@@ -165,12 +174,13 @@ fn pointer() -> bool {
     // 1 dot at first, so one can aim, and 4 in the end: across the screen in 1.5 seconds.
     let step = 1 + (n >> 3).min(3) as i8;
     let way = |less: u8, more: u8| if now.stick & less != 0 { -step } else if now.stick & more != 0 { step } else { 0 };
-    let dx = moved(&MOUSE_X, now.mouse_x) as i16 + way(4, 8) as i16;
+    // At most 32 + 4 each way: it fits into a byte.
+    let dx = moved(&MOUSE_X, now.mouse_x).wrapping_add(way(4, 8));
     // The mouse counts upwards when it moves away from you.
-    let dy = way(1, 2) as i16 - moved(&MOUSE_Y, now.mouse_y) as i16;
+    let dy = way(1, 2).wrapping_sub(moved(&MOUSE_Y, now.mouse_y));
     if dx != 0 || dy != 0 {
-        X.set((X.get() as i16 + dx).clamp(0, 319) as u16);
-        Y.set((Y.get() as i16 + dy).clamp(0, 199) as u8);
+        X.set(go(X.get(), dx, 319));
+        Y.set(go(Y.get() as u16, dy, 199) as u8);
         show();
     }
     let button = now.button || now.stick & FIRE != 0;
@@ -194,6 +204,12 @@ fn kernal(at: u16) -> u8 {
     unsafe { core::ptr::read_volatile(at as *const u8) }
 }
 const CLOCK: u16 = 0xA2;
+
+/// Has somebody typed a key that nobody has taken yet?
+pub(crate) fn waiting() -> bool {
+    kernal(WAITING) != 0
+}
+const WAITING: u16 = 0xC6;
 
 /// Waits for a key or a click.
 pub(crate) fn wait() -> Input {

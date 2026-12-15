@@ -623,6 +623,16 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     APIC timer's interrupts, while the clock itself was right (2999 ms). No kernel code had changed. Repeated: 6 of 6 pass on an idle PC, 6 of 6
     fail with 12 busy threads (1601 to 2905 ms), so a loaded PC loses interrupts of the virtual machine; what loaded it that evening
     is unknown. The second full run: 359 of 359, pushed. The test is unchanged: run the suite on an idle PC.
+    Lists (`Desk::browse`, 2026-12-15): rows of a database list in a window, filled between keys, cursor keys and clicks to choose,
+    the menus for what happens to the chosen record. Test `data_browse` (40 articles, up, down, page past the end, a menu by its
+    key), normal and `--small`. Its test program measures its stack (`tests_small!(stack = 700; ..)`: 595 bytes used).
+    **A mistake of the compiler** made it fail first: llvm-mos gave the stack pointer a wrong value at the end of
+    `Records::step` (docs/c64-notes.md). The function is written differently now, and every build and test run looks for
+    the pattern (ADR 0058; owner question Q7: report it upstream?).
+    **Open:** the example `stock` (a shop's articles in a list, with `Memory<12>`) doesn't fit: 8 KB too big in the normal build
+    (`c64_data` 18 KB, `c64_ui` 13 KB of code). It waits in the scratchpad; the rows have no picture test until it fits.
+    A quick suite of mine on 2026-12-15 failed 160 of 219 because I edited `c64-ui` while it ran (compile errors of unfinished
+    code); it doesn't count and was run again.
     Found on the way: two errors of the 1541 that `c64-iec` didn't know, there since S7a (docs/c64-notes.md). It could read
     an **old record** right after writing it, and with small records lose one; and, rarely, **a block was never written**,
     because the drive's ROM calculates wrong in decimal mode. `Records::write` now waits until the block is on the disk, and

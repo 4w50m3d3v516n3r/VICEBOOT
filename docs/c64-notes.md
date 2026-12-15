@@ -388,6 +388,36 @@ real C64 yet.
   (`-zp-avail=80`), LLVM's outliner flags. *Measured*. Look at the list of functions by size instead.
 - **Names like `.Lrow` are for the whole `.s` file**, not for the section. *Tested* (the assembler
   says so).
+- **The compiler can give the stack pointer a wrong value** (rust-mos 1.87.0-dev, llvm-mos clang 24.0.0git `a40207a`). At the
+  end of `<Records<T,S> as Source>::step` in `c64::ui` (a `bool` returned in the carry flag, a frame of 42 bytes):
+  ```text
+  9e3: 69 2a  adc #$2a
+  9e5: 85 02  sta $2      ; __rc0
+  9e7: a5 03  lda $3      ; __rc1
+  9e9: 69 00  adc #$0
+  9eb: a5 13  lda $13     ; __rc17: put aside before, but it belongs behind the STA
+  9ed: 85 03  sta $3      ; so __rc1 gets __rc17 ($00); and the carry, the answer, is the ADC's
+  9ef: b0 03  bcs ...
+  ```
+  Nothing happens there; later the stack lies in the zero page or on the text screen ($000E, $001C, $0016 seen), results are
+  wrong, and a test's panic report is garbled (its `PanicInfo` lay in $0400-$07FF, which the report clears). *Happened*
+  (`data_browse`, 2026-12-15); found with VICE's monitor: `watch store 0003` with `command 1 "m 0100 01ff"` in the
+  `-moncommands` file logs each change and goes on; the first wrong one at PC $09ED. It depends on how a function happens to
+  be compiled: the same code with a few lines more for a test was right. Of 1,883 programs built until then, only this one had
+  it. What helped: the function written differently (one call `go(list, forward)` for `next` and `previous`, the error in a
+  variable instead of three `return`s). **`cargo c64 build` and every test, example and template run look for the pattern**
+  (`ADC #`/`SBC #`, a load into A, `STA $02`/`$03`; `cargo-c64/src/check.rs`, ADR 0058) and stop with the function's name.
+  Not reported to llvm-mos yet (QUESTIONS.md).
+- **`Option::expect` and `panic!()` without a text cost 1.6 KB**: they format their message (`panic_display`, `Display::fmt`).
+  `let Some(x) = .. else { panic!("literal") }` doesn't. *Measured* (`c64::ui`'s `menu::action`).
+- **Each `assert!` stores the text of its condition.** In a test program with many, one
+  `#[track_caller] #[inline(never)] fn check(ok: bool)` with `panic!("wrong")` saved about 700 bytes; the report still says
+  the line. Without `#[inline(never)]` it got bigger. *Measured* (`data_browse`).
+- **An overflow check costs about 20 bytes at its place**, 12 of them a `Location` in `.data.rel.ro`. But switching them off
+  made `.text` of `data_browse` 1.8 KB *bigger*: the compiler then inlined other things. Look at the list of functions by
+  size, don't guess. *Measured*.
+- **`#[inline(never)]` on a big function called from several generic ones** (`menu_input`, `pull_down`) leaves its code
+  there once instead of in each. *Measured*: the list in `c64::ui` went from 3.6 to 2.5 KB with that and smaller steps.
 
 ## The screen
 
@@ -430,6 +460,11 @@ real C64 yet.
   twice. *Tested* (`gfx_model.rs`).
 - **`ram_read` in a loop is slow under the KERNAL**: it switches the memory for each byte, and 18,000 of them broke the
   20 M cycle limit. `ram_copy_out` 100 bytes at a time. *Tested* (`gfx_picture`).
+- **A test program that is short of memory can declare its stack and have it measured**: `tests_small!(stack = 700; ..)`
+  paints the free memory before the tests, looks afterwards how far the stack came, logs it ("stack used: 595 bytes (up to 32
+  more)") and fails if it was more than declared. Without `stack =` it keeps 2 KB free. *Tested* (`data_browse`).
+- **While `c64::ui`'s desk is open, the text screen $0400-$07FF is free**: a test can keep `data::Memory<4>` there.
+  *Tested* (`data_browse`).
 - **Border colours can't be read back**: compare pictures (`c64-rs/tests/examples`, ADR 0048). A picture shows one
   moment; for rare errors let sprites watch, whose dots may never touch anything. *Tested*.
 - **Let a test say when it is too slow itself**, and look at the whole log, not at lines picked by a

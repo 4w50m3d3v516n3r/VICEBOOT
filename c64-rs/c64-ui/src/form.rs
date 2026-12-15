@@ -230,19 +230,20 @@ impl Field<'_> {
             }
         } else {
             let mut text = if self.how.kind == CHOICE {
-                self.names.get(self.byte() as usize).copied().unwrap_or("?")
+                self.names.get(self.byte() as usize).copied().unwrap_or("?").as_bytes()
             } else {
                 if !now {
                     self.load();
                 }
-                line::text()
+                line::text().as_bytes()
             };
             if now && !self.switch() && !line::fresh() {
+                // So much that the cursor is in the box. The line has ASCII only, so bytes are letters.
                 turn = 0;
-                let (before, behind) = text.split_at_checked(line::cursor() as usize).unwrap_or((text, ""));
+                let before = text.get(..line::cursor() as usize).unwrap_or(text);
                 let from = paint::last_part(before, dots - 6);
-                text = text.get(from..).unwrap_or(behind);
-                paint::cursor(3 + paint::width(before.get(from..).unwrap_or("")));
+                paint::cursor(3 + paint::width(before.get(from..).unwrap_or(&[])));
+                text = text.get(from..).unwrap_or(&[]);
             }
             paint::text(4, dots, text);
         }
@@ -309,7 +310,7 @@ impl Desk {
         for (n, f) in (0..).zip(fields.iter()) {
             let y = line_of(n);
             paint::clear();
-            paint::text(4, (COLUMN - LABEL) as u16 * 8, f.label);
+            paint::text(4, (COLUMN - LABEL) as u16 * 8, f.label.as_bytes());
             paint::show(LABEL, y, COLUMN - LABEL, 2, 2, 0);
             f.show(y, false);
         }
@@ -457,6 +458,6 @@ impl Form<'_, '_> {
 #[inline(never)]
 fn message(text: &str) {
     paint::clear();
-    paint::text(4, (WIDE - 2) as u16 * 8, text);
+    paint::text(4, (WIDE - 2) as u16 * 8, text.as_bytes());
     paint::show(LABEL, MESSAGE, WIDE - 2, 1, 1, 0);
 }

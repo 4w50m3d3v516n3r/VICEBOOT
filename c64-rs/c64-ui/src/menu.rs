@@ -143,15 +143,30 @@ impl Desk {
     ///
     /// Panics if there is no entry at all.
     pub fn choose<A: Copy>(&mut self, menus: &[Menu<A>]) -> A {
-        assert!(size_of::<Entry<A>>() < 256, "ui: an action with so many bytes doesn't fit into a menu. Take a number or an enum");
-        STEP.set(size_of::<Entry<A>>() as u8);
-        // SAFETY: both are text and a slice, `#[repr(C)]`. `entry` knows that the slice is one of `Entry<A>`. After `choose`, nobody
-        // looks at them again.
-        MENUS.set(unsafe { core::slice::from_raw_parts(menus.as_ptr().cast(), menus.len()) });
-        let (menu, entry) = choose();
-        let entry = menus.get(menu as usize).and_then(|m| m.entries.get(entry as usize));
-        entry.expect("ui: these menus have no entry").action
+        use_menus(menus);
+        bar();
+        loop {
+            if let Some(chosen) = menu_input(input::wait(), true) {
+                return action(menus, chosen);
+            }
+        }
     }
+}
+
+/// These menus are the ones of the bar from now on.
+pub(crate) fn use_menus<A>(menus: &[Menu<A>]) {
+    assert!(size_of::<Entry<A>>() < 256, "ui: an action with so many bytes doesn't fit into a menu. Take a number or an enum");
+    STEP.set(size_of::<Entry<A>>() as u8);
+    // SAFETY: both are text and a slice, `#[repr(C)]`. `entry` knows that the slice is one of `Entry<A>`. The program gave them for
+    // this call of `choose` or `browse`, and only that uses them.
+    MENUS.set(unsafe { core::slice::from_raw_parts(menus.as_ptr().cast(), menus.len()) });
+}
+
+/// What belongs to this entry.
+pub(crate) fn action<A: Copy>(menus: &[Menu<A>], (menu, entry): (u8, u8)) -> A {
+    // Not `expect`: its text goes through Rust's formatting, 1.6 KB more in each program.
+    let Some(entry) = menus.get(menu as usize).and_then(|m| m.entries.get(entry as usize)) else { panic!("ui: these menus have no entry") };
+    entry.action
 }
 
 /// Which entry has this key.
@@ -170,39 +185,49 @@ fn with_key(key: u8) -> Option<(u8, u8)> {
     None
 }
 
-fn choose() -> (u8, u8) {
-    let mut column = 0;
-    let mut menu = 0;
+/// How many menus there are, and the one that was open last.
+static COUNT: Byte = byte();
+static OPEN: Byte = byte();
+
+/// The titles of the menus into the bar.
+pub(crate) fn bar() {
+    let (mut column, mut menu) = (0, 0);
     while let Some(title) = title_of(menu) {
         column += show_title(column, title, 0);
         menu += 1;
     }
-    let mut open = 0;
-    loop {
-        match input::wait() {
-            Input::Key(key) => {
-                if let Some(found) = with_key(key) {
-                    return found;
-                }
-                if !matches!(key, code::RETURN | code::DOWN | code::ARROW) || menu == 0 {
-                    continue;
-                }
+    COUNT.set(menu);
+    OPEN.set(0);
+}
+
+/// What a key or click does with the menus: perhaps it opens one and waits there. `Some`: this entry was chosen. `down`: the
+/// cursor key down opens a menu, as RETURN and `←` do.
+#[inline(never)]
+pub(crate) fn menu_input(input: Input, down: bool) -> Option<(u8, u8)> {
+    let count = COUNT.get();
+    let mut open = OPEN.get();
+    match input {
+        Input::Key(key) => {
+            if let Some(found) = with_key(key) {
+                return Some(found);
             }
-            Input::Click(column, y) => match title_at(column, y) {
-                Some(menu) => open = menu,
-                None => continue,
-            },
-        }
-        loop {
-            match pull_down(open) {
-                Answer::Chosen(entry) => return (open, entry),
-                Answer::Closed => break,
-                Answer::Left => open = if open == 0 { menu - 1 } else { open - 1 },
-                Answer::Right => open = if open + 1 == menu { 0 } else { open + 1 },
-                Answer::Other(menu) => open = menu,
+            if !(matches!(key, code::RETURN | code::ARROW) || key == code::DOWN && down) || count == 0 {
+                return None;
             }
         }
+        Input::Click(column, y) => open = title_at(column, y)?,
     }
+    let chosen = loop {
+        match pull_down(open) {
+            Answer::Chosen(entry) => break Some((open, entry)),
+            Answer::Closed => break None,
+            Answer::Left => open = if open == 0 { count - 1 } else { open - 1 },
+            Answer::Right => open = if open + 1 == count { 0 } else { open + 1 },
+            Answer::Other(menu) => open = menu,
+        }
+    };
+    OPEN.set(open);
+    chosen
 }
 
 /// Whose title is at this place?
@@ -222,14 +247,14 @@ fn title_at(column: u8, y: u8) -> Option<u8> {
 fn show_title(column: u8, title: &str, turn: u8) -> u8 {
     let columns = title_columns(title);
     paint::clear();
-    paint::text(8, columns as u16 * 8, title);
+    paint::text(8, columns as u16 * 8, title.as_bytes());
     paint::show(column, 0, columns, 3, 2, turn);
     columns
 }
 
 /// With 8 dots to the left and at least 7 to the right.
 fn title_columns(title: &str) -> u8 {
-    (paint::width(title).min(296) + 22 >> 3) as u8
+    (paint::width(title.as_bytes()).min(296) + 22 >> 3) as u8
 }
 
 enum Answer {
@@ -259,10 +284,10 @@ impl Open {
         let dots = self.width as u16 * 8 - 8;
         let y = TOP + 1 + n * ROW;
         paint::clear();
-        paint::text(10, dots, e.text);
+        paint::text(10, dots, e.text.as_bytes());
         let mut name = [0; 2];
         let name = key_name(e.key, &mut name);
-        paint::text(dots - 2 - paint::width(name), dots, name);
+        paint::text(dots - 2 - paint::width(name.as_bytes()), dots, name.as_bytes());
         paint::show(self.column, y, self.width, 1, 1, turn);
         // The sides of the frame. The dark entry has them already.
         paint::darken(self.column, y, ROW, 0x80);
@@ -279,7 +304,7 @@ fn pull_down(menu: u8) -> Answer {
     let (mut count, mut dots) = (0, 0);
     while let Some(e) = entry(menu, count) {
         let mut name = [0; 2];
-        dots = dots.max(paint::width(e.text) + paint::width(key_name(e.key, &mut name)));
+        dots = dots.max(paint::width(e.text.as_bytes()) + paint::width(key_name(e.key, &mut name).as_bytes()));
         count += 1;
     }
     // 2 dots at both sides, at least 12 between the text and the key; and the frame.

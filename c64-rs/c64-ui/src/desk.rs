@@ -49,7 +49,7 @@ impl Desk {
         paint::fill(0, BAR, 40, 200 - BAR, 0xAA, 0x55);
         paint::clear();
         // To the right: the menus are at the left.
-        paint::text(312u16.saturating_sub(paint::width(name)), 320, name);
+        paint::text(312u16.saturating_sub(paint::width(name.as_bytes())), 320, name.as_bytes());
         paint::show(0, 0, 40, 3, 2, 0);
         paint::fill(0, BAR - 1, 40, 1, 0xFF, 0xFF);
         vic::BORDER.write(Color::LightGray);
@@ -84,7 +84,7 @@ impl Desk {
     pub fn text(&mut self, row: u8, x: u8, text: &str) {
         paint::clear();
         let width = WIDE - 2;
-        paint::text(x as u16, width as u16 * 8, text);
+        paint::text(x as u16, width as u16 * 8, text.as_bytes());
         paint::show(LEFT + 1, (TOP + TITLE).saturating_add(row.saturating_mul(ROW)), width, 1, ROW - HEIGHT - 1, 0);
     }
 }
@@ -98,9 +98,9 @@ pub(crate) fn title_bar(column: u8, y: u8, width: u8, title: &str) {
     }
     paint::fill(column, y + TITLE - 1, width, 1, 0xFF, 0xFF);
     // Whole bytes for the title, with at least 4 dots to the left and right.
-    let dots = paint::width(title).min((width as u16 - 4) * 8);
+    let dots = paint::width(title.as_bytes()).min((width as u16 - 4) * 8);
     let bytes = dots.div_ceil(8) as u8 + 1;
     paint::clear();
-    paint::text((bytes as u16 * 8 - dots) / 2, bytes as u16 * 8, title);
+    paint::text((bytes as u16 * 8 - dots) / 2, bytes as u16 * 8, title.as_bytes());
     paint::show(column + (width - bytes) / 2, y + 3, bytes, 0, 0, 0);
 }

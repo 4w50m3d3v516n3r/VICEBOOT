@@ -7,6 +7,7 @@
 //! ```
 #![no_std]
 
+mod browse;
 mod desk;
 mod dialog;
 mod form;
@@ -15,6 +16,7 @@ mod line;
 mod menu;
 mod paint;
 
+pub use browse::Row;
 pub use desk::Desk;
 pub use form::{Field, checked, choice, field};
 #[doc(hidden)]

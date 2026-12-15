@@ -572,6 +572,14 @@ pub struct List<T> {
     of: PhantomData<fn() -> T>,
 }
 
+// By hand: `derive` would ask for a `T` that can be copied. A copy goes on from the same place.
+impl<T> Clone for List<T> {
+    fn clone(&self) -> Self {
+        List { cursor: self.cursor.clone(), of: PhantomData }
+    }
+}
+
+#[derive(Clone)]
 struct Cursor {
     index: u8,
     /// The entry in the index that was given last, or a place between two.

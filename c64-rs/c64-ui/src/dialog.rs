@@ -63,7 +63,7 @@ fn ask(title: &str, text: &str, first: &str, last: u8) -> u8 {
     for line in 0..lines {
         let (now, next) = paint::cut(rest, dots);
         paint::clear();
-        paint::text(2, TEXT_COLUMNS as u16 * 8, now);
+        paint::text(2, TEXT_COLUMNS as u16 * 8, now.as_bytes());
         paint::show(TEXT, top + TITLE + 6 + line * ROW, TEXT_COLUMNS, 0, 0, 0);
         rest = next;
     }
@@ -108,7 +108,7 @@ pub(crate) fn button(column: u8, y: u8, text: &str, chosen: bool) {
     paint::fill(column, y, BUTTON, BUTTON_HIGH, 0xFF, 0xFF);
     let inside = BUTTON as u16 * 8;
     paint::clear();
-    paint::text(inside.saturating_sub(paint::width(text)) / 2, inside, text);
+    paint::text(inside.saturating_sub(paint::width(text.as_bytes())) / 2, inside, text.as_bytes());
     paint::show(column, y + 1, BUTTON, 2, 2, turn);
     // The frame's sides. A dark button has them already.
     paint::darken(column, y + 1, BUTTON_HIGH - 2, 0x80);
