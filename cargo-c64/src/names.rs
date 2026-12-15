@@ -18,7 +18,7 @@ pub struct Names {
 }
 
 /// `_ZN7my_game4play17h0123456789abcdefE` is how the compiler writes `my_game::play`.
-fn readable(symbol: &str) -> String {
+pub(crate) fn readable(symbol: &str) -> String {
     let Some(mut rest) = symbol.strip_prefix("_ZN") else { return symbol.into() };
     let mut parts = Vec::new();
     while let Some(digits) = rest.find(|c: char| !c.is_ascii_digit()).filter(|n| *n > 0) {
@@ -103,8 +103,8 @@ mod tests {
 
     fn names() -> Names {
         let sections = vec![
-            Section { name: ".text".into(), addr: 0x801, size: 0x1000, alloc: true, in_file: true },
-            Section { name: ".comment".into(), addr: 0, size: 9, alloc: false, in_file: true },
+            Section { name: ".text".into(), addr: 0x801, size: 0x1000, alloc: true, in_file: true, exec: false, offset: 0 },
+            Section { name: ".comment".into(), addr: 0, size: 9, alloc: false, in_file: true, exec: false, offset: 0 },
         ];
         let s = |name: &str, addr, size, section| Symbol { name: name.into(), addr, size, section };
         let symbols = vec![

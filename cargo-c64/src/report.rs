@@ -207,7 +207,7 @@ mod tests {
     }
 
     fn elf() -> Elf {
-        let sec = |name: &str, addr, size, in_file| Section { name: name.into(), addr, size, alloc: true, in_file };
+        let sec = |name: &str, addr, size, in_file| Section { name: name.into(), addr, size, alloc: true, in_file, exec: false, offset: 0 };
         let sym = |name: &str, addr, size, section| Symbol { name: name.into(), addr, size, section: Some(section) };
         Elf {
             sections: vec![sec(".zp.bss", 0x22, 5, false), sec(".text", 0x801, 0x1000, true), sec(".bss", 0x1801, 0x100, false)],
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn under_the_kernal() {
         let mut e = elf();
-        e.sections.push(Section { name: ".c64_high".into(), addr: 0xE000, size: 0x200, alloc: true, in_file: true });
+        e.sections.push(Section { name: ".c64_high".into(), addr: 0xE000, size: 0x200, alloc: true, in_file: true, exec: false, offset: 0 });
         e.symbols.push(Symbol { name: "_ZN7my_game5TITLE17hE".into(), addr: 0xE000, size: 0x180, section: Some(3) });
         let r = Report::new(&e, "my_game", &crates()[..3]).unwrap();
         assert_eq!((r.program, r.end, r.high), ((0x801, 0x1801), 0x1901, 0x200));

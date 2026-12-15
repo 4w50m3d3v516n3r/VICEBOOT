@@ -11,6 +11,10 @@ pub struct Section {
     pub alloc: bool,
     /// Is in the file (not only reserved, as variables that start with 0 are).
     pub in_file: bool,
+    /// Holds instructions.
+    pub exec: bool,
+    /// Where its bytes begin in the `.elf` file.
+    pub offset: u32,
 }
 
 pub struct Symbol {
@@ -60,7 +64,7 @@ fn parse(f: &[u8]) -> Option<Elf> {
     for i in 0..count {
         // name, type, flags, address, offset, size, link, info, align, entry size
         let h = header(i)?;
-        e.sections.push(Section { name: text(name_table + h[0] as usize)?, addr: h[3], size: h[5], alloc: h[2] & 2 != 0, in_file: h[1] != 8 });
+        e.sections.push(Section { name: text(name_table + h[0] as usize)?, addr: h[3], size: h[5], alloc: h[2] & 2 != 0, in_file: h[1] != 8, exec: h[2] & 4 != 0, offset: h[4] });
         if h[1] == 2 {
             let strings = header(h[6] as usize)?[4] as usize;
             for s in 0..h[5] as usize / 16 {

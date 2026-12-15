@@ -9,6 +9,7 @@
 use std::path::Path;
 use std::process::Command;
 
+pub mod check;
 pub mod cli;
 pub mod d64;
 pub mod debug;

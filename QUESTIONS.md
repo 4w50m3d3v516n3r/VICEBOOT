@@ -60,3 +60,13 @@ VICEBOOT stick. Since ADR 0019 it is **on** by default, so that tools reach the 
 - **On by default** (as now): `cargo c64 run --target` works on a fresh stick.
 
 Until you decide it stays on.
+
+## Q7 (not blocking): May I report a compiler mistake to llvm-mos?
+
+llvm-mos (the compiler under rust-mos) once gave the stack pointer a wrong value at the end of a function: it loads A before
+it stores the sum into `$03` (docs/c64-notes.md, "The compiler can give the stack pointer a wrong value"). Our code avoids
+it now, and every build looks for the pattern (ADR 0058). A report on GitHub would help others and might get it fixed, but it
+is public and goes out under your account or a new one.
+
+- **Report it** with a small program that shows it (if I can make one; so far it appeared in one of 1,883 programs).
+- **Don't** (as now): the check stays.

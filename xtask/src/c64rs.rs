@@ -255,7 +255,18 @@ pub fn last_time(case: &str) -> f64 {
     BEFORE.get_or_init(crate::timing::durations).get(case).copied().unwrap_or(1000.0)
 }
 
+/// Stops a program in which the compiler made a known mistake (cargo-c64/src/check.rs): it would go wrong somewhere else,
+/// later. Programs without an `.elf` file beside them were built by `cargo c64`, which looks itself.
+pub fn compiler_check(prg: &Path) -> R<()> {
+    let data = std::fs::read(prg).map_err(|e| format!("{}: {e}", prg.display()))?;
+    let Some(elf) = cargo_c64::project::find_elf(prg, &data) else { return Ok(()) };
+    let bytes = std::fs::read(&elf).map_err(|e| format!("{}: {e}", elf.display()))?;
+    let parsed = cargo_c64::elf::Elf::parse(&bytes)?;
+    cargo_c64::check::problem(&cargo_c64::check::stack_pointer(&parsed, &bytes)).map_or(Ok(()), Err)
+}
+
 pub fn run_with(vice: &Vice, prg: &Path, name: &str, video: &[&str]) -> R<Run> {
+    compiler_check(prg)?;
     let (x64sc, sys) = (&vice.x64sc, &vice.sys);
     let dir = cache().join("c64rs-runs");
     let home = home(name)?;

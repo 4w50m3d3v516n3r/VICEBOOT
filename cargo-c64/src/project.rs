@@ -272,7 +272,11 @@ impl Project {
         // Tests lie beside their .elf file.
         let beside = PathBuf::from(format!("{}.elf", file.display()));
         let elf = Some(beside).filter(|p| p.is_file()).or_else(|| find_elf(file, &data)).ok_or_else(|| format!("the linker left no .elf file for {}", file.display()))?;
-        let parsed = Elf::parse(&std::fs::read(&elf).map_err(|e| format!("cannot read {}: {e}", elf.display()))?)?;
+        let bytes = std::fs::read(&elf).map_err(|e| format!("cannot read {}: {e}", elf.display()))?;
+        let parsed = Elf::parse(&bytes)?;
+        if let Some(problem) = crate::check::problem(&crate::check::stack_pointer(&parsed, &bytes)) {
+            return Err(problem);
+        }
         let report = Report::new(&parsed, &name.replace('-', "_"), &self.crates)?;
         let dir = if test { self.out().join("tests") } else { self.out() };
         mkdirs(&dir)?;
@@ -332,7 +336,7 @@ fn is_noise(message: &Value) -> bool {
 
 /// The linker writes `<name>-<hash>.elf` beside `<name>-<hash>`, of which cargo's result is
 /// a copy. Old ones stay there, so compare.
-fn find_elf(file: &Path, data: &[u8]) -> Option<PathBuf> {
+pub fn find_elf(file: &Path, data: &[u8]) -> Option<PathBuf> {
     let crate_name = file.file_name()?.to_str()?.replace('-', "_");
     let dir = file.parent()?;
     let mut found: Vec<(std::time::SystemTime, PathBuf)> = [dir.join("deps"), dir.to_path_buf()]

@@ -316,7 +316,7 @@ mod tests {
     fn numbers_and_places() {
         assert_eq!((number("$D020"), number("0xd020"), number("12"), number("d020"), number("$10000")), (Some(0xD020), Some(0xD020), Some(12), None, None));
         let elf = Elf {
-            sections: vec![Section { name: ".bss".into(), addr: 0x2000, size: 9, alloc: true, in_file: false }],
+            sections: vec![Section { name: ".bss".into(), addr: 0x2000, size: 9, alloc: true, in_file: false, exec: false, offset: 0 }],
             symbols: vec![Symbol { name: "_ZN4game5score17h0123456789abcdefE".into(), addr: 0x2000, size: 2, section: Some(0) }],
         };
         let n = Names::new(&elf, "game");

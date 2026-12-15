@@ -177,6 +177,7 @@ fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
 /// Starts a program or a disk in x64sc for `cycles`; gives the last picture and the SID's
 /// writes. `id`: for the names of the files it leaves in `c64rs-runs`.
 pub fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown, Vec<(u8, u8)>)> {
+    crate::c64rs::compiler_check(file)?;
     let vice = crate::c64rs::vice()?;
     let (x64sc, sys, home) = (&vice.x64sc, &vice.sys, crate::c64rs::home(id)?);
     let dir = cache().join("c64rs-runs");
