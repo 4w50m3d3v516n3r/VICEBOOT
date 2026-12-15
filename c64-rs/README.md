@@ -229,10 +229,16 @@ fx::sample(&WAVE, phase, 8, &mut heights);
 dycp.draw(text, &heights);
 ```
 
+Or sprites at any height through the side borders, in a band of 160 lines:
+
+```text
+static LIST: Copper<2> = Copper::new([fx::open_sides(75, 160), copper::scroll_y(258, 3)]);
+```
+
 How each trick works, with every cycle counted, is in [`docs/effects`](../docs/effects/borders.md)
 ([borders](../docs/effects/borders.md), [multiplexer](../docs/effects/multiplexer.md),
 [FLI](../docs/effects/fli.md), [FLD and line crunch](../docs/effects/fld.md), [VSP](../docs/effects/vsp.md),
-[AGSP](../docs/effects/agsp.md), [DYCP](../docs/effects/dycp.md)); the classic scrolling of `tiles::View`, by copying, in
+[AGSP](../docs/effects/agsp.md), [DYCP](../docs/effects/dycp.md), [DYSP](../docs/effects/dysp.md)); the classic scrolling of `tiles::View`, by copying, in
 [scrolling](../docs/effects/scrolling.md).
 
 ### A disk
@@ -389,6 +395,7 @@ something in each: another colour, another speed, another tune.
 | ![aurora](c64-fx/examples/aurora.png) | **[aurora](c64-fx/examples/aurora.rs)**: northern lights over a lake, an FLI picture with other colours in every line, loaded with the IRQ loader. |
 | ![bounce](c64-fx/examples/bounce.png) | **[bounce](c64-fx/examples/bounce.rs)**: a logo bounces on a gap of empty lines, and the text below it stands still. |
 | ![roll](c64-fx/examples/roll.png) | **[roll](c64-fx/examples/roll.rs)**: the screen rolls up line by line and back, without a byte moving. |
+| ![dysp](c64-fx/examples/dysp.png) | **[dysp](c64-fx/examples/dysp.rs)**: eight shaded balls in a snake, through both side borders. |
 | ![dycp](c64-fx/examples/dycp.png) | **[dycp](c64-fx/examples/dycp.rs)**: a rainbow scroll text on a wave, every letter at its own height. |
 | ![wander](c64-fx/examples/wander.png) | **[wander](c64-fx/examples/wander.rs)**: a world of 64 × 64 characters glides by in every direction, and the screen is never copied (AGSP). |
 | ![fast_picture](c64-loader/examples/fast_picture.png) | **[fast_picture](c64-loader/examples/fast_picture.rs)**: the same picture again, loaded from disk while an interrupt paints stripes into the border. |
@@ -441,7 +448,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64-crunch`](c64-crunch/src/lib.rs) | Data packed on the PC with `cargo c64 pack`, often to half its size, and unpacked by the C64 when it is needed (`crunch`). |
-| [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures, FLD and line crunch, VSP and AGSP, DYCP (`fx`). |
+| [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures, FLD and line crunch, VSP and AGSP, DYCP and DYSP (`fx`). |
 | [`c64-loader`](c64-loader/src/lib.rs) | Files from a 1541, 1570 or 1571 more than twice as fast as the ROM, while interrupts go on (`loader`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |

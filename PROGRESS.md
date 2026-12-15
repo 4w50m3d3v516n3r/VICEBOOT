@@ -769,8 +769,17 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     Example `dycp` (rainbow wave scroller). Found on the way: the first loop took 4.4 pictures (Rust per column);
     two character sets made the clearing twice as big; NTSC was 1 and 15 pictures late of 160 until the routine
     got 660 to 850 cycles faster; a gentle wave is a fast one; three `u8` overflows of mine. Not tested: a real C64.
+  - [x] **S8i (part 2) `c64-fx`: DYSP, `fx::open_sides`** (2026-12-15, ADR 0068, `docs/effects/dysp.md`): a band of
+    the screen without rows of text (FLD in every line) and with the side borders open in every line; the timer is
+    read again in each line after the sprites' cycles, so 0 to 8 sprites anywhere (no table of sprite cycles). Loop
+    unrolled 8 times, blocks of exactly 64 bytes. Measured in VICE (tracepoints): slide entered 7 to 28 bytes before
+    its end of 36, on PAL, NTSC and old NTSC. Test `fx_sides` (three machines): the entry after the band on time,
+    `$D016` and the scrolling as documented, nothing in a row's second line, every picture missed and counted when
+    its interrupt comes late. Picture tests `fx_sides` / `fx_sides_end`: a full-width row of 8 sprites in the band's
+    first and last 21 lines (lines counted in the pictures: exactly 160 open on NTSC). Example `dysp` (8 shaded balls).
+    Found on the way: `.p2align` filled the blocks with `nop`s that ran, 6 cycles a line. Not tested: a real C64.
   - [ ] Still open in S8 (SPEC §6 list), in this order: **S8i** (rest)
-    DYSP, sine scroller, tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
+    sine scroller, tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

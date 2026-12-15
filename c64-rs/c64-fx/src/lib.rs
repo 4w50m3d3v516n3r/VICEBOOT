@@ -87,6 +87,17 @@
 //! dycp.draw(&[65; 40], &heights); // AAAA... on a wave
 //! ```
 //!
+//! The sprites' version, DYSP: [`open_sides`] opens a band of the screen, without rows of text, in which
+//! the side borders are open in every line. Sprites wave through it over the whole width of the
+//! picture.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! static LIST: Copper<2> = Copper::new([fx::open_sides(75, 160), copper::scroll_y(258, 3)]);
+//! LIST.start();
+//! vic::set_sprite_pos(Sprite::S0, 344, 120); // in the right border
+//! ```
+//!
 //! Each effect is an entry of a raster table ([`c64_irq::Raster`]); its 6502 code waits for its
 //! clock cycle by itself. How each one works, with the cycles counted: `docs/effects/` in the
 //! repository.
@@ -108,6 +119,7 @@ mod dycp;
 mod fld;
 mod fli;
 mod multiplexer;
+mod sides;
 mod vsp;
 mod wave;
 pub use agsp::{AGSP_FIRST_LINE, agsp, agsp_late};
@@ -117,6 +129,7 @@ pub use wave::{sample, sine};
 pub use fld::{fld, line_crunch, line_crunch_late};
 pub use fli::{Fli, FliKind, fli, fli_late};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
+pub use sides::{open_sides, open_sides_late};
 
 unsafe extern "C" {
     safe fn c64_fx_open_borders();

@@ -169,6 +169,20 @@ real C64 yet.
 - **Index arithmetic in `u8` overflows in release builds too** (overflow checks are on): `8 * c as u8` for c ≥ 32,
   `c as u8 * 7` for c ≥ 37. Compute in `usize` and cast, or `wrapping_mul`. *Happened* three times in one day (the
   programs stopped with "attempt to multiply with overflow").
+- **The assembler's alignment runs as code.** `.p2align` in a code section fills with `nop` ($EA): blocks of 61 bytes
+  with `.p2align 6` before each ran 3 `nop`s, 6 cycles, in every line of `fx::open_sides`. Make an aligned block
+  exactly as long as its alignment, or jump over the gap. *Happened*, seen in VICE's CPU history (`chis`).
+- **Side borders in the screen's lines: FLD plus `dec`/`inc $d016`, and the timer read in every line.** With all 8
+  sprites in a line the read comes in cycle 31 to 34, without sprites in 13 to 17 (PAL, NTSC, old NTSC): a slide of 36
+  covers both with 6 and 8 cycles to spare. No table of sprite cycles needed (Compyx's DYSP has one). *Measured*
+  (`fx_sides`, ADR 0068).
+- **A slide of `lda #$a9` ... `bit $ea`, `nop` keeps the carry** (`cmp #` doesn't): the timer arithmetic `K - t`
+  leaves it set, so a loop needs no `sec`. *Tested* (`fx::open_sides`).
+- **A band of open side borders must not start in a row's second line**: the routine's first `$D011` write lands in
+  cycle 17 of the line before the band, and would crunch it if that line were a bad one. *Derived* from the line
+  crunch rule above (writes in cycles 0 to 11 of a bad line crunch it; the bad line's own cycles come after).
+- **VICE's tracepoints take conditions and go on**: `trace b0a if A > $2d` prints the line, the cycle and the
+  registers each time, for a whole picture in one run, where a breakpoint stops at the first. *Used* (`fx_sides`).
 - **VICE's breakpoint condition `RL > $64 && RL < $c8` stopped at line 93**: whatever `RL` is there, it isn't
   the raster line as I assumed. Test schedules in the test program instead. *Happened*.
 
