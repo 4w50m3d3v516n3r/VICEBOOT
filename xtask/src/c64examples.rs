@@ -28,7 +28,7 @@ use crate::{CaseResult, Results, selected};
 /// How long an example runs before its picture is taken: 2.3 s for the start of the
 /// C64, the rest for the program. Enough for most.
 const CYCLES: u32 = 9_000_000;
-const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("fast_picture", 25_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000), ("stock", 60_000_000), ("shop", 150_000_000)];
+const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("fast_picture", 25_000_000), ("aurora", 32_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000), ("stock", 60_000_000), ("shop", 150_000_000)];
 /// With `--small`, programs are slower, and these show something that moves, blinks or counts, or how much memory is free.
 const OTHER_MOMENT: &[&str] = &[
     "address_book", "cube", "disk_list", "free_memory", "meteors", "music_box", "record_shelf", "scroll_text", "sea", "stable_split", "title_under_kernal", "two_colors", "waterfall",
@@ -47,11 +47,12 @@ const WITH_DISK: &[(&str, &[(&str, d64::Kind, usize)])] = &[
     ("stock", &[]),
     ("shop", &[]),
     ("fast_picture", &[("sunset", d64::Kind::Prg, 10_003)]),
+    ("aurora", &[("aurora", d64::Kind::Prg, 17_474)]),
     ("disk_list", &[("space race", d64::Kind::Prg, 17_000), ("title picture", d64::Kind::Prg, 10_003), ("levels", d64::Kind::Seq, 4_100), ("letter to ada", d64::Kind::Seq, 1_300), ("high scores", d64::Kind::Seq, 50), ("my font", d64::Kind::Usr, 2_048)]),
 ];
 
 /// Files of those disks with real contents (the others are zeros): the name on the disk, and the file in `c64-rs`.
-const DISK_CONTENT: &[(&str, &str)] = &[("sunset", "c64-crunch/examples/sunset.koa")];
+const DISK_CONTENT: &[(&str, &str)] = &[("sunset", "c64-crunch/examples/sunset.koa"), ("aurora", "c64-fx/examples/aurora.bml")];
 
 /// Crate directories with documentation and examples.
 fn crates() -> Vec<PathBuf> {

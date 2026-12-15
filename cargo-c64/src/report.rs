@@ -35,6 +35,8 @@ pub struct Report {
     pub stack: Option<Stack>,
     /// The program can claim memory (`mem::claim`), which leaves [`STACK`] bytes for the stack.
     pub claims: bool,
+    /// Where the stack begins: $D000, or what `c64::main!(start, stack_top = ..)` chose (`crate::stack::top`).
+    pub top: u32,
 }
 
 /// The crate a function comes from, by its name in the `.elf`: `_ZN`, then the parts of its
@@ -104,7 +106,7 @@ impl Report {
         parts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         // `mem::claim` keeps its place in `LOW_AT`: without it the program claims nothing.
         let claims = elf.symbols.iter().any(|s| s.name.contains("7c64_mem5arena6LOW_AT"));
-        Ok(Report { program: (start, file_end), end, high, zero_page: in_memory(true).map(|s| s.size).sum(), parts, stack: None, claims })
+        Ok(Report { program: (start, file_end), end, high, zero_page: in_memory(true).map(|s| s.size).sum(), parts, stack: None, claims, top: TOP })
     }
 
     /// When the stack can get so deep that it overwrites something, what to do about it. Not an error: it is the
@@ -144,7 +146,7 @@ impl Report {
 
     /// What is too big, if something is.
     pub fn problem(&self) -> Option<String> {
-        let limit = TOP - STACK;
+        let limit = self.top - STACK;
         (self.end > limit).then(|| {
             format!(
                 "the program is too big: it ends at ${:04X} and must end at ${limit:04X}, {} bytes earlier. \
@@ -159,7 +161,7 @@ impl Report {
     /// The report as text. `program`: the name to call the program by.
     pub fn text(&self, program: &str) -> String {
         let mut t = String::new();
-        let limit = TOP - STACK;
+        let (top, limit) = (self.top, self.top - STACK);
         let (start, file_end) = self.program;
         let mut line = |from: u32, to: u32, what: &str| {
             if to > from {
@@ -169,9 +171,10 @@ impl Report {
         line(start, file_end, "your program, with its texts and tables");
         line(file_end, self.end, "variables");
         // The stack as deep as it can get, at least what mem::claim leaves for it.
-        let from = TOP.saturating_sub(self.stack.as_ref().map_or(0, |s| s.deepest)).min(limit);
+        let from = top.saturating_sub(self.stack.as_ref().map_or(0, |s| s.deepest)).min(limit);
         line(self.end, from, "free (mem::claim gives you some of it)");
-        line(self.end.max(from), TOP, "stack: the local variables of your functions");
+        line(self.end.max(from), top, "stack: the local variables of your functions");
+        line(top, TOP, "kept free: c64::main!(start, stack_top = ..)");
         line(TOP, HIGH, "the chips: picture, sound, keyboard");
         if self.high > 0 {
             line(HIGH, HIGH + self.high, "more of your program: mem::under_kernal!");
@@ -319,6 +322,21 @@ mod tests {
         e.sections[2].size += 1;
         let p = Report::new(&e, "my_game", &[]).unwrap().problem().unwrap();
         assert!(p.contains("ends at $CC01 and must end at $CC00, 1 bytes"), "{p}");
+    }
+
+    #[test]
+    fn a_lower_stack() {
+        let mut e = elf();
+        e.sections[2].size = 0xBC00 - 0x1801;
+        let mut r = Report::new(&e, "my_game", &[]).unwrap();
+        r.top = 0xC000;
+        assert_eq!(r.problem(), None);
+        let t = r.text("my_game");
+        assert!(t.contains("  $C000-$CFFF   4,096  kept free: c64::main!"), "{t}");
+        e.sections[2].size += 1;
+        let mut r = Report::new(&e, "my_game", &[]).unwrap();
+        r.top = 0xC000;
+        assert!(r.problem().unwrap().contains("ends at $BC01 and must end at $BC00"));
     }
 
     fn stack(deepest: u32) -> Stack {

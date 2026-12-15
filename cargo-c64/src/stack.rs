@@ -188,9 +188,20 @@ pub fn deepest(elf: &Elf, file: &[u8]) -> Option<Stack> {
         guessed |= pointer;
         at = next;
     }
-    let top = elf.symbols.iter().find(|s| s.name == "__stack" && s.section.is_none()).map_or(TOP, |s| s.addr);
+    let top = top(elf, file);
     let recursive = walk.recursive.map(|i| readable(&functions[i].name));
     Some(Stack { top, deepest, path, guessed, recursive })
+}
+
+/// Where the stack begins: `c64::main!(start, stack_top = ..)` writes it into `c64_stack_top`, else the link script's
+/// `__stack`, else $D000.
+pub fn top(elf: &Elf, file: &[u8]) -> u32 {
+    let chosen = elf.symbols.iter().find(|s| s.name == "c64_stack_top").and_then(|s| {
+        let sec = &elf.sections[s.section?];
+        let at = (sec.offset + s.addr.checked_sub(sec.addr)?) as usize;
+        file.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u32)
+    });
+    chosen.unwrap_or_else(|| elf.symbols.iter().find(|s| s.name == "__stack" && s.section.is_none()).map_or(TOP, |s| s.addr))
 }
 
 /// Assembly routines of the SDK whose `JMP ($xx)` goes into the ROM (`c64-kernal/asm/call.s`).
@@ -353,6 +364,15 @@ impl<F: Fn(u32) -> Option<usize>> Walk<'_, F> {
 mod tests {
     use super::*;
     use crate::elf::{Section, Symbol};
+
+    #[test]
+    fn the_chosen_top() {
+        let (mut elf, file) = program(&[("main", &[0x60], Some(0))], &[0x00, 0xC0]);
+        assert_eq!(top(&elf, &file), TOP);
+        let at = elf.sections[1].addr;
+        elf.symbols.push(Symbol { name: "c64_stack_top".into(), addr: at, size: 2, section: Some(1) });
+        assert_eq!(top(&elf, &file), 0xC000);
+    }
 
     /// A program: functions as (name, code, frame size or None for assembly) one after the other from $0900, and data.
     fn program(functions: &[(&str, &[u8], Option<u32>)], data: &[u8]) -> (Elf, Vec<u8>) {

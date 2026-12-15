@@ -28,6 +28,24 @@
 //! sprites.show();
 //! ```
 //!
+//! And the VIC reads the colours of a bitmap once in 8 lines, unless somebody makes it read them in
+//! every line: [`Fli`] shows FLI and AFLI pictures, with colours of their own for each 4 × 1 or 8 × 1
+//! dots. The picture needs all of $C000 to $DFFF: the program begins its stack below.
+//!
+//! ```ignore
+//! # #![no_std]
+//! # #![no_main]
+//! # use c64::prelude::*;
+//! c64::main!(start, stack_top = 0xC000);
+//! static TABLE: [Raster; 1] = [fx::fli()];
+//! # fn start() {
+//! # let file: &'static [u8] = &[0; 17474];
+//! fx::Fli::new(file).show();
+//! irq::start_stable_timer();
+//! irq::set_rasters(&TABLE);
+//! # }
+//! ```
+//!
 //! Each effect is an entry of a raster table ([`c64_irq::Raster`]); its 6502 code waits for its
 //! clock cycle by itself. How each one works, with the cycles counted: `docs/effects/` in the
 //! repository.
@@ -44,7 +62,9 @@
 
 use c64_irq::Raster;
 
+mod fli;
 mod multiplexer;
+pub use fli::{Fli, FliKind, fli, fli_late};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
 
 unsafe extern "C" {

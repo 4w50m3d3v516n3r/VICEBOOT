@@ -50,7 +50,7 @@ pub fn keep(start: u16, len: u16) -> bool {
             }
             (KERNAL_RAM_TAKEN, HIGH_KEPT) = (true, true);
         } else {
-            if start < LOW_AT.max(program_end()) || end > 0xD000 - STACK_RESERVE as u32 {
+            if start < LOW_AT.max(program_end()) || end > (crate::stack_top() - STACK_RESERVE) as u32 {
                 return false;
             }
             let (from, to) = KEPT;
@@ -147,7 +147,7 @@ pub fn free_low() -> u16 {
     let at = unsafe { LOW_AT }.max(program_end());
     // SAFETY: as above.
     let (kept, _) = unsafe { KEPT };
-    (if kept == 0 { 0xD000 - STACK_RESERVE } else { kept }).saturating_sub(at)
+    (if kept == 0 { crate::stack_top() - STACK_RESERVE } else { kept }).saturating_sub(at)
 }
 
 /// What [`paint_stack`] fills the free RAM with.
@@ -173,7 +173,7 @@ fn full() -> ! {
 /// Begins to measure how much stack the program needs; [`stack_used`] gives the
 /// result.
 ///
-/// The stack grows down from $D000 towards your program and what you claimed, and
+/// The stack grows down from $D000 ([`stack_top`](crate::stack_top)) towards your program and what you claimed, and
 /// nothing on the C64 stops it there: if a program behaves strangely, check this.
 /// Call it after your claims, and not while BASIC is switched in.
 ///
@@ -209,13 +209,14 @@ pub fn paint_stack() {
 /// assert!(mem::stack_used() < mem::STACK_RESERVE);
 /// ```
 pub fn stack_used() -> u16 {
-    // SAFETY: single-threaded; reads RAM below $D000.
+    let top = crate::stack_top();
+    // SAFETY: single-threaded; reads RAM below the stack's top.
     unsafe {
         let mut at = stack_end();
-        while at < 0xD000 && core::ptr::read_volatile(at as *const u8) == PAINT {
+        while at < top && core::ptr::read_volatile(at as *const u8) == PAINT {
             at += 1;
         }
-        0xD000 - at
+        top - at
     }
 }
 

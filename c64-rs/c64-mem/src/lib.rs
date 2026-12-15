@@ -102,6 +102,37 @@ mod high;
 mod video;
 mod zp;
 
+/// Where the soft stack begins, the compiler's room for local variables: it grows down from here, towards
+/// the program. Usually $D000; a program started with `c64::main!(start, stack_top = 0xC000)` keeps
+/// $C000–$CFFF for itself (for an FLI picture, which needs all of $C000–$DFFF).
+///
+/// ```ignore
+/// println!("the stack from ${:04X} down", mem::stack_top());
+/// ```
+#[inline(never)]
+pub fn stack_top() -> u16 {
+    unsafe extern "C" {
+        static c64_mem_stack_top: u16;
+    }
+    // SAFETY: two bytes, written only by c64_mem_on_stack, before and after the program.
+    unsafe { core::ptr::read_volatile(&raw const c64_mem_stack_top) }
+}
+
+/// Runs `f` with the soft stack from `top` down: for `c64::main!(start, stack_top = ...)`. Afterwards the old
+/// stack again.
+///
+/// # Safety
+/// Nothing may be on the stack at `top` and below, and the memory from `top` up to the old stack must stay
+/// as it is (the old stack's frames are there).
+#[doc(hidden)]
+pub unsafe fn run_on_stack(top: u16, f: extern "C" fn()) {
+    unsafe extern "C" {
+        fn c64_mem_on_stack(top: u16, f: extern "C" fn());
+    }
+    // SAFETY: the caller's.
+    unsafe { c64_mem_on_stack(top, f) }
+}
+
 pub use arena::{Arena, Block, STACK_RESERVE, claim, claim_under_kernal, free_low, paint_stack, stack_used, try_claim, try_claim_under_kernal};
 pub use copy::{copy, copy_fast, fill, kb, rotate_left, rotate_left_fast, rotate_right};
 pub use heap::Heap;
@@ -568,7 +599,7 @@ pub fn run_exit_hook() {
 pub fn check_target(start: u16, len: u16) {
     let last = start.saturating_add(len.max(1) - 1);
     let hits_program = last >= 0x0801 && start < program_end();
-    let hits_stack = last >= arena::stack_pointer() && start < 0xD000;
+    let hits_stack = last >= arena::stack_pointer() && start < stack_top();
     let high_end = high::rest().start;
     let hits_high = high_end > 0xE000 && last >= 0xE000 && start < high_end;
     assert!(
@@ -706,7 +737,7 @@ pub unsafe fn copy_down(dst: u16, src: u16, len: u16) {
 /// stack needs, and without looking at what was claimed. [`free_low`] tells how much
 /// you can still claim now.
 ///
-/// (From the program's end to $D000, and the RAM under the KERNAL if it is out. With
+/// (From the program's end to the stack's top, $D000 ([`stack_top`]), and the RAM under the KERNAL if it is out. With
 /// BASIC in, $A000–$BFFF doesn't count; a program that reaches into it doesn't fit
 /// there at all, and its free memory is counted as without BASIC.)
 ///
@@ -715,7 +746,7 @@ pub unsafe fn copy_down(dst: u16, src: u16, len: u16) {
 /// ```
 pub fn free_ram(c: Config) -> u16 {
     let end = program_end();
-    let mut n = 0xD000 - end;
+    let mut n = stack_top() - end;
     if c.a000() == Area::BasicRom && end < 0xA000 {
         n -= 0x2000;
     }
@@ -732,7 +763,7 @@ pub fn free_ram(c: Config) -> u16 {
 /// mem::report(mem::current(), &mut screen::Screen).unwrap();
 /// ```
 pub fn report(c: Config, w: &mut impl fmt::Write) -> fmt::Result {
-    let end = program_end();
+    let (end, top) = (program_end(), stack_top());
     writeln!(w, "memory: $01 bits {} ({:?}): $A000 {:?}, $D000 {:?}, $E000 {:?}", c.bits(), c, c.a000(), c.d000(), c.e000())?;
     writeln!(w, "  $0801-${:04X} program, {} bytes", end - 1, end - 0x0801)?;
     if c.a000() == Area::BasicRom {
@@ -742,9 +773,14 @@ pub fn report(c: Config, w: &mut impl fmt::Write) -> fmt::Result {
             writeln!(w, "  ${:04X}-$9FFF free, {} bytes", end, 0xA000 - end)?;
         }
         writeln!(w, "  $A000-$BFFF BASIC ROM")?;
-        writeln!(w, "  $C000-$CFFF free, 4096 bytes (soft stack from $CFFF down)")?;
+        if top > 0xC000 {
+            writeln!(w, "  $C000-${:04X} free (soft stack from its end down)", top - 1)?;
+        }
     } else {
-        writeln!(w, "  ${:04X}-$CFFF free, {} bytes (soft stack from $CFFF down)", end, 0xD000 - end)?;
+        writeln!(w, "  ${:04X}-${:04X} free, {} bytes (soft stack from its end down)", end, top - 1, top - end)?;
+    }
+    if top < 0xD000 {
+        writeln!(w, "  ${top:04X}-$CFFF kept free: c64::main!(.., stack_top)")?;
     }
     writeln!(w, "  $D000-$DFFF {:?} (RAM below: 4096 bytes through ram_read/ram_write)", c.d000())?;
     match c.e000() {

@@ -97,6 +97,25 @@ real C64 yet.
   VICE's monitor: a write of 79 cycles over 2 lines, 3 with a bad line).
 - **A multiplexer's density, measured**: rows of 8 from 41 lines apart, a column from 4 lines from sprite to sprite (32 from
   one to the 8th below), with each write 2 lines (3 when it waits for its line) and interrupts 5 lines ahead. *Tested* (ADR 0063).
+- **FLI: write `$D011` in our cycle 13, the second half of Bauer's cycle 14.** One cycle earlier the VIC resets the row
+  counter (every line shows row 0's dots, and the bug is 2 columns wide); one later the bug is 4 columns wide. 13 gives
+  exactly 3 columns, the least possible. The VIC times the loop itself: after each bad line the processor goes on in
+  cycle 54, so a block needs N − 44 cycles to its write (19/20/21). *Tested* dot by dot on all three machines, with both
+  controls (`fx_fli`, ADR 0064).
+- **Lines 248 to 250 can't be bad lines, but the row counter goes on there**: their colours are line 247's, their dots
+  their own row's. My first check script expected line 247's dots and reported 4 false errors. *Tested* (`fx_fli`).
+- **In the FLI bug columns the screen colours read `$FF` (light grey); the colour RAM's 4 bits come through D8–D11 but not
+  from the cell** (Bauer 3.14.6). Only the background is under control there, and 24 hires dots are **12 multicolour
+  dots**: `make_fli.py` first kept 6 free, and the third column showed garbage. *Seen* (`aurora`).
+- **Bit 7 of `$D011` is bit 8 of the raster compare, also while an effect writes `$D011` in every line.** Writing it as 0
+  and writing the right one back at the end, plus acknowledging the raster interrupt, is cheaper than patching it into
+  the code per table: that patch (196 blocks of 81 cycles, 15,900 in all, in the interrupt) made pictures late on NTSC
+  at every table change. *Measured* (`fx_fli`'s `switching_tables`, CPU history).
+- **An FLI picture leaves 296 ‰ of an ordinary bitmap picture's time on PAL, 167 ‰ on NTSC**: the same 208 lines (43 to
+  250) are two thirds of 312 but four fifths of 263. *Measured* (`fx_fli`'s `time_left`).
+- **The VIC's bank 3 is the FLI files' bank 1 plus `$8000`**: FLI Graph's `$3B00` file would lie at `$BB00` with the
+  screens at `$C000` and the bitmap at `$E000`. Only `$D000`–`$DFFF`, under the chips, keeps a plain loader from putting it
+  there directly. *Read* (codebase64's format list, ADR 0064).
 
 ## SID
 
@@ -346,6 +365,11 @@ real C64 yet.
   then runs at line 31 of a later picture. Call it before `set_rasters`. *Tested* (`fx_mux`).
 - **A safety rule for timing needs a test that breaks it**: one line less in the multiplexer's model gave 34 to 58 late writes,
   so the counter really sees them. Keep the test that would fail. *Tested* (ADR 0063).
+- **A timing control must keep the code's size**: replacing `bit $ea` by `nop` (or adding one) moved every block by a byte, the
+  routine that patches the blocks at fixed offsets wrote into the wrong bytes, and both controls "failed" with garbage. Use
+  `cmp #imm` (2 cycles, 2 bytes) for one cycle less and `nop / nop` (4 cycles, 2 bytes) for one more. *Happened* (`fx_fli`).
+- **Measure what an interrupt routine costs before calling it cheap**: the FLI setup's comment said 6,000 cycles; the CPU
+  history showed 81 per block, 196 blocks, 15,900 cycles, about 250 lines. *Measured* (ADR 0064).
 
 ## rust-mos and llvm-mos
 
@@ -506,6 +530,21 @@ real C64 yet.
   named 152 of 157 programs recursive. Per call: the tables, and what is loaded on the way to it. *Measured* (ADR 0059).
 - **`#[inline(never)]` on a big function called from several generic ones** (`menu_input`, `pull_down`) leaves its code
   there once instead of in each. *Measured*: the list in `c64::ui` went from 3.6 to 2.5 KB with that and smaller steps.
+- **llvm-mos's C64 link script sets `__stack = 0xD000` without `PROVIDE`**: `--defsym` can't move it. A program that needs
+  `$C000`–`$CFFF` switches `__rc0/__rc1` in `main` and calls on from there (`c64::main!(start, stack_top = 0xC000)`,
+  `c64-mem/asm/stack.s`). *Read* in `mos-platform/c64/lib/link.ld`, *tested* (`fx_fli`, ADR 0064).
+- **`#[used]` doesn't keep a static through the linker's section GC**: `c64_stack_top` was missing from the `.elf` until
+  `main` read it (`read_volatile`). *Happened* (ADR 0064).
+- **In assembly, `__rc*` need `.include "imag.inc"`**: without it the assembler takes them for absolute addresses, 3 bytes
+  and a cycle more per access (`c64_mem_on_stack`: 61 bytes instead of 51). *Measured* in the disassembly.
+- **Rust's formatting costs about 5 KB**: two `println!("{e}")` with a `disk::Error` made `aurora` 31,740 bytes instead of
+  26,680, and too big for its FLI picture. Print fixed texts where memory is short. *Measured*.
+- **A constant that becomes a variable costs where it was inlined**: `$D000` replaced by an inlined `mem::stack_top()` made
+  `free_memory` 372 bytes bigger (`main` +274: `free_low` and `claim` inlined, nothing folded any more); with
+  `#[inline(never)]` on `stack_top` 124. And every argument of a `writeln!` is code: `mem::report` with `stack_top()` in six
+  arguments went from about 8 to 9.2 KB, `mem_report` lost 900 bytes of stack room; with the value read once and three
+  arguments it is 8,005 bytes. Compare function sizes against a build of `HEAD` (`git worktree`, `llvm-nm -S --size-sort`).
+  *Measured* (ADR 0064).
 
 ## The screen
 
@@ -673,3 +712,9 @@ real C64 yet.
 - **Measure the whole program early**: two crates that fit alone, with 16 KB of database and 20 KB of interface, didn't fit
   together. *Happened* (ADR 0056).
 - **Keep 2 KB for the stack**: a test with two 600-byte buffers overwrote itself.
+- **Checking a picture dot by dot needs VICE without its PAL filter**: `-VICIIfilter 0`; the stored PNGs are blurred, and two
+  colours side by side mix. *Tested* (FLI checks: `VICEBOOT_LASTFRAME` gives the raw frame).
+- **`pgrep -f "<words>"` inside `bash -lc '...'` finds its own shell**: a wait loop `while pgrep -f "xtask test quick"` never
+  ends. Wait on a PID or a file instead. *Happened* (two waits from an earlier session ran for hours).
+- **A test entry's lateness must count across the picture's end**: on NTSC an entry at line 260 plus the usual 5 lines starts
+  at line 2 of the next picture, and looked "early". *Happened* (`fx_fli`).

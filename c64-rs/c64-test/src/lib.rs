@@ -380,11 +380,12 @@ pub fn run_with_stack(suite: &str, tests: &[Test], stack: u16) -> ! {
     }
     let number = all(tests);
     let mut at = end_of_program;
-    // SAFETY: RAM below $D000.
-    while at < 0xD000 && unsafe { read_volatile(at as *const u8) } == PAINT {
+    let top = stack_top();
+    // SAFETY: RAM below the stack's top.
+    while at < top && unsafe { read_volatile(at as *const u8) } == PAINT {
         at = at.wrapping_add(1);
     }
-    let used = 0xD000u16.wrapping_sub(at);
+    let used = top.wrapping_sub(at);
     log!("stack used: ");
     Log::number(used);
     log!(" bytes (up to 32 more)\n");
@@ -403,7 +404,7 @@ fn begin(suite: &str, tests: &[Test], stack: u16) -> u16 {
     Log::number(tests.len() as u16);
     log!(" tests\n");
     let end = core::ptr::addr_of!(__heap_start) as u16;
-    let room = 0xD000u16.wrapping_sub(end);
+    let room = stack_top().wrapping_sub(end);
     if room < stack {
         log!("bytes left for the stack: ");
         Log::number(room);
@@ -457,8 +458,24 @@ fn end(suite: &str, number: u8) -> ! {
 ///
 /// c64_test::tests!(adds, wraps_around);
 /// ```
+///
+/// Tests of FLI pictures need all of $C000 to $DFFF: with `stack_top = 0xC000;` the stack begins below,
+/// as with `c64::main!(start, stack_top = 0xC000)` (the program needs the crate `c64`).
+///
+/// ```ignore
+/// # #![no_std]
+/// # #![no_main]
+/// fn shows() {
+///     assert!(c64::mem::stack_top() == 0xC000);
+/// }
+///
+/// c64_test::tests!(stack_top = 0xC000; shows);
+/// ```
 #[macro_export]
 macro_rules! tests {
+    (stack_top = $top:expr; $($t:ident),* $(,)?) => {
+        $crate::with_stack_top!($top, $crate::run(env!("CARGO_CRATE_NAME"), &[$($crate::Test { name: stringify!($t), run: $t }),*]));
+    };
     ($($t:ident),* $(,)?) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn main() -> i16 {
@@ -497,6 +514,9 @@ macro_rules! tests {
 /// ```
 #[macro_export]
 macro_rules! tests_small {
+    (stack_top = $top:expr; $($t:ident),* $(,)?) => {
+        $crate::with_stack_top!($top, $crate::run_small(env!("CARGO_CRATE_NAME"), &[$($crate::Test { name: stringify!($t), run: $t }),*]));
+    };
     (stack = $stack:expr; $($t:ident),* $(,)?) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn main() -> i16 {
@@ -509,6 +529,48 @@ macro_rules! tests_small {
             $crate::run_small(env!("CARGO_CRATE_NAME"), &[$($crate::Test { name: stringify!($t), run: $t }),*])
         }
     };
+}
+
+/// `main` with the stack from `$top` down, running `$run`: for `tests!(stack_top = ..; ..)`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! with_stack_top {
+    ($top:expr, $run:expr) => {
+        const _: () = {
+            const TOP: u16 = $top;
+            const _: () = assert!(TOP >= 0xC000 && TOP <= 0xD000 && TOP % 0x100 == 0, "stack_top: $C000 to $D000, at the start of a page");
+            // For cargo c64: where the stack begins.
+            #[used]
+            #[unsafe(export_name = "c64_stack_top")]
+            static C64_STACK_TOP: u16 = TOP;
+            extern "C" fn body() {
+                $crate::set_stack_top(TOP);
+                $run
+            }
+            #[unsafe(export_name = "main")]
+            extern "C" fn main() -> i16 {
+                // SAFETY: nothing is on the stack below the new top yet. Read from C64_STACK_TOP, so that the linker
+                // keeps it.
+                unsafe { ::c64::mem::run_on_stack(core::ptr::read_volatile(&raw const C64_STACK_TOP), body) };
+                0
+            }
+        };
+    };
+}
+
+/// Where the stack begins: $D000, or what `tests!(stack_top = ..; ..)` chose.
+static mut STACK_TOP: u16 = 0xD000;
+
+/// For [`tests!`] with `stack_top`.
+#[doc(hidden)]
+pub fn set_stack_top(top: u16) {
+    // SAFETY: single-threaded, before the tests.
+    unsafe { STACK_TOP = top };
+}
+
+fn stack_top() -> u16 {
+    // SAFETY: single-threaded.
+    unsafe { STACK_TOP }
 }
 
 /// The log and the screen.

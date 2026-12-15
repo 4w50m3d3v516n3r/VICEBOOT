@@ -714,6 +714,23 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     byte as before. Template `demo` taken again: the bar edge at line 164 now on time, before a line late (where the
     KERNAL's 60 Hz interrupt meets the raster one depends on the start, which moved by a few bytes; the stars are
     in the same places).
+  - [x] **S8f `c64-fx`: FLI and AFLI** (2026-12-15, ADR 0064, `docs/effects/fli.md`): `fx::Fli` (`new` tells FLI Graph
+    2.2 `.bml` and AFLI-editor 2.0 `.afl` by their length, `kind`, `show`), `fx::FliKind`, `fx::fli()` (direct entry,
+    interrupt at line 43, lines 51 to 250, next entry from 252), `fx::fli_late()`. 196 unrolled blocks (`asm/fli.s`) write
+    background, `$D018` and `$D011` in our cycle 13; the VIC's bad lines time the loop; `sta abs`/`sta abs,x` patched
+    once on NTSC. Picture in bank 3 (`$C000` screens, `$E000` bitmap), so the program starts its stack lower: new
+    `c64::main!(start, stack_top = 0xC000)` and `c64_test::tests!(stack_top = ..; ..)` (`c64-mem/asm/stack.s`,
+    `mem::stack_top()`; c64-mem, c64 and cargo-c64's report and stack analysis use the chosen top, `c64_stack_top` in the
+    `.elf`). Picture tests `fx_fli` and `fx_afli`, checked dot by dot in VICE's raw frame on three machines: each line's
+    screen and row of dots, the bug in exactly columns 0 to 2, lines 248 to 250. Controls: cycle 12 → row counter reset
+    and a 2-column bug, cycle 14 → a 4-column bug. Test `fx_fli` (three machines): 100 pictures without a late one, the
+    entry after it at line 260 and 252 at most 6 lines late, `$D011` `$3B` and `$D018` screen 0 afterwards, tables swapped
+    every 2 pictures, AFLI; time left 296 ‰ (PAL) / 167 / 162 ‰ (NTSC) of a bitmap picture's. Example `aurora` (northern
+    lights over a lake, `tools/make_fli.py`, our own picture) loads its 17 KB with `c64-loader` and shows it. Found on the
+    way: bit 8 of the raster compare patched into the blocks per table made the next picture late on NTSC at every table
+    change (the patch took 15,900 cycles in the interrupt, its comment said 6,000): now written as 0 and acknowledged at
+    the end. A program with FLI has about 28 KB: `aurora` with `{e}` in two `println!`s was 5 KB too big. Not tested: a
+    real C64; IFLI and NUFLI (stretch goals) not done.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
   over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
 

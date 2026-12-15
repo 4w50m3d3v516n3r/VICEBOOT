@@ -167,6 +167,21 @@ pub mod prelude {
 /// off and BASIC comes back. A function that never returns (`loop { ... }`) is
 /// fine too: most games do that.
 ///
+/// # Memory for an FLI picture
+///
+/// The compiler keeps local variables on a stack of its own, which grows down from $D000. An FLI
+/// picture ([`fx::Fli`](c64_fx::Fli)) needs all of $C000 to $DFFF, so its program starts the stack lower:
+///
+/// ```ignore
+/// # #![no_std]
+/// # #![no_main]
+/// c64::main!(start, stack_top = 0xC000);
+/// # fn start() {}
+/// ```
+///
+/// The program then has 4 KB less ([`mem::stack_top`] says where the stack begins); `cargo c64 build`
+/// counts with it.
+///
 /// # When something goes wrong
 ///
 /// If the program panics, it stops: sound off, sprites off, red border, and the
@@ -176,6 +191,30 @@ pub mod prelude {
 /// `error_screen` shows it.
 #[macro_export]
 macro_rules! main {
+    ($start:path, stack_top = $top:expr) => {
+        const _: () = {
+            const TOP: u16 = $top;
+            const _: () = assert!(TOP >= 0xC000 && TOP <= 0xD000 && TOP % 0x100 == 0, "c64::main!: the stack's top must be $C000 to $D000, at the start of a page");
+            // For `cargo c64 build`: where the stack begins (its analysis and its report).
+            #[used]
+            #[unsafe(export_name = "c64_stack_top")]
+            static C64_STACK_TOP: u16 = TOP;
+            extern "C" fn c64_body() {
+                $crate::run($start);
+            }
+            #[unsafe(export_name = "main")]
+            extern "C" fn c64_main() -> i16 {
+                // SAFETY: nothing is on the stack below the new top yet, and main's own frame is above it. Read from
+                // C64_STACK_TOP, so that the linker keeps it.
+                unsafe { $crate::mem::run_on_stack(core::ptr::read_volatile(&raw const C64_STACK_TOP), c64_body) };
+                0
+            }
+            #[panic_handler]
+            fn c64_panic(info: &core::panic::PanicInfo) -> ! {
+                $crate::stop_with(info)
+            }
+        };
+    };
     ($start:path) => {
         const _: () = {
             #[unsafe(export_name = "main")]
@@ -217,7 +256,7 @@ pub fn breakpoint() {
 /// The program between start-up and BASIC; called by [`main!`].
 #[doc(hidden)]
 pub fn run(start: fn()) {
-    assert!(mem::program_end() < 0xD000 - mem::STACK_RESERVE, "the program is too big: it must end below $CC00");
+    assert!(mem::program_end() < mem::stack_top() - mem::STACK_RESERVE, "the program is too big: it must end 1 KB below the stack's top ($CC00)");
     start();
     mem::run_exit_hook();
     let own_screen = mem::VideoLayout::current().screen() != mem::VideoLayout::START.screen();

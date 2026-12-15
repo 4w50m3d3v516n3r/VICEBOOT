@@ -141,7 +141,8 @@ never copied: we write our own from understanding (SPEC §6).
 | What | Source | License | Use |
 |---|---|---|---|
 | Codebase64 wiki | https://codebase.c64.org/ (200; its own pages name it Codebase64, DokuWiki) | **none stated** for the code | Reading only |
-| VIC-II article, Christian Bauer | https://cebix.net/VIC-Article.txt (200, the author's own site; also https://ist.uwaterloo.ca/~schepers/MJK/ascii/VIC-Article.txt) | **none stated** | Reading only: timing, bad lines, borders, sprites |
+| VIC-II article, Christian Bauer | https://cebix.net/VIC-Article.txt (200, the author's own site; also https://ist.uwaterloo.ca/~schepers/MJK/ascii/VIC-Article.txt) | **none stated** | Reading only: timing, bad lines, borders, sprites, FLI (3.7.2, 3.14.3, 3.14.6) |
+| C64 graphics file formats, "c64 grafix files specs list v0.03" by groepaz/hitmen | https://codebase.c64.org/doku.php?id=base:c64_grafix_files_specs_list_v0.03 (200, checked 2026-12-15) | **none stated** | Facts only: the layouts of FLI Graph 2.2 (`.bml`) and AFLI-editor 2.0 (`.afl`) that `fx::Fli` reads (ADR 0064); no code taken |
 | Sprite multiplexing, Cadaver (Lasse Öörni) | https://cadaver.github.io/rants/sprite.html (200; the index `/rants/` is 404) | **none stated** | Reading only |
 | c64gameframework, Cadaver | https://github.com/cadaver/c64gameframework (200) | MIT text, "Copyright (c) 2018-2026 Lasse Öörni" | Reference (multiplexer, loader) |
 | ZX0, Einar Saukas | https://github.com/einar-saukas/ZX0 (200) | BSD-3-Clause (compressor); the decompressors free, with a credit in the documentation | **Used** (ADR 0060): its compressor translated into `cargo-c64/src/zx0.rs` (notice in `cargo-c64/LICENSE-ZX0`); the format unpacked by our own 6502 code in `c64-crunch`, credited in its documentation |
