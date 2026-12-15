@@ -136,13 +136,22 @@ const WAITING: u16 = 0xC6;
 /// }
 /// ```
 pub fn key() -> Option<Key> {
+    match next_code() {
+        0 => None,
+        code => Some(Key::from_petscii(code)),
+    }
+}
+
+/// The same as the KERNAL's code, 0 for none: a [`Key`] has 5 bytes, and comparing them takes much more code.
+#[doc(hidden)]
+pub fn next_code() -> u8 {
     if current().e000() == Area::Ram {
         raw::scnkey();
     }
     without_irqs(|| {
         let n = read(WAITING);
         if n == 0 {
-            return None;
+            return 0;
         }
         // The buffer: $0277 to $0280. Not GETIN: that reads from a file after CHKIN.
         const BUFFER: u16 = 0x0277;
@@ -151,7 +160,7 @@ pub fn key() -> Option<Key> {
             write(BUFFER + i - 1, read(BUFFER + i));
         }
         write(WAITING, n - 1);
-        Some(Key::from_petscii(code))
+        code
     })
 }
 

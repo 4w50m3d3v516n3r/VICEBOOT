@@ -2,7 +2,7 @@
 //!
 //! No interrupt of our own: everything here happens while a menu or a box waits.
 
-use c64_kernal::keyboard::{self, Key};
+use c64_kernal::keyboard;
 use c64_mem::{self as mem, Area, ZeroPage, without_irqs};
 use c64_sys::cia::CIA1;
 use c64_sys::sid;
@@ -10,8 +10,36 @@ use c64_sys::vic::{self, Color, Sprite, Sprites};
 
 use crate::paint::PLACE;
 
+/// Keys as the KERNAL calls them. One byte is much less code than a `Key`.
+pub(crate) mod code {
+    pub const STOP: u8 = 0x03;
+    pub const RETURN: u8 = 0x0D;
+    pub const DOWN: u8 = 0x11;
+    pub const HOME: u8 = 0x13;
+    pub const DELETE: u8 = 0x14;
+    pub const RIGHT: u8 = 0x1D;
+    pub const SPACE: u8 = 0x20;
+    /// The key `←` at the top left.
+    pub const ARROW: u8 = 0x5F;
+    pub const F1: u8 = 0x85;
+    pub const UP: u8 = 0x91;
+    pub const CLEAR: u8 = 0x93;
+    pub const INSERT: u8 = 0x94;
+    pub const LEFT: u8 = 0x9D;
+}
+
+/// RETURN and the space bar are the same with SHIFT.
+pub(crate) const fn without_shift(code: u8) -> u8 {
+    match code {
+        0x8D => code::RETURN,
+        0xA0 => code::SPACE,
+        c => c,
+    }
+}
+
 pub(crate) enum Input {
-    Key(Key),
+    /// One of `code`, or another one of the KERNAL's.
+    Key(u8),
     /// Fire or the left button, with the pointer in this column and line.
     Click(u8, u8),
 }
@@ -171,14 +199,15 @@ const CLOCK: u16 = 0xA2;
 pub(crate) fn wait() -> Input {
     let mut clock = kernal(CLOCK);
     loop {
-        if let Some(key) = keyboard::key() {
+        let key = keyboard::next_code();
+        if key != 0 {
             // The mouse's button is on a line of the keyboard, and the KERNAL takes it for a key.
             let mouse = match PLAYED.get() {
                 Some(f) => f().button,
                 None => ports().0 & FIRE == 0,
             };
             if !mouse {
-                return Input::Key(key);
+                return Input::Key(without_shift(key));
             }
         }
         // 60 times per second, right after the KERNAL has looked at the keyboard ...

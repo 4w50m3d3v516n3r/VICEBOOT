@@ -476,6 +476,15 @@ real C64 yet.
   `JSR` and `RTS` change no register and no flag; only the stack needs care. *Measured*.
 - **A tool that changes programs has to prove each time that it didn't change them**: `shrink` puts everything back and compares.
   (The first time that failed, the mistake was in the way back: a subroutine can end with a `JMP` to another one.)
+- **An `enum` with a `char` in it is a 32-bit number.** `Key` has 5 bytes, so each `key == Key::Char(' ')` compares 4 of them, and a
+  `match` with ten keys is hundreds of bytes. Inside of a library, one byte is better (here the KERNAL's code); a `const fn` translates what the
+  program gives, at compile time. Together with the next two, `c64-ui` went from 13.7 to 11.0 KB, and the code that the compiler
+  had put into the program itself from 7.7 to 5.3 KB. *Measured* with the inventory draft, S7c.
+- **Structures that are built, returned and handed on are expensive**: each step copies them over the software stack. A form's field had its
+  type's table (6 bytes) in it, now a `&'static` to it (an associated `const` gives one for each type). The line that is being edited
+  (85 bytes, as an `Option` and moved) is now at a fixed place. *Measured*, as above.
+- **`dyn Trait` only to forget a type parameter** costs a copy of each function per type, and calls through a table. If only the
+  last field is of that type, `#[repr(C)]` and the size of an element do the same with one copy (`menu.rs`, `entry`).
 - **What a library does at the start can hang on something else entirely.** Every program had small letters because llvm-mos's
   `abort` uses `raise`, that uses `putchar`, and `char-conv` beside it has an `.init` with CHR$(14). With our own `abort` they
   were gone: 37 cases of the quick suite failed at once. Now c64-mem does it itself (`asm/start.s`, asked for with `EXTERN`

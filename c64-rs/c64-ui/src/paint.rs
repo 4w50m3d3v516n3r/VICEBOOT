@@ -105,10 +105,10 @@ fn letter_width(text: &[u8], i: usize) -> u8 {
     }
 }
 
-/// Where a text must begin, so that its letters up to number `end` fit into this many dots. (ASCII only.)
-pub(crate) fn last_part(text: &str, end: usize, dots: u16) -> usize {
+/// Where a text must begin, so that its end fits into this many dots. (ASCII only.)
+pub(crate) fn last_part(text: &str, dots: u16) -> usize {
     let text = text.as_bytes();
-    let (mut from, mut x) = (end, 0);
+    let (mut from, mut x) = (text.len(), 0);
     while from != 0 {
         x += letter_width(text, from - 1) as u16;
         if x > dots {

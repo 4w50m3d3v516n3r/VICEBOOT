@@ -1,129 +1,170 @@
-//! The text of the field that is being changed.
+//! The text of the field that is being changed. There is only one, at a fixed place: the code for that is much smaller than
+//! with a structure that is handed from function to function.
 
+use core::cell::Cell;
 use core::fmt::{self, Write};
+use core::ops::Deref;
 
-use c64_kernal::keyboard::Key;
+use c64_kernal::petscii;
+
+use crate::input::code;
+
+/// A fixed place in memory.
+pub(crate) struct Shared<T>(pub(crate) T);
+
+// SAFETY: a C64 has one thread, and interrupt handlers have no `Desk`.
+unsafe impl<T> Sync for Shared<T> {}
+
+impl<T> Deref for Shared<T> {
+    type Target = T;
+    #[inline(always)]
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+pub(crate) type Byte = Shared<Cell<u8>>;
+pub(crate) const fn byte() -> Byte {
+    Shared(Cell::new(0))
+}
 
 /// The longest text one can type.
 pub(crate) const LONGEST: usize = 80;
 
-pub(crate) struct Line {
-    text: [u8; LONGEST],
-    len: u8,
-    /// Before which character the next one goes: 0 to `len`.
-    cursor: u8,
-    /// Not more characters than this.
-    most: u8,
-    /// Nothing was typed yet: the first character replaces the old text.
-    fresh: bool,
-    /// Somebody has changed it.
-    changed: bool,
+static TEXT: Shared<[Cell<u8>; LONGEST]> = Shared([const { Cell::new(0) }; LONGEST]);
+static LEN: Byte = byte();
+/// Before which character the next one goes: 0 to `LEN`.
+static CURSOR: Byte = byte();
+/// Not more characters than this.
+static MOST: Byte = byte();
+/// Nothing was typed yet: the first character replaces the old text.
+static FRESH: Shared<Cell<bool>> = Shared(Cell::new(false));
+/// Somebody has changed it.
+static CHANGED: Shared<Cell<bool>> = Shared(Cell::new(false));
+
+/// An empty line with room for `most` characters. Write the old text into it ([`Old`]), and then call `ready`.
+pub(crate) fn begin(most: u8) {
+    MOST.set(most.min(LONGEST as u8));
+    LEN.set(0);
+    CURSOR.set(0);
 }
 
-impl Line {
-    pub(crate) fn new(most: u8) -> Line {
-        Line { text: [0; LONGEST], len: 0, cursor: 0, most: most.min(LONGEST as u8), fresh: true, changed: false }
-    }
+/// The text that was written into it is the old one.
+pub(crate) fn ready() {
+    FRESH.set(LEN.get() != 0);
+    CHANGED.set(false);
+}
 
-    /// The text that was written into it is the old one.
-    pub(crate) fn ready(&mut self) {
-        self.cursor = self.len;
-        self.fresh = self.len != 0;
-        self.changed = false;
-    }
+/// The text. Don't keep it: the next key changes it.
+pub(crate) fn text() -> &'static str {
+    // SAFETY: only ASCII gets in, see `add`, and `LEN` is at most `LONGEST`. Nobody keeps it while the line changes.
+    unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(&raw const TEXT as *const u8, LEN.get() as usize)) }
+}
 
-    pub(crate) fn text(&self) -> &str {
-        // SAFETY: only ASCII gets in, see `add`.
-        unsafe { core::str::from_utf8_unchecked(self.text.get(..self.len as usize).unwrap_or(&[])) }
-    }
+pub(crate) fn cursor() -> u8 {
+    CURSOR.get()
+}
 
-    pub(crate) fn cursor(&self) -> usize {
-        self.cursor as usize
-    }
+/// The whole text is chosen: the next character replaces it.
+pub(crate) fn fresh() -> bool {
+    FRESH.get()
+}
 
-    /// The whole text is chosen: the next character replaces it.
-    pub(crate) fn fresh(&self) -> bool {
-        self.fresh
-    }
+pub(crate) fn changed() -> bool {
+    CHANGED.get()
+}
 
-    pub(crate) fn changed(&self) -> bool {
-        self.changed
-    }
+fn get(i: u8) -> u8 {
+    TEXT.get(i as usize).map_or(0, Cell::get)
+}
 
-    /// Puts a character in at the cursor, if there is room and it is one for text.
-    fn add(&mut self, c: u8) {
-        if self.len >= self.most || !(0x20..0x7F).contains(&c) {
-            return;
-        }
-        let mut i = self.len as usize;
-        while i > self.cursor as usize {
-            self.text[i % LONGEST] = self.text[(i - 1) % LONGEST];
-            i -= 1;
-        }
-        self.text[i % LONGEST] = c;
-        self.len += 1;
-        self.cursor += 1;
-        self.changed = true;
-    }
-
-    /// Takes away the character before the cursor.
-    fn delete(&mut self) {
-        if self.cursor == 0 {
-            return;
-        }
-        self.cursor -= 1;
-        self.len -= 1;
-        self.changed = true;
-        for i in self.cursor as usize..self.len as usize {
-            self.text[i % LONGEST] = self.text[(i + 1) % LONGEST];
-        }
-    }
-
-    fn empty(&mut self) {
-        self.len = 0;
-        self.cursor = 0;
-        self.changed = true;
-    }
-
-    /// `false`: this key is not for the text.
-    pub(crate) fn key(&mut self, key: Key, allowed: fn(u8) -> bool) -> bool {
-        let fresh = core::mem::replace(&mut self.fresh, false);
-        match key {
-            Key::Char(c) => {
-                // Other characters than ASCII (£, arrows) are not in the records' texts.
-                let c = if c.is_ascii() { c as u8 } else { 0 };
-                if !allowed(c) {
-                    self.fresh = fresh;
-                    return true;
-                }
-                if fresh {
-                    self.empty();
-                }
-                self.add(c);
-            }
-            // All of it, as in other programs with a mouse.
-            Key::Delete if fresh => self.empty(),
-            Key::Delete => self.delete(),
-            Key::Left => self.cursor = self.cursor.saturating_sub(1),
-            Key::Right => self.cursor = (self.cursor + 1).min(self.len),
-            Key::Home => self.cursor = 0,
-            Key::Clear => self.empty(),
-            _ => {
-                self.fresh = fresh;
-                return false;
-            }
-        }
-        true
+fn set(i: u8, c: u8) {
+    if let Some(cell) = TEXT.get(i as usize) {
+        cell.set(c);
     }
 }
 
-/// The value as text, from its `Field::show`.
-impl Write for Line {
+/// Puts a character in at the cursor, if there is room and it is one for text.
+#[inline(never)]
+fn add(c: u8) {
+    let mut i = LEN.get();
+    if i >= MOST.get() || !(0x20..0x7F).contains(&c) {
+        return;
+    }
+    LEN.set(i + 1);
+    let cursor = CURSOR.get();
+    while i > cursor {
+        set(i, get(i - 1));
+        i -= 1;
+    }
+    set(cursor, c);
+    CURSOR.set(cursor + 1);
+    CHANGED.set(true);
+}
+
+/// Takes away the character before the cursor.
+fn delete() {
+    let mut i = CURSOR.get();
+    if i == 0 {
+        return;
+    }
+    CURSOR.set(i - 1);
+    let len = LEN.get();
+    while i < len {
+        set(i - 1, get(i));
+        i += 1;
+    }
+    LEN.set(len - 1);
+    CHANGED.set(true);
+}
+
+fn empty() {
+    LEN.set(0);
+    CURSOR.set(0);
+    CHANGED.set(true);
+}
+
+/// `false`: this key is not for the text. `allowed` says which characters somebody can type.
+pub(crate) fn key(key: u8, allowed: impl Fn(u8) -> bool) -> bool {
+    let fresh = FRESH.get();
+    let cursor = CURSOR.get();
+    match key {
+        // All of it, as in other programs with a mouse.
+        code::DELETE if fresh => empty(),
+        code::DELETE => delete(),
+        code::LEFT => CURSOR.set(cursor.saturating_sub(1)),
+        code::RIGHT => CURSOR.set((cursor + 1).min(LEN.get())),
+        code::HOME => CURSOR.set(0),
+        code::CLEAR => empty(),
+        // £ and the two arrows aren't ASCII, and so not in the records' texts.
+        code::RETURN | 0x5C | 0x5E | 0x5F => return false,
+        _ => {
+            let Some(c) = petscii::to_ascii(key) else { return false };
+            if !allowed(c) {
+                return true;
+            }
+            if fresh {
+                empty();
+            }
+            add(c);
+        }
+    }
+    FRESH.set(false);
+    true
+}
+
+/// Writes the old value into the line, from its `Field::show`.
+pub(crate) struct Old;
+
+impl Write for Old {
     fn write_str(&mut self, text: &str) -> fmt::Result {
-        for c in text.bytes() {
-            self.cursor = self.len;
-            self.add(c);
-        }
+        text.bytes().for_each(add);
+        Ok(())
+    }
+
+    fn write_char(&mut self, c: char) -> fmt::Result {
+        // What isn't ASCII is left out, as by `add`.
+        add(if c.is_ascii() { c as u8 } else { 0 });
         Ok(())
     }
 }

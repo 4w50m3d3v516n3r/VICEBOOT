@@ -616,6 +616,12 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     47,000 are there; 60,649 without error texts and overflow checks (ADR 0056).
     First step against it: `cargo c64 build --small`, without error texts (`c64rs-small`): 62,230 bytes.
     Second step: repeated code becomes subroutines (ADR 0057), also in `--small`: 52,557 bytes. About 10 KB to go.
+    Third step: `c64-ui` itself (keys as one byte, the edited text at a fixed place): 44,074 bytes. It links for the first time, with
+    3,928 bytes free, of which `Memory` needs 3 KB. Lists and the demo need more.
+    Full QEMU suite on `e10e80d`, 2026-12-14: first 358 of 359. `ktest-time-amd-uefi` failed: 3 RTC seconds had 2902 ms by the
+    APIC timer's interrupts, while the clock itself was right (2999 ms). No kernel code had changed. Repeated: 6 of 6 pass on an idle PC, 6 of 6
+    fail with 12 busy threads (1601 to 2905 ms), so a loaded PC loses interrupts of the virtual machine; what loaded it that evening
+    is unknown. The second full run: 359 of 359, pushed. The test is unchanged: run the suite on an idle PC.
     Found on the way: two errors of the 1541 that `c64-iec` didn't know, there since S7a (docs/c64-notes.md). It could read
     an **old record** right after writing it, and with small records lose one; and, rarely, **a block was never written**,
     because the drive's ROM calculates wrong in decimal mode. `Records::write` now waits until the block is on the disk, and

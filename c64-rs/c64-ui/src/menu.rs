@@ -1,7 +1,10 @@
+use core::cell::Cell;
+
 use c64_kernal::keyboard::Key;
 
 use crate::Desk;
-use crate::input::{self, Input};
+use crate::input::{self, Input, code, without_shift};
+use crate::line::{Byte, Shared, byte};
 use crate::paint::{self, HEIGHT, Layer, TURNED};
 
 /// One line of a [`Menu`]: what it says, the key that does the same, and what [`Desk::choose`] gives you for it.
@@ -12,9 +15,12 @@ use crate::paint::{self, HEIGHT, Layer, TURNED};
 ///
 /// const NEW: ui::Entry<Action> = ui::Entry::new("New ...", Key::F(1), Action::New);
 /// ```
+#[repr(C)]
 pub struct Entry<A> {
     text: &'static str,
-    key: Key,
+    /// The KERNAL's code of the key.
+    key: u8,
+    // Last, and always in this order: so the code below works with every kind of action.
     action: A,
 }
 
@@ -25,7 +31,7 @@ impl<A> Entry<A> {
     /// let end = ui::Entry::new("End", Key::F(7), 0);
     /// ```
     pub const fn new(text: &'static str, key: Key, action: A) -> Entry<A> {
-        Entry { text, key, action }
+        Entry { text, key: code_of(key), action }
     }
 }
 
@@ -40,6 +46,7 @@ impl<A> Entry<A> {
 ///     ui::Entry::new("By name", Key::F(5), Sort::Name),
 /// ]);
 /// ```
+#[repr(C)]
 pub struct Menu<A: 'static> {
     title: &'static str,
     entries: &'static [Entry<A>],
@@ -57,20 +64,52 @@ impl<A> Menu<A> {
     }
 }
 
-/// The same for menus with any kind of action: so the code below exists only once.
-pub(crate) trait Menus {
-    fn title(&self, menu: u8) -> Option<&'static str>;
-    fn entry(&self, menu: u8, entry: u8) -> Option<(&'static str, Key)>;
+/// The code the KERNAL has for a key. A compiler does this, if the menus are a `const`.
+const fn code_of(key: Key) -> u8 {
+    match key {
+        Key::Char(c @ 'a'..='z') => c as u8 - 0x20,
+        Key::Char(c @ 'A'..='Z') => c as u8 + 0x80,
+        Key::Char('£') => 0x5C,
+        Key::Char('↑') => 0x5E,
+        Key::Char('←') => code::ARROW,
+        // Other characters are on no key.
+        Key::Char(c) => if c.is_ascii() { c as u8 } else { 0 },
+        Key::Return => code::RETURN,
+        Key::Delete => code::DELETE,
+        Key::Insert => code::INSERT,
+        Key::Up => code::UP,
+        Key::Down => code::DOWN,
+        Key::Left => code::LEFT,
+        Key::Right => code::RIGHT,
+        Key::Home => code::HOME,
+        Key::Clear => code::CLEAR,
+        // F1, F3, F5, F7, then F2, F4, F6, F8.
+        Key::F(n @ 1..=8) => code::F1 + (n - 1) / 2 + if n % 2 == 0 { 4 } else { 0 },
+        Key::F(_) => 0,
+        Key::Stop => code::STOP,
+        Key::Run => 0x83,
+        Key::Other(code) => without_shift(code),
+    }
 }
 
-impl<A> Menus for &[Menu<A>] {
-    fn title(&self, menu: u8) -> Option<&'static str> {
-        self.get(menu as usize).map(|m| m.title)
-    }
+/// The menus of `choose`, without their kind of action: so the code below exists only once. `STEP` is the size of an entry.
+static MENUS: Shared<Cell<&[Menu<()>]>> = Shared(Cell::new(&[]));
+static STEP: Byte = byte();
 
-    fn entry(&self, menu: u8, entry: u8) -> Option<(&'static str, Key)> {
-        self.get(menu as usize)?.entries.get(entry as usize).map(|e| (e.text, e.key))
+fn title_of(menu: u8) -> Option<&'static str> {
+    MENUS.get().get(menu as usize).map(|m| m.title)
+}
+
+/// The text and the key.
+#[inline(never)]
+fn entry(menu: u8, entry: u8) -> Option<&'static Entry<()>> {
+    let entries = MENUS.get().get(menu as usize)?.entries;
+    if entry as usize >= entries.len() {
+        return None;
     }
+    // SAFETY: there are so many entries, and each begins `STEP` bytes after the one before. Text and key are at the same place in
+    // each kind of entry.
+    unsafe { Some(&*(entries.as_ptr() as *const u8).add(entry as usize * STEP.get() as usize).cast()) }
 }
 
 impl Desk {
@@ -104,32 +143,37 @@ impl Desk {
     ///
     /// Panics if there is no entry at all.
     pub fn choose<A: Copy>(&mut self, menus: &[Menu<A>]) -> A {
-        let (menu, entry) = choose(&menus);
+        assert!(size_of::<Entry<A>>() < 256, "ui: an action with so many bytes doesn't fit into a menu. Take a number or an enum");
+        STEP.set(size_of::<Entry<A>>() as u8);
+        // SAFETY: both are text and a slice, `#[repr(C)]`. `entry` knows that the slice is one of `Entry<A>`. After `choose`, nobody
+        // looks at them again.
+        MENUS.set(unsafe { core::slice::from_raw_parts(menus.as_ptr().cast(), menus.len()) });
+        let (menu, entry) = choose();
         let entry = menus.get(menu as usize).and_then(|m| m.entries.get(entry as usize));
         entry.expect("ui: these menus have no entry").action
     }
 }
 
 /// Which entry has this key.
-fn with_key(menus: &dyn Menus, key: Key) -> Option<(u8, u8)> {
+fn with_key(key: u8) -> Option<(u8, u8)> {
     let mut menu = 0;
-    while menus.title(menu).is_some() {
-        let mut entry = 0;
-        while let Some((_, k)) = menus.entry(menu, entry) {
-            if k == key {
-                return Some((menu, entry));
+    while title_of(menu).is_some() {
+        let mut n = 0;
+        while let Some(e) = entry(menu, n) {
+            if e.key == key {
+                return Some((menu, n));
             }
-            entry += 1;
+            n += 1;
         }
         menu += 1;
     }
     None
 }
 
-fn choose(menus: &dyn Menus) -> (u8, u8) {
+fn choose() -> (u8, u8) {
     let mut column = 0;
     let mut menu = 0;
-    while let Some(title) = menus.title(menu) {
+    while let Some(title) = title_of(menu) {
         column += show_title(column, title, 0);
         menu += 1;
     }
@@ -137,20 +181,20 @@ fn choose(menus: &dyn Menus) -> (u8, u8) {
     loop {
         match input::wait() {
             Input::Key(key) => {
-                if let Some(found) = with_key(menus, key) {
+                if let Some(found) = with_key(key) {
                     return found;
                 }
-                if !matches!(key, Key::Return | Key::Down | Key::Char('←')) || menu == 0 {
+                if !matches!(key, code::RETURN | code::DOWN | code::ARROW) || menu == 0 {
                     continue;
                 }
             }
-            Input::Click(column, y) => match title_at(menus, column, y) {
+            Input::Click(column, y) => match title_at(column, y) {
                 Some(menu) => open = menu,
                 None => continue,
             },
         }
         loop {
-            match pull_down(menus, open) {
+            match pull_down(open) {
                 Answer::Chosen(entry) => return (open, entry),
                 Answer::Closed => break,
                 Answer::Left => open = if open == 0 { menu - 1 } else { open - 1 },
@@ -162,9 +206,9 @@ fn choose(menus: &dyn Menus) -> (u8, u8) {
 }
 
 /// Whose title is at this place?
-fn title_at(menus: &dyn Menus, column: u8, y: u8) -> Option<u8> {
+fn title_at(column: u8, y: u8) -> Option<u8> {
     let (mut menu, mut end) = (0, 0);
-    while let Some(title) = menus.title(menu) {
+    while let Some(title) = title_of(menu) {
         end += title_columns(title);
         if column < end && y < TOP {
             return Some(menu);
@@ -198,8 +242,7 @@ enum Answer {
 }
 
 /// An open menu: where it is.
-struct Open<'a> {
-    menus: &'a dyn Menus,
+struct Open {
     menu: u8,
     column: u8,
     width: u8,
@@ -210,15 +253,15 @@ const TOP: u8 = 14;
 /// An entry with an empty line above and below.
 const ROW: u8 = HEIGHT + 2;
 
-impl Open<'_> {
-    fn show(&self, entry: u8, turn: u8) {
-        let Some((text, key)) = self.menus.entry(self.menu, entry) else { return };
+impl Open {
+    fn show(&self, n: u8, turn: u8) {
+        let Some(e) = entry(self.menu, n) else { return };
         let dots = self.width as u16 * 8 - 8;
-        let y = TOP + 1 + entry * ROW;
+        let y = TOP + 1 + n * ROW;
         paint::clear();
-        paint::text(10, dots, text);
-        let mut name = [0; 8];
-        let name = key_name(key, &mut name);
+        paint::text(10, dots, e.text);
+        let mut name = [0; 2];
+        let name = key_name(e.key, &mut name);
         paint::text(dots - 2 - paint::width(name), dots, name);
         paint::show(self.column, y, self.width, 1, 1, turn);
         // The sides of the frame. The dark entry has them already.
@@ -227,22 +270,22 @@ impl Open<'_> {
     }
 }
 
-fn pull_down(menus: &dyn Menus, menu: u8) -> Answer {
-    let Some(title) = menus.title(menu) else { return Answer::Closed };
+fn pull_down(menu: u8) -> Answer {
+    let Some(title) = title_of(menu) else { return Answer::Closed };
     let mut column = 0;
     for m in 0..menu {
-        column += menus.title(m).map_or(0, title_columns);
+        column += title_of(m).map_or(0, title_columns);
     }
     let (mut count, mut dots) = (0, 0);
-    while let Some((text, key)) = menus.entry(menu, count) {
-        let mut name = [0; 8];
-        dots = dots.max(paint::width(text) + paint::width(key_name(key, &mut name)));
+    while let Some(e) = entry(menu, count) {
+        let mut name = [0; 2];
+        dots = dots.max(paint::width(e.text) + paint::width(key_name(e.key, &mut name)));
         count += 1;
     }
     // 2 dots at both sides, at least 12 between the text and the key; and the frame.
     let width = ((dots.min(280) + 16 + 7 >> 3) as u8 + 2).max(title_columns(title));
     let at = column.min(39u8.saturating_sub(width));
-    let open = Open { menus, menu, column: at, width };
+    let open = Open { menu, column: at, width };
     show_title(column, title, TURNED);
     let layer = Layer::open(at, TOP, width, count * ROW + 2);
     for entry in 0..count {
@@ -258,21 +301,21 @@ fn pull_down(menus: &dyn Menus, menu: u8) -> Answer {
                 if column >= at && column < at + width && y > TOP && y <= TOP + count * ROW {
                     break Answer::Chosen((y - TOP - 1) / ROW);
                 }
-                match title_at(menus, column, y) {
+                match title_at(column, y) {
                     Some(m) if m != menu => break Answer::Other(m),
                     _ => break Answer::Closed,
                 }
             }
         };
         match key {
-            Key::Return if count != 0 => break Answer::Chosen(now),
-            Key::Stop | Key::Char('←') => break Answer::Closed,
-            Key::Left => break Answer::Left,
-            Key::Right => break Answer::Right,
-            Key::Down => now = if now + 1 >= count { 0 } else { now + 1 },
-            Key::Up => now = if now == 0 { count.saturating_sub(1) } else { now - 1 },
+            code::RETURN if count != 0 => break Answer::Chosen(now),
+            code::STOP | code::ARROW => break Answer::Closed,
+            code::LEFT => break Answer::Left,
+            code::RIGHT => break Answer::Right,
+            code::DOWN => now = if now + 1 >= count { 0 } else { now + 1 },
+            code::UP => now = if now == 0 { count.saturating_sub(1) } else { now - 1 },
             key => {
-                if let Some((m, entry)) = with_key(menus, key) {
+                if let Some((m, entry)) = with_key(key) {
                     if m == menu {
                         break Answer::Chosen(entry);
                     }
@@ -290,22 +333,22 @@ fn pull_down(menus: &dyn Menus, menu: u8) -> Answer {
 }
 
 /// What is printed on the key.
-fn key_name(key: Key, to: &mut [u8; 8]) -> &str {
-    match key {
-        Key::F(n) => {
-            to[0] = b'F';
-            to[1] = b'0' + n % 10;
-        }
-        Key::Char(' ') => return "SPACE",
-        Key::Char(c) if c.is_ascii() => to[0] = (c as u8).to_ascii_uppercase(),
-        Key::Return => return "RETURN",
-        Key::Delete => return "DEL",
-        Key::Insert => return "INST",
-        Key::Home => return "HOME",
-        Key::Clear => return "CLR",
-        Key::Stop => return "STOP",
-        _ => {}
-    }
+fn key_name(key: u8, to: &mut [u8; 2]) -> &str {
+    *to = match key {
+        code::SPACE => return "SPACE",
+        code::RETURN => return "RETURN",
+        code::DELETE => return "DEL",
+        code::INSERT => return "INST",
+        code::HOME => return "HOME",
+        code::CLEAR => return "CLR",
+        code::STOP => return "STOP",
+        0x85..=0x88 => [b'F', b'1' + (key - 0x85) * 2],
+        0x89..=0x8C => [b'F', b'2' + (key - 0x89) * 2],
+        0xC1..=0xDA => [key - 0x80, 0],
+        0x5C | 0x5E | 0x5F => return "",
+        0x21..=0x5F => [key, 0],
+        _ => return "",
+    };
     // SAFETY: ASCII.
-    unsafe { core::str::from_utf8_unchecked(to.get(..if to[0] == 0 { 0 } else if to[1] == 0 { 1 } else { 2 }).unwrap_or(&[])) }
+    unsafe { core::str::from_utf8_unchecked(to.get(..if to[1] == 0 { 1 } else { 2 }).unwrap_or(&[])) }
 }

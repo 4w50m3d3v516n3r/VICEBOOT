@@ -1,8 +1,6 @@
-use c64_kernal::keyboard::Key;
-
 use crate::Desk;
 use crate::desk::{TITLE, title_bar};
-use crate::input::{self, Input};
+use crate::input::{self, Input, code};
 use crate::paint::{self, HEIGHT, Layer, TURNED};
 
 /// The box: columns, and where the first one is.
@@ -28,7 +26,7 @@ impl Desk {
     /// desk.message("Drive 8", "There is no disk in the drive. Please put one in and try again.");
     /// ```
     pub fn message(&mut self, title: &str, text: &str) {
-        ask(title, text, &["OK"]);
+        ask(title, text, "OK", 0);
     }
 
     /// Asks a question with two buttons: `yes`, for which you give the text, and "Cancel". `true`: somebody has chosen `yes`.
@@ -43,12 +41,13 @@ impl Desk {
     /// }
     /// ```
     pub fn confirm(&mut self, title: &str, text: &str, yes: &str) -> bool {
-        ask(title, text, &[yes, "Cancel"]) == 0
+        ask(title, text, yes, 1) == 0
     }
 }
 
-/// Shows the box and gives the number of the button. The last one is chosen at first, and is the answer to RUN/STOP.
-fn ask(title: &str, text: &str, buttons: &[&str]) -> u8 {
+/// Shows the box and gives the number of the button: 0 for `first`, and `last` is 0 or 1. The button "Cancel" has the number 1.
+/// The last one is chosen at first, and is the answer to RUN/STOP.
+fn ask(title: &str, text: &str, first: &str, last: u8) -> u8 {
     let dots = TEXT_COLUMNS as u16 * 8 - 4;
     let (mut lines, mut rest) = (0, text);
     while !rest.is_empty() && lines < MOST {
@@ -69,38 +68,33 @@ fn ask(title: &str, text: &str, buttons: &[&str]) -> u8 {
         rest = next;
     }
 
-    let last = (buttons.len() as u8).saturating_sub(1);
     let y = top + height - 7 - BUTTON_HIGH;
     // One button is in the middle, two are at the left and right.
     let place = |n: u8| if last == 0 { LEFT + (WIDTH - BUTTON) / 2 } else { LEFT + 2 + n * (WIDTH - 4 - BUTTON) };
-    let show = |n: u8, chosen: bool| button(place(n), y, buttons.get(n as usize).copied().unwrap_or(""), chosen);
     let mut now = last;
-    for n in 0..=last {
-        show(n, n == now);
-    }
-    let answer = loop {
-        let key = match input::wait() {
-            Input::Key(key) => key,
-            Input::Click(column, line) => {
-                let hit = |n: u8| column >= place(n) && column < place(n) + BUTTON && line >= y && line < y + BUTTON_HIGH;
-                if hit(0) {
-                    break 0;
+    let answer = 'answer: loop {
+        button(place(0), y, first, now == 0);
+        if last != 0 {
+            button(place(1), y, "Cancel", now != 0);
+        }
+        // Until the other button is chosen.
+        let before = now;
+        while now == before {
+            match input::wait() {
+                Input::Key(code::RETURN | code::SPACE) => break 'answer now,
+                Input::Key(code::STOP | code::ARROW) => break 'answer last,
+                Input::Key(code::LEFT | code::RIGHT | code::UP | code::DOWN) => now = last - now,
+                Input::Key(_) => {}
+                Input::Click(column, line) => {
+                    if line >= y && line < y + BUTTON_HIGH {
+                        for n in 0..=last {
+                            if column >= place(n) && column < place(n) + BUTTON {
+                                break 'answer n;
+                            }
+                        }
+                    }
                 }
-                if hit(last) {
-                    break last;
-                }
-                continue;
             }
-        };
-        match key {
-            Key::Return | Key::Char(' ') => break now,
-            Key::Stop | Key::Char('←') => break last,
-            Key::Left | Key::Right | Key::Up | Key::Down if last != 0 => {
-                show(now, false);
-                now = last - now;
-                show(now, true);
-            }
-            _ => {}
         }
     };
     layer.close();
@@ -108,6 +102,7 @@ fn ask(title: &str, text: &str, buttons: &[&str]) -> u8 {
 }
 
 /// A box with a text in its middle; the chosen one is dark.
+#[inline(never)]
 pub(crate) fn button(column: u8, y: u8, text: &str, chosen: bool) {
     let turn = if chosen { TURNED } else { 0 };
     paint::fill(column, y, BUTTON, BUTTON_HIGH, 0xFF, 0xFF);

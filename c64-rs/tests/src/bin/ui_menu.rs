@@ -93,6 +93,37 @@ fn menus() {
     assert!(picture(0) == before);
 }
 
+/// An entry for each code of the KERNAL, 1 to 255.
+const KEYS: [Entry<u8>; 255] = {
+    let mut e = [const { Entry::new("", Key::Other(0), 0) }; 255];
+    let mut n = 0;
+    while n < 255 {
+        e[n] = Entry::new("", Key::from_petscii(n as u8 + 1), n as u8 + 1);
+        n += 1;
+    }
+    e
+};
+const ALL: &[Menu<u8>] = &[Menu::new("All", &KEYS)];
+
+/// Each key finds its entry.
+fn keys() {
+    let mut desk = desk();
+    for code in 1..=255 {
+        // The second set of capital letters, which no key has.
+        if matches!(code, 0x61..=0x7A) {
+            continue;
+        }
+        type_keys(&[code]);
+        let got = desk.choose(ALL);
+        if Key::from_petscii(got) != Key::from_petscii(code) {
+            Log::number(code as u16);
+            log!(" chose ");
+            Log::number(got as u16);
+            panic!("the keys");
+        }
+    }
+}
+
 fn boxes() {
     let mut desk = desk();
     let before = picture(0);
@@ -153,4 +184,4 @@ fn times() {
     assert!(menu < 3000 && step < 1000 && question < 5000);
 }
 
-c64_test::tests_small!(menus, boxes, times);
+c64_test::tests_small!(menus, keys, boxes, times);
