@@ -759,7 +759,17 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] **S8h (rest): hardware scrolling with colour RAM copy** (2026-12-15): already built as `tiles::View` (ADR 0047,
     S5d); now explained in `docs/effects/scrolling.md` (fine scrolling, 38 columns / 24 rows, two screens, colours row
     by row ahead of the beam, the measured cycles, a comparison with AGSP), linked from `tiles` and the README.
-  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8i** DYCP,
+  - [x] **S8i (part 1) `c64-fx`: DYCP** (2026-12-15, ADR 0067, `docs/effects/dycp.md`): `fx::Dycp` (a band of 2 to 6
+    rows, column c the codes c × rows ..; `draw(text, heights)` clears what each letter leaves and copies its 8 bytes
+    from a font at `$xx00`), `fx::sine(middle, amplitude)` (`const fn`, 16-bit quarter wave), `fx::sample` (asm,
+    40 values in 1,107 cycles). Measured: 8,952 cycles standing, 10,392 one line, 13,952 jumping. Test `fx_dycp`
+    (three machines, 7 tests): every byte of the band after 250 random pictures (random font, texts, heights,
+    past the lowest place), a sweep, the times, the sine table, and the example's schedule with the screen on
+    (ends at line 54 / 100 / 105, the band at 115). Picture test `fx_dycp` (0 wrong dots on three machines).
+    Example `dycp` (rainbow wave scroller). Found on the way: the first loop took 4.4 pictures (Rust per column);
+    two character sets made the clearing twice as big; NTSC was 1 and 15 pictures late of 160 until the routine
+    got 660 to 850 cycles faster; a gentle wave is a fast one; three `u8` overflows of mine. Not tested: a real C64.
+  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8i** (rest)
     DYSP, sine scroller, tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).

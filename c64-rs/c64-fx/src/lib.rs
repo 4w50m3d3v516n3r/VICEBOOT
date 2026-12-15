@@ -71,6 +71,22 @@
 //! irq::set_rasters(&TABLE);
 //! ```
 //!
+//! And some effects need no exact cycle at all, only fast drawing: [`Dycp`] puts every letter of a
+//! line of text at its own height, in a character set that it redraws in every picture. [`sine`] and
+//! [`sample`] make the waves.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! static WAVE: [u8; 256] = fx::sine(20, 20);
+//! mem::copy_char_rom(mem::CharSet::LowerUpper, 0x8000);
+//! VideoLayout::text(0x8800, 0xA000).apply();
+//! let mut dycp = fx::Dycp::new(0xA000, 6, 0x8000);
+//! dycp.show(0x8800, 8);
+//! let mut heights = [0u8; 40];
+//! fx::sample(&WAVE, 0, 8, &mut heights);
+//! dycp.draw(&[65; 40], &heights); // AAAA... on a wave
+//! ```
+//!
 //! Each effect is an entry of a raster table ([`c64_irq::Raster`]); its 6502 code waits for its
 //! clock cycle by itself. How each one works, with the cycles counted: `docs/effects/` in the
 //! repository.
@@ -88,12 +104,16 @@
 use c64_irq::Raster;
 
 mod agsp;
+mod dycp;
 mod fld;
 mod fli;
 mod multiplexer;
 mod vsp;
+mod wave;
 pub use agsp::{AGSP_FIRST_LINE, agsp, agsp_late};
+pub use dycp::Dycp;
 pub use vsp::{vsp, vsp_late};
+pub use wave::{sample, sine};
 pub use fld::{fld, line_crunch, line_crunch_late};
 pub use fli::{Fli, FliKind, fli, fli_late};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};

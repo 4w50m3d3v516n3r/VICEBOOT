@@ -154,6 +154,23 @@ real C64 yet.
   24 rows. A program that writes only 21 rows' edges shows stale cells there. *Seen* (`wander`, first version). With
   25 rows and fine 5 to 7, row 21 would begin at 248 to 250, where no row can begin: the idle byte shows until the border
   at 251; 24 rows hide that. *Derived* (bad lines only from 48 to 247).
+- **A drawing effect's budget is the time between two passes of the beam, measured with the screen on.** DYCP's
+  routine took 11,200 cycles in the test (screen off) and 14,600 in the example; on NTSC only 215 lines lie between two
+  bands. A test that runs the example's own loop on all three machines and asserts the end line (`fx_dycp`'s
+  `schedule`) found what the cycle counts didn't: 1 and 15 late pictures of 160. *Measured* (ADR 0067).
+- **Two buffers can make a drawing effect slower**: each one is redrawn every second picture, so what moves in it
+  moves twice as far. For DYCP the clearing doubled. *Measured* (the first `dycp` example still needed two
+  pictures per loop on NTSC).
+- **The first measurement of a loop starts from whatever the last test left.** DYCP's "wave" timing showed the worst
+  case 14,100 for every wave until the first picture was left out: it came from letters standing at 30. *Happened*.
+- **A gentle wave is a fast one**: when a scroll text moves on by a column, every column's height jumps by a column's
+  angle plus a picture's; 8 + 3 steps instead of 16 + 4 took the worst DYCP picture from 12,715 to 11,496 cycles.
+  *Measured* (`fx_dycp`).
+- **Index arithmetic in `u8` overflows in release builds too** (overflow checks are on): `8 * c as u8` for c ≥ 32,
+  `c as u8 * 7` for c ≥ 37. Compute in `usize` and cast, or `wrapping_mul`. *Happened* three times in one day (the
+  programs stopped with "attempt to multiply with overflow").
+- **VICE's breakpoint condition `RL > $64 && RL < $c8` stopped at line 93**: whatever `RL` is there, it isn't
+  the raster line as I assumed. Test schedules in the test program instead. *Happened*.
 
 ## SID
 
@@ -435,6 +452,8 @@ real C64 yet.
   *Happened* (S8c): `fn(to: *mut u8, room: u16)` was written in assembly as if `room` came in `__rc4/5`, as a second
   pointer would; it comes in A/X. The loader read a size of garbage, and only the test of a too-small buffer saw it.
   Two `u8` arguments say plainly where they are.
+  **A third byte argument comes in `__rc6`** after two pointers: `fn(table: *const u8, out: *mut u8, len: u8,
+  angle: u8, step: u8)` gets len in A, angle in X, step in `__rc6`. *Read* in the caller's disassembly (`fx::sample`).
 - **`.include "imag.inc"`** in `.s` files, else `__rc*` are assembled as 16-bit
   addresses.
 - **No inline assembly, and `compiler_fence` doesn't compile** ("cannot select: G_FENCE"). What
