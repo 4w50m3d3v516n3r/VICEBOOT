@@ -87,6 +87,21 @@
 //! dycp.draw(&[65; 40], &heights); // AAAA... on a wave
 //! ```
 //!
+//! Smoother still: [`SineScroller`] gives each of the 320 columns of dots its own height, so the
+//! letters bend along the wave. It writes a little program for each letter, draws into one of two
+//! character sets while the VIC shows the other, and runs at 25 pictures a second.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! static WAVE: [u8; 256] = fx::sine(20, 20);
+//! const TEXT: [u8; 40] = screen::codes("LETTERS THAT BEND ALONG A WAVE, BY DOTS!", 0);
+//! let area = mem::Region { start: 0xB000, len: 0x1800 };
+//! let mut scroller = fx::SineScroller::new([0xA000, 0xA800], 6, 0x8000, &WAVE, &TEXT, area);
+//! scroller.show(0x8800, 8);
+//! scroller.draw(&TEXT, 0);
+//! VideoLayout::text(0x8800, scroller.flip()).apply();
+//! ```
+//!
 //! The sprites' version, DYSP: [`open_sides`] opens a band of the screen, without rows of text, in which
 //! the side borders are open in every line. Sprites wave through it over the whole width of the
 //! picture.
@@ -120,6 +135,7 @@ mod fld;
 mod fli;
 mod multiplexer;
 mod sides;
+mod sine_scroll;
 mod vsp;
 mod wave;
 pub use agsp::{AGSP_FIRST_LINE, agsp, agsp_late};
@@ -130,6 +146,7 @@ pub use fld::{fld, line_crunch, line_crunch_late};
 pub use fli::{Fli, FliKind, fli, fli_late};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
 pub use sides::{open_sides, open_sides_late};
+pub use sine_scroll::SineScroller;
 
 unsafe extern "C" {
     safe fn c64_fx_open_borders();

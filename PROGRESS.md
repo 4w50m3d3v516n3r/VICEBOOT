@@ -778,8 +778,22 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     its interrupt comes late. Picture tests `fx_sides` / `fx_sides_end`: a full-width row of 8 sprites in the band's
     first and last 21 lines (lines counted in the pictures: exactly 160 open on NTSC). Example `dysp` (8 shaded balls).
     Found on the way: `.p2align` filled the blocks with `nop`s that ran, 6 cycles a line. Not tested: a real C64.
+  - [x] **S8i (part 3) `c64-fx`: sine scroller** (2026-12-15, ADR 0069, `docs/effects/sine.md`): `fx::SineScroller`
+    (the DYCP's band; dot column k of column c at `wave[phase + 8 c + k]`; `new(sets, rows, font, wave, letters,
+    area)` writes a routine per letter that sets only its dots, `lda (strip),y : ora #dot : sta (strip),y`; `draw`
+    into the hidden one of two character sets, `flip`, `shown`, `set_wave`, `free`). Where all 8 dot columns of a
+    letter stand at one height it copies the letter's 8 bytes. Code generator and tables in assembly. Measured
+    (`fx_sine`, three machines, 4 tests): every byte after 40 random pictures with 6 and 2 rows (random font, waves
+    with a new height in any dot column, letters without code); a picture 16,430 (flat) to 26,268 cycles (steepest
+    smooth wave), 37,461 worst; the example's schedule (25 pictures a second, swapped by a raster interrupt, screen
+    on) 0 late of 62 for three waves, 70 to 203 lines to spare. Picture test `fx_sine` (0 wrong dots of 64,000 on
+    three machines; control: 210). Example `sine_scroller` (work area under the KERNAL). Found on the way: the first
+    way (runs with masks) took 30,107 to 44,534 cycles and was late on NTSC in 51 to 62 of 62 pictures; the work
+    area at `$B000`-`$CBFF` was overwritten by the stack (check_target sees only the stack pointer of the moment);
+    the generator in Rust took 52,000 cycles a letter, in assembly 20,000; my `u8` overflow once more. Not tested:
+    a real C64.
   - [ ] Still open in S8 (SPEC §6 list), in this order: **S8i** (rest)
-    sine scroller, tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
+    tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

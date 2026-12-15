@@ -167,7 +167,7 @@ real C64 yet.
   angle plus a picture's; 8 + 3 steps instead of 16 + 4 took the worst DYCP picture from 12,715 to 11,496 cycles.
   *Measured* (`fx_dycp`).
 - **Index arithmetic in `u8` overflows in release builds too** (overflow checks are on): `8 * c as u8` for c ≥ 32,
-  `c as u8 * 7` for c ≥ 37. Compute in `usize` and cast, or `wrapping_mul`. *Happened* three times in one day (the
+  `c as u8 * 7` for c ≥ 37. Compute in `usize` and cast, or `wrapping_mul`. *Happened* four times in one day (the
   programs stopped with "attempt to multiply with overflow").
 - **The assembler's alignment runs as code.** `.p2align` in a code section fills with `nop` ($EA): blocks of 61 bytes
   with `.p2align 6` before each ran 3 `nop`s, 6 cycles, in every line of `fx::open_sides`. Make an aligned block
@@ -185,6 +185,18 @@ real C64 yet.
   registers each time, for a whole picture in one run, where a breakpoint stops at the first. *Used* (`fx_sides`).
 - **VICE's breakpoint condition `RL > $64 && RL < $c8` stopped at line 93**: whatever `RL` is there, it isn't
   the raster line as I assumed. Test schedules in the test program instead. *Happened*.
+- **For a scroll text whose dots move, code per letter beats loops over its bytes.** A sine scroller (each dot column
+  at its own height) drawn as runs with masks (`lda (font),y : and mask : ora (strip),y : sta (strip),y`, all 8 bytes
+  per run) took 30,107 to 44,534 cycles a picture, more the steeper the wave; a routine per letter that sets only its
+  dots (`lda (strip),y : ora #dot : sta (strip),y`, 13 cycles a dot, about 26 dots a capital) 20,250 to 26,268 for any
+  smooth wave. *Measured* (`fx_sine`, ADR 0069).
+- **The flat case is still worth its own path**: where all 8 dot columns of a letter stand at one height, copying the
+  letter's 8 bytes (13 cycles a byte) is about 3 times faster than its dots one by one. Tables of the least and most
+  height of each 8 wave indices make that test one compare. *Measured* (flat wave: 16,430 cycles, against 20,809 with
+  runs).
+- **Generating code is a job for assembly**: the letter generator in Rust took about 52,000 cycles a letter with iterators,
+  24,000 with plain loops, and 2.7 KB of program; in assembly 20,000 (counting first, then writing) and about 180 bytes.
+  *Measured* (`fx_sine`'s `new`).
 
 ## SID
 
@@ -479,7 +491,8 @@ real C64 yet.
   *Tested* (ADR 0042: 5 KB of 15).
 - **`{:?}` of a text costs about 20 KB** (Unicode tables for the quotation marks), and
   `assert_eq!` of two texts contains it: a program with three small tests had 49,236 bytes, with
-  `assert!(a == b)` 27,229. *Tested* (`c64rs-test-command`).
+  `assert!(a == b)` 27,229. *Tested* (`c64rs-test-command`). An `assert_eq!` of a tuple of two `u8`s added 3,771 bytes to
+  `fx_sine` (39,116 → 42,887) and pushed its memory into the character sets: `assert!(a == b && c == d)`. *Happened*.
 - **Cutting a `str` with `[a..b]` costs 12 KB or more** (the error message for a cut inside a
   character): the demo had 31,493 bytes, with `get(a..b)` 12,885. *Tested* (size report).
 - **`opt-level = "z"` makes programs larger than `"s"`** here: 37,113 bytes instead of 35,169,
@@ -782,7 +795,9 @@ real C64 yet.
   belongs before that (`.init.250`), or it hangs. *Happened* with the same two instructions: four examples never started.
 - **Measure the whole program early**: two crates that fit alone, with 16 KB of database and 20 KB of interface, didn't fit
   together. *Happened* (ADR 0056).
-- **Keep 2 KB for the stack**: a test with two 600-byte buffers overwrote itself.
+- **Keep 2 KB for the stack**: a test with two 600-byte buffers overwrote itself. And `mem::check_target` only looks at the
+  stack pointer of the moment: a work area at `$B000` to `$CBFF` passed it, then deeper calls put their stack into the
+  area; the panic message printed a sine table as text. *Happened* (`fx_sine`); the RAM under the KERNAL was the way out.
 - **Checking a picture dot by dot needs VICE without its PAL filter**: `-VICIIfilter 0`; the stored PNGs are blurred, and two
   colours side by side mix. *Tested* (FLI checks: `VICEBOOT_LASTFRAME` gives the raw frame).
 - **`pgrep -f "<words>"` inside `bash -lc '...'` finds its own shell**: a wait loop `while pgrep -f "xtask test quick"` never
