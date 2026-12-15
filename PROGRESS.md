@@ -731,6 +731,11 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     change (the patch took 15,900 cycles in the interrupt, its comment said 6,000): now written as 0 and acknowledged at
     the end. A program with FLI has about 28 KB: `aurora` with `{e}` in two `println!`s was 5 KB too big. Not tested: a
     real C64; IFLI and NUFLI (stretch goals) not done.
+  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8g** FLD and line crunch (Bauer 3.14.2, 3.14.4);
+    **S8h** VSP/DMA delay (with the crash risk documented), AGSP, hardware scrolling with colour RAM copy; **S8i** DYCP,
+    DYSP, sine scroller, tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
+    framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
+    splits exist: `c64lib-copper64`, `irq::Raster::stable`).
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
   over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
 
