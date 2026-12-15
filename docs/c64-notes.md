@@ -57,6 +57,21 @@ real C64 yet.
   entry came a line late after 24 more cycles of code. *Tested* (`irq_stable_lines`, ADR 0041 addendum 1).
 - **A bad line takes about 40 cycles** from the CPU; it moves the code after it by
   the same amount every frame. *Tested* for "the same every frame" (`irq_stable`).
+- **The side border opens with a write in cycle 55** (Bauer's 56): 38 columns between X 335 and X 344. One cycle
+  earlier or later and it stays shut. Use `dec $d016` / `inc $d016` with `$D016 = %00x01000`: the read-modify-write
+  writes in cycles 54 and 55, and writes go on for 3 cycles after the VIC pulls BA for sprite 0 (cycle 54); a `sta`
+  would have to read in 54 and stop. *Tested* (`fx_borders_full`: 8 sprites in the lines, three machines; ADR 0062).
+- **The lower border must stay at 24 rows through all of line 251**: the VIC compares the line also at the left
+  border, not only in the line's last cycle. RSEL = 0 from line 248 to 251, 1 again from 252. *Known* (Bauer 3.9,
+  rule 4); our routine does so (`asm/borders.s`).
+- **Effects over many lines: read the timer again in every line**, after the sprites' cycles, and wait the rest in a
+  slide. Then the sprites (0 to 19 cycles per line) don't matter. The NTSC VICs' extra cycles come after cycle 55:
+  a cycle counted from the line's beginning needs the line's length (`c64_beam_cycles`). *Tested* (ADR 0062).
+- **A sprite's Y has 8 bits**: on PAL (312 lines) Y 0 to 55 come twice, a sprite with Y 10 shows at line 11 and at
+  line 267. Only visible with the border open. *Seen* (`fx_borders`, `no_borders`).
+- **`c64_test::wait_frames` waits for line 256**; on NTSC an effect that works from line 251 into the next picture
+  hides all of 256 to 262 from the main program, and the test hangs. `vic::wait_frames` notices a skipped line.
+  *Happened* (`fx_borders` on NTSC).
 
 - **Picture files are memory dumps without a mark**: only the length tells the format, so while loading you know it
   at the end. Park the last part in the RAM under `$D800`. *Tested* (`kernal_disk_picture`, ADR 0049).

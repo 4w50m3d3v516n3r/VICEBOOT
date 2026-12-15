@@ -96,6 +96,7 @@ unsafe extern "C" {
     fn c64_stable_shift(once: u8, latch: u8);
     static mut c64_beam_good: u8;
     static mut c64_beam_bad: u8;
+    static mut c64_beam_cycles: u8;
     static c64_beam_slide: u8;
     fn c64_irq_replace(index: u8, last: u8, at: *mut Raster, entry: *const Raster) -> u8;
     static mut c64_nmi_vec: extern "C" fn(CiaInterrupts);
@@ -246,6 +247,20 @@ impl Raster {
         let before = line.wrapping_sub(1);
         let bad = if before.wrapping_sub(48) < 200 { 0x10 | before as u8 & 7 } else { 0xFF };
         Raster::placed(line, lead, routine, Arg { bytes: [bytes[0], bytes[1], bad] }, 0)
+    }
+
+    /// A [`direct`](Raster::direct) entry whose routine works on `lines` lines from `line` on: the next entry of the
+    /// table must come after them (`c64::fx`).
+    ///
+    /// # Safety
+    /// The same.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub const unsafe fn direct_lines(line: u16, lead: u8, routine: extern "C" fn(), bytes: [u8; 2], lines: u8) -> Raster {
+        assert!(lead as u16 + 1 + lines as u16 <= 255, "irq: an entry can take 240 lines at most");
+        let before = line.wrapping_sub(1);
+        let bad = if before.wrapping_sub(48) < 200 { 0x10 | before as u8 & 7 } else { 0xFF };
+        Raster::placed(line, lead, routine, Arg { bytes: [bytes[0], bytes[1], bad] }, lines)
     }
 
     /// The entry with everything in it, built in one go: programs call this while they run, and copying
@@ -616,6 +631,7 @@ pub fn start_stable_timer() -> u8 {
         unsafe {
             c64_beam_good = core::ptr::addr_of!(c64_beam_slide) as usize as u8 + (68 - cycles);
             c64_beam_bad = c64_beam_good + 43;
+            c64_beam_cycles = cycles;
         }
         cycles
     })

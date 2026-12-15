@@ -688,6 +688,14 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `free_memory`. With the new error text (`WrongDrive`), `record_shelf` was 20 bytes short of room for its stack
     (ADR 0059's check): its database now gets 11 blocks of memory instead of 12, the same picture. `cube` turns to
     another angle in its picture (code moved), taken again. Quick suite: 237 of 237.
+  - [x] **S8d `c64-fx`: open borders** (2026-12-15, ADR 0062, `docs/effects/borders.md`): `fx::open_borders(side_lines)`,
+    a direct raster entry (assembly, `asm/borders.s`): upper and lower border (RSEL 0 from line 248 to 251), side borders
+    from line 251 to the next picture's line 47 (NTSC: 59 lines), `dec`/`inc $d016` in cycle 55, the timer read again
+    in every line so that sprites don't matter. `c64-irq`: `c64_beam_cycles`, `Raster::direct_lines`. Tests
+    `fx_borders` (three machines: entries after it on time, `$D011`/`$D016` back, NTSC stops at line 47; the NTSC limit
+    taken out on purpose: 43 lines late, caught), picture tests `fx_borders` (sprites in every part of the border, one
+    that must stay hidden) and `fx_borders_full` (8 sprites in the same lines, the whole width), example `no_borders`.
+    The cycle is exact: the constant one more or less, and the side borders stay closed. Not tested: a real C64.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
   over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
 

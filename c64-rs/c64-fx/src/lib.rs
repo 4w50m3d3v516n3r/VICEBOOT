@@ -1,0 +1,93 @@
+//! Demo effects: tricks with the VIC-II that its makers never planned, exact to the clock cycle.
+//!
+//! With the crate `c64` you have it as `c64::fx`.
+//!
+//! The C64's picture has a frame, the border, and the VIC draws nothing but its colour there: not
+//! the text, not the graphics, not even the sprites. In the 1980s people found out that the border
+//! is no wall but a switch that the VIC turns on at certain places, and that it forgets to turn it on
+//! if a register changes at the right moment. Demos have shown sprites in the border ever since.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! // Sprites everywhere below the text, also left and right of it: 40 lines.
+//! static TABLE: [Raster; 1] = [fx::open_borders(40)];
+//! irq::start_stable_timer();
+//! irq::set_rasters(&TABLE);
+//! ```
+//!
+//! Each effect is an entry of a raster table ([`c64_irq::Raster`]); its 6502 code waits for its
+//! clock cycle by itself. How each one works, with the cycles counted: `docs/effects/` in the
+//! repository.
+//!
+//! # Good to know
+//!
+//! - Call [`irq::start_stable_timer`](c64_irq::start_stable_timer) once before the table starts: the
+//!   effects measure their time with it.
+//! - An effect works on the lines it names: the next entry of the table can come after them.
+//! - Effects run in PAL and NTSC machines; where their lines differ, the function says so.
+
+#![no_std]
+#![warn(missing_docs)]
+
+use c64_irq::Raster;
+
+unsafe extern "C" {
+    safe fn c64_fx_open_borders();
+}
+
+/// The line of [`open_borders`]: its work begins at the end of line 248.
+const BORDERS_LINE: u16 = 249;
+/// The lines before it in which the interrupt comes (`asm/borders.s`, LEAD).
+const BORDERS_LEAD: u8 = 8;
+
+/// The most lines with open side borders: from line 251 to line 47 of the next picture, where the
+/// next row of text can begin (PAL; NTSC machines stop after 59, also at line 47).
+///
+/// ```ignore
+/// // Sprites in the whole border below and above the text.
+/// static TABLE: [Raster; 1] = [fx::open_borders(fx::MOST_SIDE_LINES)];
+/// ```
+pub const MOST_SIDE_LINES: u8 = 109;
+/// The same on NTSC machines (`asm/borders.s` stops there).
+const NTSC_SIDE_LINES: u8 = 59;
+
+/// An entry that opens the upper and lower border, and with `side_lines` the side borders in so many
+/// lines from line 251 on: sprites can be shown there.
+///
+/// Without the trick, the screen ends at line 250 and the border is drawn below it to the end of
+/// the picture, and above the screen to line 50. Opened, the border is gone from line 251 to line
+/// 50 of the next picture: what you see there are sprites, and between them the colour of the
+/// background. In text mode the VIC also shows the last byte of its memory there (`$3FFF` in the
+/// first bank) as a pattern of black dots; with a 0 there, or a black background, the area is
+/// clean. In bitmap mode it is black.
+///
+/// With side borders the area also reaches to the left and right edge of the picture. A sprite
+/// with X 0 is in the left border, with X 344 in the right one (the screen is X 24 to 343). They
+/// stay open for `side_lines` lines: 2 to [`MOST_SIDE_LINES`] (on NTSC machines up to 59, more
+/// are left out).
+///
+/// It costs the main program's time from line 241 to 252, and with side borders to their last
+/// line; the table's next entry must come after them. A sprite's Y has 8 bits: on a PAL machine a
+/// sprite with Y 10 is drawn at line 11, above the text, and again at line 267, below it.
+///
+/// The text screen stays as it is; only its last two lines lose their scrolling to the side
+/// (`$D016` has 40 columns and no scrolling from line 249 to the end of the side borders, then its
+/// old value again).
+///
+/// ```ignore
+/// // Only the upper and lower border.
+/// static TABLE: [Raster; 1] = [fx::open_borders(0)];
+/// irq::start_stable_timer();
+/// irq::set_rasters(&TABLE);
+/// ```
+pub const fn open_borders(side_lines: u8) -> Raster {
+    assert!(side_lines != 1, "fx::open_borders: side borders need at least 2 lines");
+    assert!(side_lines <= MOST_SIDE_LINES, "fx::open_borders: side borders for 109 lines at most: then the next picture's text begins");
+    // For the table's check, which counts 262 lines to the next picture: on NTSC the routine stops
+    // after 59 side lines, at line 47 of the next picture, as on PAL after 109. (Only an entry at line
+    // 311 of a PAL machine could come too early.)
+    let lines = 2 + if side_lines < NTSC_SIDE_LINES { side_lines } else { NTSC_SIDE_LINES };
+    // SAFETY: c64_fx_open_borders is a direct routine (asm/borders.s): it waits with c64_beam_wait,
+    // reads its argument at (c64_irq_cur) + 4 and ends with `jmp c64_irq_next`.
+    unsafe { Raster::direct_lines(BORDERS_LINE, BORDERS_LEAD, c64_fx_open_borders, [side_lines, 0], lines) }
+}

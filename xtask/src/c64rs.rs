@@ -178,7 +178,7 @@ fn machines(program: &str) -> &'static [(&'static str, &'static [&'static str])]
         // It changes the list between two pictures, and has to be fast enough for that. On NTSC it isn't, with `--small`.
         return &[("", &[])];
     }
-    if program.starts_with("irq_stable") || program.starts_with("machine_") || program.starts_with("loader_") {
+    if ["irq_stable", "machine_", "loader_", "fx_"].iter().any(|p| program.starts_with(p)) {
         &[("", &[]), ("-ntsc", &["-ntsc"]), ("-ntscold", &["-ntscold"])]
     } else {
         &[("", &[])]

@@ -40,6 +40,7 @@
 //! | get more memory, put a picture or a character set somewhere | [`mem`] |
 //! | draw characters of your own | [`shape`] |
 //! | load quickly while music plays and the screen moves (demos, games) | [`loader`] |
+//! | sprites in the border, and the other tricks of demos | [`fx`] |
 //! | pack data, so that it needs less memory and disk | [`crunch`] |
 //! | pack a picture of few colours in a simple way | [`rle`] |
 //! | do something at an exact line of the screen, or many times per second | [`irq`] |
@@ -79,6 +80,8 @@ pub use c64_crunch as crunch;
 #[doc(inline)]
 pub use c64_data as data;
 #[doc(inline)]
+pub use c64_fx as fx;
+#[doc(inline)]
 pub use c64_loader as loader;
 #[doc(inline)]
 pub use c64_gfx as gfx;
@@ -111,7 +114,7 @@ pub use c64lib_text::tiles;
 ///
 /// - the modules [`vic`] (picture), [`sid`] (the sound chip), [`cia`] (timers, joystick lines),
 ///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
-///   [`drive`] (directories and more from disk drives), [`data`] (databases), [`loader`] (fast loading while interrupts run), [`crunch`] (packed data), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
+///   [`drive`] (directories and more from disk drives), [`data`] (databases), [`loader`] (fast loading while interrupts run), [`crunch`] (packed data), [`fx`] (demo effects), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
 ///   pictures), [`tiles`] (scrolling maps), [`copper`] (colours at chosen lines), [`gfx`] (pictures, drawing, sprites and characters),
 ///   [`sound`] (tunes and sound effects that play by themselves), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
@@ -127,7 +130,7 @@ pub use c64lib_text::tiles;
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, copper, crunch, data, disk, drive, file, gfx, irq, joystick, kernal, keyboard, loader, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
+    pub use crate::{cia, clock, color_ram, copper, crunch, data, disk, drive, file, fx, gfx, irq, joystick, kernal, keyboard, loader, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
     pub use crate::{breakpoint, print, println};
     pub use c64_crunch::Packed;
     pub use c64_data::{Database, Date, Id, Money, Text};

@@ -18,8 +18,11 @@
         .zeropage c64_irq_cur
 
         .section .bss.c64_beam,"aw",@nobits
-        .globl  c64_beam_line, c64_beam_good, c64_beam_bad
+        .globl  c64_beam_line, c64_beam_good, c64_beam_bad, c64_beam_cycles
 c64_beam_line:  .zero 1         ; two lines before the entry's, bits 0-7
+; Cycles per line, 63, 64 or 65 (written by irq::start_stable_timer): for routines that need a cycle
+; counted from the beginning of a line, as the timer counts to its end.
+c64_beam_cycles: .zero 1
 ; Where .Lfull jumps into its slide, if the line before the entry's is an ordinary or a bad one.
 ; Written by irq::start_stable_timer.
 c64_beam_good:  .zero 1
