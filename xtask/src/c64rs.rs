@@ -29,7 +29,7 @@ fn limit_cycles(program: &str) -> &'static str {
     if program.starts_with("data_") || program.starts_with("iec_records_") {
         return LIMIT_CYCLES_DATA;
     }
-    if has_disks(program) || program.starts_with("gfx_") || program.starts_with("sound_") || program.starts_with("ui_") { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
+    if has_disks(program) || ["gfx_", "sound_", "ui_", "crunch_"].iter().any(|p| program.starts_with(p)) { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
 }
 
 /// Programs with disk drives.

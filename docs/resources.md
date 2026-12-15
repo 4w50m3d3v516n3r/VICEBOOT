@@ -49,7 +49,7 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | https://github.com/mrk-its/rust-mos | 200 | Step 2 |
 | https://github.com/llvm-mos/llvm-mos-sdk | 200 | Step 2 |
 | https://github.com/kassane/rust-mos-examples | 200 | Step 2 |
-| https://bitbucket.org/ptv_claus/cc1541 | **404** | Moved or removed. Find current location before Step 2 |
+| https://bitbucket.org/ptv_claus/cc1541 | **404**; `PTV_Claus/cc1541` **410** (2026-12-15) | Gone from Bitbucket; Debian/Ubuntu package `cc1541` 4.2, docs https://www.acoustic-velocity.com/cc1541/. Not needed: `cargo-c64` has its own D64 writer (ADR 0044) |
 | https://github.com/smoltcp-rs/smoltcp | 200 | Phase 7: used as crate smoltcp =0.14.0 (crates.io), license **0BSD** (checked 2026-12-01, ADR 0016) |
 | https://vice-emu.sourceforge.io/vice_13.html | 403 (bot block) | Binary monitor docs, Phase 9; also in `vice/doc/` locally |
 | https://github.com/KimJorgensen/KungFuFlash | 200 | Phase 10/11; license to record then |
@@ -58,8 +58,8 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | https://github.com/mlund/mos-hardware | 200 | Step 2 |
 | https://github.com/mist64/c64ref | 200 | Step 2 |
 | https://c64lib.github.io/ and c64lib/{common,chipset,text,copper64} | 200 | Step 2 |
-| https://cadaver.github.io/rants/ | **404** | Moved. Find current location before Step 2 |
-| https://codebase64.org | **redirects to an unrelated domain (`xoilaczdz.cc`)** | **Domain looks hijacked. Do not use.** Find the community's current mirror before Step 2 |
+| https://cadaver.github.io/rants/ | **404** (the index); the articles are there | See "Effects, loaders, crunchers" |
+| https://codebase64.org | **redirects to an unrelated domain (`xoilaczdz.cc`)** | **Domain looks hijacked. Do not use.** The wiki is now at https://codebase.c64.org/ (see below) |
 | https://bitbucket.org/magli143/exomizer | 200 | Step 2 |
 | https://github.com/tonysavon/TSCrunch | 200 | Step 2 |
 | https://github.com/einar-saukas/ZX0 | 200 | Step 2 |
@@ -131,3 +131,23 @@ Read to find out how a drive that isn't a 1541 answers; no code copied. The 1541
 |---|---|---|---|
 | SD2IEC firmware: `README`, `doscmd.c`, `errormsg.c` | https://raw.githubusercontent.com/iszell/sd2iec/master/README (HTTP 200) | GPL-2.0 | `X?` makes it tell its version; `M-R` of the ROM's drive number is answered as a 1541 does |
 | 1541 Ultimate documentation | https://1541u-documentation.readthedocs.io/en/latest/howto/mm_drive.html | not stated (document) | Its drives are emulated 1541, 1571 or 1581, so they call themselves that |
+
+## Effects, loaders, crunchers (S8), checked 2026-12-15
+
+Licenses read in the sources themselves (Exomizer: header of `exodecrs/exodecrunch.s` and `src/exo_main.c`; Spindle:
+`COPYING` in `spindle-3.1.zip`; Bitfire: `LICENSE` and the headers of `loader/*.asm`). Code without a license is only read,
+never copied: we write our own from understanding (SPEC §6).
+
+| What | Source | License | Use |
+|---|---|---|---|
+| Codebase64 wiki | https://codebase.c64.org/ (200; its own pages name it Codebase64, DokuWiki) | **none stated** for the code | Reading only |
+| VIC-II article, Christian Bauer | https://cebix.net/VIC-Article.txt (200, the author's own site; also https://ist.uwaterloo.ca/~schepers/MJK/ascii/VIC-Article.txt) | **none stated** | Reading only: timing, bad lines, borders, sprites |
+| Sprite multiplexing, Cadaver (Lasse Öörni) | https://cadaver.github.io/rants/sprite.html (200; the index `/rants/` is 404) | **none stated** | Reading only |
+| c64gameframework, Cadaver | https://github.com/cadaver/c64gameframework (200) | MIT text, "Copyright (c) 2018-2026 Lasse Öörni" | Reference (multiplexer, loader) |
+| ZX0, Einar Saukas | https://github.com/einar-saukas/ZX0 (200) | BSD-3-Clause (compressor); the decompressors free, with a credit in the documentation | **Used** (ADR 0060): its compressor translated into `cargo-c64/src/zx0.rs` (notice in `cargo-c64/LICENSE-ZX0`); the format unpacked by our own 6502 code in `c64-crunch`, credited in its documentation |
+| Bitfire, Tobias Bindhammer (bboxy) | https://github.com/bboxy/bitfire (200); IRQ loader, drive code, packer `dali` (ZX0 format via salvador) | BSD-3-Clause | Candidate for `c64-loader` / `c64-crunch` |
+| TSCrunch, Antonio Savona | https://github.com/tonysavon/TSCrunch (200) | Apache-2.0 | Candidate for `c64-crunch` (fast decrunching) |
+| Exomizer, Magnus Lind | https://bitbucket.org/magli143/exomizer (git clone works; the web page needs JavaScript) | zlib-style (decruncher: plus "names may not be used to endorse") | Candidate for `c64-crunch` (best ratio) |
+| Spindle 3.1, Linus Åkesson | https://linusakesson.net/software/spindle/v3.php, download https://hd0.linusakesson.net/files/spindle-3.1.zip | MIT (`src/`); `template/` public domain | Reference (loader, linking) |
+| Sparkle 2, Sparta | https://github.com/spartaomg/Sparkle2 (200) | **none stated** | Reading only |
+| Krill's loader | CSDb releases, latest seen: https://csdb.dk/release/?id=226124 (v194, 2022) | **none stated** on the release page | Not used |

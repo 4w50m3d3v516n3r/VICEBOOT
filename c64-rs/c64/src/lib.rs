@@ -39,7 +39,8 @@
 //! | wait, so that things don't happen too fast | [`vic::wait_frames`] |
 //! | get more memory, put a picture or a character set somewhere | [`mem`] |
 //! | draw characters of your own | [`shape`] |
-//! | pack a picture, so that it needs less memory | [`rle`] |
+//! | pack data, so that it needs less memory and disk | [`crunch`] |
+//! | pack a picture of few colours in a simple way | [`rle`] |
 //! | do something at an exact line of the screen, or many times per second | [`irq`] |
 //! | call the C64's built-in routines | [`kernal`] |
 //! | stop the program and look inside it | [`breakpoint`] |
@@ -73,6 +74,8 @@ pub mod joystick;
 pub mod screen;
 
 #[doc(inline)]
+pub use c64_crunch as crunch;
+#[doc(inline)]
 pub use c64_data as data;
 #[doc(inline)]
 pub use c64_gfx as gfx;
@@ -105,7 +108,7 @@ pub use c64lib_text::tiles;
 ///
 /// - the modules [`vic`] (picture), [`sid`] (the sound chip), [`cia`] (timers, joystick lines),
 ///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
-///   [`drive`] (directories and more from disk drives), [`data`] (databases), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
+///   [`drive`] (directories and more from disk drives), [`data`] (databases), [`crunch`] (packed data), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
 ///   pictures), [`tiles`] (scrolling maps), [`copper`] (colours at chosen lines), [`gfx`] (pictures, drawing, sprites and characters),
 ///   [`sound`] (tunes and sound effects that play by themselves), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
@@ -113,7 +116,7 @@ pub use c64lib_text::tiles;
 ///   [`VideoLayout`](mem::VideoLayout), [`Raster`](irq::Raster), [`Key`](keyboard::Key),
 ///   [`File`](file::File), [`Float`], and [`Tile`](tiles::Tile), [`Tiles`](tiles::Tiles),
 ///   [`Map`](tiles::Map), [`View`](tiles::View), [`Copper`](copper::Copper),
-///   [`Picture`](gfx::Picture), [`Canvas`](gfx::Canvas) with its [`Pen`](gfx::Pen), [`Actor`](gfx::Actor) with its
+///   [`Packed`](crunch::Packed), [`Picture`](gfx::Picture), [`Canvas`](gfx::Canvas) with its [`Pen`](gfx::Pen), [`Actor`](gfx::Actor) with its
 ///   [`Shapes`](gfx::Shapes), [`Characters`](gfx::Characters), [`Effect`](sound::Effect),
 ///   [`Database`](data::Database) with [`Text`](data::Text), [`Date`](data::Date), [`Money`](data::Money) and [`Id`](data::Id) for its fields,
 ///   [`Note`](sound::Note), [`Instrument`](sound::Instrument) with its [`Wave`](sound::Wave), [`Tune`](sound::Tune) and [`Part`](sound::Part), [`SidTune`](sound::SidTune);
@@ -121,8 +124,9 @@ pub use c64lib_text::tiles;
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, copper, data, disk, drive, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
+    pub use crate::{cia, clock, color_ram, copper, crunch, data, disk, drive, file, gfx, irq, joystick, kernal, keyboard, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
     pub use crate::{breakpoint, print, println};
+    pub use c64_crunch::Packed;
     pub use c64_data::{Database, Date, Id, Money, Text};
     pub use c64_gfx::{Actor, Canvas, Characters, Pen, Picture, Shapes};
     pub use c64_irq::Raster;

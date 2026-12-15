@@ -1,0 +1,20 @@
+THE COMMODORE 64
+
+The Commodore 64 came out in 1982. It has 64 kilobytes of memory, a 6510 processor that runs at about one million
+cycles per second, the VIC-II for the picture and the SID for the sound. The VIC-II shows 320 by 200 dots in 16 colours,
+and eight sprites: small pictures that move over the screen by themselves. The SID has three voices, each with four
+waves, an envelope and a filter that all three can share. Two CIAs count time, read the keyboard and the joysticks, and
+talk to the disk drive over a serial cable.
+
+The 1541 disk drive is a computer of its own: it has a 6502 processor, two kilobytes of memory and its own operating
+system in its ROM. It reads and writes 170 kilobytes on one side of a floppy disk, in 35 tracks with 17 to 21 sectors
+each. A program can send code into the drive and let it run there; fast loaders do that, and read the disk much faster
+than the C64's own routines.
+
+Packed data needs less room on the disk, and less time to load. It is unpacked when it is needed: the C64 reads the
+packed bytes and writes the unpacked ones, one after the other. Text like this one packs well, because words and parts
+of words come again and again: the packer writes "the same as 40 bytes back, 6 bytes long" instead of the bytes.
+Pictures with large areas of one colour pack well, too. Music, code and noise pack less, and data that is packed already
+doesn't pack at all.
+
+The Commodore 64 came out in 1982. It has 64 kilobytes of memory. The 1541 disk drive is a computer of its own.

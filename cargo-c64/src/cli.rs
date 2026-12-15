@@ -41,6 +41,12 @@ fn help() -> String {
                                    its beginning: in VICE's monitor window, or with --target
                                    here in the terminal. Options as with run
 
+  cargo c64 pack <file>            pack a file of data for c64::crunch: <file>.packed,
+                                   for include_bytes! and crunch::unpack
+      --quick                      much faster, a little bigger (copies reach 2,176 bytes back
+                                   instead of 32,640)
+      -o <file>                    another name for what it writes
+
   cargo c64 test [<name>]          run the tests in tests/, all or one, in VICE on this PC
       --new <name>                 make a first one: tests/<name>.rs
       --target <address>           run them on a VICEBOOT machine
@@ -182,11 +188,12 @@ pub fn main(args: &[String]) -> R<()> {
         "build" => cmd_build(&build_args(rest)?),
         "run" | "debug" => cmd_run(&run_args(command, rest)?, command == "debug"),
         "test" => cmd_test(&test_args(rest)?),
+        "pack" => cmd_pack(rest),
         "help" | "--help" | "-h" => {
             print!("{}", help());
             Ok(())
         }
-        _ => Err(format!("there is no command \"{command}\". There are: new, build, run, debug, test, help")),
+        _ => Err(format!("there is no command \"{command}\". There are: new, build, run, debug, test, pack, help")),
     }
 }
 
@@ -204,6 +211,38 @@ fn cmd_new(args: &[String]) -> R<()> {
     new::create(Path::new("."), name, template, &new::sdk())?;
     println!("Made the folder {name}. Your program is in {name}/src/main.rs\n\nNow:  cd {name}\n      cargo c64 run        (or only: cargo c64 build)");
     Ok(())
+}
+
+/// `cargo c64 pack`: the unpacked length (2 bytes, low byte first), then the data in the ZX0 format (`zx0.rs`).
+fn cmd_pack(args: &[String]) -> R<()> {
+    let (mut file, mut out, mut quick) = (None, None, false);
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        match option(a) {
+            "--quick" => quick = true,
+            "-o" => out = Some(value(a, &mut rest)?.to_string()),
+            o if o.starts_with('-') || file.is_some() => return Err(unknown("pack", a)),
+            _ => file = Some(a.clone()),
+        }
+    }
+    let file = file.ok_or("cargo c64 pack needs the name of a file: cargo c64 pack picture.kla")?;
+    let data = std::fs::read(&file).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let out = out.unwrap_or_else(|| format!("{file}.packed"));
+    let packed = packed_file(&data, quick)?;
+    crate::write(Path::new(&out), &packed)?;
+    println!("{out}: {} instead of {} bytes ({}%)", thousands(packed.len() as u32), thousands(data.len() as u32), packed.len() * 100 / data.len());
+    Ok(())
+}
+
+/// What `cargo c64 pack` writes for `data`.
+pub fn packed_file(data: &[u8], quick: bool) -> R<Vec<u8>> {
+    if data.len() > 0xFFFF {
+        return Err(format!("{} bytes are too many: the C64 can unpack up to 65,535", thousands(data.len() as u32)));
+    }
+    let p = crate::zx0::pack(data, if quick { crate::zx0::QUICK_DISTANCE } else { crate::zx0::MAX_DISTANCE })?;
+    let mut out = (data.len() as u16).to_le_bytes().to_vec();
+    out.extend(p.data);
+    Ok(out)
 }
 
 fn cmd_build(b: &BuildArgs) -> R<()> {
@@ -403,6 +442,9 @@ mod tests {
         assert!(main(&args("bild")).unwrap_err().contains("no command \"bild\""));
         assert!(main(&args("new")).unwrap_err().contains("needs a name"));
         assert!(main(&args("new a b")).unwrap_err().contains("doesn't know \"b\""));
+        assert!(main(&args("pack")).unwrap_err().contains("needs the name of a file"));
+        assert!(main(&args("pack a --fast")).unwrap_err().contains("doesn't know \"--fast\""));
+        assert!(main(&args("pack /nowhere/x")).unwrap_err().contains("cannot read /nowhere/x"));
         assert!(help().contains("game     catch the apples"));
     }
 }

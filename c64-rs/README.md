@@ -139,6 +139,33 @@ All checks stay: if something goes wrong after all, the
 program stops and shows the address (`THE PROGRAM STOPPED AT $0889.`). Build it without `--small`
 and do the same again, and you read the reason.
 
+### Packed data
+
+Pictures, levels and long texts often need half the room when they are packed:
+
+```sh
+cargo c64 pack data/title.koa
+data/title.koa.packed: 4,812 instead of 10,003 bytes (48%)
+```
+
+The program carries the packed file and unpacks it when it needs it:
+
+```text
+use c64::prelude::*;
+
+c64::main!(start);
+
+static TITLE: Packed = Packed::new(include_bytes!("../data/title.koa.packed"));
+
+fn start() {
+    let room = mem::claim(TITLE.unpacked_len() as u16).into_slice(0);
+    Picture::new(TITLE.unpack(room)).show();
+}
+```
+
+The example [`small_sunset`](c64-crunch/examples/small_sunset.rs) does that, and [`crunch`](c64-crunch/src/lib.rs)
+tells more.
+
 ### A disk
 
 `cargo c64 build --d64` also makes `target/c64/my-game.d64`: a floppy disk with your program on
@@ -281,11 +308,13 @@ something in each: another colour, another speed, another tune.
 | ![record_shelf](c64-data/examples/record_shelf.png) | **[record_shelf](c64-data/examples/record_shelf.rs)**: a record collection as a database: sorted by artist, and you can search it. Pull the plug whenever you like. |
 | ![desk](c64-ui/examples/desk.png) | **[desk](c64-ui/examples/desk.rs)**: a desktop with menus, a window and questions, for programs that mean business. |
 | ![new_article](c64-ui/examples/new_article.png) | **[new_article](c64-ui/examples/new_article.rs)**: a form with text, a price, a date and a box to tick. Each field knows what belongs into it. |
+| ![shop](c64-ui/examples/shop.png) | **[shop](c64-ui/examples/shop.rs)**: articles and customers in a database on two drives, in lists and forms: sell, add, change, remove. |
 | ![sine_wave](c64-kernal/examples/sine_wave.png) | **[sine_wave](c64-kernal/examples/sine_wave.rs)**: numbers with decimals, calculated by the BASIC in the C64's ROM. |
 | ![two_colors](c64-irq/examples/two_colors.png) | **[two_colors](c64-irq/examples/two_colors.rs)**: two background colours at once, with a raster interrupt: the trick behind most C64 games. |
 | ![picture_and_text](c64-irq/examples/picture_and_text.png) | **[picture_and_text](c64-irq/examples/picture_and_text.rs)**: a picture of single dots above, text below. Adventure games look like this. |
 | ![scroll_text](c64/examples/scroll_text.png) | **[scroll_text](c64/examples/scroll_text.rs)**: a line of text that runs smoothly through the picture, as in every demo. |
 | ![sunset](c64-gfx/examples/sunset.png) | **[sunset](c64-gfx/examples/sunset.rs)**: a picture on the whole screen, painted by the compiler. Yours comes from a paint program. |
+| ![small_sunset](c64-crunch/examples/small_sunset.png) | **[small_sunset](c64-crunch/examples/small_sunset.rs)**: the same picture, packed on the PC: 763 bytes in the program instead of 10,003. |
 | ![chart](c64-gfx/examples/chart.png) | **[chart](c64-gfx/examples/chart.rs)**: a chart with numbers and names: lines, bars and text on a picture. |
 | ![cube](c64-gfx/examples/cube.png) | **[cube](c64-gfx/examples/cube.rs)**: a cube turns in space, without flicker. |
 | ![sea](c64-gfx/examples/sea.png) | **[sea](c64-gfx/examples/sea.rs)**: hundreds of waves move, and only one character changes. |
@@ -326,14 +355,15 @@ something in each: another colour, another speed, another tune.
 | [`c64-sys`](c64-sys/src/lib.rs) | The chips: graphics (`vic`), sound (`sid`), timers and ports (`cia`), the processor (`cpu`). |
 | [`c64-mem`](c64-mem/src/lib.rs) | Memory: which part is free, own characters and sprites, switching off the built-in ROMs. |
 | [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |
-| [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run`, `debug` and `test`. |
+| [`cargo-c64`](../cargo-c64/src/lib.rs) | The tool for your PC: `cargo c64 new`, `build`, `run`, `debug`, `test` and `pack`. |
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 | [`c64lib-common`](c64lib-common/src/lib.rs) | Characters and sprites drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
 | [`c64-iec`](c64-iec/src/lib.rs) | More from disk drives: directories, card indexes (relative files), single blocks, which drives there are, and programs that run inside a drive (`drive`). |
 | [`c64-data`](c64-data/src/lib.rs) | Databases on one to four disks: records, sorted and searched with indexes, safe against power cuts, import and export for spreadsheets (`data`). |
-| [`c64-ui`](c64-ui/src/lib.rs) | A desktop for business programs, with menus, questions and forms, for keyboard, joystick and mouse (`ui`). Lists are being built. It doesn't fit together with a database yet. |
+| [`c64-ui`](c64-ui/src/lib.rs) | A desktop for business programs, with menus, questions, forms and lists of a database's records, for keyboard, joystick and mouse (`ui`). |
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
+| [`c64-crunch`](c64-crunch/src/lib.rs) | Data packed on the PC with `cargo c64 pack`, often to half its size, and unpacked by the C64 when it is needed (`crunch`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |
 
@@ -341,4 +371,5 @@ Everything in the documentation is tested: each code block compiles, each exampl
 each template runs in VICE, and its picture must be the one you see above. Nothing has been tried on a real
 C64 yet.
 
-Licence: MIT or Apache-2.0, as you like. Your programs are yours.
+Licence: MIT or Apache-2.0, as you like. Your programs are yours. The packer in `cargo-c64` is a translation of
+Einar Saukas' ZX0 compressor and keeps its BSD-3 licence (`cargo-c64/LICENSE-ZX0`); `c64-crunch` unpacks the ZX0 format.

@@ -25,6 +25,7 @@ pub mod shrink;
 pub mod stack;
 pub mod testing;
 pub mod toolchain;
+pub mod zx0;
 
 /// Errors are sentences for the person at the keyboard: what is wrong, and what to do.
 pub type R<T> = Result<T, String>;

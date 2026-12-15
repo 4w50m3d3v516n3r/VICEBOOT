@@ -656,8 +656,21 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     screen's 1 KB as a `Memory<4>` for the database (also in `data_browse`). Pictures with typed keys: adding, selling,
     changing, removing, the customers' list and the form all work with four blocks. `stock` went down from 38,042 to 37,096
     bytes. Quick suite: 224 of 224.
-- [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
-  locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
+- [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch` (ADR 0060: crunch, then the loader,
+  then the effects).
+  - [x] **S8a resources** (2026-12-15): Codebase64 is now at `codebase.c64.org`, Bauer's VIC-II article at `cebix.net`,
+    Cadaver's articles still at `cadaver.github.io/rants/*.html` (only the index is gone), cc1541 gone from Bitbucket (not
+    needed). Licenses read in the sources: ZX0 and Bitfire BSD-3, TSCrunch Apache-2.0, Exomizer zlib-style, Spindle MIT;
+    Sparkle, Krill and Codebase64 state none (reading only). `docs/resources.md`.
+  - [x] **S8b `c64-crunch`** (2026-12-15, ADR 0060): `cargo c64 pack` packs a file in the ZX0 format (the reference's
+    optimal parser translated into `cargo-c64/src/zx0.rs`, BSD-3 notice in `cargo-c64/LICENSE-ZX0`); `Packed::new`
+    (checked by the compiler), `Packed::check` (6502, 406 bytes), `unpack` and `unpack_to` (6502, 396 bytes, written from
+    the format description). Tests: host `zx0` (6, also that the test files are current), `crunch_unpack` (noise, long
+    runs, a copy from 4,600 back, text; with interrupts; 64 damaged files, the two checks compared; speeds),
+    `crunch_fail`; example `small_sunset` (the sunset in 763 instead of 10,003 bytes, the same picture byte for byte).
+    Speeds: 18 to 99 cycles per byte (text is slowest). Not done: `cargo c64 build --crunch` (a program that unpacks
+    itself), Exomizer/TSCrunch as other formats. Not compared with the reference program's output (we don't run downloaded
+    code); the 6502 unpacker, written separately, is the second opinion. Quick suite: 227 of 227.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
   over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
 

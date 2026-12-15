@@ -562,6 +562,24 @@ real C64 yet.
   key's name at a fixed place instead of a buffer of the caller (+114), a function for the common part of `browse` that
   returned a large `Result` (+320); passing a 30-byte structure by reference instead of by value changed nothing. Measure each
   step (`.small.o` and the linker's "overflowed by"), and keep only what helps.
+- **Rust that walks data bit by bit is very slow on the 6502.** The check of packed data (`c64-crunch`, a `const fn` with a
+  reader struct, `Result`s and `match`es) took 1,680 cycles per packed byte and 2.8 KB; the same check in assembly
+  (`asm/check.s`) 7 to 120 cycles per unpacked byte and 406 bytes. A `const fn` that the compiler evaluates (`Packed::new`
+  in a `static`) costs nothing in the program; the same function called at run time costs all that. *Measured*
+  (`crunch_unpack`).
+- **Unpacking ZX0** (`c64-crunch/asm/unpack.s`, 396 bytes), cycles per unpacked byte: 18 for long runs, 22 for noise
+  (literals), 35 for copies from far back, 99 for text. Each block costs about 250 cycles besides its bytes (its bit, the
+  gamma codes, the place), and text has many short blocks. *Measured*, screen off, interrupts off.
+- **An error deep in subroutines can leave through the stack pointer of the beginning**: `TSX`/`STX` at the entry, and at
+  the error `LDX`/`TXS`/`RTS` returns from the whole routine (`check.s`). Several error codes in a row with `.byte $2C`
+  (`BIT abs` over the next `LDA #n`): it reads `$01A9` to `$05A9`, stack and screen, which is harmless; at `$DCxx` it
+  wouldn't be (a read of `$DC0D` clears the CIA's interrupts).
+- **A test that takes longer than its limit looks like a hang**: "timeout: no exit after 20000000 cycles". Run the program
+  in x64sc without `-limitcycles` and with `-sounddev dump`, and read the log from the SID record (register `$1F`): the
+  test had passed after 56 million cycles, and the next one failed. I had looked for an endless loop first. *Happened*
+  (`crunch_unpack`, 2026-12-15).
+- **Packing on the PC (ZX0's optimal parser) is slow for large files**: 28 s for 48 KB; with copies limited to 2,176
+  bytes back (`--quick`) 1.5 s and 4 to 10 % bigger. *Measured* (`cargo c64 pack`).
 - **Test programs in VICE can run side by side**: VICE counts the C64's cycles, so a busy PC makes a run slower but doesn't
   change what the program sees. All SDK cases on 12 threads: 7.8 instead of 21 minutes, the same 205 results; with the examples and
   picture tests side by side too, 5.5 minutes. What has to be separate is VICE's home and any file it writes. Pictures are only safe
