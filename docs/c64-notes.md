@@ -463,6 +463,10 @@ real C64 yet.
 - **A test program that is short of memory can declare its stack and have it measured**: `tests_small!(stack = 700; ..)`
   paints the free memory before the tests, looks afterwards how far the stack came, logs it ("stack used: 595 bytes (up to 32
   more)") and fails if it was more than declared. Without `stack =` it keeps 2 KB free. *Tested* (`data_browse`).
+- **An example that fits only with `cargo c64 build --small`** gets `required-features = ["small-examples"]` in its crate's
+  `Cargo.toml`, so `cargo build --examples` leaves it out, and xtask's `SMALL_ONLY` builds it with shrinking *and* without
+  error texts (`panic_immediate_abort`), in a target folder of its own (other features of `core`). With error texts the
+  program `stock` had 48,189 bytes and the start check stopped it ("must end below $CC00"), without them 39,257. *Tested*.
 - **While `c64::ui`'s desk is open, the text screen $0400-$07FF is free**: a test can keep `data::Memory<4>` there.
   *Tested* (`data_browse`).
 - **Border colours can't be read back**: compare pictures (`c64-rs/tests/examples`, ADR 0048). A picture shows one

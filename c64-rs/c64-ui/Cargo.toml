@@ -19,3 +19,11 @@ c64-sys.workspace = true
 [dev-dependencies]
 # For the programs in examples/.
 c64.workspace = true
+
+[features]
+# Examples that fit into the C64 only when built with `cargo c64 build --small`. xtask builds them so.
+small-examples = []
+
+[[example]]
+name = "stock"
+required-features = ["small-examples"]

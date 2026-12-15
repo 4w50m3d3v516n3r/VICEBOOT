@@ -28,13 +28,13 @@ use crate::{CaseResult, Results, selected};
 /// How long an example runs before its picture is taken: 2.3 s for the start of the
 /// C64, the rest for the program. Enough for most.
 const CYCLES: u32 = 9_000_000;
-const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000)];
+const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000), ("stock", 60_000_000)];
 /// With `--small`, programs are slower, and these show something that moves, blinks or counts, or how much memory is free.
 const OTHER_MOMENT: &[&str] = &[
     "address_book", "cube", "disk_list", "free_memory", "meteors", "music_box", "record_shelf", "scroll_text", "sea", "stable_split", "title_under_kernal", "two_colors", "waterfall",
 ];
 /// What somebody types (VICE's notation: `\\x0d` is RETURN).
-const TYPED: &[(&str, &str)] = &[("desk", "\\x0d\\x11"), ("your_name", "ada\\x0dx"), ("sound_board", "4"), ("record_shelf", "jarre\\x0d"), ("address_book", "60\\x0dada lovelace\\x0dlondon\\x0d3\\x0dgrace hopper\\x0dnew york\\x0d60\\x0d")];
+const TYPED: &[(&str, &str)] = &[("desk", "\\x0d\\x11"), ("your_name", "ada\\x0dx"), ("sound_board", "4"), ("record_shelf", "jarre\\x0d"), ("stock", "\\x11\\x11"), ("address_book", "60\\x0dada lovelace\\x0dlondon\\x0d3\\x0dgrace hopper\\x0dnew york\\x0d60\\x0d")];
 /// What somebody types in the templates.
 const TEMPLATE_KEYS: &[(&str, &str)] = &[("hello", "ada\\x0dx"), ("app", "amilk\\x0dabread\\x0ds")];
 /// The templates start from a disk in a real 1541's time, at 400 bytes per second.
@@ -44,6 +44,7 @@ const WITH_DISK: &[(&str, &[(&str, d64::Kind, usize)])] = &[
     ("start_counter", &[("other", d64::Kind::Prg, 3)]),
     ("address_book", &[]),
     ("record_shelf", &[]),
+    ("stock", &[]),
     ("disk_list", &[("space race", d64::Kind::Prg, 17_000), ("title picture", d64::Kind::Prg, 10_003), ("levels", d64::Kind::Seq, 4_100), ("letter to ada", d64::Kind::Seq, 1_300), ("high scores", d64::Kind::Seq, 50), ("my font", d64::Kind::Usr, 2_048)]),
 ];
 
@@ -77,14 +78,33 @@ pub fn examples() -> R<Vec<(String, PathBuf)>> {
     Ok(v.into_iter().collect())
 }
 
+/// Examples that fit into the C64 only as `cargo c64 build --small` makes them, with their crate. Its `Cargo.toml` gives them
+/// `required-features = ["small-examples"]`, so that the normal build leaves them out.
+const SMALL_ONLY: &[(&str, &str)] = &[("stock", "c64-ui")];
+
 fn build() -> R<()> {
-    crate::c64rs::cargo_build(&["--examples", "--workspace", "--exclude", "c64-tests"])
+    crate::c64rs::cargo_build(&["--examples", "--workspace", "--exclude", "c64-tests"])?;
+    for (name, package) in SMALL_ONLY {
+        let mut c = crate::mos::ensure()?.cargo();
+        c.current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", small_only_dir());
+        c.args(["build", "--release", "-p", package, "--example", name, "--features", "small-examples"]);
+        // As `cargo c64 build --small` (cargo-c64/src/project.rs): every error is a call of `abort`.
+        c.env("CARGO_UNSTABLE_BUILD_STD_FEATURES", "optimize_for_size,panic_immediate_abort");
+        cargo_c64::shrink::use_for(&mut c, &tool()?);
+        crate::util::run(&mut c)?;
+    }
+    Ok(())
+}
+
+/// Where they are built: other features of `core` than in the test programs' folders.
+fn small_only_dir() -> PathBuf {
+    cache().join("c64rs-target-small-only")
 }
 
 /// The finished program of an example.
 pub fn example(name: &str) -> R<PathBuf> {
     build()?;
-    Ok(target_dir().join("mos-unknown-none/release/examples").join(name))
+    Ok(prg(name))
 }
 
 /// Test programs whose result is a picture: `c64-rs/tests/examples/<name>.rs`, with a picture for
@@ -127,7 +147,8 @@ fn check_picture_test(name: &str, src: &Path, machine: &(&str, &[&str])) -> Resu
 }
 
 fn prg(name: &str) -> PathBuf {
-    target_dir().join("mos-unknown-none/release/examples").join(name)
+    let dir = if SMALL_ONLY.iter().any(|(n, _)| *n == name) { small_only_dir() } else { target_dir() };
+    dir.join("mos-unknown-none/release/examples").join(name)
 }
 
 pub struct Shown {

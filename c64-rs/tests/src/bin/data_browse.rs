@@ -1,5 +1,5 @@
 //! c64::ui with c64::data: a list of records in the window, moved with keys. The dark row must be the record that comes
-//! back. (How the rows look has no picture test yet: an example with a list doesn't fit into memory so far, PROGRESS.md.)
+//! back. (How the rows look, the picture of the example `stock` shows.)
 #![no_std]
 #![no_main]
 

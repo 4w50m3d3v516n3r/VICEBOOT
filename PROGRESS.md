@@ -629,8 +629,11 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     **A mistake of the compiler** made it fail first: llvm-mos gave the stack pointer a wrong value at the end of
     `Records::step` (docs/c64-notes.md). The function is written differently now, and every build and test run looks for
     the pattern (ADR 0058; owner question Q7: report it upstream?).
-    **Open:** the example `stock` (a shop's articles in a list, with `Memory<12>`) doesn't fit: 8 KB too big in the normal build
-    (`c64_data` 18 KB, `c64_ui` 13 KB of code). It waits in the scratchpad; the rows have no picture test until it fits.
+    Example `stock` (a shop's articles in a list, sell and remove by menu): the first program with a database and the desk. It
+    fits only as `cargo c64 build --small` makes it: 39,257 bytes, 8.7 KB free; normally 1.3 KB too big, and xtask's `--small`
+    (which keeps the error texts for the tests) 48 KB, which the start check stops. So xtask builds such examples like
+    `cargo c64 build --small` (`SMALL_ONLY`, `required-features = ["small-examples"]` in `c64-ui/Cargo.toml`). It needs
+    35 to 50 M cycles (1541 with the true drive); the case gives it 60 M.
     A quick suite of mine on 2026-12-15 failed 160 of 219 because I edited `c64-ui` while it ran (compile errors of unfinished
     code); it doesn't count and was run again.
     Found on the way: two errors of the 1541 that `c64-iec` didn't know, there since S7a (docs/c64-notes.md). It could read
