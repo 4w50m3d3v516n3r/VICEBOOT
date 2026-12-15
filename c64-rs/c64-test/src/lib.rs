@@ -317,7 +317,12 @@ const MIN_STACK: u16 = 2048;
 unsafe extern "C" {
     /// End of the program (llvm-mos link script).
     static __heap_start: u8;
+    /// The compiler's soft stack pointer, in the zero page.
+    static __rc0: u16;
 }
+
+/// What the free memory is filled with, to see how far the stack has come.
+const PAINT: u8 = 0xA5;
 
 /// Runs `tests` in order and ends the program: exit code 0 if all pass.
 /// `suite` names the program in the log.
@@ -350,18 +355,67 @@ static mut FORMAT: Option<fn(&mut Both, &core::panic::PanicInfo) -> fmt::Result>
 /// c64_test::run_small("calculating", &[Test { name: "adds", run: adds }]);
 /// ```
 pub fn run_small(suite: &str, tests: &[Test]) -> ! {
+    begin(suite, tests, MIN_STACK);
+    end(suite, all(tests))
+}
+
+/// [`run_small`] for a program that says how much stack it needs: [`tests_small!`] with `stack = n;`. Fewer than the usual
+/// 2,048 bytes are enough then, but the stack is measured: if it needed more, the program fails at its end.
+///
+/// ```ignore
+/// use c64_test::Test;
+/// fn adds() {
+///     assert!(2 + 2 == 4);
+/// }
+/// // tests_small!(stack = 600; adds) writes this for you.
+/// c64_test::run_with_stack("calculating", &[Test { name: "adds", run: adds }], 600);
+/// ```
+pub fn run_with_stack(suite: &str, tests: &[Test], stack: u16) -> ! {
+    let end_of_program = begin(suite, tests, stack);
+    // SAFETY: nothing uses the RAM between the program's end and the stack. 32 bytes of distance for this function's frame
+    // and the calls it makes now.
+    unsafe {
+        let top = read_volatile(core::ptr::addr_of!(__rc0)).wrapping_sub(32);
+        (end_of_program as *mut u8).write_bytes(PAINT, top.saturating_sub(end_of_program) as usize);
+    }
+    let number = all(tests);
+    let mut at = end_of_program;
+    // SAFETY: RAM below $D000.
+    while at < 0xD000 && unsafe { read_volatile(at as *const u8) } == PAINT {
+        at = at.wrapping_add(1);
+    }
+    let used = 0xD000u16.wrapping_sub(at);
+    log!("stack used: ");
+    Log::number(used);
+    log!(" bytes (up to 32 more)\n");
+    if used > stack {
+        panic!("the stack needed more than tests_small! says");
+    }
+    end(suite, number)
+}
+
+/// Writes the beginning into the log, and checks the room for the stack. Gives the end of the program.
+#[inline(never)]
+fn begin(suite: &str, tests: &[Test], stack: u16) -> u16 {
     log!("suite ");
     let _ = Log.write_str(suite);
     log!(": ");
     Log::number(tests.len() as u16);
     log!(" tests\n");
-    let room = 0xD000 - core::ptr::addr_of!(__heap_start) as u16;
-    if room < MIN_STACK {
+    let end = core::ptr::addr_of!(__heap_start) as u16;
+    let room = 0xD000u16.wrapping_sub(end);
+    if room < stack {
         log!("bytes left for the stack: ");
         Log::number(room);
         log!("\n");
         panic!("too few bytes left for the stack. Use assert!(a == b) for texts, not assert_eq!, or tests_small!, or make two test programs of this one");
     }
+    end
+}
+
+/// Runs the tests. Gives their number.
+#[inline(never)]
+fn all(tests: &[Test]) -> u8 {
     let mut number = 0;
     for t in tests {
         number += 1;
@@ -373,7 +427,12 @@ pub fn run_small(suite: &str, tests: &[Test]) -> ! {
         (t.run)();
         log!("ok\n");
     }
+    // SAFETY: as above.
     unsafe { CURRENT = (0, "") };
+    number
+}
+
+fn end(suite: &str, number: u8) -> ! {
     log!("suite ");
     let _ = Log.write_str(suite);
     log!(": all ");
@@ -425,8 +484,25 @@ macro_rules! tests {
 ///
 /// c64_test::tests_small!(adds);
 /// ```
+///
+/// A program that needs even more of the memory says how much stack it needs: then fewer than the usual 2,048 bytes are
+/// enough. The stack is measured, and the program fails at its end if it needed more. The log tells how much it was.
+///
+/// ```ignore
+/// fn adds() {
+///     assert!(2 + 2 == 4, "this C64 can't add");
+/// }
+///
+/// c64_test::tests_small!(stack = 1200; adds);
+/// ```
 #[macro_export]
 macro_rules! tests_small {
+    (stack = $stack:expr; $($t:ident),* $(,)?) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn main() -> i16 {
+            $crate::run_with_stack(env!("CARGO_CRATE_NAME"), &[$($crate::Test { name: stringify!($t), run: $t }),*], $stack)
+        }
+    };
     ($($t:ident),* $(,)?) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn main() -> i16 {
