@@ -731,8 +731,20 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     change (the patch took 15,900 cycles in the interrupt, its comment said 6,000): now written as 0 and acknowledged at
     the end. A program with FLI has about 28 KB: `aurora` with `{e}` in two `println!`s was 5 KB too big. Not tested: a
     real C64; IFLI and NUFLI (stretch goals) not done.
-  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8g** FLD and line crunch (Bauer 3.14.2, 3.14.4);
-    **S8h** VSP/DMA delay (with the crash risk documented), AGSP, hardware scrolling with colour RAM copy; **S8i** DYCP,
+  - [x] **S8g `c64-fx`: FLD and line crunch** (2026-12-15, ADR 0065, `docs/effects/fld.md`): `fx::fld(line, lines)` (a
+    gap: the loop reads `$D012` and writes YSCROLL = (line + 3) & 7, no exact cycle, no stable timer, sprites allowed),
+    `fx::line_crunch(line, rows)` (each row in one black line: YSCROLL fits until our cycle 6, a slide of N − 23 cycles
+    per line), `fx::line_crunch_late()`. Measured on PAL and both NTSC machines, the write moved cycle by cycle: 0 to 11
+    crunch, −1 gives a gap, 12 and later an ordinary row. Picture tests `fx_fld` (6 rows crunched, two gaps) and
+    `fx_crunch` (20 rows: the loop's controls, one cycle short or long, both fail), checked line by line in VICE's raw
+    frame. Test `fx_fld` (three machines, 6 tests): YSCROLL after gap and crunch, the mode back after the crunch, the
+    next entry at most 5 lines late, a crunch not at a row's first line does nothing, a gap changed in each of 40
+    pictures, time left with a 150-line gap 483 ‰ (PAL) / 377 / 374 ‰ (NTSC), counted 507 / 409. Examples `bounce`
+    (two gaps adding up to 40 lines: the logo bounces, the text stays) and `roll` (crunch plus YSCROLL: the screen
+    rolls up 0 to 161 lines and back, a gap hides what lies beyond the 1000 characters). Found on the way: a lead of 4
+    lines made the gap a row late (now 8, as the other direct entries); a crunch and a gap can't follow each other
+    directly in a table (8 lines of lead); my first period test (2 rows) couldn't fail. Not tested: a real C64.
+  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8h** VSP/DMA delay (with the crash risk documented), AGSP, hardware scrolling with colour RAM copy; **S8i** DYCP,
     DYSP, sine scroller, tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).

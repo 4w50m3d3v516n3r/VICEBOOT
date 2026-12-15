@@ -46,6 +46,18 @@
 //! # }
 //! ```
 //!
+//! And the VIC begins a row of text wherever the vertical scrolling tells it to: [`fld`] opens a gap of
+//! lines in which it begins none, so everything below moves down; [`line_crunch`] squeezes rows into one
+//! line each, so everything below moves up. Not a byte moves in memory.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! // 20 empty lines above the text, and the scrolling put back for the next picture.
+//! static TABLE: [Raster; 2] = [fx::fld(51, 20), copper::scroll_y(258, 3)];
+//! irq::start_stable_timer(); // for scroll_y
+//! irq::set_rasters(&TABLE);
+//! ```
+//!
 //! Each effect is an entry of a raster table ([`c64_irq::Raster`]); its 6502 code waits for its
 //! clock cycle by itself. How each one works, with the cycles counted: `docs/effects/` in the
 //! repository.
@@ -62,8 +74,10 @@
 
 use c64_irq::Raster;
 
+mod fld;
 mod fli;
 mod multiplexer;
+pub use fld::{fld, line_crunch, line_crunch_late};
 pub use fli::{Fli, FliKind, fli, fli_late};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
 

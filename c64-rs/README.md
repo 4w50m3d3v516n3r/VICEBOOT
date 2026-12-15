@@ -206,9 +206,16 @@ static TABLE: [Raster; 1] = [fx::fli()];
 fx::Fli::new(file).show();
 ```
 
+And rows of text that move without moving a byte: `fx::fld` opens a gap in which the VIC begins no
+row, `fx::line_crunch` squeezes rows into one line each.
+
+```text
+static TABLE: [Raster; 2] = [fx::fld(51, 20), copper::scroll_y(258, 3)];
+```
+
 How each trick works, with every cycle counted, is in [`docs/effects`](../docs/effects/borders.md)
 ([borders](../docs/effects/borders.md), [multiplexer](../docs/effects/multiplexer.md),
-[FLI](../docs/effects/fli.md)).
+[FLI](../docs/effects/fli.md), [FLD and line crunch](../docs/effects/fld.md)).
 
 ### A disk
 
@@ -362,6 +369,8 @@ something in each: another colour, another speed, another tune.
 | ![no_borders](c64-fx/examples/no_borders.png) | **[no_borders](c64-fx/examples/no_borders.rs)**: balls fly through the border below and above the text, from one edge of the picture to the other. |
 | ![swarm](c64-fx/examples/swarm.png) | **[swarm](c64-fx/examples/swarm.rs)**: 32 balls on the VIC's 8 sprites. Where too many meet on the same lines, you see them flicker. |
 | ![aurora](c64-fx/examples/aurora.png) | **[aurora](c64-fx/examples/aurora.rs)**: northern lights over a lake, an FLI picture with other colours in every line, loaded with the IRQ loader. |
+| ![bounce](c64-fx/examples/bounce.png) | **[bounce](c64-fx/examples/bounce.rs)**: a logo bounces on a gap of empty lines, and the text below it stands still. |
+| ![roll](c64-fx/examples/roll.png) | **[roll](c64-fx/examples/roll.rs)**: the screen rolls up line by line and back, without a byte moving. |
 | ![fast_picture](c64-loader/examples/fast_picture.png) | **[fast_picture](c64-loader/examples/fast_picture.rs)**: the same picture again, loaded from disk while an interrupt paints stripes into the border. |
 | ![chart](c64-gfx/examples/chart.png) | **[chart](c64-gfx/examples/chart.rs)**: a chart with numbers and names: lines, bars and text on a picture. |
 | ![cube](c64-gfx/examples/cube.png) | **[cube](c64-gfx/examples/cube.rs)**: a cube turns in space, without flicker. |
@@ -412,7 +421,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64-crunch`](c64-crunch/src/lib.rs) | Data packed on the PC with `cargo c64 pack`, often to half its size, and unpacked by the C64 when it is needed (`crunch`). |
-| [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures (`fx`). |
+| [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures, FLD and line crunch (`fx`). |
 | [`c64-loader`](c64-loader/src/lib.rs) | Files from a 1541, 1570 or 1571 more than twice as fast as the ROM, while interrupts go on (`loader`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |

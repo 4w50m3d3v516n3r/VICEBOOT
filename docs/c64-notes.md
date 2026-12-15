@@ -116,6 +116,22 @@ real C64 yet.
 - **The VIC's bank 3 is the FLI files' bank 1 plus `$8000`**: FLI Graph's `$3B00` file would lie at `$BB00` with the
   screens at `$C000` and the bitmap at `$E000`. Only `$D000`–`$DFFF`, under the chips, keeps a plain loader from putting it
   there directly. *Read* (codebase64's format list, ADR 0064).
+- **The bad line condition counts in every cycle** (VICE `check_badline`, Bauer 3.7.1): true in any cycle puts the VIC
+  in display state; in cycle 11 it asks for the bus, in 13 it sets RC = 0. So a YSCROLL that fits a line in cycles 0 to
+  11 and not after it **crunches** the line (display state, no new row, VCBASE + 40), one that fits from cycle 12 makes an
+  ordinary row, and a value that fits only in the line before makes nothing. *Tested* on all three machines, the write
+  moved cycle by cycle (`fx_crunch`, ADR 0065).
+- **An FLD gap needs no exact cycle**: write YSCROLL = (line + 3) & 7 at least once a line, read from `$D012`; it fits
+  neither this line nor the next two. Only the first write must come before the gap's first line begins: a value that
+  fits it for one cycle is a crunch, not a gap. *Tested* (`fx_fld`, picture tests on three machines).
+- **A direct entry needs its 8 lines of lead even when it doesn't wait for a cycle.** With 4, `fx::fld`'s routine
+  arrived after the bad line it had to prevent: the gap came one row late. *Measured* (picture test `fx_fld`).
+- **A slide proves a loop's length only if the loop runs long enough to leave its window.** The crunch's window is 12
+  cycles: 2 crunched rows looked right with any loop; 20 rows fail with one cycle more or less per line (after 6 or 7
+  lines). Write the test that the control can fail. *Tested* (`fx_crunch` with both controls).
+- **The VIC's idle byte sits at the end of its bank**: `$3FFF` in bank 0 lies inside most test programs (they end
+  above `$4000`); the picture test switched to bank 2 (screen `$8400`, ROM characters at `$9000`, idle byte `$BFFF`).
+  *Seen* (`fx_fld` stopped on its own assertion first).
 
 ## SID
 
