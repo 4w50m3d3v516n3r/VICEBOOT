@@ -132,6 +132,28 @@ real C64 yet.
 - **The VIC's idle byte sits at the end of its bank**: `$3FFF` in bank 0 lies inside most test programs (they end
   above `$4000`); the picture test switched to bank 2 (screen `$8400`, ROM characters at `$9000`, idle byte `$BFFF`).
   *Seen* (`fx_fld` stopped on its own assertion first).
+- **VSP (DMA delay): a write that makes the line a bad line in our cycle 14 + k begins the screen at 39 − k**; cycle 53
+  gives 0 (display state, nothing read), 54 and later nothing. After the write the processor always goes on in cycle 54.
+  *Tested* on all three machines, all 25 rows character by character, also across the wrap after 1023 (`fx_vsp`, ADR 0066).
+- **VSP corrupts RAM on some machines, and VICE shows it with `-VICIIvspbug`**: only the bytes at `$xx07`, `$xx0F` ...
+  `$xxFF` of each page, taking bits of each other (Åkesson, "Safe VSP"). VICE picks safe "channels" (old YSCROLL xor
+  new) per power-on; with `-seed 1` to `6` our VSP (channel 1) ran on four emulated machines and **stopped after 6 and
+  22 pictures on the other two**. Its log line `VSP Bug: Line: 2/50  Cycle: 41  Channel: 1` counts cycles from 1.
+  *Measured* (picture test `fx_vsp`, ADR 0066). A per-run `-seed` is the knob; a fixed seed in a script hides it.
+- **AGSP: VSP must be the last line before the first row.** Its old mode comes back in cycle 59, but the VIC decides
+  "row over?" in 58 while YSCROLL still fits: display state stays, RC goes 7 → 0, and the next 7 lines are a row. A
+  crunch after a VSP line moved the screen by `max(1, r − 7)` rows instead of `r`. *Measured* (picture test
+  `fx_agsp`, first version).
+- **A start that is a multiple of 40 needs no VSP**: the crunch alone gets there, and the VSP write can be one that fits
+  no line. VICE with `-VICIIvspbug` logs no VSP line for AGSP starts 0 and 40. *Measured* (ADR 0066).
+- **The AGSP entry needs its lead for line 48**: the last picture may have left YSCROLL at 0, so line 48 is a bad line
+  unless the gap writes first. Its preparation takes about 4 lines (a first version with 8 lines of lead arrived late:
+  the band showed rows). With 14 the entry runs from line 37 and the gap's first read comes in line 41, 6 lines to
+  spare. *Measured* (CPU history in VICE's monitor).
+- **With AGSP, 22 rows are visible, not 21**: row 21 begins at line 243 + fine and shows for fine 0 to 3, also with
+  24 rows. A program that writes only 21 rows' edges shows stale cells there. *Seen* (`wander`, first version). With
+  25 rows and fine 5 to 7, row 21 would begin at 248 to 250, where no row can begin: the idle byte shows until the border
+  at 251; 24 rows hide that. *Derived* (bad lines only from 48 to 247).
 
 ## SID
 

@@ -141,7 +141,9 @@ never copied: we write our own from understanding (SPEC §6).
 | What | Source | License | Use |
 |---|---|---|---|
 | Codebase64 wiki | https://codebase.c64.org/ (200; its own pages name it Codebase64, DokuWiki) | **none stated** for the code | Reading only |
-| VIC-II article, Christian Bauer | https://cebix.net/VIC-Article.txt (200, the author's own site; also https://ist.uwaterloo.ca/~schepers/MJK/ascii/VIC-Article.txt) | **none stated** | Reading only: timing, bad lines, borders, sprites, FLI (3.7.2, 3.14.3, 3.14.6) |
+| VIC-II article, Christian Bauer | https://cebix.net/VIC-Article.txt (200, the author's own site; also https://ist.uwaterloo.ca/~schepers/MJK/ascii/VIC-Article.txt) | **none stated** | Reading only: timing, bad lines, borders, sprites, FLI, DMA delay (3.7.2, 3.14.3, 3.14.6) |
+| Safe VSP, Linus Åkesson (2013) | https://linusakesson.net/scene/safevsp/index.php (200, checked 2026-12-15) | **none stated** | Facts only: why VSP corrupts the bytes at `$xx07` ... `$xxFF`, and how demos protect them (`docs/effects/vsp.md`, ADR 0066) |
+| VSP Lab V1.1, lft (Linus Åkesson, 2013) | https://csdb.dk/release/?id=120810 (200, checked 2026-12-15) | **none stated** | Not used, not run; its page and users' comments read: errors differ per machine and power-on |
 | C64 graphics file formats, "c64 grafix files specs list v0.03" by groepaz/hitmen | https://codebase.c64.org/doku.php?id=base:c64_grafix_files_specs_list_v0.03 (200, checked 2026-12-15) | **none stated** | Facts only: the layouts of FLI Graph 2.2 (`.bml`) and AFLI-editor 2.0 (`.afl`) that `fx::Fli` reads (ADR 0064); no code taken |
 | Sprite multiplexing, Cadaver (Lasse Öörni) | https://cadaver.github.io/rants/sprite.html (200; the index `/rants/` is 404) | **none stated** | Reading only |
 | c64gameframework, Cadaver | https://github.com/cadaver/c64gameframework (200) | MIT text, "Copyright (c) 2018-2026 Lasse Öörni" | Reference (multiplexer, loader) |

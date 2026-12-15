@@ -58,6 +58,19 @@
 //! irq::set_rasters(&TABLE);
 //! ```
 //!
+//! And if a row begins in the middle of a line, the VIC reads fewer characters in it: [`vsp`] lets
+//! the screen begin further on, sideways, and [`agsp`] at any of its 1024 characters, with a crunch,
+//! a gap and VSP together: scrolling in every direction without copying the screen. **On some C64s
+//! VSP corrupts memory** (`docs/effects/vsp.md`): a risk for demos, not for data that must survive.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! // The screen begins at its 517th character, the first row at line 76.
+//! static TABLE: [Raster; 1] = [fx::agsp(517, 1)];
+//! irq::start_stable_timer();
+//! irq::set_rasters(&TABLE);
+//! ```
+//!
 //! Each effect is an entry of a raster table ([`c64_irq::Raster`]); its 6502 code waits for its
 //! clock cycle by itself. How each one works, with the cycles counted: `docs/effects/` in the
 //! repository.
@@ -74,9 +87,13 @@
 
 use c64_irq::Raster;
 
+mod agsp;
 mod fld;
 mod fli;
 mod multiplexer;
+mod vsp;
+pub use agsp::{AGSP_FIRST_LINE, agsp, agsp_late};
+pub use vsp::{vsp, vsp_late};
 pub use fld::{fld, line_crunch, line_crunch_late};
 pub use fli::{Fli, FliKind, fli, fli_late};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};

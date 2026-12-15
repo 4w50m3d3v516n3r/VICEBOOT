@@ -744,7 +744,19 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     rolls up 0 to 161 lines and back, a gap hides what lies beyond the 1000 characters). Found on the way: a lead of 4
     lines made the gap a row late (now 8, as the other direct entries); a crunch and a gap can't follow each other
     directly in a table (8 lines of lead); my first period test (2 rows) couldn't fail. Not tested: a real C64.
-  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8h** VSP/DMA delay (with the crash risk documented), AGSP, hardware scrolling with colour RAM copy; **S8i** DYCP,
+  - [x] **S8h `c64-fx`: VSP and AGSP** (2026-12-15, ADR 0066, `docs/effects/vsp.md`, `agsp.md`): `fx::vsp(chars)`
+    (DMA delay in the line above the first row, written in our cycle 53 − chars; measured: 14 + k gives 39 − k, 53 gives
+    0, 54 nothing) and `fx::agsp(start, fine)` (gap, crunch, VSP in one routine, first row at 75 + fine; a start that
+    is a multiple of 40 does no VSP), `vsp_late`, `agsp_late`. Picture tests `fx_vsp` (start 13) and `fx_agsp` (517, fine
+    1): measured on the three machines character by character, AGSP for 7 starts and 6 fine values with a test screen
+    that only one start fits. Test `fx_vsp` (three machines, 6 tests): modes left, YSCROLL 0 does nothing, AGSP's
+    YSCROLL for 64 changing pictures, time left 855 ‰ (PAL) / 825 / 824 ‰ (NTSC), counted 865 / 838. Example `wander`
+    (a 64 × 64 world, smooth in both directions, edges written after each picture). **The VSP risk** is documented in
+    the API, crate docs, README and `vsp.md` (Åkesson's "Safe VSP"): with `-VICIIvspbug`, two of six emulated machines
+    stopped our VSP after 6 and 22 pictures. Found on the way: VSP must be AGSP's last line (first version: a crunch
+    after it moved `max(1, r − 7)` rows); AGSP needs 14 lines of lead (line 48 must not become a bad line); the camera
+    of `wander` first jumped 2 characters at once, and its 22nd row was unwritten. Not tested: a real C64.
+  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8h** (rest) a `docs/effects` page for the hardware scrolling with colour RAM copy (`tiles::View`); **S8i** DYCP,
     DYSP, sine scroller, tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).
