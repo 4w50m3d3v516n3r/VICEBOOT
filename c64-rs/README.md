@@ -69,20 +69,30 @@ There are four templates to begin with. Each is a complete program in one file,
 
 ```text
 Memory:
-  $0801-$4EFD  18,173  your program, with its texts and tables
-  $4EFE-$4F92     149  variables
-  $4F93-$CBFF  31,853  free (mem::claim gives you some of it)
+  $0801-$4F75  18,293  your program, with its texts and tables
+  $4F76-$500A     149  variables
+  $500B-$CBFF  31,733  free (mem::claim gives you some of it)
   $CC00-$CFFF   1,024  stack: the local variables of your functions
   $D000-$DFFF   4,096  the chips: picture, sound, keyboard
   $E000-$FFFF   8,192  KERNAL: the C64's built-in routines
+  Stack: up to 279 bytes deep; the largest local variables on that way: my_game::start 66, core::fmt::num::imp::fmt_u32 49, core::fmt::write 29
+  Zero page (the fastest memory): 0 of 110 bytes used
 
 What takes the space (bytes):
    6,566  ########################  core: Rust's core: printing numbers, error messages
-   3,738  ##############            my_game: your code, with the small functions it uses
+   3,495  #############             my_game: your code, with the small functions it uses
 ```
 
 That is the whole C64, all 64 KB of it, and your place in it. If a program gets too big, the
 tool says so, and the second list shows where to look.
+
+**The stack** is where your functions keep their local variables while they run. It begins at
+`$CFFF` and grows down, towards your variables, and nothing on the C64 stops it there. So `build`
+looks through the finished program, follows every call from the start, and adds up the local
+variables along the deepest way: here 279 bytes. If that way could reach your variables (or the
+memory that `mem::claim` gives), it warns before the program ever runs, and names the functions
+with the largest local variables. A big array inside a function is the usual cause; in a `static`
+the linker counts it, and says so if it doesn't fit.
 
 **Not enough?** Under the KERNAL, the C64's built-in routines, lie another 8 KB of memory. A game
 that switches the KERNAL off can put tables and functions there:

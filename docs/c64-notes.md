@@ -208,7 +208,8 @@ real C64 yet.
   at it. Only a list of all 18 cases showed what they have in common (15 of them: the last block of a track). *Happened*.
 - **A program that is too big doesn't always say so.** The linker only knows that it ends below `$CC00`. Two databases of 47 KB
   then overwrote their own variables with the stack, and said "drives have the numbers 8 to 30". Nonsense errors in a big program:
-  look at `__heap_start` first. *Happened*.
+  look at `__heap_start` first. *Happened*. Since ADR 0059 `cargo c64 build` adds up the frames along the deepest way and warns
+  (see "rust-mos and llvm-mos").
 - **60 good runs don't prove a cure** for something that happens once in 50. *Happened*: I had already reported the first cure
   as complete. For rare errors, find out what happens in a failed run, and make it happen more often.
 - **Opening a relative file without saying its type works** (`OPEN 2,8,2,"NAME"`): the drive takes the size from the
@@ -416,6 +417,21 @@ real C64 yet.
 - **An overflow check costs about 20 bytes at its place**, 12 of them a `Location` in `.data.rel.ro`. But switching them off
   made `.text` of `data_browse` 1.8 KB *bigger*: the compiler then inlined other things. Look at the list of functions by
   size, don't guess. *Measured*.
+- **The compiler tells each function's stack frame**: `-Z emit-stack-sizes` (on in `c64-rs/.cargo/config.toml`) writes the
+  section `.stack_sizes`, a 2-byte address and the size as ULEB128 per function (`llvm-readobj --stack-sizes` reads the address
+  as 4 bytes and shows nonsense). The section isn't loaded: 158 of 158 programs byte for byte the same with and without it.
+  Assembly has no entry. *Tested* (ADR 0059).
+- **How compiled code calls, as seen in the machine code**: a frame is `CLC; LDA $02; ADC #lo; STA $02; LDA $03; ADC #hi;
+  STA $03` with a negative number (main of `record_shelf`: 3,388 bytes). A call through a pointer is `JSR __call_indir` with the
+  address in `__rc18/19` (`__call_indir` is a `JMP ($14)`); `JMP (__rc2)` in compiled code is the jump table of a `match`. The
+  start-up code is one piece per step without sizes, each running on into the next (`_start`, `__do_init_stack`,
+  `__do_zero_bss`, ..., `JSR main`). Function addresses as arguments: `LDX #<f; STX __rc2; LDX #>f; STX __rc3`, the two
+  immediate loads right after each other. *Read* in the disassembly, used by `cargo-c64/src/stack.rs`.
+- **Where the stack goes deepest is often a panic**: the bound for `data_browse` is 777 bytes, measured 595; the difference is
+  the error message that an overflow check deep down could print. *Measured* (ADR 0059). A test program with three frames of
+  300, 400 and 500 bytes measured 1,228, exactly what the analysis says (`stack_measured`).
+- **"Every function whose address is taken" is far too many for a pointer call**: it let a KERNAL call "call" a test, and
+  named 152 of 157 programs recursive. Per call: the tables, and what is loaded on the way to it. *Measured* (ADR 0059).
 - **`#[inline(never)]` on a big function called from several generic ones** (`menu_input`, `pull_down`) leaves its code
   there once instead of in each. *Measured*: the list in `c64::ui` went from 3.6 to 2.5 KB with that and smaller steps.
 

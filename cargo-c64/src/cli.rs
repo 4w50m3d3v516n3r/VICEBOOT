@@ -236,6 +236,7 @@ fn cmd_run(r: &RunArgs, debug: bool) -> R<()> {
         println!("\n{}", p.report.text(&p.name.replace('-', "_")));
         return Err(problem);
     }
+    warn(p);
     let disk = if r.build.d64 || (!r.prg && !project.files.is_empty()) { Some(project.disk(p)?.0) } else { None };
     let file = disk.as_ref().unwrap_or(&p.prg);
     let slow = if disk.is_some() { ". It comes from the disk, which takes a while" } else { "" };
@@ -296,6 +297,7 @@ fn cmd_test(t: &TestArgs) -> R<()> {
     let mut failed = Vec::new();
     for p in &programs {
         println!("\n{} ({} bytes)", p.name, thousands(p.data.len() as u32));
+        warn(p);
         let r = match p.report.problem() {
             Some(e) => Err(e),
             None => {
@@ -328,6 +330,13 @@ fn cmd_test(t: &TestArgs) -> R<()> {
     }
 }
 
+/// What the report warns about (the stack), on the screen; the program is built and starts all the same.
+fn warn(p: &Program) {
+    if let Some(w) = p.report.warning() {
+        eprintln!("\nwarning: {w}\n");
+    }
+}
+
 /// The report, and the disk if wanted.
 fn show(project: &Project, p: &Program, d64: bool) -> R<()> {
     println!("\n{}: {} bytes\n\nMemory:", p.name, thousands(p.data.len() as u32));
@@ -335,6 +344,7 @@ fn show(project: &Project, p: &Program, d64: bool) -> R<()> {
     if let Some(problem) = p.report.problem() {
         return Err(problem);
     }
+    warn(p);
     println!("Program: {}", p.prg.display());
     if d64 {
         let (path, free) = project.disk(p)?;

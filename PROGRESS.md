@@ -640,9 +640,14 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     an **old record** right after writing it, and with small records lose one; and, rarely, **a block was never written**,
     because the drive's ROM calculates wrong in decimal mode. `Records::write` now waits until the block is on the disk, and
     repeats it if not (`iec_records_again`, `iec_records_pairs`, `iec_records_decimal`). No real drive was tried.
-    **Open:** a program can be so big that its stack overwrites its variables, and neither the linker nor the program says so
-    (docs/c64-notes.md). `cargo c64 build` should warn.
-    **Missing:** lists, the demo program, and the memory for it.
+    How deep the stack can get (2026-12-15, ADR 0059): `cargo c64 build` adds up the frames that the compiler writes into
+    the program (`-Z emit-stack-sizes`, no byte of any program changes) along the deepest way of calls, shows it in the report,
+    and warns when it could reach the variables, or the memory `mem::claim` gives. Calls through pointers count with what
+    they can reach; recursion is named. Test `stack_measured`: 1,228 bytes measured, 1,228 by the analysis (728 without
+    following pointers: then the case fails, as it must); every program that measures its stack is compared (`data_browse`:
+    595 measured, at most 777). Every example must build without the warning. Deepest now: `record_shelf`, 3,734 of 3,760
+    bytes of room. Not counted: the processor's own stack in page 1. Quick suite: 222 of 222.
+    **Missing:** the demo program (two drives), and the memory for it.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

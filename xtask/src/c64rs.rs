@@ -342,6 +342,43 @@ fn judge(name: &str, r: &Run) -> Result<String, String> {
     }
 }
 
+/// The program's `.elf`, read, with what cargo-c64/src/stack.rs finds in it.
+fn analysed(prg: &Path) -> R<(cargo_c64::elf::Elf, cargo_c64::stack::Stack)> {
+    let data = std::fs::read(prg).map_err(|e| format!("{}: {e}", prg.display()))?;
+    let elf = cargo_c64::project::find_elf(prg, &data).ok_or_else(|| format!("no .elf file beside {}", prg.display()))?;
+    let bytes = std::fs::read(&elf).map_err(|e| format!("{}: {e}", elf.display()))?;
+    let parsed = cargo_c64::elf::Elf::parse(&bytes)?;
+    let stack = cargo_c64::stack::deepest(&parsed, &bytes).ok_or("the program has no frame sizes (-Z emit-stack-sizes)")?;
+    Ok((parsed, stack))
+}
+
+/// What `cargo c64 build` would warn about the stack of a program built by xtask (cargo-c64/src/stack.rs), as an error.
+pub fn stack_warning(prg: &Path) -> R<()> {
+    let (elf, stack) = analysed(prg)?;
+    let mut report = cargo_c64::report::Report::new(&elf, "program", &[])?;
+    report.stack = Some(stack);
+    report.warning().map_or(Ok(()), |w| Err(format!("cargo c64 build would warn: {w}")))
+}
+
+/// A program that measured its stack (`tests_small!(stack = ..)` logs "stack used: N bytes") against what `cargo c64
+/// build` finds before it runs (cargo-c64/src/stack.rs): the measurement may never be more. It can be up to 32 bytes too
+/// high (c64_test leaves them unpainted below its own frame). `stack_measured`, built for it, must come close, too: the
+/// analysis may add only what the program could, but didn't, call (a panic's message from the deepest place).
+fn stack_against_analysis(name: &str, prg: &Path, log: &str) -> Result<String, String> {
+    let Some(used) = log.lines().find_map(|l| l.strip_prefix("stack used: ")?.split(' ').next()?.parse::<u32>().ok()) else {
+        return Ok(String::new());
+    };
+    let (_, s) = analysed(prg)?;
+    let way = || s.path.iter().map(|p| format!("{} {}", p.0, p.1)).collect::<Vec<_>>().join(" > ");
+    if used > s.deepest + 32 {
+        return Err(format!("the stack measured {used} bytes, the analysis says at most {}: {}", s.deepest, way()));
+    }
+    if name == "stack_measured" && s.deepest > used + 64 {
+        return Err(format!("the analysis says {} bytes, {} more than measured ({used}): {}", s.deepest, s.deepest - used, way()));
+    }
+    Ok(format!("; stack {used} bytes measured, at most {} by the analysis", s.deepest))
+}
+
 /// The public functions and registers in one source file: `pub fn`
 /// (also `const`/`unsafe`) and `pub const NAME: <register type>`.
 fn api_items(src: &str) -> Vec<(usize, String)> {
@@ -457,7 +494,7 @@ pub fn suite(results: &mut Results) {
     let done = side_by_side(&jobs, |j| last_time(&format!("c64rs-{}", j.0)), |(run, n, prg, video)| {
         let name = format!("c64rs-{run}");
         let r = crate::timing::time(crate::timing::Phase::Host, &name, || run_with(vice()?, prg, run, video));
-        let (ok, detail) = match r.as_ref().map(|r| judge(n, r)) {
+        let (ok, detail) = match r.as_ref().map(|r| judge(n, r).and_then(|d| Ok(d + &stack_against_analysis(n, prg, &r.log)?))) {
             Ok(Ok(d)) => (true, d),
             Ok(Err(d)) => (false, d),
             Err(e) => (false, e.clone()),

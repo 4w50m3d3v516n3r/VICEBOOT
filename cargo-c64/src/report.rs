@@ -5,6 +5,7 @@ use std::fmt::Write;
 
 use crate::R;
 use crate::elf::Elf;
+use crate::stack::Stack;
 
 /// Programs may use the memory up to here; behind it are the chips.
 const TOP: u32 = 0xD000;
@@ -30,6 +31,10 @@ pub struct Report {
     pub zero_page: u32,
     /// Bytes per origin, largest first.
     pub parts: Vec<(String, u32)>,
+    /// How deep the stack can get (`crate::stack`); None if the program has no frame sizes.
+    pub stack: Option<Stack>,
+    /// The program can claim memory (`mem::claim`), which leaves [`STACK`] bytes for the stack.
+    pub claims: bool,
 }
 
 /// The crate a function comes from, by its name in the `.elf`: `_ZN`, then the parts of its
@@ -97,7 +102,44 @@ impl Report {
         }
         let mut parts: Vec<(String, u32)> = parts.into_iter().filter(|(_, n)| *n > 0).collect();
         parts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        Ok(Report { program: (start, file_end), end, high, zero_page: in_memory(true).map(|s| s.size).sum(), parts })
+        // `mem::claim` keeps its place in `LOW_AT`: without it the program claims nothing.
+        let claims = elf.symbols.iter().any(|s| s.name.contains("7c64_mem5arena6LOW_AT"));
+        Ok(Report { program: (start, file_end), end, high, zero_page: in_memory(true).map(|s| s.size).sum(), parts, stack: None, claims })
+    }
+
+    /// When the stack can get so deep that it overwrites something, what to do about it. Not an error: it is the
+    /// deepest the program *could* go (`crate::stack`).
+    pub fn warning(&self) -> Option<String> {
+        let s = self.stack.as_ref()?;
+        let room = s.top.saturating_sub(self.end);
+        let largest = largest(s);
+        let pointer = if s.guessed {
+            " (A call through a function pointer is on that way; it was counted with the deepest function it could reach.)"
+        } else {
+            ""
+        };
+        if s.deepest > room {
+            return Some(format!(
+                "the stack can grow to {} bytes, but between the end of the variables (${:04X}) and ${:04X} there are only {}: \
+                 it would overwrite them, and the program would go wrong somewhere else, later. The largest local variables on \
+                 that way: {largest}. Make them smaller, or put large arrays into a `static`: then the linker counts them, and \
+                 says so if they don't fit{pointer}",
+                thousands(s.deepest),
+                self.end,
+                s.top,
+                thousands(room)
+            ));
+        }
+        (self.claims && s.deepest > STACK).then(|| {
+            format!(
+                "the stack can grow to {} bytes, but mem::claim() leaves only {} for it: memory that is claimed up to the end \
+                 would be overwritten. Claim at most mem::free_low() - {} bytes, or make the largest local variables on that \
+                 way smaller: {largest}{pointer}",
+                thousands(s.deepest),
+                thousands(STACK),
+                thousands(s.deepest - STACK)
+            )
+        })
     }
 
     /// What is too big, if something is.
@@ -126,8 +168,10 @@ impl Report {
         };
         line(start, file_end, "your program, with its texts and tables");
         line(file_end, self.end, "variables");
-        line(self.end, limit, "free (mem::claim gives you some of it)");
-        line(self.end.max(limit), TOP, "stack: the local variables of your functions");
+        // The stack as deep as it can get, at least what mem::claim leaves for it.
+        let from = TOP.saturating_sub(self.stack.as_ref().map_or(0, |s| s.deepest)).min(limit);
+        line(self.end, from, "free (mem::claim gives you some of it)");
+        line(self.end.max(from), TOP, "stack: the local variables of your functions");
         line(TOP, HIGH, "the chips: picture, sound, keyboard");
         if self.high > 0 {
             line(HIGH, HIGH + self.high, "more of your program: mem::under_kernal!");
@@ -135,6 +179,12 @@ impl Report {
             line(VECTORS, 0x10000, "where the processor finds the interrupt handlers");
         } else {
             line(HIGH, 0x10000, "KERNAL: the C64's built-in routines");
+        }
+        if let Some(s) = &self.stack {
+            let _ = writeln!(t, "  Stack: up to {} bytes deep; the largest local variables on that way: {}", thousands(s.deepest), largest(s));
+            if let Some(f) = &s.recursive {
+                let _ = writeln!(t, "  {f} calls itself (or through others): each time, the stack gets deeper by that much");
+            }
         }
         let _ = writeln!(t, "  Zero page (the fastest memory): {} of {} bytes used", self.zero_page, ZERO_PAGE.1 - ZERO_PAGE.0);
         let _ = writeln!(t, "\nWhat takes the space (bytes):");
@@ -146,6 +196,14 @@ impl Report {
         }
         t
     }
+}
+
+/// The three largest frames on the deepest way, largest first: `main 3,388, c64_kernal::disk::numbers 57`.
+fn largest(s: &Stack) -> String {
+    let mut frames: Vec<&(String, u32)> = s.path.iter().filter(|p| p.1 > 0).collect();
+    frames.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let text: Vec<String> = frames.iter().take(3).map(|(name, n)| format!("{name} {}", thousands(*n))).collect();
+    if text.is_empty() { "none".into() } else { text.join(", ") }
 }
 
 const RUNTIME: &str = "C64 start-up and arithmetic";
@@ -261,6 +319,63 @@ mod tests {
         e.sections[2].size += 1;
         let p = Report::new(&e, "my_game", &[]).unwrap().problem().unwrap();
         assert!(p.contains("ends at $CC01 and must end at $CC00, 1 bytes"), "{p}");
+    }
+
+    fn stack(deepest: u32) -> Stack {
+        let path = vec![("_start".into(), 0), ("main".into(), deepest - 300), ("my_game::draw".into(), 200), ("my_game::dot".into(), 100)];
+        Stack { top: 0xD000, deepest, path, guessed: false, recursive: None }
+    }
+
+    #[test]
+    fn a_stack_that_reaches_the_variables() {
+        // The variables end at $1901: 46,847 bytes to $D000.
+        let mut r = Report::new(&elf(), "my_game", &crates()[..3]).unwrap();
+        r.stack = Some(stack(46_847));
+        assert_eq!(r.warning(), None);
+        let t = r.text("my_game");
+        assert!(t.contains("  Stack: up to 46,847 bytes deep; the largest local variables on that way: main 46,547, my_game::draw 200, my_game::dot 100\n"), "{t}");
+        assert!(t.contains("  $1901-$CFFF  46,847  stack"), "{t}");
+        assert!(!t.contains("free"), "{t}");
+        r.stack = Some(stack(3_000));
+        let t = r.text("my_game");
+        assert!(t.contains("  $1901-$C447  43,847  free") && t.contains("  $C448-$CFFF   3,000  stack"), "{t}");
+        r.stack = Some(stack(400));
+        assert!(r.text("my_game").contains("  $CC00-$CFFF   1,024  stack"));
+        r.stack = Some(stack(46_848));
+        let w = r.warning().unwrap();
+        assert!(w.contains("can grow to 46,848 bytes, but between the end of the variables ($1901) and $D000 there are only 46,847"), "{w}");
+        assert!(w.contains("main 46,548, my_game::draw 200, my_game::dot 100. Make them smaller"), "{w}");
+        assert!(!w.contains("function pointer"), "{w}");
+        r.stack.as_mut().unwrap().guessed = true;
+        assert!(r.warning().unwrap().contains("A call through a function pointer is on that way"));
+    }
+
+    #[test]
+    fn a_stack_deeper_than_claim_leaves() {
+        let mut r = Report::new(&elf(), "my_game", &crates()[..3]).unwrap();
+        r.stack = Some(stack(1_500));
+        assert_eq!(r.warning(), None, "a program that claims nothing");
+        r.claims = true;
+        let w = r.warning().unwrap();
+        assert!(w.contains("can grow to 1,500 bytes, but mem::claim() leaves only 1,024 for it"), "{w}");
+        assert!(w.contains("Claim at most mem::free_low() - 476 bytes"), "{w}");
+        r.stack = Some(stack(STACK));
+        assert_eq!(r.warning(), None);
+    }
+
+    #[test]
+    fn claims_are_seen() {
+        let mut e = elf();
+        assert!(!Report::new(&e, "my_game", &[]).unwrap().claims);
+        e.symbols.push(Symbol { name: "_ZN7c64_mem5arena6LOW_AT17h0123456789abcdefE".into(), addr: 0x1880, size: 2, section: Some(2) });
+        assert!(Report::new(&e, "my_game", &[]).unwrap().claims);
+    }
+
+    #[test]
+    fn recursion_is_told() {
+        let mut r = Report::new(&elf(), "my_game", &crates()[..3]).unwrap();
+        r.stack = Some(Stack { recursive: Some("my_game::fill".into()), ..stack(500) });
+        assert!(r.text("my_game").contains("  my_game::fill calls itself"));
     }
 
     /// The C64 side has the same number.

@@ -9,8 +9,11 @@ linker = "mos-c64-clang"
 # times (ADR 0040; c64-irq refuses to build without this). Costs < 1 % code.
 # The two libraries: when main returns, BASIC's zero page is restored and the
 # program returns to BASIC (llvm-mos's default is an endless loop).
+# The size of each function's stack frame, in the section .stack_sizes (not loaded): cargo c64 build adds them up
+# along the calls and warns when the stack could reach the variables (cargo-c64/src/stack.rs, ADR 0059).
 rustflags = [
     "-C", "target-feature=-static-stack",
+    "-Z", "emit-stack-sizes",
     "-C", "link-arg=-l:save-basic.o",
     "-C", "link-arg=-lexit-return",
 ]

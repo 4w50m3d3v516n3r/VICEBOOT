@@ -277,7 +277,8 @@ impl Project {
         if let Some(problem) = crate::check::problem(&crate::check::stack_pointer(&parsed, &bytes)) {
             return Err(problem);
         }
-        let report = Report::new(&parsed, &name.replace('-', "_"), &self.crates)?;
+        let mut report = Report::new(&parsed, &name.replace('-', "_"), &self.crates)?;
+        report.stack = crate::stack::deepest(&parsed, &bytes);
         let dir = if test { self.out().join("tests") } else { self.out() };
         mkdirs(&dir)?;
         let prg = dir.join(format!("{name}.prg"));

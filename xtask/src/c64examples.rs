@@ -297,6 +297,8 @@ fn check_melody(sid: &[(u8, u8)]) -> Result<String, String> {
 }
 
 fn check_example(name: &str, src: &Path) -> Result<String, String> {
+    // An example that a user builds should get no warning.
+    crate::c64rs::stack_warning(&prg(name))?;
     let s = show(name)?;
     let stored = src.with_extension("png");
     let actual = cache().join("c64rs-runs").join(format!("example-{name}.png"));
@@ -424,6 +426,9 @@ fn check_template(name: &str) -> Result<String, String> {
     let size = said.lines().find(|l| l.ends_with(" bytes") && l.starts_with("my-")).ok_or_else(|| format!("no size in the report: {said}"))?;
     if !said.contains("What takes the space") {
         return Err(format!("no report: {said}"));
+    }
+    if !said.contains("\n  Stack: up to ") {
+        return Err(format!("the report doesn't say how deep the stack can get (cargo-c64/src/stack.rs): {said}"));
     }
     Ok(format!("{detail} ({size})"))
 }
