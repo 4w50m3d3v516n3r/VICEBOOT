@@ -121,6 +121,20 @@
 //! tech.set(&places); // waits for the picture
 //! ```
 //!
+//! A plasma, clouds of colour that flow over the screen: [`Plasma`] writes code for its area that gives
+//! each cell `xs[column + shifts[row]] + ys[row] + cycle`, 11 cycles a cell. [`sample`] and
+//! [`sample_add`] fill the tables from sine waves.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! static WAVE: [u8; 256] = fx::sine(64, 63);
+//! let mut plasma = fx::Plasma::new(0x0400, 40, 25, None, mem::Region { start: 0x4000, len: 0x2400 });
+//! fx::sample(&WAVE, 0, 5, &mut plasma.xs()[..40]);
+//! fx::sample(&WAVE, 64, 7, plasma.ys());
+//! fx::sample_add(&WAVE, 0, 3, plasma.ys());
+//! plasma.draw(0);
+//! ```
+//!
 //! The sprites' version, DYSP: [`open_sides`] opens a band of the screen, without rows of text, in which
 //! the side borders are open in every line. Sprites wave through it over the whole width of the
 //! picture.
@@ -153,6 +167,7 @@ mod dycp;
 mod fld;
 mod fli;
 mod multiplexer;
+mod plasma;
 mod sides;
 mod sine_scroll;
 mod techtech;
@@ -161,10 +176,11 @@ mod wave;
 pub use agsp::{AGSP_FIRST_LINE, agsp, agsp_late};
 pub use dycp::Dycp;
 pub use vsp::{vsp, vsp_late};
-pub use wave::{sample, sine};
+pub use wave::{sample, sample_add, sine};
 pub use fld::{fld, line_crunch, line_crunch_late};
 pub use fli::{Fli, FliKind, fli, fli_late};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
+pub use plasma::Plasma;
 pub use sides::{open_sides, open_sides_late};
 pub use sine_scroll::SineScroller;
 pub use techtech::{TECH_TECH_LINES, TechTech, tech_tech, tech_tech_late};

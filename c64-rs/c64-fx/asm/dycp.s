@@ -176,3 +176,32 @@ c64_fx_sample:
 .Llen:  cpy     #0                      ; 2
         bne     .Ltable                 ; 3/2  25 to 26 per value
         rts                             ; 6
+
+        .section .text.c64_fx_sample_add,"ax",@progbits
+        .globl  c64_fx_sample_add
+; c64_fx_sample_add(table: *const u8 in __rc2/3, out: *mut u8 in __rc4/5, len: u8 in A (1 to 255),
+; angle: u8 in X, step: u8 in __rc6): out[k] += table[angle + k * step] (wrapping at 256). Changes A,
+; X, Y. The table's address and the step are written into the loop: not reentrant.
+c64_fx_sample_add:
+        sta     .Lalen+1                ; 4
+        lda     __rc2                   ; 3
+        sta     .Latable+1              ; 4
+        lda     __rc3                   ; 3
+        sta     .Latable+2              ; 4
+        lda     __rc6                   ; 3
+        sta     .Lastep+1               ; 4
+        ldy     #0                      ; 2
+.Latable:
+        lda     $ffff,x                 ; 4/5  table[angle] (5 if it crosses a page)
+        clc                             ; 2
+        adc     (__rc4),y               ; 5/6
+        sta     (__rc4),y               ; 6
+        txa                             ; 2
+        clc                             ; 2
+.Lastep:
+        adc     #0                      ; 2
+        tax                             ; 2  angle + step
+        iny                             ; 2
+.Lalen: cpy     #0                      ; 2
+        bne     .Latable                ; 3/2  32 to 34 per value
+        rts                             ; 6

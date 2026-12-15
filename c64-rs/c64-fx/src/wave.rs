@@ -59,6 +59,30 @@ pub fn sample(table: &[u8; 256], angle: u8, step: u8, out: &mut [u8]) {
     unsafe { c64_fx_sample(table.as_ptr(), out.as_mut_ptr(), out.len() as u8, angle, step) }
 }
 
+/// Adds a wave to `out`: `out[k] += table[angle + k × step]` (angles and sums wrap at 256). Two waves
+/// of other lengths, added, give the clouds of a plasma, which never quite repeat.
+///
+/// ```ignore
+/// # use c64::prelude::*;
+/// static WAVE: [u8; 256] = fx::sine(64, 63);
+/// let mut values = [0u8; 25];
+/// fx::sample(&WAVE, 0, 7, &mut values);
+/// fx::sample_add(&WAVE, 64, 3, &mut values);
+/// assert_eq!(values[0], 64 + 127);
+/// ```
+///
+/// Panics if `out` has more than 255 places. 32 cycles a value (`asm/dycp.s`). Not from an interrupt
+/// while the main program samples: the routine writes into its own code.
+pub fn sample_add(table: &[u8; 256], angle: u8, step: u8, out: &mut [u8]) {
+    assert!(out.len() < 256, "fx::sample_add: 255 values at most");
+    if out.is_empty() {
+        return;
+    }
+    // SAFETY: the routine reads the table at 8-bit indexes (all 256 exist) and changes out.len() bytes.
+    unsafe { c64_fx_sample_add(table.as_ptr(), out.as_mut_ptr(), out.len() as u8, angle, step) }
+}
+
 unsafe extern "C" {
     fn c64_fx_sample(table: *const u8, out: *mut u8, len: u8, angle: u8, step: u8);
+    fn c64_fx_sample_add(table: *const u8, out: *mut u8, len: u8, angle: u8, step: u8);
 }

@@ -807,7 +807,19 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     for this setup (the picture showed it, the counters didn't); marking bad lines in the interrupt was too slow;
     `set` in Rust 100 cycles a line; `$D016` reads bits 6 and 7 as 1; `contains` pulled in `memchr`. Not tested:
     a real C64.
-  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
+  - [x] **S8j (part 1) `c64-fx`: plasma** (2026-12-16, ADR 0071, `docs/effects/plasma.md`): `fx::Plasma`
+    (`new(target, columns, rows, palette, area)` writes code without loops into a work area: per cell
+    `lda X+c,y : adc yv : [tax : lda P,x] : sta target+c`, 11 cycles, 17 with a palette; per row the shift into
+    `xs`, `ys[r] + cycle`; `xs`, `ys`, `shifts`, `palette`, `draw(cycle)`, `needs`, `free`) and `fx::sample_add`.
+    No `CLC` per cell: a sum past 255 carries into the next cell (documented, in the model). Measured
+    (`fx_plasma`, three machines): every cell as the model says for five areas (screen codes, palette, one cell,
+    the colour RAM) with 2,903 carries; the code's first bytes; a full screen 11,486 cycles (11,915 to 12,217
+    with the picture from line 251), 17,486 with a palette (18,473 to 18,560: a picture only on PAL); `new`
+    151,001 / 195,396; the example's loop at most 15,455 of 16,768 cycles on old NTSC. Picture test
+    `fx_plasma` (colour RAM through a palette and screen codes, two plasmas). Example `plasma` (fire in
+    multicolour, a dithered set of 256 shades). Found on the way: `$D012` from Rust missed NTSC's line 262;
+    nested CIA timers; a second row wave left the example 281 cycles on old NTSC. Not tested: a real C64.
+  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8j** a charset rotozoomer, fast lines for vectors; **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

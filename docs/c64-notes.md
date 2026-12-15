@@ -219,6 +219,22 @@ real C64 yet.
   line (4,855 for 48 lines), a loop over a lookup table in assembly 33 (1,928). *Measured* (`fx_techtech`).
 - **`slice.contains(&byte)` pulls in core's word-at-a-time `memchr`**: `TechTech::new` (8 checks of 8 bytes) had
   2,063 bytes with it, 1,254 with a plain loop. *Measured* (`llvm-nm --size-sort`).
+- **For the same work on every cell of the screen, write the code once instead of looping**: the plasma's
+  generated `lda X+c,y : adc yv : sta target+c` is 11 cycles a cell with every address in the instruction; a loop
+  with indexes and an indirect store counts 22. A full screen: 11,486 cycles, 8,877 bytes of code. *Measured*
+  (`fx_plasma`).
+- **An index register makes a per-row shift free**: `lda X+c,y` with Y = the row's shift slides each row along the
+  table; with the table at a multiple of 256 no page is crossed while `c + Y < 256`. *Tested* (`fx_plasma`, model).
+- **Leaving out `CLC` in a sum chain carries into the next sum**: in a plasma, a cell gets one more where the cell
+  to its left passed 255. Fine for the eye; a test's model must carry it too (2,903 carries in 15 random
+  pictures). *Tested*.
+- **Reading `$D012` from Rust can miss a whole line**: a loop to find the picture's last line saw 261 on NTSC,
+  whose line 262 lasts 65 cycles, while Rust looks about every 100. Set the raster compare to the line and look
+  at the flag in `$D019` instead. *Happened* (`fx_plasma`).
+- **CIA 2's timers measure only one thing at a time**: a measurement inside another restarts both timers, and the
+  outer one gave "1 picture" for 50 rounds. *Happened* (`fx_plasma`).
+- **Leave an example room on old NTSC**: its picture has 16,768 cycles. The plasma example's loop was 16,487 with a
+  second wave in the rows, 281 to spare once the Rust code had moved a little; 15,455 without it. *Measured*.
 
 ## SID
 
