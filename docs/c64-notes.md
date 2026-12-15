@@ -240,6 +240,24 @@ real C64 yet.
   bus hangs. *Tested* (`iec_kind_old`).
 - Records of 37 bytes on a 1541: 0.8 s at random places, 0.13 to 0.16 s each in order, writing 0.9 to 1.0 s; making
   150 of them 14 s. *Tested*.
+- **The DOS needs 50 to 60 ms to read a block through its job queue** (job `$80` until the result), even when the
+  sector is under the head: the controller looks at the queue every 15 ms (VIA 2 timer interrupt), waits for the header
+  and the data, decodes 325 GCR bytes and checks the sum. With the usual interleave 10 (95 ms in zone 1, 105 ms in
+  zone 2) a fast loader that reads with the DOS has about 35 ms left per block to send it, or the next block of the file
+  has passed and it waits a turn. Setting VIA 2's timer to run out right after the job changed nothing. *Measured*
+  (S8c, ADR 0061: 128 bytes sent per block caught every next block, 190 only in zone 2, 254 none).
+- **An ATN during a drive's reset hangs the bus for good.** On reset the 1541 pulls DATA at once (`patch5`); the idle
+  loop lets it go only after the ATN interrupt is on. That interrupt reacts to an edge, and init clears it: an ATN
+  that came in between is never seen, and the hardware (ATN against ATNA, the XOR) keeps DATA pulled. Before you talk
+  to a drive that was just reset (`UJ`, a jump through `$FFFC`), wait until it releases DATA. *Happened* (S8c: the
+  loader's `drop` asked "is a drive there?" at once and hung).
+- **The C64 can switch CLK and DATA with `$DD02` alone**: leave the latch bits 4 and 5 of `$DD00` at 0, and a direction
+  bit of 1 (output) pulls the line, 0 releases it (VICE `ciacore.c`: the pin is `PRA | ~DDRA`). Then `$DD00` is free
+  for an interrupt that switches the VIC bank, as long as it writes 0 into bits 3 to 5 where they are inputs. The
+  KERNAL sets `$DD02 = $3F`. *Tested* (`loader_load`, `with_interrupts`).
+- **Drive code inside a C64 program**: assemble it with the C64 program's addresses, and write every absolute address
+  of it as `label - start + $0500` (where it runs); branches are relative and need nothing. Numeric local labels can't
+  be used in such expressions: name them. *Tested* (`c64-loader/asm/drive.s`).
 
 ## 6502 and timing
 
@@ -301,6 +319,9 @@ real C64 yet.
 - **C calling convention**: 8-bit argument and result in A, next in X; 16-bit in A
   (low) and X (high); pointers in `__rc2/3`, `__rc4/5`. A function may change
   `__rc2`–`__rc19`; it must leave `__rc20`–`__rc31` as they were.
+  *Happened* (S8c): `fn(to: *mut u8, room: u16)` was written in assembly as if `room` came in `__rc4/5`, as a second
+  pointer would; it comes in A/X. The loader read a size of garbage, and only the test of a too-small buffer saw it.
+  Two `u8` arguments say plainly where they are.
 - **`.include "imag.inc"`** in `.s` files, else `__rc*` are assembled as 16-bit
   addresses.
 - **No inline assembly, and `compiler_fence` doesn't compile** ("cannot select: G_FENCE"). What

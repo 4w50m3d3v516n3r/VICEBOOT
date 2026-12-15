@@ -671,6 +671,23 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     Speeds: 18 to 99 cycles per byte (text is slowest). Not done: `cargo c64 build --crunch` (a program that unpacks
     itself), Exomizer/TSCrunch as other formats. Compared with the reference program (owner's permission): the same output byte for
     byte on five files (two programs of 47 KB, one of 13 KB, a SID tune, 35 KB of text); ours takes 5 to 20 % longer. Quick suite: 227 of 227.
+  - [x] **S8c `c64-loader`** (2026-12-15, ADR 0061): `Loader::install` (1541/1570/1571, else `Error::WrongDrive`; 549
+    bytes of drive code at `$0500` via the job queue), `load` (as `file::load`), drop gives the drive back (reset via
+    `$FFFC`). One bit per CLK edge clocked by the C64, lines switched with `$DD02`, ATN unused: other drives stay on the
+    bus. `vic::set_bank` keeps the serial latch bits only where they are outputs. Tests: `loader_load` (sizes 0 to 507
+    and 10,003, with three raster IRQs of changing length that switch the VIC bank and show sprites; errors; speed; the
+    DOS works afterwards), `loader_kind` (1571, 1581 refused, 1570 as drive 10), `loader_fail`; example `fast_picture`
+    (the sunset loaded with stripes in the border, the same picture byte for byte). **Slower than planned**: 791 B/s
+    PAL (758 NTSC), 2.2 times the KERNAL's 365, not the estimated 6 times: the DOS needs 50-60 ms per block and the
+    transfer 61, so the next block (10 sectors on) has passed. Two bits per ATN edge with silenced other drives would
+    give two blocks per turn (measured: a transfer under 35 ms catches it); left for later, ADR 0061 "Measured".
+    xtask: `disks` got the run's name with the machine (`loader_kind-ntsc`), so its exact-name checks (the kinds of
+    drive for `loader_kind`) missed on NTSC: now they look at the program's name, the files keep the run's.
+    Costs elsewhere: the mask in `set_bank` made it 6 bytes longer at each of its places, and every program has it at
+    least twice (the end of the program shows the text screen again); now it is called, not inlined: 2 bytes more in
+    `free_memory`. With the new error text (`WrongDrive`), `record_shelf` was 20 bytes short of room for its stack
+    (ADR 0059's check): its database now gets 11 blocks of memory instead of 12, the same picture. `cube` turns to
+    another angle in its picture (code moved), taken again. Quick suite: 237 of 237.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
   over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
 

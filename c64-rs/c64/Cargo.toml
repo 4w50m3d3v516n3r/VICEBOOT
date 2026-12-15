@@ -14,6 +14,7 @@ c64-gfx.workspace = true
 c64-iec.workspace = true
 c64-irq.workspace = true
 c64-kernal.workspace = true
+c64-loader.workspace = true
 c64-mem.workspace = true
 c64-sound.workspace = true
 c64-sys.workspace = true

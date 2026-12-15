@@ -28,7 +28,7 @@ use crate::{CaseResult, Results, selected};
 /// How long an example runs before its picture is taken: 2.3 s for the start of the
 /// C64, the rest for the program. Enough for most.
 const CYCLES: u32 = 9_000_000;
-const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000), ("stock", 60_000_000), ("shop", 150_000_000)];
+const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("fast_picture", 25_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000), ("stock", 60_000_000), ("shop", 150_000_000)];
 /// With `--small`, programs are slower, and these show something that moves, blinks or counts, or how much memory is free.
 const OTHER_MOMENT: &[&str] = &[
     "address_book", "cube", "disk_list", "free_memory", "meteors", "music_box", "record_shelf", "scroll_text", "sea", "stable_split", "title_under_kernal", "two_colors", "waterfall",
@@ -46,8 +46,12 @@ const WITH_DISK: &[(&str, &[(&str, d64::Kind, usize)])] = &[
     ("record_shelf", &[]),
     ("stock", &[]),
     ("shop", &[]),
+    ("fast_picture", &[("sunset", d64::Kind::Prg, 10_003)]),
     ("disk_list", &[("space race", d64::Kind::Prg, 17_000), ("title picture", d64::Kind::Prg, 10_003), ("levels", d64::Kind::Seq, 4_100), ("letter to ada", d64::Kind::Seq, 1_300), ("high scores", d64::Kind::Seq, 50), ("my font", d64::Kind::Usr, 2_048)]),
 ];
+
+/// Files of those disks with real contents (the others are zeros): the name on the disk, and the file in `c64-rs`.
+const DISK_CONTENT: &[(&str, &str)] = &[("sunset", "c64-crunch/examples/sunset.koa")];
 
 /// Crate directories with documentation and examples.
 fn crates() -> Vec<PathBuf> {
@@ -184,7 +188,14 @@ fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
         let disk = dir.join(format!("example-{name}.d64"));
         let mut d = d64::Disk::new("examples", "01")?;
         for (name, kind, bytes) in *files {
-            d.add(name, *kind, &vec![0; *bytes])?;
+            let data = match DISK_CONTENT.iter().find(|(n, _)| n == name) {
+                Some((_, path)) => std::fs::read(root().join("c64-rs").join(path)).map_err(|e| format!("{path}: {e}"))?,
+                None => vec![0; *bytes],
+            };
+            if data.len() != *bytes {
+                return Err(format!("{name}: {} bytes, not {bytes}", data.len()));
+            }
+            d.add(name, *kind, &data)?;
         }
         std::fs::write(&disk, d.image()).map_err(|e| format!("{}: {e}", disk.display()))?;
         more.extend(["-drive8type".into(), "1541".into(), "-drive8truedrive".into(), "-8".into(), disk.display().to_string()]);
@@ -555,7 +566,7 @@ fn check_snippets() -> Result<String, String> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
@@ -564,6 +575,7 @@ fn check_snippets() -> Result<String, String> {
         dep("c64-sound"),
         dep("c64-iec"),
         dep("c64-crunch"),
+        dep("c64-loader"),
         dep("c64-data"),
         dep("c64-ui"),
         dep("c64-kernal"),
@@ -759,7 +771,7 @@ fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Optio
 
 fn check_docs() -> Result<String, String> {
     let doc = build_docs()?;
-    const CRATES: [&str; 14] = ["c64", "c64_crunch", "c64_data", "c64_ui", "c64_gfx", "c64_iec", "c64_sound", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
+    const CRATES: [&str; 15] = ["c64", "c64_crunch", "c64_loader", "c64_data", "c64_ui", "c64_gfx", "c64_iec", "c64_sound", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
     for c in CRATES {
         if !doc.join(c).join("index.html").exists() {
             return Err(format!("no page for {c}"));

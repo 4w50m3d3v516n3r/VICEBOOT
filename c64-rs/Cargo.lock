@@ -18,6 +18,7 @@ dependencies = [
  "c64-iec",
  "c64-irq",
  "c64-kernal",
+ "c64-loader",
  "c64-mem",
  "c64-sound",
  "c64-sys",
@@ -78,6 +79,15 @@ dependencies = [
  "c64",
  "c64-mem",
  "c64-sys",
+]
+
+[[package]]
+name = "c64-loader"
+version = "0.1.0"
+dependencies = [
+ "c64",
+ "c64-iec",
+ "c64-kernal",
 ]
 
 [[package]]

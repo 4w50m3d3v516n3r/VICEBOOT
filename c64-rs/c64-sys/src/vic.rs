@@ -974,9 +974,17 @@ pub fn bank() -> Bank {
 /// ```ignore
 /// vic::set_bank(vic::Bank::B3);
 /// ```
-#[inline]
+///
+/// It may run in an interrupt while `c64::loader` loads: the other bits of the port stay as they are.
+// Not inlined: every program has it at least twice (when it ends, `c64` shows the text screen again), at 21 bytes.
+#[inline(never)]
 pub fn set_bank(bank: Bank) {
     let cia = crate::cia::CIA2;
-    cia.ddra().modify(|d| d | 3);
-    cia.pra().modify(|a| (a & !3) | (!(bank as u8) & 3));
+    let outputs = cia.ddra().read() | 3;
+    cia.ddra().write(outputs);
+    // The bits of the serial bus only where they are outputs: a pin that is an input reads as 1, and that 1 in the
+    // latch would pull its line as soon as the pin is an output again. The loader switches CLK and DATA with the
+    // direction register (ADR 0061); the KERNAL keeps them outputs, and gets its bits back unchanged.
+    let keep = cia.pra().read() & outputs & !3;
+    cia.pra().write(keep | (!(bank as u8) & 3));
 }

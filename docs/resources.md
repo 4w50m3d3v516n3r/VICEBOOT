@@ -148,6 +148,6 @@ never copied: we write our own from understanding (SPEC §6).
 | Bitfire, Tobias Bindhammer (bboxy) | https://github.com/bboxy/bitfire (200); IRQ loader, drive code, packer `dali` (ZX0 format via salvador) | BSD-3-Clause | Candidate for `c64-loader` / `c64-crunch` |
 | TSCrunch, Antonio Savona | https://github.com/tonysavon/TSCrunch (200) | Apache-2.0 | Candidate for `c64-crunch` (fast decrunching) |
 | Exomizer, Magnus Lind | https://bitbucket.org/magli143/exomizer (git clone works; the web page needs JavaScript) | zlib-style (decruncher: plus "names may not be used to endorse") | Candidate for `c64-crunch` (best ratio) |
-| Spindle 3.1, Linus Åkesson | https://linusakesson.net/software/spindle/v3.php, download https://hd0.linusakesson.net/files/spindle-3.1.zip | MIT (`src/`); `template/` public domain | Reference (loader, linking) |
+| Spindle 3.1, Linus Åkesson | https://linusakesson.net/software/spindle/v3.php, download https://hd0.linusakesson.net/files/spindle-3.1.zip | MIT (`src/`); `template/` public domain | Reference (loader, linking); read for ADR 0061: two bits per ATN edge (`README`), other drives kept quiet by `src/silence.s` |
 | Sparkle 2, Sparta | https://github.com/spartaomg/Sparkle2 (200) | **none stated** | Reading only |
 | Krill's loader | CSDb releases, latest seen: https://csdb.dk/release/?id=226124 (v194, 2022) | **none stated** on the release page | Not used |

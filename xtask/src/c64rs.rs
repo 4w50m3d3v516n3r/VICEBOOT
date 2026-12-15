@@ -34,7 +34,30 @@ fn limit_cycles(program: &str) -> &'static str {
 
 /// Programs with disk drives.
 fn has_disks(program: &str) -> bool {
-    ["kernal_disk", "iec_", "data_"].iter().any(|p| program.starts_with(p))
+    ["kernal_disk", "iec_", "data_", "loader_"].iter().any(|p| program.starts_with(p))
+}
+
+/// The data of a file on the disk of the `loader_*` programs, without its address: `len` bytes that depend on their
+/// place and on the length (c64-rs/tests/src/bin/loader_load.rs computes the same).
+pub fn loader_data(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i.wrapping_mul(31).wrapping_add(len.wrapping_mul(7)).wrapping_add(i >> 8)) as u8).collect()
+}
+
+/// The disk of the `loader_*` programs in drive 8: 20 small files first (so that the others are in the second and
+/// third block of the directory), files at the edges of blocks, one of 40 blocks, and a SEQ file that the loader doesn't
+/// load. Every file has the address $1234.
+fn loader_disk() -> R<Vec<u8>> {
+    use crate::c64media::d64::{Disk, Kind};
+    let mut d = Disk::new("loader", "ld")?;
+    let prg = |len: usize| [0x34, 0x12].into_iter().chain(loader_data(len)).collect::<Vec<u8>>();
+    for i in 0..20 {
+        d.add(&format!("f{i:02}"), Kind::Prg, &prg(10 + i * 13))?;
+    }
+    for (name, len) in [("e0", 0), ("e1", 1), ("b252", 252), ("b253", 253), ("b506", 506), ("b507", 507), ("pic", 10003)] {
+        d.add(name, Kind::Prg, &prg(len))?;
+    }
+    d.add("seq", Kind::Seq, &loader_data(100))?;
+    Ok(d.image())
 }
 
 /// For `data_import`: a file as a spreadsheet writes it, and one whose second line isn't complete.
@@ -56,9 +79,13 @@ fn petscii_text(t: &str) -> Vec<u8> {
 /// The disks for programs named `kernal_disk*` and `iec_*`, made new for every run: drive 8 with one
 /// file, `TEST`; drive 9 with only 5 free blocks, or no disk for `kernal_disk_ram`; drive 10
 /// write-protected (VICE: an image that can't be written). There is no drive 11. `iec_kind` and `iec_kind_old` have
-/// drives of other kinds. Programs named `data_*` have three empty disks in drives 8 to 10;
+/// drives of other kinds. Programs named `loader_*` have `loader_disk` in drives 8 and 10 (`loader_kind`: a 1571, a 1581
+/// and a 1570). Programs named `data_*` have three empty disks in drives 8 to 10;
 /// for `data_import`, with two text files. Gives the paths and x64sc's options.
-fn disks(program: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
+fn disks(run: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
+    // `run` may end with the machine (`loader_kind-ntsc`): the files are named after it, as the machines run side by
+    // side; what is on them, and the kinds of drive, depend on the program alone.
+    let program = run.split('-').next().unwrap_or(run);
     if !has_disks(program) {
         return Ok((Vec::new(), Vec::new()));
     }
@@ -69,6 +96,7 @@ fn disks(program: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
     let kinds: &[&str] = match program {
         "iec_kind" => &["1541", "1571", "1581", "1570"],
         "iec_kind_old" => &["1542", "1540"],
+        "loader_kind" => &["1571", "1581", "1570"],
         _ => &["1541"; 3],
     };
     for (n, kind) in (8..).zip(kinds) {
@@ -80,13 +108,15 @@ fn disks(program: &str, dir: &Path) -> R<(Vec<PathBuf>, Vec<String>)> {
                 d.add("bad", crate::c64media::d64::Kind::Seq, &petscii_text(BAD))?;
             }
             d.image()
+        } else if n != 9 && program.starts_with("loader_") {
+            loader_disk()?
         } else {
             crate::c64media::d64("TESTS", "TEST", &file)
         };
         if n == 9 && !empty {
             crate::c64media::d64::fill(&mut img, 5);
         }
-        let p = dir.join(format!("{program}-{n}.d64"));
+        let p = dir.join(format!("{run}-{n}.d64"));
         let _ = std::fs::remove_file(&p);
         std::fs::write(&p, &img).map_err(|e| format!("{}: {e}", p.display()))?;
         if n == 10 && !empty {
@@ -141,14 +171,14 @@ pub fn build() -> R<Vec<(String, PathBuf)>> {
 }
 
 /// The machines a program runs on: case name suffix and x64sc options. PAL;
-/// the stable raster tests and the one that asks for the machine also on the two NTSC VICs
-/// (65 and 64 cycles per line).
+/// the stable raster tests, the one that asks for the machine and the loader's (whose times depend on the speed of
+/// the C64) also on the two NTSC VICs (65 and 64 cycles per line).
 fn machines(program: &str) -> &'static [(&'static str, &'static [&'static str])] {
     if program == "machine_copper" && SMALL.load(Relaxed) {
         // It changes the list between two pictures, and has to be fast enough for that. On NTSC it isn't, with `--small`.
         return &[("", &[])];
     }
-    if program.starts_with("irq_stable") || program.starts_with("machine_") {
+    if program.starts_with("irq_stable") || program.starts_with("machine_") || program.starts_with("loader_") {
         &[("", &[]), ("-ntsc", &["-ntsc"]), ("-ntscold", &["-ntscold"])]
     } else {
         &[("", &[])]

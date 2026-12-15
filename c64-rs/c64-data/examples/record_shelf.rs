@@ -36,7 +36,7 @@ fn start() {
 
 fn work() -> Result<(), data::Error> {
     println!("Opening the shelf. The first time,\nthat takes half a minute ...\n");
-    let mut memory = data::Memory::<12>::new();
+    let mut memory = data::Memory::<11>::new();
     let mut shelf = Database::open("shelf", &mut memory)?;
     if shelf.count::<Album>()? == 0 {
         println!("Putting the first records in ...\n");

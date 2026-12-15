@@ -57,6 +57,8 @@ unsafe extern "C" {
 ///     Err(Error::ReadError) => println!("The disk is damaged"),
 ///     // Only with the module `drive`:
 ///     Err(Error::RecordSize | Error::NoSuchBlock) => println!("Not our disk"),
+///     // Only with `c64::loader`:
+///     Err(Error::WrongDrive) => println!("This drive can't load fast"),
 ///     Err(Error::Drive(number)) => println!("The drive says: error {number}"),
 /// }
 /// ```
@@ -93,11 +95,13 @@ pub enum Error {
     RecordSize,
     /// The disk has no such track or sector (`drive::Sectors`).
     NoSuchBlock,
+    /// The drive is of another kind than this needs: `c64::loader` runs its own program in a 1541, 1570 or 1571.
+    WrongDrive,
     /// Any other message of the drive: its number, as in the drive's manual.
     Drive(u8),
 }
 
-static TEXTS: [&str; 15] = [
+static TEXTS: [&str; 16] = [
     "no disk drive with this number, or it is switched off",
     "no disk in the drive, or it isn't formatted",
     "there is no file with this name on the disk",
@@ -112,6 +116,7 @@ static TEXTS: [&str; 15] = [
     "the disk can't be read here",
     "the cards in this file have another size",
     "the disk has no such track or sector",
+    "this needs a 1541, 1570 or 1571",
     "the drive reports error ",
 ];
 
@@ -133,7 +138,8 @@ impl fmt::Display for Error {
             Error::ReadError => (11, 0),
             Error::RecordSize => (12, 0),
             Error::NoSuchBlock => (13, 0),
-            Error::Drive(n) => (14, n),
+            Error::WrongDrive => (14, 0),
+            Error::Drive(n) => (15, n),
         };
         f.write_str(TEXTS[text])?;
         if number != 0 { fmt::Display::fmt(&number, f) } else { Ok(()) }

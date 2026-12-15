@@ -173,7 +173,7 @@ pub mod disk {
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Error {
-        NoDrive, NoDisk, NotFound, FileExists, DiskFull, Unfinished, WriteProtected, WrongType, TooManyFiles, BadName, TooBig, ReadError, RecordSize, NoSuchBlock, Drive(u8),
+        NoDrive, NoDisk, NotFound, FileExists, DiskFull, Unfinished, WriteProtected, WrongType, TooManyFiles, BadName, TooBig, ReadError, RecordSize, NoSuchBlock, WrongDrive, Drive(u8),
     }
 
     impl fmt::Display for Error {

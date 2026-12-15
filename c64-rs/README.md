@@ -166,6 +166,21 @@ fn start() {
 The example [`small_sunset`](c64-crunch/examples/small_sunset.rs) does that, and [`crunch`](c64-crunch/src/lib.rs)
 tells more.
 
+### Loading fast
+
+`file::load` asks the drive for a file as the C64's ROM does, at about 360 bytes per second, and
+nothing else runs while it waits. A game between two levels or a demo between two parts wants
+more: [`loader`](c64-loader/src/lib.rs) puts a small program of its own into the 1541 and loads
+more than twice as fast, while your interrupts go on playing music and moving the picture:
+
+```text
+let mut loader = Loader::install()?;
+let level = loader.load("level2", &mut room)?;
+```
+
+The example [`fast_picture`](c64-loader/examples/fast_picture.rs) loads a picture with stripes in
+the border.
+
 ### A disk
 
 `cargo c64 build --d64` also makes `target/c64/my-game.d64`: a floppy disk with your program on
@@ -315,6 +330,7 @@ something in each: another colour, another speed, another tune.
 | ![scroll_text](c64/examples/scroll_text.png) | **[scroll_text](c64/examples/scroll_text.rs)**: a line of text that runs smoothly through the picture, as in every demo. |
 | ![sunset](c64-gfx/examples/sunset.png) | **[sunset](c64-gfx/examples/sunset.rs)**: a picture on the whole screen, painted by the compiler. Yours comes from a paint program. |
 | ![small_sunset](c64-crunch/examples/small_sunset.png) | **[small_sunset](c64-crunch/examples/small_sunset.rs)**: the same picture, packed on the PC: 763 bytes in the program instead of 10,003. |
+| ![fast_picture](c64-loader/examples/fast_picture.png) | **[fast_picture](c64-loader/examples/fast_picture.rs)**: the same picture again, loaded from disk while an interrupt paints stripes into the border. |
 | ![chart](c64-gfx/examples/chart.png) | **[chart](c64-gfx/examples/chart.rs)**: a chart with numbers and names: lines, bars and text on a picture. |
 | ![cube](c64-gfx/examples/cube.png) | **[cube](c64-gfx/examples/cube.rs)**: a cube turns in space, without flicker. |
 | ![sea](c64-gfx/examples/sea.png) | **[sea](c64-gfx/examples/sea.rs)**: hundreds of waves move, and only one character changes. |
@@ -364,6 +380,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64-crunch`](c64-crunch/src/lib.rs) | Data packed on the PC with `cargo c64 pack`, often to half its size, and unpacked by the C64 when it is needed (`crunch`). |
+| [`c64-loader`](c64-loader/src/lib.rs) | Files from a 1541, 1570 or 1571 more than twice as fast as the ROM, while interrupts go on (`loader`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |
 
