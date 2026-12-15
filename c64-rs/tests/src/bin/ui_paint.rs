@@ -87,6 +87,29 @@ fn letters() {
     assert!(n == 8 * 95);
 }
 
+/// Lines of the picture, for comparisons.
+fn lines(from: u8, n: u8, to: &mut [[u8; 40]; 11]) {
+    for (y, to) in (from..from + n).zip(to.iter_mut()) {
+        line(y, to);
+    }
+}
+
+/// Characters that aren't in the font are a `?`, with one or more bytes; `£` has two. Also in a title, which is placed by its width.
+fn others() {
+    let mut desk = ui::Desk::open("Test");
+    let (mut want, mut got) = ([[0; 40]; 11], [[0; 40]; 11]);
+    desk.window("x??y£?");
+    lines(22, 11, &mut want);
+    desk.window("x\u{e9}\ny£\u{20ac}");
+    lines(22, 11, &mut got);
+    assert!(want == got);
+    desk.text(0, 3, "a????b£?");
+    lines(Y, 11, &mut want);
+    desk.text(0, 3, "a\u{e9}\n\u{7f}\u{a9}b£\u{20ac}");
+    lines(Y, 11, &mut got);
+    assert!(want == got);
+}
+
 /// What is cut off, and what a text leaves alone.
 fn borders() {
     let mut desk = ui::Desk::open("Test");
@@ -145,4 +168,4 @@ fn times() {
     assert!(row < 55_000);
 }
 
-c64_test::tests_small!(letters, borders, times);
+c64_test::tests_small!(letters, others, borders, times);

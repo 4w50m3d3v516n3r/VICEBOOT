@@ -618,6 +618,7 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     Second step: repeated code becomes subroutines (ADR 0057), also in `--small`: 52,557 bytes. About 10 KB to go.
     Third step: `c64-ui` itself (keys as one byte, the edited text at a fixed place): 44,074 bytes. It links for the first time, with
     3,928 bytes free, of which `Memory` needs 3 KB. Lists and the demo need more.
+    Fourth step: the text routines in assembly (`asm/text.s`; new test `ui_paint` `others`: characters outside the font): 43,515 bytes.
     Full QEMU suite on `e10e80d`, 2026-12-14: first 358 of 359. `ktest-time-amd-uefi` failed: 3 RTC seconds had 2902 ms by the
     APIC timer's interrupts, while the clock itself was right (2999 ms). No kernel code had changed. Repeated: 6 of 6 pass on an idle PC, 6 of 6
     fail with 12 busy threads (1601 to 2905 ms), so a loaded PC loses interrupts of the virtual machine; what loaded it that evening

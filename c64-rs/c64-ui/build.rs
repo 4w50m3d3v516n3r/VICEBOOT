@@ -3,7 +3,7 @@
 //! library. rust-mos has no inline assembly (ADR 0037), so this is how 6502
 //! code gets into a c64-rs program.
 //!
-//! It also turns the font, `font/desk.txt`, into bytes.
+//! It also turns the font, `font/desk.txt`, into bytes for `asm/text.s`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -17,7 +17,8 @@ fn run(c: &mut Command) {
 const HEIGHT: usize = 9;
 const LETTERS: usize = 96;
 
-/// A line for each character: the character, a space, and its rows from the top, with `/` between them.
+/// A line for each character: the character, a space, and its rows from the top, with `/` between them. Gives the font as
+/// assembly: the widths, then 9 bytes for each letter.
 fn font(text: &str) -> String {
     let mut shapes = vec![[0u8; HEIGHT]; LETTERS];
     let mut widths = vec![0u8; LETTERS];
@@ -40,16 +41,24 @@ fn font(text: &str) -> String {
         }
     }
     assert!(widths.iter().all(|w| *w != 0), "the font: a character is missing");
-    format!("static SHAPES: [[u8; {HEIGHT}]; {LETTERS}] = {shapes:?};\nstatic WIDTHS: [u8; {LETTERS}] = {widths:?};\n")
+    let bytes = |b: &[u8]| b.iter().map(|x| format!("${x:02x}")).collect::<Vec<_>>().join(", ");
+    let mut s = String::from("; Made by build.rs from font/desk.txt.\n        .section .rodata.c64_ui_font,\"a\",@progbits\n        .globl  c64_ui_widths, c64_ui_shapes\n");
+    s += &format!("c64_ui_widths:\n        .byte   {}\nc64_ui_shapes:\n", bytes(&widths));
+    for shape in &shapes {
+        s += &format!("        .byte   {}\n", bytes(shape));
+    }
+    s
 }
 
 fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     println!("cargo:rerun-if-changed=font/desk.txt");
-    std::fs::write(out.join("font.rs"), font(&std::fs::read_to_string("font/desk.txt").unwrap())).unwrap();
+    let font_s = out.join("font.s");
+    std::fs::write(&font_s, font(&std::fs::read_to_string("font/desk.txt").unwrap())).unwrap();
     let mut objs = Vec::new();
     let mut srcs: Vec<PathBuf> = std::fs::read_dir("asm").unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "s")).collect();
     srcs.sort();
+    srcs.push(font_s);
     for src in srcs {
         println!("cargo:rerun-if-changed={}", src.display());
         let obj = out.join(src.file_stem().unwrap()).with_extension("o");

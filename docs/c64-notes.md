@@ -483,6 +483,9 @@ real C64 yet.
 - **Structures that are built, returned and handed on are expensive**: each step copies them over the software stack. A form's field had its
   type's table (6 bytes) in it, now a `&'static` to it (an associated `const` gives one for each type). The line that is being edited
   (85 bytes, as an `Option` and moved) is now at a fixed place. *Measured*, as above.
+- **Byte loops over a text are three to four times smaller in assembly**: width, cutting into lines and drawing took 1.3 KB in Rust
+  (16-bit indexes, `Option`s, slices), 560 bytes less in `c64-ui/asm/text.s`, and 12 % faster. A pointer and an end pointer
+  instead of an index; what doesn't fit into A, X and `__rc2/3` goes through two variables of the assembly file. *Measured*, S7c.
 - **`dyn Trait` only to forget a type parameter** costs a copy of each function per type, and calls through a table. If only the
   last field is of that type, `#[repr(C)]` and the size of an element do the same with one copy (`menu.rs`, `entry`).
 - **Test programs in VICE can run side by side**: VICE counts the C64's cycles, so a busy PC makes a run slower but doesn't

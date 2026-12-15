@@ -5,8 +5,6 @@
 
 use c64_mem::{self as mem, Config, VideoLayout};
 
-include!(concat!(env!("OUT_DIR"), "/font.rs"));
-
 /// The dots under the KERNAL, the colours under the I/O chips: neither takes memory from the program.
 pub(crate) const PLACE: VideoLayout = VideoLayout::bitmap(0xD000, 0xE000);
 
@@ -25,6 +23,13 @@ unsafe extern "C" {
     fn c64_ui_darken(to: *mut u8, dots: u8, n: u8);
     fn c64_ui_clear();
     fn c64_ui_in(from: *const u8, to: *mut u8, n: u8);
+    fn c64_ui_width(text: *const u8, len: u16) -> u16;
+    fn c64_ui_text(text: *const u8, len: u16);
+    fn c64_ui_cut(text: *const u8, len: u16) -> u16;
+    fn c64_ui_last_part(text: *const u8, len: u16) -> u16;
+    /// For `c64_ui_text`: where the next letter goes, and where none may reach. Other uses: see `asm/text.s`.
+    static mut c64_ui_x: u16;
+    static mut c64_ui_end: u16;
     /// 9 lines of 40 bytes.
     static mut c64_ui_strip: [u8; HEIGHT as usize * COLUMNS as usize];
 }
@@ -76,47 +81,19 @@ pub(crate) fn darken(column: u8, y: u8, height: u8, dots: u8) {
     }
 }
 
-/// Which letter of the font this character is, from its first byte on. `None`: it was done with the byte before.
-fn letter(text: &[u8], i: usize) -> Option<usize> {
-    match text.get(i) {
-        Some(c @ 0x20..=0x7E) => Some((c - 0x20) as usize),
-        // £
-        Some(0xC2) if text.get(i + 1) == Some(&0xA3) => Some(95),
-        Some(0x80..=0xBF) | None => None,
-        _ => Some((b'?' - 0x20) as usize),
-    }
-}
-
 /// How many dots wide a text is, with the empty one behind each letter.
 pub(crate) fn width(text: &str) -> u16 {
-    let text = text.as_bytes();
-    let mut n = 0;
-    for i in 0..text.len() {
-        n += letter_width(text, i) as u16;
-    }
-    n
-}
-
-/// With the empty dot behind it. 0: no letter begins at this byte.
-fn letter_width(text: &[u8], i: usize) -> u8 {
-    match letter(text, i) {
-        Some(l) => WIDTHS.get(l).copied().unwrap_or(0) + 1,
-        None => 0,
-    }
+    // SAFETY: the text and its length.
+    unsafe { c64_ui_width(text.as_ptr(), text.len() as u16) }
 }
 
 /// Where a text must begin, so that its end fits into this many dots. (ASCII only.)
 pub(crate) fn last_part(text: &str, dots: u16) -> usize {
-    let text = text.as_bytes();
-    let (mut from, mut x) = (text.len(), 0);
-    while from != 0 {
-        x += letter_width(text, from - 1) as u16;
-        if x > dots {
-            break;
-        }
-        from -= 1;
+    // SAFETY: as above; only `text.s` uses the two variables, one thing after the other.
+    unsafe {
+        c64_ui_end = dots;
+        c64_ui_last_part(text.as_ptr(), text.len() as u16) as usize
     }
-    from
 }
 
 /// The cursor in the strip: a line from top to bottom.
@@ -152,34 +129,14 @@ pub(crate) fn boxed(column: u8, y: u8, width: u8, turn: u8) {
 /// Cuts a text in two: what fits into a line of this many dots, and the rest. It is cut at a space (which disappears), or,
 /// if the first word alone is too long, inside of that.
 pub(crate) fn cut(text: &str, dots: u16) -> (&str, &str) {
-    let bytes = text.as_bytes();
-    let (mut x, mut space, mut end) = (0, 0, bytes.len());
-    for (i, c) in bytes.iter().enumerate() {
-        if *c == b' ' {
-            space = i;
-        }
-        x += letter_width(bytes, i) as u16;
-        // The empty dot behind the last letter may be outside. A space there is a good end.
-        if x > dots + 1 && *c != b' ' {
-            end = i;
-            break;
-        }
-    }
-    let next = if end == bytes.len() {
-        end
-    } else if space != 0 {
-        end = space;
-        end + 1
-    } else {
-        end = end.max(1);
-        end
+    // SAFETY: as above.
+    let (end, next) = unsafe {
+        c64_ui_end = dots;
+        let end = c64_ui_cut(text.as_ptr(), text.len() as u16);
+        (end as usize, c64_ui_x as usize)
     };
-    let part = |from: usize, to: usize| {
-        // SAFETY: cut where a character begins: at a space, or where `letter_width` has found one (it gives 0 inside of them, and
-        // then the line can't become too long there).
-        unsafe { core::str::from_utf8_unchecked(bytes.get(from..to).unwrap_or(&[])) }
-    };
-    (part(0, end), part(next, bytes.len()))
+    // Cut where a character begins, unless the first one alone is too wide. Then all of it is the line.
+    (text.get(..end).unwrap_or(text), text.get(next..).unwrap_or(""))
 }
 
 /// Empties the strip.
@@ -189,21 +146,14 @@ pub(crate) fn clear() {
 }
 
 /// Puts text into the strip, `x` dots from its left. A letter that would reach `end` (up to 320) is left out, with all behind
-/// it. Gives the place behind the text.
-pub(crate) fn text(mut x: u16, end: u16, text: &str) -> u16 {
-    let text = text.as_bytes();
-    for i in 0..text.len() {
-        let Some(l) = letter(text, i) else { continue };
-        let (Some(width), Some(shape)) = (WIDTHS.get(l), SHAPES.get(l)) else { continue };
-        let next = x + *width as u16;
-        if next > end.min(320) {
-            break;
-        }
-        // SAFETY: all dots of the letter are in front of `end`, so inside of the 40 bytes of each line.
-        unsafe { c64_ui_letter(x as u8 & 7, shape.as_ptr(), strip().add((x >> 3) as usize)) }
-        x = next + 1;
+/// it.
+pub(crate) fn text(x: u16, end: u16, text: &str) {
+    // SAFETY: as above. The letters go into the strip, inside of its 40 bytes in each line.
+    unsafe {
+        c64_ui_x = x;
+        c64_ui_end = end.min(320);
+        c64_ui_text(text.as_ptr(), text.len() as u16);
     }
-    x
 }
 
 /// Writes the first `width` bytes of the strip into the picture, with empty lines above and below.

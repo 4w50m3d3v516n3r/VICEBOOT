@@ -107,7 +107,9 @@ was written in assembly, with parts that came from the disk. Both ways are open:
 3. `c64-ui` itself smaller: keys as one byte, the edited text at a fixed place, no copies of tables and fields. **Done:** 44,074 bytes.
    The program can be linked now, and 3,928 bytes are free, plus 1 KB of stack. `Memory` needs 3 KB of them. So what is there fits, just,
    but lists and the rest of the demo don't yet.
-   Next: the biggest parts of `c64-ui` and `c64-data` in assembly.
+   Next: the biggest parts of `c64-ui` and `c64-data` in assembly. First the text (`asm/text.s`: width, cutting into lines,
+   letters into the strip; the font is assembly data, made by build.rs): 43,515 bytes, and a row of 24 letters takes 43,900
+   cycles instead of 49,700.
 4. Loading parts when they are needed. A form doesn't need the database's code at the same moment and the other way round. But
    10 KB take 25 s with the KERNAL: only useful with the fast loader of S8.
 
