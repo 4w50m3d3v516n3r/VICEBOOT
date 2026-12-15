@@ -15,6 +15,10 @@ const MOST: u8 = 5;
 /// The columns and lines of a button.
 pub(crate) const BUTTON: u8 = 9;
 pub(crate) const BUTTON_HIGH: u8 = 15;
+/// Where the buttons are: one in the middle, or two at the left and the right.
+const MIDDLE: u8 = LEFT + (WIDTH - BUTTON) / 2;
+const FIRST: u8 = LEFT + 2;
+const SECOND: u8 = LEFT + WIDTH - 2 - BUTTON;
 
 impl Desk {
     /// Shows a box with a text until somebody presses RETURN (or RUN/STOP, or the space bar).
@@ -48,34 +52,21 @@ impl Desk {
 /// Shows the box and gives the number of the button: 0 for `first`, and `last` is 0 or 1. The button "Cancel" has the number 1.
 /// The last one is chosen at first, and is the answer to RUN/STOP.
 fn ask(title: &str, text: &str, first: &str, last: u8) -> u8 {
-    let dots = TEXT_COLUMNS as u16 * 8 - 4;
-    let (mut lines, mut rest) = (0, text);
-    while !rest.is_empty() && lines < MOST {
-        rest = paint::cut(rest, dots).1;
-        lines += 1;
-    }
+    let lines = text_lines(text.as_bytes(), 0);
     // Between title and text 6 empty lines, and 6 above and below the buttons.
     let height = TITLE + 6 + lines * ROW + 6 + BUTTON_HIGH + 7;
     let top = (200 - height) / 2;
     let layer = Layer::open(LEFT, top, WIDTH, height);
     title_bar(LEFT, top, WIDTH, title);
-    rest = text;
-    for line in 0..lines {
-        let (now, next) = paint::cut(rest, dots);
-        paint::clear();
-        paint::text(2, TEXT_COLUMNS as u16 * 8, now.as_bytes());
-        paint::show(TEXT, top + TITLE + 6 + line * ROW, TEXT_COLUMNS, 0, 0, 0);
-        rest = next;
-    }
-
+    text_lines(text.as_bytes(), top + TITLE + 6);
     let y = top + height - 7 - BUTTON_HIGH;
     // One button is in the middle, two are at the left and right.
-    let place = |n: u8| if last == 0 { LEFT + (WIDTH - BUTTON) / 2 } else { LEFT + 2 + n * (WIDTH - 4 - BUTTON) };
+    let at = if last == 0 { MIDDLE } else { FIRST };
     let mut now = last;
     let answer = 'answer: loop {
-        button(place(0), y, first, now == 0);
+        button(at, y, first, now == 0);
         if last != 0 {
-            button(place(1), y, "Cancel", now != 0);
+            button(SECOND, y, "Cancel", now != 0);
         }
         // Until the other button is chosen.
         let before = now;
@@ -87,10 +78,11 @@ fn ask(title: &str, text: &str, first: &str, last: u8) -> u8 {
                 Input::Key(_) => {}
                 Input::Click(column, line) => {
                     if line >= y && line < y + BUTTON_HIGH {
-                        for n in 0..=last {
-                            if column >= place(n) && column < place(n) + BUTTON {
-                                break 'answer n;
-                            }
+                        if column >= at && column < at + BUTTON {
+                            break 'answer 0;
+                        }
+                        if last != 0 && column >= SECOND && column < SECOND + BUTTON {
+                            break 'answer 1;
                         }
                     }
                 }
@@ -99,6 +91,25 @@ fn ask(title: &str, text: &str, first: &str, last: u8) -> u8 {
     };
     layer.close();
     answer
+}
+
+/// Cuts the text into lines, up to `MOST`, and gives how many there are. With `y` other than 0 they are drawn too, the first
+/// one there.
+#[inline(never)]
+fn text_lines(text: &[u8], y: u8) -> u8 {
+    let mut rest = text;
+    let mut lines = 0;
+    while !rest.is_empty() && lines < MOST {
+        let (end, next) = paint::cut(rest, TEXT_COLUMNS as u16 * 8 - 4);
+        if y != 0 {
+            paint::clear();
+            paint::text(2, TEXT_COLUMNS as u16 * 8, rest.get(..end as usize).unwrap_or(rest));
+            paint::show(TEXT, y + lines * ROW, TEXT_COLUMNS, 0, 0, 0);
+        }
+        rest = rest.get(next as usize..).unwrap_or(&[]);
+        lines += 1;
+    }
+    lines
 }
 
 /// A box with a text in its middle; the chosen one is dark.

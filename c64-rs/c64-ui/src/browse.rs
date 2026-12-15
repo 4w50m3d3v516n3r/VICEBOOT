@@ -3,12 +3,14 @@
 //! The picture itself keeps the rows. In memory there are only their `Id`s and two places in the list, at the top row and at
 //! the bottom one: so going further reads one new record, and the rows that are there already move.
 
-use c64_data::{Database, Error, Field as Value, Id, List, Table};
+use core::cell::Cell;
+
+use c64_data::{Database, Error, Field as Value, Id, List, Table, Untyped};
 
 use crate::Desk;
 use crate::desk::{LEFT, TITLE, TOP, WIDE};
 use crate::input::{self, Input, code};
-use crate::line::{self, LONGEST};
+use crate::line::{self, Byte, LONGEST, Shared, byte};
 use crate::menu::{self, Menu};
 use crate::paint::{self, HEIGHT, TURNED};
 
@@ -106,100 +108,113 @@ impl Desk {
     ///     }
     /// }
     /// ```
-    pub fn browse<T: Table, A: Copy>(
+    pub fn browse<T: Table, A: Copy, S: FnMut(&T, &mut Row)>(
         &mut self,
         title: &str,
-        database: &mut Database,
+        _database: &mut Database,
         list: List<T>,
         menus: &[Menu<A>],
-        show: impl FnMut(&T, &mut Row),
+        mut show: S,
     ) -> Result<(A, Option<Id<T>>), Error> {
         self.window(title);
         menu::use_menus(menus);
-        menu::bar();
-        let mut records = Records { database, top: list.clone(), bottom: list, ids: [const { None }; ROWS as usize], new: None, error: None, show };
-        let (chosen, row) = run(&mut records);
-        if let Some(e) = records.error {
+        // The only part for each table: the rest exists once, and keeps what it needs at fixed places.
+        start(list.untyped(), draw::<T, S>, &raw mut show as *mut ());
+        let chosen = run();
+        if let Some(e) = ERROR.get() {
             return Err(e);
         }
-        let id = records.ids.get(row as usize).copied().flatten();
-        Ok((menu::action(menus, chosen), id))
+        Ok((menu::action(menus, chosen), chosen_id().map(Id::cast::<T>)))
     }
 }
 
-/// The records of a list, for the code below that exists only once for all tables. After an error, nothing happens any more:
-/// `run` ends, and `browse` gives the error.
-trait Source {
-    /// Moves the bottom or the top one record on or back. `draw`: the record goes into the strip, its `Id` is kept for `keep`.
-    /// `false`: there is none, and it stays where it was.
-    fn step(&mut self, bottom: bool, forward: bool, draw: bool) -> bool;
-    /// The top is where the bottom is: after the first record.
-    fn top_is_bottom(&mut self);
-    /// The `Id`s move one row up or down.
-    fn shift(&mut self, up: bool);
-    /// The `Id` of the record that was drawn last belongs to this row.
-    fn keep(&mut self, row: u8);
-    fn failed(&self) -> bool;
+/// Loads the record of the last step and lets the program write it into the row.
+///
+/// SAFETY: `show` points to an `S`, and `browse` hasn't ended yet.
+unsafe fn draw<T: Table, S: FnMut(&T, &mut Row)>(show: *mut ()) {
+    unsafe { (*(show as *mut S))(&T::load(), &mut Row(())) }
 }
 
-struct Records<'a, 'm, T, S> {
-    database: &'a mut Database<'m>,
-    top: List<T>,
-    bottom: List<T>,
-    ids: [Option<Id<T>>; ROWS as usize],
-    new: Option<Id<T>>,
-    error: Option<Error>,
-    show: S,
+// The list that is shown. There is only one at a time, and the 6502 reaches fixed places with short instructions.
+static AT_TOP: Shared<Cell<Option<Untyped>>> = Shared(Cell::new(None));
+static AT_BOTTOM: Shared<Cell<Option<Untyped>>> = Shared(Cell::new(None));
+/// The `Id`s of the rows.
+static IDS: Shared<[Cell<Option<Id<()>>>; ROWS as usize]> = Shared([const { Cell::new(None) }; ROWS as usize]);
+/// Of the record that was drawn last.
+static NEW: Shared<Cell<Option<Id<()>>>> = Shared(Cell::new(None));
+/// After an error, nothing happens any more: `run` ends, and `browse` gives it.
+static ERROR: Shared<Cell<Option<Error>>> = Shared(Cell::new(None));
+static DRAW: Shared<Cell<Option<unsafe fn(*mut ())>>> = Shared(Cell::new(None));
+static SHOW: Shared<Cell<*mut ()>> = Shared(Cell::new(core::ptr::null_mut()));
+/// The rows that are there, and the dark one.
+static COUNT: Byte = byte();
+static NOW: Byte = byte();
+
+#[inline(never)]
+fn start(list: Untyped, draw: unsafe fn(*mut ()), show: *mut ()) {
+    menu::bar();
+    AT_TOP.set(Some(list));
+    AT_BOTTOM.set(Some(list));
+    for id in IDS.iter() {
+        id.set(None);
+    }
+    ERROR.set(None);
+    DRAW.set(Some(draw));
+    SHOW.set(show);
+    COUNT.set(0);
+    NOW.set(0);
 }
 
-impl<T: Table, S: FnMut(&T, &mut Row)> Source for Records<'_, '_, T, S> {
-    fn step(&mut self, bottom: bool, forward: bool, draw: bool) -> bool {
-        if self.error.is_some() {
-            return false;
-        }
-        let list = if bottom { &mut self.bottom } else { &mut self.top };
-        let (got, error) = match go(list, self.database, forward) {
-            Ok(Some(got)) => (Some(got), None),
-            // Behind the end: back to the record it gave last.
-            Ok(None) => (None, go(list, self.database, !forward).err()),
-            Err(e) => (None, Some(e)),
-        };
-        self.error = error;
-        let Some((id, record)) = got else { return false };
-        if draw {
-            self.new = Some(id);
-            paint::clear();
-            (self.show)(&record, &mut Row(()));
-        }
-        true
-    }
+/// The `Id` of the dark row.
+#[inline(never)]
+fn chosen_id() -> Option<Id<()>> {
+    if COUNT.get() == 0 { None } else { IDS.get(NOW.get() as usize).and_then(Cell::get) }
+}
 
-    fn top_is_bottom(&mut self) {
-        self.top = self.bottom.clone();
+/// Moves the bottom or the top one record on or back. `draw`: the record goes into the strip, its `Id` is kept for `keep`.
+/// `false`: there is none, and it stays where it was.
+#[inline(never)]
+fn step(bottom: bool, forward: bool, draw: bool) -> bool {
+    if ERROR.get().is_some() {
+        return false;
     }
-
-    fn shift(&mut self, up: bool) {
-        if up {
-            self.ids.rotate_left(1);
-        } else {
-            self.ids.rotate_right(1);
+    let place = if bottom { &AT_BOTTOM } else { &AT_TOP };
+    // SAFETY: only `start`, `more` and this function use the two places, one after the other, and none keeps a reference.
+    let Some(list) = (unsafe { &mut *place.as_ptr() }) else { return false };
+    let (found, error) = match list.go(forward) {
+        Ok(found) => (found, None),
+        Err(e) => (false, Some(e)),
+    };
+    // Behind the end: back to the record it gave last.
+    let error = if found || error.is_some() { error } else { list.go(!forward).err() };
+    ERROR.set(error);
+    if found && draw {
+        NEW.set(Some(Id::last()));
+        paint::clear();
+        if let Some(draw) = DRAW.get() {
+            // SAFETY: `start` got both from `browse`, which is still running.
+            unsafe { draw(SHOW.get()) };
         }
     }
+    found
+}
 
-    fn keep(&mut self, row: u8) {
-        if let Some(slot) = self.ids.get_mut(row as usize) {
-            *slot = self.new;
-        }
-    }
-
-    fn failed(&self) -> bool {
-        self.error.is_some()
+/// The `Id`s move one row up or down.
+fn shift(up: bool) {
+    // SAFETY: `Cell` has the layout of what is in it, and nobody else uses the `Id`s meanwhile.
+    let ids = unsafe { &mut *(IDS.as_ptr() as *mut [Option<Id<()>>; ROWS as usize]) };
+    if up {
+        ids.rotate_left(1);
+    } else {
+        ids.rotate_right(1);
     }
 }
 
-/// The next or the previous record of a list.
-fn go<T: Table>(list: &mut List<T>, database: &mut Database, forward: bool) -> Result<Option<(Id<T>, T)>, Error> {
-    if forward { list.next(database) } else { list.previous(database) }
+/// The `Id` of the record that was drawn last belongs to this row.
+fn keep(row: u8) {
+    if let Some(slot) = IDS.get(row as usize) {
+        slot.set(NEW.get());
+    }
 }
 
 fn y_of(row: u8) -> u8 {
@@ -219,117 +234,110 @@ fn turn(row: u8) {
     paint::copy_lines(LEFT + 1, WIDE - 2, y_of(row), y_of(row), ROW, TURNED);
 }
 
-/// The rows that are there, and the dark one.
-struct Rows {
-    count: u8,
-    now: u8,
-}
-
-impl Rows {
-    /// One more record at the bottom: into an empty row, or all rows move up. `None`: there is none. `Some(true)`: the rows
-    /// have moved.
-    #[inline(never)]
-    fn more(&mut self, from: &mut dyn Source) -> Option<bool> {
-        if !from.step(true, true, true) {
-            return None;
-        }
-        // Counts and rows are at most 14, so they need no checks for overflow: each would cost 20 bytes.
-        let full = self.count == ROWS;
-        if full {
-            from.step(false, true, false);
-            paint::copy_lines(LEFT + 1, WIDE - 2, y_of(1), y_of(0), (ROWS - 1) * ROW, 0);
-            from.shift(true);
-        } else {
-            if self.count == 0 {
-                from.top_is_bottom();
-            }
-            self.count = self.count.wrapping_add(1);
-        }
-        let last = self.count.wrapping_sub(1);
-        from.keep(last);
-        put(last, false);
-        Some(full)
-    }
-
-    /// The dark row goes to another one.
-    #[inline(never)]
-    fn go(&mut self, row: u8) {
-        turn(self.now);
-        self.now = row;
-        turn(row);
-    }
-
-    fn down(&mut self, from: &mut dyn Source) {
-        let next = self.now.wrapping_add(1);
-        if next < self.count {
-            return self.go(next);
-        }
-        let empty = self.count == 0;
-        if let Some(moved) = self.more(from) {
-            if empty {
-                turn(0);
-            } else {
-                // The dark row has moved up with the others.
-                self.now = self.now.wrapping_sub(moved as u8);
-                self.go(self.count.wrapping_sub(1));
-            }
-        }
-    }
-
-    fn up(&mut self, from: &mut dyn Source) {
-        if self.now != 0 {
-            return self.go(self.now.wrapping_sub(1));
-        }
-        if self.count == 0 || !from.step(false, false, true) {
-            return;
-        }
-        // All rows move down. If there is no room for the last one, it goes, and the bottom goes back with it.
-        let moving = self.count.min(ROWS - 1);
-        if self.count == ROWS {
-            from.step(true, false, false);
-        } else {
-            self.count = self.count.wrapping_add(1);
-        }
-        paint::copy_lines(LEFT + 1, WIDE - 2, y_of(0), y_of(1), moving.wrapping_mul(ROW), 0);
-        from.shift(false);
-        from.keep(0);
-        // The dark row is row 1 now: light again, and the new one dark.
-        turn(1);
-        put(0, true);
-    }
-}
-
-/// Fills the window, and waits for a menu's entry. Gives it, and the dark row (`ROWS`: none).
+/// One more record at the bottom: into an empty row, or all rows move up. `None`: there is none. `Some(true)`: the rows have
+/// moved.
 #[inline(never)]
-fn run(from: &mut dyn Source) -> ((u8, u8), u8) {
-    let mut rows = Rows { count: 0, now: 0 };
+fn more() -> Option<bool> {
+    if !step(true, true, true) {
+        return None;
+    }
+    // Counts and rows are at most 14, so they need no checks for overflow: each would cost 20 bytes.
+    let count = COUNT.get();
+    let full = count == ROWS;
+    if full {
+        step(false, true, false);
+        paint::copy_lines(LEFT + 1, WIDE - 2, y_of(1), y_of(0), (ROWS - 1) * ROW, 0);
+        shift(true);
+    } else {
+        if count == 0 {
+            AT_TOP.set(AT_BOTTOM.get());
+        }
+        COUNT.set(count.wrapping_add(1));
+    }
+    let last = COUNT.get().wrapping_sub(1);
+    keep(last);
+    put(last, false);
+    Some(full)
+}
+
+/// The dark row goes to another one.
+#[inline(never)]
+fn go(row: u8) {
+    turn(NOW.get());
+    NOW.set(row);
+    turn(row);
+}
+
+fn down() {
+    let (now, count) = (NOW.get(), COUNT.get());
+    let next = now.wrapping_add(1);
+    if next < count {
+        return go(next);
+    }
+    if let Some(moved) = more() {
+        if count == 0 {
+            turn(0);
+        } else {
+            // The dark row has moved up with the others.
+            NOW.set(now.wrapping_sub(moved as u8));
+            go(COUNT.get().wrapping_sub(1));
+        }
+    }
+}
+
+fn up() {
+    let (now, count) = (NOW.get(), COUNT.get());
+    if now != 0 {
+        return go(now.wrapping_sub(1));
+    }
+    if count == 0 || !step(false, false, true) {
+        return;
+    }
+    // All rows move down. If there is no room for the last one, it goes, and the bottom goes back with it.
+    let moving = count.min(ROWS - 1);
+    if count == ROWS {
+        step(true, false, false);
+    } else {
+        COUNT.set(count.wrapping_add(1));
+    }
+    paint::copy_lines(LEFT + 1, WIDE - 2, y_of(0), y_of(1), moving.wrapping_mul(ROW), 0);
+    shift(false);
+    keep(0);
+    // The dark row is row 1 now: light again, and the new one dark.
+    turn(1);
+    put(0, true);
+}
+
+/// Fills the window, and waits for a menu's entry. Gives it; the dark row stays in `NOW`.
+#[inline(never)]
+fn run() -> (u8, u8) {
     let mut end = false;
-    while !from.failed() {
+    while ERROR.get().is_none() {
         // Between two records, a key comes first.
-        if !end && rows.count < ROWS && !input::waiting() {
-            match rows.more(from) {
+        if !end && COUNT.get() < ROWS && !input::waiting() {
+            match more() {
                 None => end = true,
-                Some(_) if rows.count == 1 => turn(0),
+                Some(_) if COUNT.get() == 1 => turn(0),
                 Some(_) => {}
             }
             continue;
         }
         let input = input::wait();
         match input {
-            Input::Key(code::DOWN) => rows.down(from),
-            Input::Key(code::UP) => rows.up(from),
+            Input::Key(code::DOWN) => down(),
+            Input::Key(code::UP) => up(),
             Input::Click(column, y) if y >= FIRST && column > LEFT && column < LEFT + WIDE - 1 => {
                 let row = y.wrapping_sub(FIRST) / ROW;
-                if row < rows.count && row != rows.now {
-                    rows.go(row);
+                if row < COUNT.get() && row != NOW.get() {
+                    go(row);
                 }
             }
             _ => {
                 if let Some(chosen) = menu::menu_input(input, false) {
-                    return (chosen, if rows.count == 0 { ROWS } else { rows.now });
+                    return chosen;
                 }
             }
         }
     }
-    ((0, 0), ROWS)
+    (0, 0)
 }

@@ -127,17 +127,15 @@ pub(crate) fn boxed(column: u8, y: u8, width: u8, turn: u8) {
     darken(column + width - 1, y + 1, HEIGHT + 2, 0x01);
 }
 
-/// Cuts a text in two: what fits into a line of this many dots, and the rest. It is cut at a space (which disappears), or,
-/// if the first word alone is too long, inside of that.
-pub(crate) fn cut(text: &str, dots: u16) -> (&str, &str) {
+/// Where to cut a text for a line of this many dots: how many bytes are in the line, and where the rest begins (behind the
+/// space that disappears). It is cut at a space, or, if the first word alone is too long, inside of that, where a character
+/// begins.
+pub(crate) fn cut(text: &[u8], dots: u16) -> (u16, u16) {
     // SAFETY: as above.
-    let (end, next) = unsafe {
+    unsafe {
         c64_ui_end = dots;
-        let end = c64_ui_cut(text.as_ptr(), text.len() as u16);
-        (end as usize, c64_ui_x as usize)
-    };
-    // Cut where a character begins, unless the first one alone is too wide. Then all of it is the line.
-    (text.get(..end).unwrap_or(text), text.get(next..).unwrap_or(""))
+        (c64_ui_cut(text.as_ptr(), text.len() as u16), c64_ui_x)
+    }
 }
 
 /// Empties the strip.

@@ -8,6 +8,7 @@ use core::ops::Deref;
 use c64_kernal::petscii;
 
 use crate::input::code;
+use crate::paint;
 
 /// A fixed place in memory.
 pub(crate) struct Shared<T>(pub(crate) T);
@@ -61,8 +62,18 @@ pub(crate) fn text() -> &'static str {
     unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(&raw const TEXT as *const u8, LEN.get() as usize)) }
 }
 
-pub(crate) fn cursor() -> u8 {
-    CURSOR.get()
+/// The text into the strip, from 4 dots on, in `dots` dots. With `cursor`, so much of its end that the cursor fits, and the cursor.
+#[inline(never)]
+pub(crate) fn show(dots: u16, cursor: bool) {
+    let text = text().as_bytes();
+    // At most `LONGEST`, all of them ASCII: each byte is a letter.
+    let mut from = 0;
+    if cursor {
+        let before = text.get(..CURSOR.get() as usize).unwrap_or(text);
+        from = paint::last_part(before, dots - 6);
+        paint::cursor(3 + paint::width(before.get(from..).unwrap_or(&[])));
+    }
+    paint::text(4, dots, text.get(from..).unwrap_or(&[]));
 }
 
 /// The whole text is chosen: the next character replaces it.

@@ -188,12 +188,17 @@ fn with_key(key: u8) -> Option<(u8, u8)> {
 /// How many menus there are, and the one that was open last.
 static COUNT: Byte = byte();
 static OPEN: Byte = byte();
+/// Where each title ends in the bar: up to 20 of them fit.
+static ENDS: Shared<[Cell<u8>; 20]> = Shared([const { Cell::new(0) }; 20]);
 
 /// The titles of the menus into the bar.
 pub(crate) fn bar() {
     let (mut column, mut menu) = (0, 0);
     while let Some(title) = title_of(menu) {
         column += show_title(column, title, 0);
+        if let Some(end) = ENDS.get(menu as usize) {
+            end.set(column);
+        }
         menu += 1;
     }
     COUNT.set(menu);
@@ -232,15 +237,22 @@ pub(crate) fn menu_input(input: Input, down: bool) -> Option<(u8, u8)> {
 
 /// Whose title is at this place?
 fn title_at(column: u8, y: u8) -> Option<u8> {
-    let (mut menu, mut end) = (0, 0);
-    while let Some(title) = title_of(menu) {
-        end += title_columns(title);
-        if column < end && y < TOP {
+    if y >= TOP {
+        return None;
+    }
+    let mut menu = 0;
+    while menu < COUNT.get() {
+        if column < end_of(menu) {
             return Some(menu);
         }
         menu += 1;
     }
     None
+}
+
+/// The column behind a title in the bar.
+fn end_of(menu: u8) -> u8 {
+    ENDS.get(menu as usize).map_or(0, Cell::get)
 }
 
 /// Writes the title into the bar. Gives its width in columns.
@@ -266,41 +278,37 @@ enum Answer {
     Other(u8),
 }
 
-/// An open menu: where it is.
-struct Open {
-    menu: u8,
-    column: u8,
-    width: u8,
-}
+// The open menu: which one, and where it is.
+static MENU: Byte = byte();
+static COLUMN: Byte = byte();
+static WIDTH: Byte = byte();
 
 /// The line where the menus begin: that of the bar.
 const TOP: u8 = 14;
 /// An entry with an empty line above and below.
 const ROW: u8 = HEIGHT + 2;
 
-impl Open {
-    fn show(&self, n: u8, turn: u8) {
-        let Some(e) = entry(self.menu, n) else { return };
-        let dots = self.width as u16 * 8 - 8;
-        let y = TOP + 1 + n * ROW;
-        paint::clear();
-        paint::text(10, dots, e.text.as_bytes());
-        let mut name = [0; 2];
-        let name = key_name(e.key, &mut name);
-        paint::text(dots - 2 - paint::width(name.as_bytes()), dots, name.as_bytes());
-        paint::show(self.column, y, self.width, 1, 1, turn);
-        // The sides of the frame. The dark entry has them already.
-        paint::darken(self.column, y, ROW, 0x80);
-        paint::darken(self.column + self.width - 1, y, ROW, 0x01);
-    }
+/// An entry of the open menu.
+#[inline(never)]
+fn show_entry(n: u8, turn: u8) {
+    let (column, width) = (COLUMN.get(), WIDTH.get());
+    let Some(e) = entry(MENU.get(), n) else { return };
+    let dots = width as u16 * 8 - 8;
+    let y = TOP + 1 + n * ROW;
+    paint::clear();
+    paint::text(10, dots, e.text.as_bytes());
+    let mut name = [0; 2];
+    let name = key_name(e.key, &mut name);
+    paint::text(dots - 2 - paint::width(name.as_bytes()), dots, name.as_bytes());
+    paint::show(column, y, width, 1, 1, turn);
+    // The sides of the frame. The dark entry has them already.
+    paint::darken(column, y, ROW, 0x80);
+    paint::darken(column + width - 1, y, ROW, 0x01);
 }
 
 fn pull_down(menu: u8) -> Answer {
     let Some(title) = title_of(menu) else { return Answer::Closed };
-    let mut column = 0;
-    for m in 0..menu {
-        column += title_of(m).map_or(0, title_columns);
-    }
+    let column = if menu == 0 { 0 } else { end_of(menu - 1) };
     let (mut count, mut dots) = (0, 0);
     while let Some(e) = entry(menu, count) {
         let mut name = [0; 2];
@@ -310,11 +318,13 @@ fn pull_down(menu: u8) -> Answer {
     // 2 dots at both sides, at least 12 between the text and the key; and the frame.
     let width = ((dots.min(280) + 16 + 7 >> 3) as u8 + 2).max(title_columns(title));
     let at = column.min(39u8.saturating_sub(width));
-    let open = Open { menu, column: at, width };
+    MENU.set(menu);
+    COLUMN.set(at);
+    WIDTH.set(width);
     show_title(column, title, TURNED);
     let layer = Layer::open(at, TOP, width, count * ROW + 2);
     for entry in 0..count {
-        open.show(entry, if entry == 0 { TURNED } else { 0 });
+        show_entry(entry, if entry == 0 { TURNED } else { 0 });
     }
     let mut now = 0;
     let answer = loop {
@@ -348,8 +358,8 @@ fn pull_down(menu: u8) -> Answer {
             }
         }
         if now != before {
-            open.show(before, 0);
-            open.show(now, TURNED);
+            show_entry(before, 0);
+            show_entry(now, TURNED);
         }
     };
     layer.close();

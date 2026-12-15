@@ -647,9 +647,15 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     following pointers: then the case fails, as it must); every program that measures its stack is compared (`data_browse`:
     595 measured, at most 777). Every example must build without the warning. Deepest now: `record_shelf`, 3,734 of 3,760
     bytes of room. Not counted: the processor's own stack in page 1. Quick suite: 222 of 222.
-    **Missing:** the demo program (two drives), and the memory for it. A first draft (articles and customers on drives 8 and 9,
-    two lists, two forms, menus; local branch `wip/shop-demo`) is **4,224 bytes too big** with `--small`, and its `Memory<12>`
-    would need 3 KB more stack. Measurements and ways out in ADR 0056. Next: decide the way, then make it fit.
+    **The demo program** (two drives): `c64-ui/examples/shop.rs`, a shop with articles and customers in one database, the records
+    on drive 8 and the indexes on drive 9; two lists, a form for each, menus, a question before removing. It didn't fit by 4,224
+    bytes; the owner chose smaller SDK code. Now 47,886 bytes, the variables end at `$CBF0` (16 bytes below the 1 KB line of
+    `c64::run`), the stack 600 bytes deep at most. What made it smaller, each step measured: state at fixed places (list,
+    form, menus), numbers to text and back in assembly (`c64-data/asm/number.s`, tested on the C64 by `data_numbers`), fields
+    made by one function, lines of a box in one function (ADR 0056 has the table). New: `Desk::text_memory()`, the text
+    screen's 1 KB as a `Memory<4>` for the database (also in `data_browse`). Pictures with typed keys: adding, selling,
+    changing, removing, the customers' list and the form all work with four blocks. `stock` went down from 38,042 to 37,096
+    bytes. Quick suite: 224 of 224.
 - [ ] **S8 `c64-fx`** (effects with `docs/effects/*.md`), `c64-loader`, `c64-crunch`. Resource
   locations to re-check first: codebase64.org looked hijacked, cadaver's rants and cc1541 moved.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

@@ -110,7 +110,7 @@ was written in assembly, with parts that came from the disk. Both ways are open:
    Next: the biggest parts of `c64-ui` and `c64-data` in assembly. First the text (`asm/text.s`: width, cutting into lines,
    letters into the strip; the font is assembly data, made by build.rs): 43,515 bytes, and a row of 24 letters takes 43,900
    cycles instead of 49,700.
-   **The demo itself, measured 2026-12-15** (draft `c64-ui/examples/shop.rs` on the local branch `wip/shop-demo`: articles and
+   **The demo itself, measured 2026-12-15** (first draft of `c64-ui/examples/shop.rs`: articles and
    customers in `Database::open_on(&[8, 9], ..)`, two lists, a form for each, menus): with `--small` the linker finds it
    **4,224 bytes too big** for `$CC00`. And `Memory<12>` in `work()` would put 3 KB more onto the stack. Against `stock`
    (one table, one list, no form) the code grows by 13.8 KB:
@@ -126,6 +126,32 @@ was written in assembly, with parts that came from the disk. Both ways are open:
    Ways out: (a) `Memory<4>` in the text screen at `$0400`, which is free while the desk is open (`data_browse` does it):
    3 KB less stack, if four blocks are enough for two tables on two drives; (b) the list without a type parameter (a table
    that describes the type, as in `c64-data`): about 1.5 KB; (c) smaller forms; (d) item 4.
+
+   **Smaller SDK code: the demo fits** (2026-12-15, the owner chose this way). Each step measured with the linker on the
+   demo, `--small`:
+
+   | Step | Bytes less |
+   |---|---|
+   | The state of the list (`browse`: two places in it, the 14 `Id`s, the error, the dark row) at fixed places instead of a structure that the functions hand on; the type of the records only in a small function that loads one (`List::untyped`, `Id::last`/`cast`, hidden) | 2,256 |
+   | Number to text and back in assembly (`c64-data/asm/number.s`, 93 + 238 bytes, instead of `parse_number`, `digits` and the 32-bit division) | 732 |
+   | `ui::field` and `ui::checked` make a field through one function that isn't inlined: a `Field` built in place cost the program 80 bytes each | 584 |
+   | The menus: where each title ends, kept when the bar is drawn, instead of adding up the widths again (`title_at`, `pull_down`); the open menu at fixed places | 603 |
+   | A box's lines cut and drawn in one function; the buttons at constant places | 446 |
+   | The form at fixed places (`FIELDS`, `COUNT`, `NOW`) | 390 |
+   | The edited line drawn by `line.rs`, which has it at a fixed place (`Field::show`) | 156 |
+   | Checking and storing a value of a form once for all types (`take`; types with `Drop` or more than 255 bytes keep the generic way) | 68 |
+   | The list moves in place instead of being copied out of its `Cell` and back | 93 |
+
+   Made it **bigger** (and were taken back): the width and letters of a field computed once when it is made (+76), two
+   tables instead of a `match` that gives a number and a text (+46), the name of a key at a fixed place (+114), the
+   common part of `browse` in one function that still returned a large `Result` (+320).
+
+   Now the demo has 47,886 bytes and its variables end at `$CBF0`: 16 bytes below the line that `c64::run` checks at the
+   start (1 KB for the stack). `cargo c64 build` finds the stack 600 bytes deep at most (ADR 0059). Its database lies in
+   the text screen: `Desk::text_memory()` gives those 1 KB once, as a `Memory<4>`, safely, because the desk never gives the
+   screen back. Four blocks are enough: the demo adds twelve records to two tables with indexes on two drives, sells,
+   changes and removes (pictures with typed keys). 16 bytes are little: whatever the SDK gets in addition makes the
+   demo's test fail, and then it has to become smaller again.
 4. Loading parts when they are needed. A form doesn't need the database's code at the same moment and the other way round. But
    10 KB take 25 s with the KERNAL: only useful with the fast loader of S8.
 

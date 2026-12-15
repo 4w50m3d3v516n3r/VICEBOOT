@@ -100,6 +100,8 @@ mod tree;
 
 pub use database::{Database, List};
 #[doc(hidden)]
+pub use database::Untyped;
+#[doc(hidden)]
 pub use database::power_cut;
 pub use error::Error;
 pub use field::{Date, Field, Fixed, Id, Money, Text};

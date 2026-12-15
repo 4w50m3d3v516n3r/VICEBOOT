@@ -579,7 +579,7 @@ impl<T> Clone for List<T> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Cursor {
     index: u8,
     /// The entry in the index that was given last, or a place between two.
@@ -624,6 +624,28 @@ impl<T: Table> List<T> {
 
     fn go(&mut self, _: &mut Database, forward: bool) -> Result<Option<(Id<T>, T)>, Error> {
         Ok(if self.cursor.go(T::INFO, forward)? { Some((Id::taken(), T::load())) } else { None })
+    }
+
+    /// The same list without its type: for code that exists only once for all tables, as `c64-ui`'s lists.
+    #[doc(hidden)]
+    pub fn untyped(self) -> Untyped {
+        Untyped { cursor: self.cursor, info: T::INFO }
+    }
+}
+
+/// A [`List`] without its type. After a step, `Table::load` gets the record and [`Id::last`] its `Id`. Whoever uses it has
+/// borrowed the `Database`.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Untyped {
+    cursor: Cursor,
+    info: &'static Info,
+}
+
+impl Untyped {
+    /// `false`: the list is at its end.
+    pub fn go(&mut self, forward: bool) -> Result<bool, Error> {
+        self.cursor.go(self.info, forward)
     }
 }
 

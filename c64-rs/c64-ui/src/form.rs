@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use core::marker::PhantomData;
 
 use c64_data::Field as Value;
@@ -6,7 +7,7 @@ use crate::Desk;
 use crate::desk::{LEFT, TITLE, TOP, WIDE};
 use crate::dialog::{BUTTON, BUTTON_HIGH, button};
 use crate::input::{self, Input, code};
-use crate::line;
+use crate::line::{self, Byte, Shared, byte};
 use crate::paint::{self, HEIGHT, TURNED};
 
 /// A field of a [form](Desk::form): a label and one of your variables. Made by [`field`], [`checked`] and [`choice`].
@@ -64,12 +65,33 @@ unsafe fn show<F: Value>(value: *const ()) {
 /// SAFETY: `value` points to an `F` that nobody else uses meanwhile, and `check` is for an `F`.
 unsafe fn parse<F: Value>(value: *mut (), text: &str, check: Option<unsafe fn(*const ()) -> bool>) -> Parsed {
     let Some(new) = F::parse(text) else { return Parsed::Wrong };
+    if size_of::<F>() > 255 || core::mem::needs_drop::<F>() {
+        if let Some(check) = check {
+            if !unsafe { check(&raw const new as *const ()) } {
+                return Parsed::Refused;
+            }
+        }
+        unsafe { *(value as *mut F) = new };
+        return Parsed::Stored;
+    }
+    // SAFETY: as above; the bytes of `new` go to `value` (whose old value needs no drop), and `new` is forgotten.
+    let parsed = unsafe { take(&raw const new as *const u8, value as *mut u8, size_of::<F>() as u8, check) };
+    core::mem::forget(new);
+    parsed
+}
+
+/// The part of `parse` that exists only once, for all types without `Drop`: is the new value allowed? Then its bytes go to
+/// the variable.
+///
+/// SAFETY: `new` and `value` have `size` bytes, and `check` is for their type.
+#[inline(never)]
+unsafe fn take(new: *const u8, value: *mut u8, size: u8, check: Option<unsafe fn(*const ()) -> bool>) -> Parsed {
     if let Some(check) = check {
-        if !unsafe { check(&raw const new as *const ()) } {
+        if !unsafe { check(new as *const ()) } {
             return Parsed::Refused;
         }
     }
-    unsafe { *(value as *mut F) = new };
+    unsafe { core::ptr::copy_nonoverlapping(new, value, size as usize) };
     Parsed::Stored
 }
 
@@ -98,7 +120,13 @@ const CHOICE: u8 = 255;
 /// ];
 /// ```
 pub fn field<'a, F: Value>(label: &'a str, value: &'a mut F) -> Field<'a> {
-    Field { label, value: value as *mut F as *mut (), how: Of::<F>::HOW, check: None, message: "", names: &[], of: PhantomData }
+    made(label, value as *mut F as *mut (), Of::<F>::HOW)
+}
+
+/// The part of `field` that exists only once: a program has many fields, and a `Field` built in place costs 80 bytes.
+#[inline(never)]
+fn made<'a>(label: &'a str, value: *mut (), how: &'static How) -> Field<'a> {
+    Field { label, value, how, check: None, message: "", names: &[], of: PhantomData }
 }
 
 /// A [`field`] that takes only some values: `allowed` looks at each new one, and if it says `false`, people read `message`
@@ -114,7 +142,11 @@ pub fn field<'a, F: Value>(label: &'a str, value: &'a mut F) -> Field<'a> {
 pub fn checked<'a, F: Value>(label: &'a str, value: &'a mut F, allowed: fn(&F) -> bool, message: &'a str) -> Field<'a> {
     // SAFETY: a function that gets the address of an `F`, either way.
     let check = unsafe { core::mem::transmute::<fn(&F) -> bool, unsafe fn(*const ()) -> bool>(allowed) };
-    let mut f = field(label, value);
+    with_check(field(label, value), check, message)
+}
+
+#[inline(never)]
+fn with_check<'a>(mut f: Field<'a>, check: unsafe fn(*const ()) -> bool, message: &'a str) -> Field<'a> {
     f.check = Some(check);
     f.message = message;
     f
@@ -128,8 +160,7 @@ pub fn checked<'a, F: Value>(label: &'a str, value: &'a mut F, allowed: fn(&F) -
 /// let fields = [ui::choice("State", &mut state, &["Ordered", "Delivered", "Paid"])];
 /// ```
 pub fn choice<'a>(label: &'a str, value: &'a mut u8, names: &'a [&'a str]) -> Field<'a> {
-    let mut f = field(label, value);
-    f.how = &NAMES;
+    let mut f = made(label, value as *mut u8 as *mut (), &NAMES);
     f.names = names;
     f
 }
@@ -220,32 +251,27 @@ impl Field<'_> {
     /// Draws the box. `now`: the cursor is here, and what is edited is in the line. Otherwise the line is used for the value.
     #[inline(never)]
     fn show(&self, y: u8, now: bool) {
+        let kind = self.how.kind;
         let width = self.width();
         let dots = width as u16 * 8 - 4;
         let mut turn = if now { TURNED } else { 0 };
         paint::clear();
-        if self.how.kind == BOOL {
+        if kind == BOOL {
             if self.byte() != 0 {
                 paint::sign(4, &TICK);
             }
+        } else if kind == CHOICE {
+            paint::text(4, dots, self.names.get(self.byte() as usize).copied().unwrap_or("?").as_bytes());
         } else {
-            let mut text = if self.how.kind == CHOICE {
-                self.names.get(self.byte() as usize).copied().unwrap_or("?").as_bytes()
-            } else {
-                if !now {
-                    self.load();
-                }
-                line::text().as_bytes()
-            };
-            if now && !self.switch() && !line::fresh() {
-                // So much that the cursor is in the box. The line has ASCII only, so bytes are letters.
-                turn = 0;
-                let before = text.get(..line::cursor() as usize).unwrap_or(text);
-                let from = paint::last_part(before, dots - 6);
-                paint::cursor(3 + paint::width(before.get(from..).unwrap_or(&[])));
-                text = text.get(from..).unwrap_or(&[]);
+            if !now {
+                self.load();
             }
-            paint::text(4, dots, text);
+            // While somebody types: so much that the cursor is in the box.
+            let typing = now && !line::fresh();
+            if typing {
+                turn = 0;
+            }
+            line::show(dots, typing);
         }
         paint::boxed(COLUMN, y, width, turn);
     }
@@ -307,20 +333,9 @@ impl Desk {
     pub fn form(&mut self, title: &str, fields: &mut [Field]) -> bool {
         assert!(!fields.is_empty() && fields.len() <= MOST, "ui: a form has room for 1 to 8 fields. Make two forms of it, one after the other");
         self.window(title);
-        for (n, f) in (0..).zip(fields.iter()) {
-            let y = line_of(n);
-            paint::clear();
-            paint::text(4, (COLUMN - LABEL) as u16 * 8, f.label.as_bytes());
-            paint::show(LABEL, y, COLUMN - LABEL, 2, 2, 0);
-            f.show(y, false);
-        }
-        let count = fields.len() as u8;
-        let mut form = Form { fields, count, now: 0 };
-        for n in [count, count + 1] {
-            form.show(n, false);
-        }
-        form.enter(0);
-        form.run()
+        FIELDS.set(fields.as_mut_ptr().cast());
+        COUNT.set(fields.len() as u8);
+        run()
     }
 }
 
@@ -328,131 +343,150 @@ fn line_of(field: u8) -> u8 {
     FIRST + field * ROW
 }
 
-struct Form<'a, 'b> {
-    fields: &'a mut [Field<'b>],
-    count: u8,
-    /// The field with the cursor; behind the last one the two buttons, "OK" and "Cancel".
-    now: u8,
+// The form that is shown: only one at a time, at fixed places, which the 6502 reaches with short instructions.
+static FIELDS: Shared<Cell<*mut Field<'static>>> = Shared(Cell::new(core::ptr::null_mut()));
+static COUNT: Byte = byte();
+/// The field with the cursor; behind the last one the two buttons, "OK" and "Cancel".
+static NOW: Byte = byte();
+
+/// A field of the form, if there is one with this number.
+fn nth(n: u8) -> Option<&'static mut Field<'static>> {
+    // SAFETY: `Desk::form` has borrowed the fields until `run` ends, and only the functions below use them meanwhile, one
+    // after the other.
+    (n < COUNT.get()).then(|| unsafe { &mut *FIELDS.get().add(n as usize) })
 }
 
-impl Form<'_, '_> {
-    fn run(&mut self) -> bool {
-        let count = self.count;
-        loop {
-            match input::wait() {
-                Input::Click(column, y) => {
-                    if y >= BUTTONS && y < BUTTONS + BUTTON_HIGH {
-                        if column >= CANCEL && column < CANCEL + BUTTON {
-                            return false;
-                        }
-                        if column >= OK && column < OK + BUTTON && self.finish() {
+#[inline(never)]
+fn run() -> bool {
+    let count = COUNT.get();
+    for n in 0..count {
+        if let Some(f) = nth(n) {
+            let y = line_of(n);
+            paint::clear();
+            paint::text(4, (COLUMN - LABEL) as u16 * 8, f.label.as_bytes());
+            paint::show(LABEL, y, COLUMN - LABEL, 2, 2, 0);
+            f.show(y, false);
+        }
+    }
+    draw(count, false);
+    draw(count + 1, false);
+    enter(0);
+    loop {
+        match input::wait() {
+            Input::Click(column, y) => {
+                if y >= BUTTONS && y < BUTTONS + BUTTON_HIGH {
+                    if column >= CANCEL && column < CANCEL + BUTTON {
+                        return false;
+                    }
+                    if column >= OK && column < OK + BUTTON && finish() {
+                        return true;
+                    }
+                } else if column >= LABEL && y >= FIRST {
+                    let n = (y - FIRST) / ROW;
+                    if n < count && go(n) {
+                        step(true);
+                    }
+                }
+            }
+            Input::Key(key) => {
+                let now = NOW.get();
+                if let Some(field) = nth(now) {
+                    let kind = field.how.kind;
+                    if !field.switch() && line::key(key, |c| letter(kind, c)) {
+                        draw(now, true);
+                        continue;
+                    }
+                }
+                let field = now < count;
+                match key {
+                    code::STOP => return false,
+                    code::SPACE | code::RIGHT if field => step(true),
+                    code::LEFT if field => step(false),
+                    code::RETURN | code::SPACE if now > count => return false,
+                    code::RETURN | code::SPACE | code::F1 if !field || key == code::F1 => {
+                        if finish() {
                             return true;
                         }
-                    } else if column >= LABEL && y >= FIRST {
-                        let n = (y - FIRST) / ROW;
-                        if n < count && self.go(n) {
-                            self.step(true);
-                        }
                     }
-                }
-                Input::Key(key) => {
-                    if let Some(field) = self.fields.get(self.now as usize) {
-                        let kind = field.how.kind;
-                        if !field.switch() && line::key(key, |c| letter(kind, c)) {
-                            self.show(self.now, true);
-                            continue;
-                        }
-                    }
-                    let (now, field) = (self.now, self.now < count);
-                    match key {
-                        code::STOP => return false,
-                        code::SPACE | code::RIGHT if field => self.step(true),
-                        code::LEFT if field => self.step(false),
-                        code::RETURN | code::SPACE if now > count => return false,
-                        code::RETURN | code::SPACE | code::F1 if !field || key == code::F1 => {
-                            if self.finish() {
-                                return true;
-                            }
-                        }
-                        code::RETURN | code::DOWN | code::RIGHT => _ = self.go(if now > count { 0 } else { now + 1 }),
-                        code::UP | code::LEFT => _ = self.go(if now == 0 { count + 1 } else { now - 1 }),
-                        _ => {}
-                    }
+                    code::RETURN | code::DOWN | code::RIGHT => _ = go(if now > count { 0 } else { now + 1 }),
+                    code::UP | code::LEFT => _ = go(if now == 0 { count + 1 } else { now - 1 }),
+                    _ => {}
                 }
             }
         }
     }
+}
 
-    /// Draws a field or button.
-    #[inline(never)]
-    fn show(&self, n: u8, now: bool) {
-        match self.fields.get(n as usize) {
-            Some(field) => field.show(line_of(n), now),
-            None if n == self.count => button(OK, BUTTONS, "OK", now),
-            None => button(CANCEL, BUTTONS, "Cancel", now),
+/// Draws a field or button.
+#[inline(never)]
+fn draw(n: u8, now: bool) {
+    match nth(n) {
+        Some(field) => field.show(line_of(n), now),
+        None if n == COUNT.get() => button(OK, BUTTONS, "OK", now),
+        None => button(CANCEL, BUTTONS, "Cancel", now),
+    }
+}
+
+/// Changes a switch, if the cursor is at one.
+fn step(forward: bool) {
+    let now = NOW.get();
+    if let Some(field) = nth(now) {
+        if field.switch() {
+            field.step(forward);
+            draw(now, true);
         }
     }
+}
 
-    /// Changes a switch, if the cursor is at one.
-    fn step(&mut self, forward: bool) {
-        if let Some(field) = self.fields.get_mut(self.now as usize) {
-            if field.switch() {
-                field.step(forward);
-                self.show(self.now, true);
+fn enter(n: u8) {
+    NOW.set(n);
+    if let Some(field) = nth(n) {
+        if !field.switch() {
+            field.load();
+        }
+    }
+    draw(n, true);
+}
+
+/// Goes to another field or button. `false`: it stays, because what was typed isn't right.
+#[inline(never)]
+fn go(n: u8) -> bool {
+    if !store() {
+        return false;
+    }
+    draw(NOW.get(), false);
+    enter(n);
+    true
+}
+
+/// Takes over the text of this field, or says what is wrong with it.
+#[inline(never)]
+fn store() -> bool {
+    let wrong = match nth(NOW.get()) {
+        Some(field) if !field.switch() => field.store(),
+        _ => None,
+    };
+    message(wrong.unwrap_or(""));
+    wrong.is_none()
+}
+
+/// Is everything right? Otherwise the cursor goes to the first field that isn't.
+#[inline(never)]
+fn finish() -> bool {
+    if !store() {
+        return false;
+    }
+    for n in 0..COUNT.get() {
+        if let Some(field) = nth(n) {
+            if !field.allowed() {
+                let text = field.message;
+                go(n);
+                message(text);
+                return false;
             }
         }
     }
-
-    fn enter(&mut self, n: u8) {
-        self.now = n;
-        if let Some(field) = self.fields.get(n as usize) {
-            if !field.switch() {
-                field.load();
-            }
-        }
-        self.show(n, true);
-    }
-
-    /// Goes to another field or button. `false`: it stays, because what was typed isn't right.
-    #[inline(never)]
-    fn go(&mut self, n: u8) -> bool {
-        if !self.store() {
-            return false;
-        }
-        self.show(self.now, false);
-        self.enter(n);
-        true
-    }
-
-    /// Takes over the text of this field, or says what is wrong with it.
-    #[inline(never)]
-    fn store(&mut self) -> bool {
-        let wrong = match self.fields.get_mut(self.now as usize) {
-            Some(field) if !field.switch() => field.store(),
-            _ => None,
-        };
-        message(wrong.unwrap_or(""));
-        wrong.is_none()
-    }
-
-    /// Is everything right? Otherwise the cursor goes to the first field that isn't.
-    #[inline(never)]
-    fn finish(&mut self) -> bool {
-        if !self.store() {
-            return false;
-        }
-        for n in 0..self.count {
-            if let Some(field) = self.fields.get(n as usize) {
-                if !field.allowed() {
-                    let text = field.message;
-                    self.go(n);
-                    message(text);
-                    return false;
-                }
-            }
-        }
-        true
-    }
+    true
 }
 
 #[inline(never)]

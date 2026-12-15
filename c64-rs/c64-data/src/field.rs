@@ -125,7 +125,14 @@ type Digits = [u8; 12];
 
 /// The digits of a number, with the last `behind` of them behind a point, and at least `least` in all. Gives where they
 /// begin.
-#[inline(never)]
+#[cfg(target_os = "none")]
+fn digits(mut number: u32, behind: u8, least: u8, to: &mut Digits) -> usize {
+    // SAFETY: assembly, asm/number.s; 12 bytes are enough for 10 digits and a point.
+    unsafe { c64_data_digits(to.as_mut_ptr(), &raw mut number, behind, least) as usize }
+}
+
+/// The same for the tests on the PC.
+#[cfg(not(target_os = "none"))]
 fn digits(mut number: u32, behind: u8, least: u8, to: &mut Digits) -> usize {
     let mut at = to.len();
     let mut n = 0;
@@ -140,6 +147,12 @@ fn digits(mut number: u32, behind: u8, least: u8, to: &mut Digits) -> usize {
         n += 1;
     }
     at
+}
+
+#[cfg(target_os = "none")]
+unsafe extern "C" {
+    fn c64_data_digits(to: *mut u8, number: *mut u32, behind: u8, least: u8) -> u8;
+    fn c64_data_parse(text: *const u8, out: *mut u32, len: u8, behind: u8) -> u8;
 }
 
 fn text_of(b: &Digits, from: usize) -> &str {
@@ -158,7 +171,20 @@ pub(crate) fn show_number(minus: bool, number: u32, behind: u8, least: u8, out: 
 }
 
 /// Reads a number with up to `behind` digits behind a point: whether it is negative, and its digits without the point.
+#[cfg(target_os = "none")]
 #[inline(never)]
+fn parse_number(text: &str, behind: u8) -> Option<(bool, u32)> {
+    let len = u8::try_from(text.len()).ok()?;
+    let mut value = 0;
+    // SAFETY: assembly, asm/number.s; it reads `len` bytes.
+    match unsafe { c64_data_parse(text.as_ptr(), &raw mut value, len, behind) } {
+        0 => None,
+        sign => Some((sign == 2, value)),
+    }
+}
+
+/// The same for the tests on the PC.
+#[cfg(not(target_os = "none"))]
 fn parse_number(text: &str, behind: u8) -> Option<(bool, u32)> {
     let (minus, text) = match text.as_bytes() {
         [b'-', rest @ ..] => (true, rest),
@@ -185,6 +211,7 @@ fn parse_number(text: &str, behind: u8) -> Option<(bool, u32)> {
     any.then_some((minus, value))
 }
 
+#[cfg(not(target_os = "none"))]
 fn times_ten(n: u32) -> Option<u32> {
     if n > u32::MAX / 10 { None } else { Some(n * 10) }
 }
@@ -727,6 +754,18 @@ impl<T> Id<T> {
     pub(crate) fn take(self) {
         PAGE.set(self.page);
         NUMBER.set(self.number);
+    }
+
+    /// Of the record of the last step of an [`Untyped`](crate::database::Untyped) list.
+    #[doc(hidden)]
+    pub fn last() -> Self {
+        Self::taken()
+    }
+
+    /// The same record, for a type that the caller knows to be its own.
+    #[doc(hidden)]
+    pub fn cast<U>(self) -> Id<U> {
+        Id { page: self.page, number: self.number, of: PhantomData }
     }
 }
 

@@ -27,3 +27,7 @@ small-examples = []
 [[example]]
 name = "stock"
 required-features = ["small-examples"]
+
+[[example]]
+name = "shop"
+required-features = ["small-examples"]

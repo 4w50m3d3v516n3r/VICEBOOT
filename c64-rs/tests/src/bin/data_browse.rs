@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use c64::data::{Id, Memory};
+use c64::data::Id;
 use c64::mem::ZeroPage;
 use c64::prelude::*;
 use c64::ui::{Desk, Entry, Lines, Menu, play_lines};
@@ -106,14 +106,9 @@ fn check(right: bool) {
 fn list() {
     let mut desk = Desk::open("Test");
     play_lines(Some(somebody));
-    // While the desk is open, the C64 doesn't show its text screen, and nothing writes there: so the database's blocks can lie
-    // in its 1 KB. This program has no other room for them.
-    let memory = 0x0400 as *mut Memory<4>;
-    // SAFETY: the text screen's RAM, $0400 to $07FF, which nothing else uses until the program ends.
-    let memory = unsafe {
-        memory.write(Memory::new());
-        &mut *memory
-    };
+    // The text screen, which nobody sees while the desk is open: this program has no other room for the database's blocks.
+    let Some(memory) = desk.text_memory() else { return check(false) };
+    check(desk.text_memory().is_none());
     let mut shop = ok(Database::open("shop", memory));
     let ids: [Id<Item>; ITEMS as usize] = core::array::from_fn(|n| ok(shop.add(&Item { number: n as u16, name: name(n as u16) })));
     ok(shop.save());

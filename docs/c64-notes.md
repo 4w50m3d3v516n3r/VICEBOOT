@@ -543,6 +543,25 @@ real C64 yet.
   instead of an index; what doesn't fit into A, X and `__rc2/3` goes through two variables of the assembly file. *Measured*, S7c.
 - **`dyn Trait` only to forget a type parameter** costs a copy of each function per type, and calls through a table. If only the
   last field is of that type, `#[repr(C)]` and the size of an element do the same with one copy (`menu.rs`, `entry`).
+- **What several functions share belongs at fixed places, not into a structure they hand on.** A `static` is one `LDA abs`;
+  a field behind `&mut self` is a pointer in the zero page, `LDY #n` and `LDA (zp),Y`, plus saving and restoring that pointer
+  in every function. The list of `c64-ui` (`browse.rs`: its places in the list, 14 `Id`s, the error, the dark row) became
+  2,256 bytes smaller, the form 390, the open menu 131. Where only one exists at a time (one list, one form, one menu), nothing
+  is lost. *Measured* with the 2-drive demo, S7c (ADR 0056).
+- **`Cell::get` and `set` of a larger `Copy` value copy all of it**: a cursor of 30 bytes out of its `static` and back on every
+  step. `&mut *cell.as_ptr()` works in place: 93 bytes less. *Measured*, as above.
+- **A generic constructor that builds a structure costs at every call**: `ui::field` built its 18 bytes in the caller, 80 bytes
+  of code per field. One `#[inline(never)]` function without type parameters that builds it, called by the generic one: 584
+  bytes less in a program with five fields. *Measured*, as above.
+- **Number to text and back: assembly.** `parse_number` (560 bytes), `digits` (280) and the 32-bit division they pulled in became
+  `c64-data/asm/number.s`, 93 + 238 bytes; a program with numbers in fields is 732 bytes smaller. Division by 10 one bit at a time
+  (32 steps of `ASL`/`ROL` and a compare, the bit of the quotient by `INC`), about 1,100 cycles per digit; times ten as
+  `(n * 4 + n) * 2`, with the carry as the overflow. *Measured*; the cases of the PC's test run on the C64 too (`data_numbers`).
+- **Guesses about size are wrong half of the time.** Made bigger, each measured with the linker: a field's width computed once
+  when it is made instead of at each drawing (+76), two tables instead of a `match` that gives a number and a text (+46), a
+  key's name at a fixed place instead of a buffer of the caller (+114), a function for the common part of `browse` that
+  returned a large `Result` (+320); passing a 30-byte structure by reference instead of by value changed nothing. Measure each
+  step (`.small.o` and the linker's "overflowed by"), and keep only what helps.
 - **Test programs in VICE can run side by side**: VICE counts the C64's cycles, so a busy PC makes a run slower but doesn't
   change what the program sees. All SDK cases on 12 threads: 7.8 instead of 21 minutes, the same 205 results; with the examples and
   picture tests side by side too, 5.5 minutes. What has to be separate is VICE's home and any file it writes. Pictures are only safe

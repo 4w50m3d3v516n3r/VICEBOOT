@@ -1,7 +1,11 @@
+use core::cell::Cell;
+
+use c64_data::Memory;
 use c64_mem as mem;
 use c64_sys::vic::{self, Color, Control1, Mode};
 
 use crate::input;
+use crate::line::Shared;
 use crate::paint::{self, HEIGHT, PLACE};
 
 /// The menu bar with the line below it.
@@ -15,6 +19,10 @@ const HIGH: u8 = 170;
 pub(crate) const TITLE: u8 = 15;
 /// The lines of a row of text in the window.
 const ROW: u8 = 11;
+
+/// The text screen, and has it been given away (`Desk::text_memory`)?
+const TEXT_SCREEN: u16 = 0x0400;
+static GIVEN: Shared<Cell<bool>> = Shared(Cell::new(false));
 
 /// The desk: the menu bar at the top, and one window on it.
 ///
@@ -61,6 +69,31 @@ impl Desk {
         Desk(())
     }
 
+    /// Room for the blocks of a [`Database`](c64_data::Database) that costs your program nothing: the 1 KB of the text
+    /// screen, which nobody sees while the desk is open. A program with a desk needs nearly all of the memory for its code,
+    /// and four blocks are enough for adding, changing and removing records.
+    ///
+    /// There is only one: `None` the second time. Don't print with `println!` meanwhile, that writes into the text screen.
+    ///
+    /// ```ignore
+    /// let mut desk = ui::Desk::open("Inventory");
+    /// let memory = desk.text_memory().expect("the first time");
+    /// let mut shop = Database::open("shop", memory)?;
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    pub fn text_memory(&mut self) -> Option<&'static mut Memory<4>> {
+        if GIVEN.replace(true) {
+            return None;
+        }
+        let memory = TEXT_SCREEN as *mut Memory<4>;
+        // SAFETY: the desk shows its picture from now on until the program ends, so nothing else uses $0400 to $07FF (the
+        // KERNAL only when somebody prints, see above). All zeros are an empty `Memory`: cells of bytes.
+        unsafe {
+            core::ptr::write_bytes(memory as *mut u8, 0, size_of::<Memory<4>>());
+            Some(&mut *memory)
+        }
+    }
+
     /// An empty window with this title.
     ///
     /// ```ignore
@@ -91,10 +124,12 @@ impl Desk {
 
 /// The stripes with the title in the middle, for a frame with this place and width.
 pub(crate) fn title_bar(column: u8, y: u8, width: u8, title: &str) {
-    for line in [3, 5, 7, 9, 11] {
-        paint::fill(column, y + line, 1, 1, 0x9F, 0x9F);
-        paint::fill(column + 1, y + line, width - 2, 1, 0xFF, 0xFF);
-        paint::fill(column + width - 1, y + line, 1, 1, 0xF9, 0xF9);
+    let mut line = y + 3;
+    while line < y + 12 {
+        paint::fill(column, line, 1, 1, 0x9F, 0x9F);
+        paint::fill(column + 1, line, width - 2, 1, 0xFF, 0xFF);
+        paint::fill(column + width - 1, line, 1, 1, 0xF9, 0xF9);
+        line += 2;
     }
     paint::fill(column, y + TITLE - 1, width, 1, 0xFF, 0xFF);
     // Whole bytes for the title, with at least 4 dots to the left and right.
