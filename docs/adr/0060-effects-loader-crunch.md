@@ -29,7 +29,8 @@ What exists, with its license (read in the sources themselves, `docs/resources.m
 - packing on the PC in `cargo-c64` (`src/zx0.rs`): the optimal parser of the reference compressor, translated to Rust
   under its BSD-3 license (notice in the file and in the third-party notices). A host test packs and unpacks many kinds
   of data with our own unpacker; the C64 tests unpack with the 6502 code, written separately from the format
-  description. (Running the reference program for a comparison was left out: we don't build and run downloaded code.)
+  description. Compared once with the reference program (owner's permission to build and run it, 2026-12-15): on two
+  programs of 47 and 46 KB, one of 13 KB, a SID tune and 35 KB of text, the output is the same byte for byte.
 - unpacking on the C64: our own 6502 code in `c64-crunch/asm`, written from the format description, with cycle counts.
   ZX0 is credited in the crate's documentation, as its author asks.
 - Data with a 2-byte header (the unpacked length) so that `unpack(&packed, &mut buffer)` can be safe; `cargo c64 pack`

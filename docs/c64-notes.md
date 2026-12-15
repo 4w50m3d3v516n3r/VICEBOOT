@@ -579,7 +579,8 @@ real C64 yet.
   test had passed after 56 million cycles, and the next one failed. I had looked for an endless loop first. *Happened*
   (`crunch_unpack`, 2026-12-15).
 - **Packing on the PC (ZX0's optimal parser) is slow for large files**: 28 s for 48 KB; with copies limited to 2,176
-  bytes back (`--quick`) 1.5 s and 4 to 10 % bigger. *Measured* (`cargo c64 pack`).
+  bytes back (`--quick`) 1.5 s and 4 to 10 % bigger. The reference program in C takes 5 to 20 % less, and gives the same
+  bytes as `cargo-c64/src/zx0.rs`. *Measured* (`cargo c64 pack`, five files).
 - **Test programs in VICE can run side by side**: VICE counts the C64's cycles, so a busy PC makes a run slower but doesn't
   change what the program sees. All SDK cases on 12 threads: 7.8 instead of 21 minutes, the same 205 results; with the examples and
   picture tests side by side too, 5.5 minutes. What has to be separate is VICE's home and any file it writes. Pictures are only safe
