@@ -8,7 +8,7 @@
 //! ending in `_sidfail` must pass on the C64 but fail the SID write check.
 
 use cargo_c64::testing::{check_files, check_sid, parse_record, reporting};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -204,13 +204,25 @@ fn rom_sum(rom: &[u8]) -> u8 {
     (sum + carry) as u8
 }
 
-/// Runs one `.prg` in x64sc until it writes the debug cartridge or the
-/// cycle limit ends it.
-/// `video`: more x64sc options, e.g. `-ntsc`.
-pub fn run_prg(prg: &Path, name: &str, video: &[&str]) -> R<Run> {
-    let x64sc = crate::vice::x64sc()?;
-    let (sys, home) = crate::vice::stage_linux()?;
+/// x64sc, built if necessary, and its system files. Once, before the programs run at the same time.
+pub struct Vice {
+    x64sc: PathBuf,
+    sys: PathBuf,
+}
+
+pub fn vice() -> R<Vice> {
+    Ok(Vice { x64sc: crate::vice::x64sc()?, sys: crate::vice::stage_linux()?.0 })
+}
+
+/// Runs one `.prg` in x64sc until it writes the debug cartridge or the cycle limit ends it. `video`: more x64sc options,
+/// e.g. `-ntsc`. Each run has its own home for x64sc, so that several can run at the same time.
+pub fn run_with(vice: &Vice, prg: &Path, name: &str, video: &[&str]) -> R<Run> {
+    let (x64sc, sys) = (&vice.x64sc, &vice.sys);
     let dir = cache().join("c64rs-runs");
+    let home = dir.join("homes").join(name);
+    for d in [".cache/vice", ".config/vice", ".local/state/vice", ".local/share/vice"] {
+        mkdirs(&home.join(d))?;
+    }
     mkdirs(&dir)?;
     let sid = dir.join(format!("{name}.sid"));
     let _ = std::fs::remove_file(&sid);
@@ -221,19 +233,19 @@ pub fn run_prg(prg: &Path, name: &str, video: &[&str]) -> R<Run> {
         std::fs::write(&to, often_decimal(&rom)?).map_err(|e| format!("{}: {e}", to.display()))?;
         disk_args.extend(["-dos1541".into(), to.display().to_string()]);
     }
-    let out = Command::new(&x64sc)
+    let out = Command::new(x64sc)
         // Files VICE writes on its own (e.g. a printer's default
         // `print.dump`) land here, not in the repository.
         .current_dir(&dir)
         .env_clear()
         .env("HOME", &home)
         .arg("-default")
-        .args(reporting(&x64sc, &sid)?)
+        .args(reporting(x64sc, &sid)?)
         .args(["-limitcycles", limit_cycles(name)])
         .args(video)
         .args(&disk_args)
         .arg("-directory")
-        .arg(&sys)
+        .arg(sys)
         .args(["-autostartprgmode", "1", "-autostart"])
         .arg(prg)
         .output()
@@ -389,18 +401,50 @@ pub fn suite(results: &mut Results) {
             return;
         }
     };
+    // Each program on each machine, the longest first (times of the last run), so that the slowest don't come at the end.
+    let mut jobs: Vec<(String, String, PathBuf, &[&str])> = Vec::new();
     for (n, prg) in built.into_iter().filter(|(n, _)| names.contains(n)) {
         for (suffix, video) in machines(&n) {
-            let run = format!("{n}{suffix}");
-            let name = format!("c64rs-{run}");
-            let r = crate::timing::time(crate::timing::Phase::Host, &name, || run_prg(&prg, &run, video));
-            let (ok, detail) = match r.as_ref().map(|r| judge(&n, r)) {
-                Ok(Ok(d)) => (true, d),
-                Ok(Err(d)) => (false, d),
-                Err(e) => (false, e.clone()),
-            };
-            let size = std::fs::metadata(&prg).map(|m| m.len()).unwrap_or(0);
-            results.push(CaseResult { suite: "c64", name, ok, detail: format!("{detail} ({size} bytes)") });
+            jobs.push((format!("{n}{suffix}"), n.clone(), prg.clone(), video));
+        }
+    }
+    let before = crate::timing::durations();
+    let mut order: Vec<usize> = (0..jobs.len()).collect();
+    order.sort_by(|a, b| {
+        let t = |i: usize| before.get(&format!("c64rs-{}", jobs[i].0)).copied().unwrap_or(1000.0);
+        t(*b).total_cmp(&t(*a))
+    });
+    let vice = vice();
+    // VICE counts the C64's cycles, not the PC's time: a busy PC makes a program slower, but doesn't change what it sees.
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let next = AtomicUsize::new(0);
+    let done: Vec<std::sync::Mutex<Option<(CaseResult, std::time::Duration)>>> = jobs.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..threads.min(jobs.len()) {
+            scope.spawn(|| {
+                while let Some(&i) = order.get(next.fetch_add(1, Relaxed)) {
+                    let (run, n, prg, video) = &jobs[i];
+                    let name = format!("c64rs-{run}");
+                    let start = std::time::Instant::now();
+                    let r = crate::timing::time(crate::timing::Phase::Host, &name, || match &vice {
+                        Ok(v) => run_with(v, prg, run, video),
+                        Err(e) => Err(e.clone()),
+                    });
+                    let (ok, detail) = match r.as_ref().map(|r| judge(n, r)) {
+                        Ok(Ok(d)) => (true, d),
+                        Ok(Err(d)) => (false, d),
+                        Err(e) => (false, e.clone()),
+                    };
+                    let size = std::fs::metadata(prg).map(|m| m.len()).unwrap_or(0);
+                    let result = CaseResult { suite: "c64", name, ok, detail: format!("{detail} ({size} bytes)") };
+                    *done[i].lock().unwrap() = Some((result, start.elapsed()));
+                }
+            });
+        }
+    });
+    for d in done {
+        if let Some((result, wall)) = d.into_inner().unwrap() {
+            results.push_timed(result, wall);
         }
     }
 }

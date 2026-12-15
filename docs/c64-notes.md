@@ -485,6 +485,9 @@ real C64 yet.
   (85 bytes, as an `Option` and moved) is now at a fixed place. *Measured*, as above.
 - **`dyn Trait` only to forget a type parameter** costs a copy of each function per type, and calls through a table. If only the
   last field is of that type, `#[repr(C)]` and the size of an element do the same with one copy (`menu.rs`, `entry`).
+- **Test programs in VICE can run side by side**: VICE counts the C64's cycles, so a busy PC makes a run slower but doesn't
+  change what the program sees. All SDK cases on 12 threads: 7.8 instead of 21 minutes, the same 205 results. What has to be
+  separate is VICE's home and any file it writes. *Measured*, S7c.
 - **What a library does at the start can hang on something else entirely.** Every program had small letters because llvm-mos's
   `abort` uses `raise`, that uses `putchar`, and `char-conv` beside it has an `.init` with CHR$(14). With our own `abort` they
   were gone: 37 cases of the quick suite failed at once. Now c64-mem does it itself (`asm/start.s`, asked for with `EXTERN`
