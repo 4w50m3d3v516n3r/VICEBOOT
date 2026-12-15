@@ -792,8 +792,22 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     area at `$B000`-`$CBFF` was overwritten by the stack (check_target sees only the stack pointer of the moment);
     the generator in Rust took 52,000 cycles a letter, in assembly 20,000; my `u8` overflow once more. Not tested:
     a real C64.
-  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8i** (rest)
-    tech-tech; **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
+  - [x] **S8i (part 4) `c64-fx`: tech-tech** (2026-12-15, ADR 0070, `docs/effects/techtech.md`): `fx::TechTech`
+    (`new(sets, screen)`: 1 to 8 character sets in one bank; `show(font, logo, width, row, column)` writes the logo
+    into the sets, each one 8 dots further right, and its own codes into the screen; `set(places)` fills the hidden
+    one of two line tables, waiting for the picture; `reach`, `ready`) and the entry `fx::tech_tech(line, lines)`
+    (`$D016` in cycle 2, `$D018` in cycle 10 of every line; 22 cycles a line, bad lines and the end marked in bits
+    6 and 7 of the `$D016` values; 13 lines of lead), `fx::tech_tech_late`, `fx::TECH_TECH_LINES`. Measured
+    (`fx_techtech`, `fx_techtech_band`, three machines): sets and screen against a model for four layouts (also
+    under the chips and the KERNAL), the tables, marks and tag; six bands (first line bad, last line bad, 120
+    lines, bottom, top, one line) 0 late of 40, the late control 40 of 40; any one sprite 0 late except sprites 5
+    to 7 in the bad line just before a band on PAL (27 of 40); `set` 1,928 cycles for 48 lines, 4,304 for 120.
+    Picture tests `fx_techtech` and `fx_techtech_end`: 0 wrong dots on three machines (controls 3,912 and 2,837).
+    Example `tech_tech` ("C64" in balls, 7 sets). Found on the way: copper's 11 lines of lead were too few on PAL
+    for this setup (the picture showed it, the counters didn't); marking bad lines in the interrupt was too slow;
+    `set` in Rust 100 cycles a line; `$D016` reads bits 6 and 7 as 1; `contains` pulled in `memchr`. Not tested:
+    a real C64.
+  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8j** plasma, a charset rotozoomer, fast lines for vectors; **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

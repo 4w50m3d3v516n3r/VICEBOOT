@@ -52,6 +52,8 @@ real C64 yet.
   `$D016` in every line: right with one sprite, the left edge late with two (`machine_copper_lines`).
 - **Unused bits of `$D019` and `$D01A` read as 1.** Mask them before comparing
   with 0. *Tested* (ADR 0040: a fast path that was never taken).
+- **Bits 6 and 7 of `$D016` read as 1, too**: a base value taken from it must be masked (`& $38` for 38/40 columns,
+  multicolour and bit 5). *Happened*: the tech-tech's tables had `$D0` where the test expected `$10`.
 - **An interrupt's worst case is the sum of all delays**: longest way through the code, a bad line (43), and the
   KERNAL's interrupt just before (90). `Raster::stable` had room for the first two only, and its last
   entry came a line late after 24 more cycles of code. *Tested* (`irq_stable_lines`, ADR 0041 addendum 1).
@@ -197,6 +199,26 @@ real C64 yet.
 - **Generating code is a job for assembly**: the letter generator in Rust took about 52,000 cycles a letter with iterators,
   24,000 with plain loops, and 2.7 KB of program; in assembly 20,000 (counting first, then writing) and about 180 bytes.
   *Measured* (`fx_sine`'s `new`).
+- **Bits 6 and 7 of `$D016` are free for flags in a table of values written to it**: the VIC ignores them (they read
+  as 1). The tech-tech marks a bad line with bit 6 and the line after its band with bit 7, so one `cpx #$40 : bcs`
+  replaces copper's counters of lines left and lines to the next bad one: 22 cycles a line instead of 36. *Tested*
+  (picture tests `fx_techtech`, `fx_techtech_end`: 0 wrong dots on three machines with the flags written).
+- **Changing `$D018` in every line moves a character row by 8 dots a set**: the VIC reads a row's codes only in its
+  bad line, but each line's dots from the set named at that moment. Written in cycle 10 (also in a bad line: the
+  VIC stops reads from cycle 11, writes go through) it is in time for the line's first dots (cycle 15). *Tested*
+  (same picture tests).
+- **A longer setup needs a longer lead**: copper's 11 lines before a list were too few for the tech-tech's
+  setup (about 300 cycles) on PAL when a bad line comes right before the band: its first line showed the old place,
+  the second half the new. The line-counting check at the end didn't see it, because the per-line timer wait
+  catches up; only the picture did. Now 13 lines, and the routine also counts it late if it reaches
+  `c64_beam_wait` after the line two before the band has begun. *Tested* (`fx_techtech_end`, PAL).
+- **A sprite in the bad line just before a direct entry's line can make it a line late**: `c64_beam_wait` waits
+  through that bad line counting on exactly 43 cycles of the VIC. With sprite 5, 6 or 7 there, 27 of 40 pictures
+  were late on PAL, none on NTSC; sprites 0 to 4 did no harm. *Measured* (`fx_techtech_band`).
+- **Filling a table of a few dozen bytes each picture is worth 6502**: `TechTech::set` in Rust took about 100 cycles a
+  line (4,855 for 48 lines), a loop over a lookup table in assembly 33 (1,928). *Measured* (`fx_techtech`).
+- **`slice.contains(&byte)` pulls in core's word-at-a-time `memchr`**: `TechTech::new` (8 checks of 8 bytes) had
+  2,063 bytes with it, 1,254 with a plain loop. *Measured* (`llvm-nm --size-sort`).
 
 ## SID
 

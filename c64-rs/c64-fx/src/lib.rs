@@ -102,6 +102,25 @@
 //! VideoLayout::text(0x8800, scroller.flip()).apply();
 //! ```
 //!
+//! And a logo whose lines sway to the side, each one on its own: [`TechTech`] writes it into up to 8
+//! character sets, each one 8 dots further right, and the entry [`tech_tech`] changes the set and the
+//! fine scrolling in every line of the band. 0 to 63 dots, 50 pictures a second, not a byte of the
+//! screen moves.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! # static FONT: [u8; 16] = [0; 16];
+//! # static LOGO: [u8; 48] = [1; 48];
+//! static LIST: Copper<1> = Copper::new([fx::tech_tech(115, 16)]); // rows 8 and 9
+//! let mut tech = fx::TechTech::new(&[0xA000, 0xA800, 0xB000, 0xB800], 0x8800);
+//! tech.show(&FONT, &LOGO, 24, 8, 5);
+//! VideoLayout::text(0x8800, 0xA000).apply();
+//! LIST.start();
+//! let mut places = [0u8; 16];
+//! fx::sample(&fx::sine(15, 15), 0, 4, &mut places);
+//! tech.set(&places); // waits for the picture
+//! ```
+//!
 //! The sprites' version, DYSP: [`open_sides`] opens a band of the screen, without rows of text, in which
 //! the side borders are open in every line. Sprites wave through it over the whole width of the
 //! picture.
@@ -136,6 +155,7 @@ mod fli;
 mod multiplexer;
 mod sides;
 mod sine_scroll;
+mod techtech;
 mod vsp;
 mod wave;
 pub use agsp::{AGSP_FIRST_LINE, agsp, agsp_late};
@@ -147,6 +167,7 @@ pub use fli::{Fli, FliKind, fli, fli_late};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
 pub use sides::{open_sides, open_sides_late};
 pub use sine_scroll::SineScroller;
+pub use techtech::{TECH_TECH_LINES, TechTech, tech_tech, tech_tech_late};
 
 unsafe extern "C" {
     safe fn c64_fx_open_borders();

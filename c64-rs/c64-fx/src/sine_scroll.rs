@@ -12,10 +12,8 @@ unsafe extern "C" {
 
 /// The columns of the band.
 const COLUMNS: usize = 40;
-/// The work area's pages (asm/sine.s): the least and the most height of 8 dot columns from each index,
-/// each screen code's letter code, the wave, then the letters' code.
-const MIN: u16 = 0x000;
-const MAX: u16 = 0x100;
+/// The work area's pages (asm/sine.s): the least and the most height of 8 dot columns from each index at
+/// +$000 and +$100 (only the routines use them), each screen code's letter code, the wave, then the letters' code.
 const LO: u16 = 0x200;
 const HI: u16 = 0x300;
 const WAVE: u16 = 0x400;

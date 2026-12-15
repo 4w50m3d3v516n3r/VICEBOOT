@@ -1,6 +1,6 @@
 [package]
 name = "c64-fx"
-description = "Demo effects for the Commodore 64: open borders, a sprite multiplexer, FLI pictures, FLD, line crunch, VSP, AGSP, DYCP, DYSP and a sine scroller, exact to the clock cycle"
+description = "Demo effects for the Commodore 64: open borders, a sprite multiplexer, FLI pictures, FLD, line crunch, VSP, AGSP, DYCP, DYSP, a sine scroller and tech-tech, exact to the clock cycle"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

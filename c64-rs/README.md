@@ -237,6 +237,14 @@ scroller.draw(text, phase);
 VideoLayout::text(SCREEN, scroller.flip()).apply();
 ```
 
+Or a logo whose every line sways to the side on its own, 0 to 63 dots, with up to 8 character sets:
+
+```text
+static LIST: Copper<1> = Copper::new([fx::tech_tech(115, 64)]);
+tech.show(&FONT, &LOGO, 24, 8, 5);
+tech.set(&places); // one place per line, once a picture
+```
+
 Or sprites at any height through the side borders, in a band of 160 lines:
 
 ```text
@@ -246,7 +254,8 @@ static LIST: Copper<2> = Copper::new([fx::open_sides(75, 160), copper::scroll_y(
 How each trick works, with every cycle counted, is in [`docs/effects`](../docs/effects/borders.md)
 ([borders](../docs/effects/borders.md), [multiplexer](../docs/effects/multiplexer.md),
 [FLI](../docs/effects/fli.md), [FLD and line crunch](../docs/effects/fld.md), [VSP](../docs/effects/vsp.md),
-[AGSP](../docs/effects/agsp.md), [DYCP](../docs/effects/dycp.md), [DYSP](../docs/effects/dysp.md), [sine scroller](../docs/effects/sine.md)); the classic scrolling of `tiles::View`, by copying, in
+[AGSP](../docs/effects/agsp.md), [DYCP](../docs/effects/dycp.md), [DYSP](../docs/effects/dysp.md), [sine scroller](../docs/effects/sine.md),
+[tech-tech](../docs/effects/techtech.md)); the classic scrolling of `tiles::View`, by copying, in
 [scrolling](../docs/effects/scrolling.md).
 
 ### A disk
@@ -405,6 +414,7 @@ something in each: another colour, another speed, another tune.
 | ![roll](c64-fx/examples/roll.png) | **[roll](c64-fx/examples/roll.rs)**: the screen rolls up line by line and back, without a byte moving. |
 | ![dysp](c64-fx/examples/dysp.png) | **[dysp](c64-fx/examples/dysp.rs)**: eight shaded balls in a snake, through both side borders. |
 | ![sine_scroller](c64-fx/examples/sine_scroller.png) | **[sine_scroller](c64-fx/examples/sine_scroller.rs)**: a rainbow text on two waves, every column of dots at its own height, 25 pictures a second. |
+| ![tech_tech](c64-fx/examples/tech_tech.png) | **[tech_tech](c64-fx/examples/tech_tech.rs)**: "C64" in balls, every line swaying on its own through 7 character sets, 50 pictures a second. |
 | ![dycp](c64-fx/examples/dycp.png) | **[dycp](c64-fx/examples/dycp.rs)**: a rainbow scroll text on a wave, every letter at its own height. |
 | ![wander](c64-fx/examples/wander.png) | **[wander](c64-fx/examples/wander.rs)**: a world of 64 × 64 characters glides by in every direction, and the screen is never copied (AGSP). |
 | ![fast_picture](c64-loader/examples/fast_picture.png) | **[fast_picture](c64-loader/examples/fast_picture.rs)**: the same picture again, loaded from disk while an interrupt paints stripes into the border. |
@@ -457,7 +467,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64-crunch`](c64-crunch/src/lib.rs) | Data packed on the PC with `cargo c64 pack`, often to half its size, and unpacked by the C64 when it is needed (`crunch`). |
-| [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures, FLD and line crunch, VSP and AGSP, DYCP, DYSP and a sine scroller (`fx`). |
+| [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures, FLD and line crunch, VSP and AGSP, DYCP, DYSP, a sine scroller and tech-tech (`fx`). |
 | [`c64-loader`](c64-loader/src/lib.rs) | Files from a 1541, 1570 or 1571 more than twice as fast as the ROM, while interrupts go on (`loader`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |
