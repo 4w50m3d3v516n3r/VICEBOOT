@@ -832,7 +832,23 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     rings, 25 pictures a second). Found on the way: no rotozoomer reference on Codebase64; the steps in Rust
     cost 2,700 cycles a picture, and 40 × 20 missed two NTSC pictures by 149 cycles until the middle came from
     the tables. Not tested: a real C64.
-  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8j** fast lines for vectors; **S8k** the demo
+  - [x] **S8j (part 3) `c64-fx`: vectors** (2026-12-16, ADR 0073, `docs/effects/lines.md`): `fx::Lines`
+    (`new(set, columns, rows)`, `width`, `height`, `show`, `clear`, `line`, `edges(points, edges)`): a canvas of
+    characters numbered down the columns; Bresenham unrolled per dot of a byte, flat 23 cycles a dot (27 with a step),
+    the end an `RTS` written into the last column's code; steep 27/31 with Y running up to 0; straight down 18;
+    `edges` with checks and loop in assembly (314 cycles an edge besides its dots); `clear` 5.6 cycles a byte.
+    `fx::mul` (tables of squares, exact, 61 to 69 cycles), `fx::Matrix::turn(x, y, z)` (products a b / 127 from a
+    table of x² / 508, 1,155 cycles), `fx::Projection` (`const fn new(distance, middle)`, `project`: the turn written
+    into the code, 764 cycles a point). Measured (`fx_lines`, `fx_vectors`, `fx_cube`, three machines): 1,020 lines
+    on five canvases byte for byte as the model, all 65,536 products, turns as their formula (rows within 1.4 %),
+    projections as the model; the example's loop for all 256 rounds of its cycle at most 31,937 cycles on old NTSC
+    (of 33,536), with hidden faces from the turn's normals and a table of edges made at compile time. Picture test
+    `fx_lines` (a frame, a diamond, a star of 26 lines). Example `vectors` (a cube in perspective with hidden faces,
+    25 pictures a second, 30 on NTSC). Found on the way: register aliases in assembly lose zero-page addressing
+    (again); Rust's multiplications and slice loops cost more than the lines (50,000 cycles for 8 points, 7,880 for a
+    hidden-face test); branches across pages moved timings by 256 cycles until small loops got aligned sections;
+    codebase64.org now redirects to an unrelated site (the wiki is codebase.c64.org). Not tested: a real C64.
+  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

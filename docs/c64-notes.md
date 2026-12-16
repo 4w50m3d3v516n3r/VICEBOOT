@@ -447,7 +447,9 @@ real C64 yet.
 - **`jmp ($xxFF)` takes the high byte from `$xx00`**, not from the next page. Put vectors
   at even addresses (`.p2align 1`). It shows only when the program happens to have the
   wrong size: ours passed every test, then hung after an unrelated change. *Tested*
-  (ADR 0042, `irq_raster`).
+  (ADR 0042, `irq_raster`). A section's alignment is 1 unless said otherwise, so every vector in `.bss` needs its
+  own `.p2align 1`: `c64_sound_play` (behind a 1-byte variable) and `c64_sound_init` had none, found when rereading
+  `lines.s`'s new `jmp (vector)` (2026-12-16). Grep for `jmp *(` after writing one.
 - **Dividing:** with a divisor below 256 the remainder fits into A (25 to 32 cycles per
   bit); with a larger one the quotient has only 8 bits, so 8 steps are enough. Check
   "dividend smaller than divisor" first, it is frequent. After `rol`, a set carry means
@@ -502,6 +504,17 @@ real C64 yet.
 - **Measure what an interrupt routine costs before calling it cheap**: the FLI setup's comment said 6,000 cycles; the CPU
   history showed 81 per block, 196 blocks, 15,900 cycles, about 250 lines. *Measured* (ADR 0064).
 
+- **A taken branch to another page costs a cycle, and the linker decides where code lands.** After unrelated code moved,
+  `clear` took 11,833 cycles instead of 11,578 (its loop's `bne` across a page, 256 times) and a straight line 2,755
+  instead of 2,636. Small loops whose speed matters get a section of their own with `.p2align` (5 or 6), so they stay in
+  one page. *Measured* (`fx_lines`, ADR 0073).
+- **Multiply with a table of squares**: `a × b = f(a + b) − f(a − b)`, `f(x) = x² / 4`, exact because both squares
+  leave the same remainder; with the operand's low byte as the table address's low byte, `lda sq+a,x` adds `a + b` for
+  free. Signed: the high byte loses b if a < 0 and a if b < 0. 61 to 69 cycles. For values with 127 = 1 use
+  `g(x) = round(x² / 508)`: `a × b / 127` in one byte, within 1. *Tested*: all 65,536 products (`fx_vectors`).
+- **Values with 127 standing for 1: divide products by 127, not 128.** By 128 and rounded down, a turn's rows came out 3 %
+  short and `turn(0, 0, 0)` gave 126 instead of 127. *Measured* (`fx_vectors`).
+
 ## rust-mos and llvm-mos
 
 - **`i16` arithmetic in a loop with more than about ten live bytes goes to the soft stack and is slow**: a circle's loop
@@ -514,6 +527,8 @@ real C64 yet.
   (`check_opcodes`). *Happened* (`fx_mux`, found with `watch store` in VICE's monitor).
 - **`.byte mos16lo(sym)` in data is wrong; `.byte sym@mos16lo` is right.** In an instruction it is the other way round:
   `lda #mos16lo(sym)`; `#sym@mos16lo` fails at link with "IMM8 out of range". *Happened* (`fx_mux`).
+  *Happened again* (`lines.s`): `.byte <(sym)` and `.byte mos16lo(sym)` both end at link with "R_MOS_ADDR8 out of range";
+  `<` and `>` are not low and high byte here. Read this list before writing tables of addresses.
 - **In `.irp`, `\n+1` is text, not a number.** For the next block's label use a macro with two parameters
   (`BLOCK 0, 1`). *Happened*.
 - **No interrupt calling convention, no inline assembly.** 6502 code lives in `.s`
@@ -531,7 +546,17 @@ real C64 yet.
   **A third byte argument comes in `__rc6`** after two pointers: `fn(table: *const u8, out: *mut u8, len: u8,
   angle: u8, step: u8)` gets len in A, angle in X, step in `__rc6`. *Read* in the caller's disassembly (`fx::sample`).
 - **`.include "imag.inc"`** in `.s` files, else `__rc*` are assembled as 16-bit
-  addresses.
+  addresses. **An alias loses it too**: with `DX = __rc6`, `sbc DX` became `sbc $0009`, absolute, 3 bytes and 4
+  cycles. Write `__rcN` itself and say in a comment what it holds. *Happened* twice in one day (`lines.s`, `vectors.s`,
+  ADR 0073): a dot's code was 17 bytes instead of 15, its entry table pointed into the middle of instructions. Check
+  the sizes of unrolled code in the disassembly (`llvm-nm -n`).
+- **Rust's arithmetic on the 6502 is slow where it looks cheap**, with the overflow checks this SDK keeps on: turning and
+  projecting 8 points with `i16` multiplications took 50,000 cycles (with tables of squares in assembly: 7,000); a loop over a
+  slice of pairs costs 70 to 140 cycles a pair (16-bit pointers, bounds checks): checking a wireframe's edges cost more
+  than drawing them, and a hidden-face test with two products per face 7,880 cycles for 6 faces. Put such loops into
+  assembly, or into tables built at compile time. *Measured* (ADR 0073).
+- **A `static`'s initializer can't call a closure** (const evaluation): write `while` loops with plain expressions.
+  *Happened* (`SHOWN` in the example `vectors`).
 - **No inline assembly, and `compiler_fence` doesn't compile** ("cannot select: G_FENCE"). What
   the compiler must not see through goes into a `.s` file (`breakpoint.s`). Values shared with a handler must be
   volatile (`ZeroPage`); more than one byte is read inside `critical`. *Tested*.
@@ -852,5 +877,9 @@ real C64 yet.
   colours side by side mix. *Tested* (FLI checks: `VICEBOOT_LASTFRAME` gives the raw frame).
 - **`pgrep -f "<words>"` inside `bash -lc '...'` finds its own shell**: a wait loop `while pgrep -f "xtask test quick"` never
   ends. Wait on a PID or a file instead. *Happened* (two waits from an earlier session ran for hours).
+- **Test programs with `tests!` end high**: `fx_lines` ended at $A678, `fx_vectors` with the 3 KB of 3D tables at $B154; a canvas or work area
+  placed after the program in one version overlapped it in the next (`check_target` panics, good). Split a big test
+  program by subject (`fx_cube` beside `fx_vectors`) and read `__heap_start` in `llvm-nm`. And `xtask test qemu --only`
+  takes one pattern: given twice, the last wins. *Happened* (ADR 0073).
 - **A test entry's lateness must count across the picture's end**: on NTSC an entry at line 260 plus the usual 5 lines starts
   at line 2 of the next picture, and looked "early". *Happened* (`fx_fli`).

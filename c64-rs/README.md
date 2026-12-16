@@ -261,6 +261,14 @@ roto.texture().copy_from_slice(&TILE);
 roto.draw(angle, step, 0x80, 0x80);
 ```
 
+Or vectors: lines in a canvas of characters, 23 cycles a dot, and 3D from tables of squares:
+
+```text
+let mut canvas = fx::Lines::new(0x8800, 12, 12);
+VIEW.project(&fx::Matrix::turn(a, b, 0), &CUBE, &mut points);
+canvas.edges(&points, &EDGES);
+```
+
 Or sprites at any height through the side borders, in a band of 160 lines:
 
 ```text
@@ -271,7 +279,8 @@ How each trick works, with every cycle counted, is in [`docs/effects`](../docs/e
 ([borders](../docs/effects/borders.md), [multiplexer](../docs/effects/multiplexer.md),
 [FLI](../docs/effects/fli.md), [FLD and line crunch](../docs/effects/fld.md), [VSP](../docs/effects/vsp.md),
 [AGSP](../docs/effects/agsp.md), [DYCP](../docs/effects/dycp.md), [DYSP](../docs/effects/dysp.md), [sine scroller](../docs/effects/sine.md),
-[tech-tech](../docs/effects/techtech.md), [plasma](../docs/effects/plasma.md), [rotozoomer](../docs/effects/rotozoomer.md)); the classic scrolling of `tiles::View`, by copying, in
+[tech-tech](../docs/effects/techtech.md), [plasma](../docs/effects/plasma.md), [rotozoomer](../docs/effects/rotozoomer.md), [vectors](../docs/effects/lines.md)); the classic scrolling of
+`tiles::View`, by copying, in
 [scrolling](../docs/effects/scrolling.md).
 
 ### A disk
@@ -433,6 +442,7 @@ something in each: another colour, another speed, another tune.
 | ![tech_tech](c64-fx/examples/tech_tech.png) | **[tech_tech](c64-fx/examples/tech_tech.rs)**: "C64" in balls, every line swaying on its own through 7 character sets, 50 pictures a second. |
 | ![plasma](c64-fx/examples/plasma.png) | **[plasma](c64-fx/examples/plasma.rs)**: fire over the whole screen, a dithered character set of 256 shades in multicolour, 50 and 60 pictures a second. |
 | ![rotozoomer](c64-fx/examples/rotozoomer.png) | **[rotozoomer](c64-fx/examples/rotozoomer.rs)**: a chessboard with rings that spins and swoops, 40 × 18 cells into two screens in turn, 25 pictures a second. |
+| ![vectors](c64-fx/examples/vectors.png) | **[vectors](c64-fx/examples/vectors.rs)**: a cube of lines that tumbles in perspective and hides its back faces, in two canvases of characters in turn, 25 pictures a second. |
 | ![dycp](c64-fx/examples/dycp.png) | **[dycp](c64-fx/examples/dycp.rs)**: a rainbow scroll text on a wave, every letter at its own height. |
 | ![wander](c64-fx/examples/wander.png) | **[wander](c64-fx/examples/wander.rs)**: a world of 64 × 64 characters glides by in every direction, and the screen is never copied (AGSP). |
 | ![fast_picture](c64-loader/examples/fast_picture.png) | **[fast_picture](c64-loader/examples/fast_picture.rs)**: the same picture again, loaded from disk while an interrupt paints stripes into the border. |
@@ -485,7 +495,7 @@ something in each: another colour, another speed, another tune.
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64-crunch`](c64-crunch/src/lib.rs) | Data packed on the PC with `cargo c64 pack`, often to half its size, and unpacked by the C64 when it is needed (`crunch`). |
-| [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures, FLD and line crunch, VSP and AGSP, DYCP, DYSP, a sine scroller, tech-tech, plasma and a rotozoomer (`fx`). |
+| [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures, FLD and line crunch, VSP and AGSP, DYCP, DYSP, a sine scroller, tech-tech, plasma, a rotozoomer, and lines and 3D for vectors (`fx`). |
 | [`c64-loader`](c64-loader/src/lib.rs) | Files from a 1541, 1570 or 1571 more than twice as fast as the ROM, while interrupts go on (`loader`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |

@@ -12,6 +12,7 @@ ZP_SIZE = $90-ZP
 
         .section .bss.c64_sound_first,"aw",@nobits
         .globl  c64_sound_init
+        .p2align 1              ; an even address for jmp (c64_sound_init): see player.s
 c64_sound_init: .zero 2         ; the routine that starts a song
 saved:  .zero   ZP_SIZE
 

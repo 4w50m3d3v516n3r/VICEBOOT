@@ -120,6 +120,7 @@ c64_sound_reset:
         .globl  c64_sound_music, c64_sound_play, c64_sound_count, c64_sound_every, c64_sound_effects
         .globl  c64_sound_period, c64_sound_clock, c64_sound_kernal, c64_sound_ghost, c64_sound_volume
 c64_sound_music: .zero 1        ; not 0: it plays, and timer A runs at its speed
+        .p2align 1              ; an even address for jmp (c64_sound_play): at $xxFF the 6502 takes the high byte from $xx00
 c64_sound_play: .zero 2         ; its routine for the next moment of music
 c64_sound_count: .zero 1        ; ticks until then
 c64_sound_every: .zero 1        ; it is called in every one of so many ticks (1 or 2)

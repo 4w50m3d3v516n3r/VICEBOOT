@@ -147,6 +147,20 @@
 //! roto.draw(32, 12, 0x80, 0x80); // 45 degrees, 12/16 of a texel a cell
 //! ```
 //!
+//! Vectors: [`Lines`] draws lines into a canvas of characters numbered down the columns, 23 cycles a dot
+//! (Bresenham, unrolled), [`Matrix`] and [`Projection`] turn 3D points and put them on it in perspective,
+//! with tables of squares instead of multiplication ([`mul`]).
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! static VIEW: fx::Projection = fx::Projection::new(200, [48, 48]);
+//! let triangle = [[0i8, -40, 0], [35, 20, 0], [-35, 20, 0]];
+//! let mut canvas = fx::Lines::new(0x3000, 12, 12);
+//! let mut points = [[0u8; 2]; 3];
+//! VIEW.project(&fx::Matrix::turn(0, 40, 0), &triangle, &mut points);
+//! canvas.edges(&points, &[[0, 1], [1, 2], [2, 0]]);
+//! ```
+//!
 //! The sprites' version, DYSP: [`open_sides`] opens a band of the screen, without rows of text, in which
 //! the side borders are open in every line. Sprites wave through it over the whole width of the
 //! picture.
@@ -178,6 +192,8 @@ mod agsp;
 mod dycp;
 mod fld;
 mod fli;
+mod lines;
+mod vectors;
 mod multiplexer;
 mod plasma;
 mod roto;
@@ -192,6 +208,8 @@ pub use vsp::{vsp, vsp_late};
 pub use wave::{sample, sample_add, sine};
 pub use fld::{fld, line_crunch, line_crunch_late};
 pub use fli::{Fli, FliKind, fli, fli_late};
+pub use lines::Lines;
+pub use vectors::{Matrix, Projection, mul};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
 pub use plasma::Plasma;
 pub use roto::Rotozoomer;
