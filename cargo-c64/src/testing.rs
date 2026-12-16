@@ -56,9 +56,10 @@ pub fn reporting(vice: &Path, sid: &Path) -> R<Vec<OsString>> {
     Ok(v)
 }
 
-/// Runs a test program in VICE on this PC. `disk` goes into drive 8; `seconds` of the C64's
-/// time are the limit. `dir`: for the files this leaves.
-pub fn run_here(vice: &Path, p: &Program, disk: Option<&Path>, seconds: u32, dir: &Path) -> R<Outcome> {
+/// Runs a test program in VICE on this PC. `disks` go into drives 8 and on (a test program
+/// with files has one for each drive from 8 to its last); `seconds` of the C64's time are the
+/// limit. `dir`: for the files this leaves.
+pub fn run_here(vice: &Path, p: &Program, disks: &[(u8, PathBuf)], seconds: u32, dir: &Path) -> R<Outcome> {
     mkdirs(dir)?;
     let file = |ending: &str| dir.join(format!("{}.{ending}", p.name));
     let (sid, messages) = (file("sid"), file("vice.log"));
@@ -68,9 +69,7 @@ pub fn run_here(vice: &Path, p: &Program, disk: Option<&Path>, seconds: u32, dir
     let mut c = Command::new(vice);
     // -default: the same C64 for everybody, whatever the settings of this VICE are.
     c.arg("-default").args(reporting(vice, &sid)?).args(["-limitcycles", &(seconds as u64 * PAL_HZ).to_string()]);
-    if let Some(d) = disk {
-        c.args(["-drive8type", "1541", "-drive8truedrive", "-8"]).arg(path_for(vice, d)?);
-    }
+    c.args(run::drive_options(vice, disks)?);
     c.args(["-autostartprgmode", "1", "-autostart"]).arg(path_for(vice, &p.prg)?);
     let mut child = c.current_dir(dir).stdin(Stdio::null()).stdout(out).stderr(err).spawn().map_err(|e| format!("cannot start {}: {e}", vice.display()))?;
     // VICE is much faster than a C64, but it may also wait in a window for somebody.
@@ -94,8 +93,22 @@ pub fn run_here(vice: &Path, p: &Program, disk: Option<&Path>, seconds: u32, dir
     if log.is_empty() {
         return Err(format!("the program didn't start, or isn't a test program (c64_test::tests!). VICE's messages are in {}", messages.display()));
     }
-    let disks = disk.map(|d| std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()))).transpose()?.into_iter().collect();
+    // In their drives' places: a drive without a disk stays empty.
+    let mut images = Vec::new();
+    for (unit, d) in disks {
+        let i = (*unit - 8) as usize;
+        if images.len() <= i {
+            images.resize(i + 1, Vec::new());
+        }
+        images[i] = std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    let disks = images;
     Ok(Outcome { code: status.code(), log, sid: writes, disks })
+}
+
+/// The disks for drives 9 to 11.
+pub fn others(disks: &[(u8, PathBuf)]) -> Vec<(u8, PathBuf)> {
+    disks.iter().filter(|d| d.0 > 8).cloned().collect()
 }
 
 /// The test that was running when the log ended.
@@ -105,10 +118,12 @@ fn after(log: &str) -> String {
 
 /// Runs a test program on the machine `m` is connected to. `Ok`: all tests passed. Writes into
 /// the SID and files on the disk can't be checked from here.
-pub fn run_there(m: &mut Monitor, p: &Program, disk: Option<&Path>, seconds: u32) -> R<()> {
+pub fn run_there(m: &mut Monitor, p: &Program, disks: &[(u8, PathBuf)], seconds: u32) -> R<()> {
     let exit = p.names()?.find(EXIT).map(|n| n.addr).map_err(|_| "this isn't a test program: it has no c64_test::tests!".to_string())?;
-    let image = disk.map(|d| std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()))).transpose()?;
-    run::start(m, &image.as_deref().map_or(Start::Program(&p.data), Start::Disk), &[exit])?;
+    let read = |d: &Path| std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()));
+    let image = disks.iter().find(|d| d.0 == 8).map(|(_, d)| read(d)).transpose()?;
+    let more = others(disks).into_iter().map(|(u, d)| Ok((u, read(&d)?))).collect::<R<Vec<_>>>()?;
+    run::start(m, &image.as_deref().map_or(Start::Program(&p.data), Start::Disk), &more, &[exit])?;
     let ended = m.stopped(Duration::from_secs(seconds as u64))?.is_some();
     let code = m.register("A")?;
     let screen = screen_rows(m)?;

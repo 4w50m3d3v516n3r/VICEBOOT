@@ -780,6 +780,18 @@ real C64 yet.
   commands through `nc`: `break`, `watch store <addr>`, `chis N` (the last N instructions with their clock: cycles per
   instruction, VIC cycles taken). From WSL it must start with `env -i HOME=<a home of its own>`, otherwise it crashes at
   start. *Tested* (S8e).
+- **A disk for drive 9 over the network**: `RESOURCE_SET` `Drive9Type` = 1541 switches the drive on, VICEBOOT's
+  `ATTACH_IMAGE` (0xdf, unit + image, `vice-port/patches/0005`) puts the disk in. `JoyPort2Device` = 37 the same way
+  plugs in the joystick the monitor moves. *Tested* (`c64rs-acceptance-*`, also on VICEBOOT in QEMU).
+- **`DISPLAY_GET` of VICE 3.10 sends 4 bytes too few** and writes them behind its buffer: the length it allocates
+  forgets the buffer's own length field. Patched (`0006`); a client should accept the short answer. Its dots are
+  colour numbers: compare those, not RGB, and another VICE's palette doesn't matter. *Tested* (S9, found by the
+  shop's check: 157,244 bytes for 504 × 312 dots).
+- **VICE's `-autostart <file>.prg` puts the program on a disk of its own in drive 8** unless
+  `-autostartprgmode 1` (inject): `AUTOSTART_PRG_MODE_DEFAULT` is `DISK` (`vice/src/autostart-prg.h`). A program
+  that needs its own disk in drive 8 must be injected. *Read in the source.*
+- **Loading 32 KB with the KERNAL takes about 89 million cycles** (90 seconds) in a true-drive 1541: for pictures
+  and tests, inject the program and attach the disk. `cargo c64 run` does so now (ADR 0075). *Measured* (S9).
 
 ## Testing on the C64
 
@@ -797,6 +809,17 @@ real C64 yet.
 - **A picture that shows how far a program counts measures where its code lies**: `music_box` counted 353, 346 or
   another number depending on which of two changes (code that never runs there) was in. Retake such pictures
   after a change of code size; don't read a slowdown into them. *Happened* (S8k).
+- **Find out how long a raster handler takes before adding entries after it**: write the border colour at its
+  start and end and take a picture. The demo's `glide` took 87 lines (from 156 to 243), so the open-borders entry
+  at 241 came a picture late and the balls in the borders vanished; at line 60 it had pushed the copper bar 50
+  lines down. Rewritten (colours shifted by one instead of computed, sprite registers written directly): 24 lines.
+  *Happened* (S9).
+- **`Shapes::load` puts the shapes into the VIC bank of the moment**: called in a part's `prepare` while the FLI
+  picture (bank 3) still showed, the next part's balls showed bits of its text. Load them in `start`, after the
+  switch. *Happened* (S9).
+- **A long copy into the RAM under the I/O area blocks interrupts for its whole length**: `Fli::show`'s 8 KB took
+  2.6 pictures, and 11 to 13 of 16 to 20 raster interrupts were lost (music stumbles). Copy a page at a time: then
+  4,100 cycles at most, none lost, 93,000 cycles more for 16 KB. *Tested* (`fx_fli_irq`, positive control).
 - **Nothing timing-related before an interrupt handler**: 9 cycles added where the raster table starts its next
   round made the last entry late in every table, and `fx_sides` and five example pictures failed. Count after
   the handler. *Happened* (S8k).

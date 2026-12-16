@@ -172,4 +172,41 @@ fn afli() {
     assert_eq!(CONTROL.get(), 0x3B);
 }
 
-c64_test::tests!(stack_top = 0xC000; on_time, next_at_252, switching_tables, time_left, afli);
+/// Fli::without_dots: the dots that the program has put at $E000 stay, the screens and the colour RAM come
+/// from the head, for FLI and AFLI.
+fn without_dots() {
+    // The dots: a pattern of the address.
+    for i in 0..8000u16 {
+        mem::ram_write(0xE000 + i, (i as u8) ^ (i >> 8) as u8 ^ 0x5A);
+    }
+    for (len, colors) in [(0x2502usize, true), (0x2002, false)] {
+        let head = file(len);
+        let picture = fx::Fli::without_dots(head);
+        assert_eq!(picture.kind(), if colors { fx::FliKind::Fli } else { fx::FliKind::Afli });
+        picture.show();
+        let screens = if colors { 0x502 } else { 2 };
+        let mut wrong = 0u16;
+        for i in (0..0x2000u16).step_by(7) {
+            if mem::ram_read(0xC000 + i) != head[screens + i as usize] {
+                wrong += 1;
+            }
+        }
+        for i in 0..8000u16 {
+            if mem::ram_read(0xE000 + i) != (i as u8) ^ (i >> 8) as u8 ^ 0x5A {
+                wrong += 1;
+            }
+        }
+        if colors {
+            for i in 0..1000u16 {
+                // SAFETY: the colour RAM.
+                if unsafe { ((0xD800 + i) as *const u8).read_volatile() } & 15 != head[0x102 + i as usize] & 15 {
+                    wrong += 1;
+                }
+            }
+        }
+        assert_eq!(wrong, 0, "bytes not where they belong");
+    }
+    gfx::show_text();
+}
+
+c64_test::tests!(stack_top = 0xC000; on_time, next_at_252, switching_tables, time_left, afli, without_dots);

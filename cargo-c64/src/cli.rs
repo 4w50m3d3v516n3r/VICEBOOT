@@ -1,6 +1,6 @@
 //! The commands.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::monitor::Monitor;
@@ -24,7 +24,8 @@ fn help() -> String {
     }
     t + "
   cargo c64 build                  compile it: target/c64/<name>.prg, and show its memory
-      --d64                        also a disk with it: target/c64/<name>.d64
+      --d64                        also a disk with it: target/c64/<name>.d64, and those
+                                   for more drives (<name>-9.d64), if Cargo.toml has them
       --small                      as small as possible: without the texts of error messages,
                                    and repeated code only once, which is a little slower.
                                    If it stops, it only says at which address
@@ -34,7 +35,7 @@ fn help() -> String {
   cargo c64 run                    compile it and start it in VICE on this PC
       --target <address>           start it on a VICEBOOT machine: its IP address or name
       --d64, --prg                 start the disk, or only the program. Without it: the disk,
-                                   if Cargo.toml has files for it
+                                   if Cargo.toml has files or more drives for it
       --small, --example, -p       as with build
 
   cargo c64 debug                  start it, and stop where it calls c64::breakpoint(), or at
@@ -276,8 +277,12 @@ fn cmd_run(r: &RunArgs, debug: bool) -> R<()> {
         return Err(problem);
     }
     warn(p);
-    let disk = if r.build.d64 || (!r.prg && !project.files.is_empty()) { Some(project.disk(p)?.0) } else { None };
-    let file = disk.as_ref().unwrap_or(&p.prg);
+    let disks: Vec<(u8, PathBuf)> = if r.build.d64 || (!r.prg && project.needs_disks()) { project.disks(p)?.into_iter().map(|(u, d, _)| (u, d)).collect() } else { vec![] };
+    // --d64: loaded from the disk in drive 8, as on a C64. Otherwise the program goes straight into
+    // the memory, and the disks into their drives: a C64 loads 40 KB in a minute and a half.
+    let disk = disks.iter().find(|d| d.0 == 8 && r.build.d64).map(|d| &d.1);
+    let drives = if disk.is_some() { testing::others(&disks) } else { disks.clone() };
+    let file = disk.unwrap_or(&p.prg);
     let slow = if disk.is_some() { ". It comes from the disk, which takes a while" } else { "" };
     match &r.target {
         None => {
@@ -287,25 +292,27 @@ fn cmd_run(r: &RunArgs, debug: bool) -> R<()> {
                 let (names, stop) = first_stop(p)?;
                 let commands = project.out().join(format!("{}.labels", p.name));
                 crate::write(&commands, format!("{}break exec {:04x}\n", names.labels(), stop.1))?;
-                run::start_here(&vice, file, &log, Some(&commands))?;
+                run::start_here(&vice, file, &drives, &log, Some(&commands))?;
                 println!("{} starts in VICE{slow}. It stops at {}, and VICE's monitor opens.\n{}", p.name, stop.0, VICE_MONITOR);
             } else {
-                run::start_here(&vice, file, &log, None)?;
+                run::start_here(&vice, file, &drives, &log, None)?;
                 println!("{} runs in VICE{slow}", p.name);
             }
         }
         Some(t) => {
             let mut m = Monitor::connect(t, Duration::from_secs(10))?;
-            let image = disk.as_ref().map(|d| std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()))).transpose()?;
+            let read = |d: &Path| std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()));
+            let image = disk.map(|d| read(d)).transpose()?;
+            let drives = drives.iter().map(|(u, d)| Ok((*u, read(d)?))).collect::<R<Vec<_>>>()?;
             let what = image.as_deref().map_or(Start::Program(&p.data), Start::Disk);
             if debug {
                 let (names, stop) = first_stop(p)?;
-                let numbers = run::start(&mut m, &what, &[stop.1])?;
+                let numbers = run::start(&mut m, &what, &drives, &[stop.1])?;
                 println!("{} starts on {t}{slow}", p.name);
                 let stops = numbers.into_iter().map(|n| (n, format!("{} (${:04X})", stop.0, stop.1))).collect();
                 debug::session(&mut m, &names, stops)?;
             } else {
-                run::start(&mut m, &what, &[])?;
+                run::start(&mut m, &what, &drives, &[])?;
                 println!("{} runs on {t}{slow}", p.name);
             }
         }
@@ -341,10 +348,10 @@ fn cmd_test(t: &TestArgs) -> R<()> {
             Some(e) => Err(e),
             None => {
                 // New for every program: a test may write on it.
-                let disk = if project.files.is_empty() { None } else { Some(project.disk(p)?.0) };
+                let disks: Vec<(u8, PathBuf)> = if project.needs_disks() { project.disks(p)?.into_iter().map(|(u, d, _)| (u, d)).collect() } else { vec![] };
                 match &mut machine {
-                    Some(m) => testing::run_there(m, p, disk.as_deref(), t.seconds),
-                    None => testing::run_here(&vice, p, disk.as_deref(), t.seconds, &project.out().join("tests")).and_then(|o| {
+                    Some(m) => testing::run_there(m, p, &disks, t.seconds),
+                    None => testing::run_here(&vice, p, &disks, t.seconds, &project.out().join("tests")).and_then(|o| {
                         print!("{}", testing::readable(&o.log));
                         // The log has shown the message already.
                         o.verdict().map(|_| ()).map_err(|e| if o.log.contains("FAILED\n") { String::new() } else { e })
@@ -386,8 +393,10 @@ fn show(project: &Project, p: &Program, d64: bool) -> R<()> {
     warn(p);
     println!("Program: {}", p.prg.display());
     if d64 {
-        let (path, free) = project.disk(p)?;
-        println!("Disk:    {} ({free} of {} blocks free)", path.display(), crate::d64::BLOCKS);
+        for (drive, path, free) in project.disks(p)? {
+            let what = if drive == 8 { "Disk:   ".to_string() } else { format!("Drive {drive}:") };
+            println!("{what} {} ({free} of {} blocks free)", path.display(), crate::d64::BLOCKS);
+        }
     }
     Ok(())
 }

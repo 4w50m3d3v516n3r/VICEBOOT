@@ -32,24 +32,27 @@ pub enum Start<'a> {
     Disk(&'a [u8]),
 }
 
-/// Starts a program on the machine `m` is connected to. It runs when this returns. `stops`:
-/// addresses where it will stop; gives their numbers.
-pub fn start(m: &mut Monitor, what: &Start, stops: &[u16]) -> R<Vec<u32>> {
+/// Starts a program on the machine `m` is connected to. It runs when this returns. `drives`:
+/// disks that go into their drives first (8 to 11; with `Start::Disk` drive 8 gets that one).
+/// `stops`: addresses where it will stop; gives their numbers.
+pub fn start(m: &mut Monitor, what: &Start, drives: &[(u8, Vec<u8>)], stops: &[u16]) -> R<Vec<u32>> {
     // One of an earlier session would stop the C64, and nobody would be there.
     m.clear_stops()?;
-    let numbers;
-    match what {
+    for (unit, image) in drives {
+        m.insert_disk(*unit, image)?;
+    }
+    let numbers = match what {
         Start::Disk(image) => {
             m.start_disk(image)?;
-            numbers = set(m, stops)?;
+            set(m, stops)?
         }
         Start::Program(prg) => {
             m.power_cycle()?;
             wait_for_basic(m)?;
             load(m, prg)?;
-            numbers = set(m, stops)?;
+            set(m, stops)?
         }
-    }
+    };
     m.resume()?;
     Ok(numbers)
 }
@@ -121,16 +124,31 @@ pub(crate) fn path_for(vice: &Path, file: &Path) -> R<OsString> {
     Ok(file.into())
 }
 
-/// Opens VICE's window with a program or a disk and leaves it open. `log`: where VICE's
-/// messages go. `commands`: a file with commands for VICE's monitor.
-pub fn start_here(vice: &Path, file: &Path, log: &Path, commands: Option<&Path>) -> R<()> {
+/// The options that put disks into their drives (8 to 11), each a 1541.
+pub fn drive_options(vice: &Path, drives: &[(u8, PathBuf)]) -> R<Vec<OsString>> {
+    let mut v = Vec::new();
+    for (unit, path) in drives {
+        v.extend([format!("-drive{unit}type"), "1541".into(), format!("-drive{unit}truedrive"), format!("-{unit}")].map(OsString::from));
+        v.push(path_for(vice, path)?);
+    }
+    Ok(v)
+}
+
+/// Opens VICE's window with a program or a disk and leaves it open. `drives`: disks for their
+/// drives (a disk in `file` goes into drive 8 by itself). `log`: where VICE's messages go.
+/// `commands`: a file with commands for VICE's monitor.
+pub fn start_here(vice: &Path, file: &Path, drives: &[(u8, PathBuf)], log: &Path, commands: Option<&Path>) -> R<()> {
     let out = std::fs::File::create(log).map_err(|e| format!("cannot write {}: {e}", log.display()))?;
     let err = out.try_clone().map_err(|e| format!("{}: {e}", log.display()))?;
     let mut c = Command::new(vice);
     if let Some(f) = commands {
         c.arg("-moncommands").arg(path_for(vice, f)?);
     }
-    c.arg("-autostart").arg(path_for(vice, file)?).stdin(Stdio::null()).stdout(out).stderr(err);
+    if file.extension().is_some_and(|e| e == "prg") {
+        // Straight into memory; otherwise VICE may put it on a disk of its own, in drive 8.
+        c.args(["-autostartprgmode", "1"]);
+    }
+    c.args(drive_options(vice, drives)?).arg("-autostart").arg(path_for(vice, file)?).stdin(Stdio::null()).stdout(out).stderr(err);
     // Ctrl-C in this terminal is not meant for VICE.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0);

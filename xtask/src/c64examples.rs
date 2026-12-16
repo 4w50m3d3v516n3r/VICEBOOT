@@ -822,7 +822,7 @@ pub fn suite(results: &mut Results) {
             push(name.clone(), timed(&name, &|| check_template(t)), None);
         }
     }
-    for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-run-pointer", crate::c64run::pointer), ("c64rs-small", crate::c64run::small), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local), ("c64rs-test-command", crate::c64run::test_command)] {
+    for (name, f) in [("c64rs-run-linux", crate::c64run::linux as fn() -> Result<String, String>), ("c64rs-run-pointer", crate::c64run::pointer), ("c64rs-small", crate::c64run::small), ("c64rs-debug-linux", crate::c64run::debug), ("c64rs-debug-local", crate::c64run::debug_local), ("c64rs-test-command", crate::c64run::test_command), ("c64rs-acceptance-linux", crate::c64run::acceptance_linux)] {
         if selected(name) {
             push(name.into(), timed(name, &f), None);
         }

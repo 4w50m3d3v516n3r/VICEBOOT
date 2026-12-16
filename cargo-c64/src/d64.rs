@@ -235,7 +235,7 @@ pub fn read(img: &[u8], name: &[u8]) -> Option<(u8, Vec<u8>)> {
     let mut want = [0xA0u8; 16];
     want.get_mut(..name.len())?.copy_from_slice(name);
     for b in chain(img, DIR_TRACK, 1) {
-        for e in b.chunks_exact(32) {
+        for e in b.as_chunks::<32>().0 {
             if e[2] != 0 && e[5..21] == want {
                 let mut data = Vec::new();
                 for d in chain(img, e[3], e[4]) {
@@ -288,7 +288,7 @@ mod tests {
         };
         follow(18, 1);
         for b in chain(img, 18, 1) {
-            for e in b.chunks_exact(32).filter(|e| e[2] != 0) {
+            for e in b.as_chunks::<32>().0.iter().filter(|e| e[2] != 0) {
                 assert_eq!(follow(e[3], e[4]), u16::from_le_bytes([e[30], e[31]]), "length in the directory");
             }
         }

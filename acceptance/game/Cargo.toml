@@ -1,0 +1,24 @@
+[package]
+name = "acceptance-game"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87" # the compiler for the C64; cargo chooses crates that fit it
+publish = false
+
+[dependencies]
+c64 = { path = "../../c64-rs/c64" }
+
+[package.metadata.c64]
+disk-name = "skyward"
+disk-id = "s9"
+
+# The compiler for the C64 needs these.
+[profile.release]
+panic = "abort"
+opt-level = "s" # the smallest programs; 3 doesn't work with this compiler
+lto = true
+codegen-units = 1
+overflow-checks = true # a number that gets too big stops the program with a message
+
+# Keeps the project independent of other Rust projects in the folders above.
+[workspace]

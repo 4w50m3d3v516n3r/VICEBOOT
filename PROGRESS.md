@@ -888,8 +888,31 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     example's loop for the camera's whole way, 1024 rounds in 1024 pictures, the change 13 to 15 lines after 250,
     at most 212 lines of work, every place of the screen right at the end. `docs/effects/agsp.md` rewritten
     ("Writing the edges"). Not tested: a real C64.
-- [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
+- [ ] **S9 Acceptance** (ADR 0075): demo, game skeleton, business app built with one command each, deployed
   over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
+  - [x] **The three projects and their automatic check** (2026-12-16): `acceptance/demo` (stable copper bar, balls
+    through the open upper and lower borders, the aurora FLI picture loaded with the IRQ loader during part 1 while
+    the music plays, 32 balls on 8 sprites; `c64::demo` on the music's clock), `acceptance/game` ("Skyward": title
+    with a tune, a computer pilot after 8 s, the game on a scrolling tile map with a panel, ship, shots, saucer
+    waves, collisions by boxes and map tiles, lives, score, game over), `acceptance/shop` (c64-ui's `shop` with a
+    disk for drive 9). New in `cargo c64`: a file's `part` and `drive`, `small = true`,
+    `[[package.metadata.c64.disks]]`; `run` sends the program into memory and the disks into their drives
+    (`--d64`: from the disk as before). VICE patches 0005 (`ATTACH_IMAGE` 0xdf, any drive) and 0006 (VICE 3.10's
+    `DISPLAY_GET` wrote 4 bytes behind its buffer and sent 4 dots too few). `Fli::without_dots` (the loader puts the
+    dots at $E000), `Fli::show` copies a page at a time (one 8 KB copy lost 11 of 16 interrupts; test `fx_fli_irq`,
+    three machines, positive control run once). Cases `c64rs-acceptance-linux` and
+    `c64rs-acceptance-viceboot-bios` (VICEBOOT in QEMU over virtio-net): each project built with one
+    `cargo c64 build`, sent with `cargo c64 run --target`, then: the demo's third part (after 2,200 moments of the
+    music and the picture from the disk) with 8 moving sprites; the game's title, its computer pilot scoring, fire
+    starting a game; the shop's list of articles equal to `acceptance/shop/articles.png` (colour numbers, after the
+    database filled both drives). Both PASS (demo 51/53 s, game 14/16 s, shop 69/70 s). Looked at by hand: all
+    three demo parts, the game's title, pilot and a score of 700; FLI and multiplexer lateness 0 in part 3 with the
+    music (read from memory). Found on the way: a long raster handler (87 lines) made later entries late;
+    `Shapes::load` goes into the VIC bank of the moment; VICE autostarts a `.prg` on a disk of its own unless
+    `-autostartprgmode 1`; 32 KB through the KERNAL take 89 M cycles. Not tested: a real C64; nobody has listened
+    to the demo.
+  - [ ] Full suite (`cargo xtask test qemu`), then the owner's run on a real PC: `cargo c64 run --target <address>`
+    in each of the three folders, with a VICEBOOT image built from this version.
 
 ## Input check against SPEC §1 (2026-11-30)
 

@@ -1,0 +1,113 @@
+Binary monitor: ATTACH_IMAGE (0xdf), a disk image from another machine for any drive
+
+AUTOSTART_IMAGE (0xde, patch 0004) puts its image into drive 8. A program
+that works with two drives (a database with its indexes on a second disk)
+needs one for drive 9 as well, before it starts. This command carries the
+image itself and attaches it to unit 8 to 11; the client switches the
+drive on first with RESOURCE_SET (Drive9Type).
+
+It opens no new door, as 0004: it writes only temporary files with names
+of its own.
+
+Applied by xtask (vice-port/patches/, docs/adr/0075-acceptance.md).
+Upstreamable; GPL-2.0-or-later like the file.
+
+--- a/src/monitor/monitor_binary.c
++++ b/src/monitor/monitor_binary.c
+@@ -35,6 +35,7 @@
+ 
+ #include "archdep.h"
+ #include "archdep_defs.h"
++#include "attach.h"
+ #include "autostart.h"
+ #include "cmdline.h"
+ #include "drive.h"
+@@ -126,6 +127,7 @@
+     e_MON_CMD_RESET = 0xcc,
+     e_MON_CMD_AUTOSTART = 0xdd,
+     e_MON_CMD_AUTOSTART_IMAGE = 0xde,
++    e_MON_CMD_ATTACH_IMAGE = 0xdf,
+ };
+ typedef enum t_binary_command BINARY_COMMAND;
+ 
+@@ -176,6 +178,7 @@
+     e_MON_RESPONSE_RESET = 0xcc,
+     e_MON_RESPONSE_AUTOSTART = 0xdd,
+     e_MON_RESPONSE_AUTOSTART_IMAGE = 0xde,
++    e_MON_RESPONSE_ATTACH_IMAGE = 0xdf,
+ };
+ typedef enum t_binary_response BINARY_RESPONSE;
+ 
+@@ -848,6 +851,62 @@
+     monitor_binary_response(0, e_MON_RESPONSE_AUTOSTART_IMAGE, e_MON_ERR_OK, command->request_id, NULL);
+ }
+ 
++/* Like the monitor's "attach", for a client on another machine: the body has
++   the image itself. UN|data: the unit (8 to 11), the rest is the image. It is
++   kept in a temporary file until the next one for the same unit comes. The
++   drive must be switched on before (resource DriveNType). */
++static void monitor_binary_process_attach_image(binary_command_t *command)
++{
++    static char *last[4] = { NULL, NULL, NULL, NULL };
++    const size_t header_size = 1;
++    unsigned char *body = command->body;
++    unsigned int unit;
++    char *name = NULL;
++    size_t size;
++    FILE *f;
++    int ok;
++
++    if (command->length <= header_size) {
++        monitor_binary_error(e_MON_ERR_CMD_INVALID_LENGTH, command->request_id);
++        return;
++    }
++    unit = body[0];
++    if (unit < 8 || unit > 11) {
++        monitor_binary_error(e_MON_ERR_INVALID_PARAMETER, command->request_id);
++        return;
++    }
++    size = command->length - header_size;
++
++    f = archdep_mkstemp_fd(&name, "wb");
++    if (f == NULL) {
++        monitor_binary_error(e_MON_ERR_CMD_FAILURE, command->request_id);
++        return;
++    }
++    ok = fwrite(&body[header_size], 1, size, f) == size;
++    /* not "ok && ...": the file has to be closed in any case */
++    if (fclose(f) != 0) {
++        ok = 0;
++    }
++
++    if (!ok || file_system_attach_disk(unit, 0, name) < 0) {
++        log_error(LOG_DEFAULT, "monitor binary attach image: %s",
++                  ok ? "not a disk image" : "cannot write the temporary file");
++        archdep_remove(name);
++        lib_free(name);
++        monitor_binary_error(e_MON_ERR_CMD_FAILURE, command->request_id);
++        return;
++    }
++
++    /* The drive has the new image now, so the old one can go. */
++    if (last[unit - 8] != NULL) {
++        archdep_remove(last[unit - 8]);
++        lib_free(last[unit - 8]);
++    }
++    last[unit - 8] = name;
++
++    monitor_binary_response(0, e_MON_RESPONSE_ATTACH_IMAGE, e_MON_ERR_OK, command->request_id, NULL);
++}
++
+ static void monitor_binary_process_registers_get(binary_command_t *command)
+ {
+     uint8_t requested_memspace = command->body[0];
+@@ -1900,6 +1959,9 @@
+     } else if (command_type == e_MON_CMD_AUTOSTART_IMAGE) {
+         monitor_binary_process_autostart_image(&command);
+ 
++    } else if (command_type == e_MON_CMD_ATTACH_IMAGE) {
++        monitor_binary_process_attach_image(&command);
++
+     } else {
+         monitor_binary_error(e_MON_ERR_CMD_INVALID_TYPE, command.request_id);
+         log_message(LOG_DEFAULT,

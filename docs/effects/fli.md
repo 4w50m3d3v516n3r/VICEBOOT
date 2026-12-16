@@ -162,10 +162,17 @@ Two things stand in the way:
   `c64::main!(start, stack_top = 0xC000)` (ADR 0064). `cargo c64 build` counts with it, and `show()` panics with that
   advice if the stack still starts at `$D000`.
 - **The file is copied.** The loader writes with ordinary stores, so it can't load into `$D000`–`$DFFF`, where the
-  processor sees the chips. The file is loaded into claimed memory, and `show()` copies it (about a third of a
-  second, with the screen off). So a program with FLI has 48 KB minus the file (17 KB) minus the picture (16 KB):
-  about **28 KB** for itself, its variables and the stack's reserve. `aurora` is 26.7 KB because it prints its
-  errors without Rust's formatting. With `{e}` it was 31.7 KB and didn't fit.
+  processor sees the chips. The file is loaded into claimed memory, and `show()` copies it (430,000 cycles, about
+  a third of a second, with the screen off). It copies a page at a time, so interrupts wait at most 4,100 cycles
+  and the music plays on (one copy of 8 KB lost 11 of 16 interrupts: test `fx_fli_irq`). So a program with FLI has
+  48 KB minus the file (17 KB) minus the picture (16 KB): about **28 KB** for itself, its variables and the stack's
+  reserve. `aurora` is 26.7 KB because it prints its errors without Rust's formatting. With `{e}` it was 31.7 KB and
+  didn't fit.
+- **The dots can come straight from the disk.** `$E000` is below the KERNAL, which the loader *can* write to. Put
+  the file on the disk as two parts (`part = [0x2502, 0x4442]` in `Cargo.toml`, the dots; `part = [0, 0x2502]`, the
+  rest), load the dots to `$E000` and the head into claimed memory, and show it with `fx::Fli::without_dots(head)`:
+  9 KB of claimed memory instead of 17. The acceptance demo (`acceptance/demo`, ADR 0075) does this, during its
+  first part.
 
 The two file formats are the ones of the classic editors (codebase64's list of graphics formats, see
 `docs/resources.md`). Their own bank is bank 1 (`$4000`); ours is the same plus `$8000`:

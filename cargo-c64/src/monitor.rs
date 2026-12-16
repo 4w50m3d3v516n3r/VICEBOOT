@@ -33,12 +33,17 @@ mod cmd {
     pub const ADVANCE: u8 = 0x71;
     pub const UNTIL_RETURN: u8 = 0x73;
     pub const PING: u8 = 0x81;
+    pub const DISPLAY_GET: u8 = 0x84;
+    pub const PALETTE_GET: u8 = 0x91;
     pub const REGISTERS_AVAILABLE: u8 = 0x83;
+    pub const RESOURCE_SET: u8 = 0x52;
     pub const JOYPORT_SET: u8 = 0xA2;
     pub const EXIT: u8 = 0xAA;
     pub const RESET: u8 = 0xCC;
     /// VICEBOOT's addition (`vice-port/patches/0004-binmon-autostart-image.patch`).
     pub const AUTOSTART_IMAGE: u8 = 0xDE;
+    /// VICEBOOT's addition (`vice-port/patches/0005-binmon-attach-image.patch`).
+    pub const ATTACH_IMAGE: u8 = 0xDF;
 }
 
 /// Which memory: at many addresses the C64 has several.
@@ -55,6 +60,24 @@ pub enum Bank {
 pub enum When {
     Written = 2,
     Executed = 4,
+}
+
+/// What the C64 shows, with its borders: one byte for each dot, the number of its colour.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Display {
+    pub width: usize,
+    pub height: usize,
+    /// Where the inner part (inside the borders, 320 x 200 dots) begins.
+    pub x: usize,
+    pub y: usize,
+    pub dots: Vec<u8>,
+}
+
+impl Display {
+    /// The 320 x 200 dots inside the borders, row by row.
+    pub fn inner(&self) -> Vec<u8> {
+        (0..200).flat_map(|row| self.dots[(self.y + row) * self.width + self.x..][..320].iter().copied()).collect()
+    }
 }
 
 #[derive(Debug)]
@@ -306,6 +329,51 @@ impl Monitor {
     /// into the port (`-controlport2device 37`). That one begins with all switches closed.
     pub fn joystick(&mut self, port: u8, switches: u8) -> R<()> {
         self.command(cmd::JOYPORT_SET, &[port - 1, 0, !switches, 0]).map(|_| ())
+    }
+
+    /// Changes one of VICE's settings that are numbers, as `-<name> <value>` on its command
+    /// line would; for example `JoyPort2Device`.
+    pub fn set_resource(&mut self, name: &str, value: u32) -> R<()> {
+        // A number, its name, its value in 4 bytes.
+        let body = [&[1, name.len() as u8], name.as_bytes(), &[4], &value.to_le_bytes()].concat();
+        self.command(cmd::RESOURCE_SET, &body).map(|_| ())
+    }
+
+    /// What the C64 shows at the moment.
+    pub fn display(&mut self) -> R<Display> {
+        // From the VIC (no matter here: a C128's 80 columns), one byte for each dot.
+        let r = self.command(cmd::DISPLAY_GET, &[1, 0])?;
+        let short = || "VICE sent a picture that is too short".to_string();
+        let u16_at = |i: usize| r.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).ok_or_else(short);
+        let info = number(&r).ok_or_else(short)? as usize;
+        let (width, height, x, y) = (u16_at(4)?, u16_at(6)?, u16_at(8)?, u16_at(10)?);
+        let mut dots = r.get(4 + info + 4..).ok_or_else(short)?.to_vec();
+        // VICE 3.10 and older leave the last 4 dots out (vice-port/patches/0006): border.
+        if (width * height).checked_sub(dots.len()).is_some_and(|n| n <= 4) {
+            dots.resize(width * height, dots.last().copied().unwrap_or(0));
+        }
+        if dots.len() != width * height || x + 320 > width || y + 200 > height {
+            return Err(format!("VICE sent a picture that doesn't fit: {} bytes for {width} x {height} dots, the inner part at {x}, {y}", dots.len()));
+        }
+        Ok(Display { width, height, x, y, dots })
+    }
+
+    /// The colours of the dots of [`display`](Monitor::display): red, green, blue.
+    pub fn palette(&mut self) -> R<Vec<[u8; 3]>> {
+        let r = self.command(cmd::PALETTE_GET, &[1])?;
+        let n = r.get(..2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize).unwrap_or(0);
+        // Each: its size (3), red, green, blue.
+        r.get(2..2 + 4 * n).map(|e| e.chunks(4).map(|c| [c[1], c[2], c[3]]).collect()).ok_or_else(|| "VICE sent a palette that is too short".into())
+    }
+
+    /// Switches drive `unit` (8 to 11) on as a 1541 and puts a disk into it.
+    pub fn insert_disk(&mut self, unit: u8, image: &[u8]) -> R<()> {
+        self.set_resource(&format!("Drive{unit}Type"), 1541)?;
+        match self.ask(cmd::ATTACH_IMAGE, cmd::ATTACH_IMAGE, &[&[unit], image].concat())? {
+            Ok(_) => Ok(()),
+            Err(UNKNOWN_COMMAND) => Err(format!("the VICE at {} can't receive disks for drive {unit}; VICEBOOT can, from the version after v0.1.0 on", self.addr)),
+            Err(e) => Err(format!("the VICE at {} could not put the disk into drive {unit} (error ${e:02X})", self.addr)),
+        }
     }
 
     /// Puts a disk into drive 8, and loads and starts its first program. The C64 runs then.

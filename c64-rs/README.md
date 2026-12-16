@@ -139,6 +139,14 @@ All checks stay: if something goes wrong after all, the
 program stops and shows the address (`THE PROGRAM STOPPED AT $0889.`). Build it without `--small`
 and do the same again, and you read the reason.
 
+A program that fits only that way says so in its `Cargo.toml`, and every `cargo c64` command builds it
+small:
+
+```toml
+[package.metadata.c64]
+small = true
+```
+
 ### Packed data
 
 Pictures, levels and long texts often need half the room when they are packed:
@@ -311,6 +319,24 @@ The program reads it with `file::load("level1", &mut buffer)`. For a text that i
 line with `File::open`, add `type = "text"`: the C64 has its own codes for letters, and the
 tool translates.
 
+One file can also become several: `part = [0x2502, 0x4442]` puts only those bytes of it on the
+disk (from the first number up to the second). A demo loads the 8,000 dots of an FLI picture
+that way straight to where the VIC shows them, and needs room for only the rest
+(`fx::Fli::without_dots`).
+
+A program for two drives (a database with its indexes on a second disk, say) gets a disk for
+drive 9 like this; `drive = 9` on a file puts it there:
+
+```toml
+[[package.metadata.c64.disks]]
+drive = 9                  # 9 to 11
+disk-name = "my indexes"   # otherwise the name of the first disk
+```
+
+`cargo c64 build --d64` then writes `my-game-9.d64` as well, and `cargo c64 run` puts each disk
+into its drive, a 1541 each, in VICE on your PC and on a VICEBOOT machine. The project
+`acceptance/shop` in this repository works that way.
+
 ### Looking inside
 
 What is my program doing there? Write `breakpoint();` into a line that interests you, and start
@@ -404,7 +430,9 @@ cargo c64 run --target 192.168.1.50
 
 The machine shows its address in the menu under Network. The C64 is switched off and on, and
 your program starts a few seconds later. If `Cargo.toml` has files for the disk, the whole disk
-goes over and lands in drive 8. What your program saves there is gone when the next disk comes
+goes over and lands in drive 8 (and drive 9's in drive 9), while the program goes straight into
+memory: a real C64 would need a minute and a half to load 40 KB. With `--d64` it is loaded from
+the disk instead, as on a C64. What your program saves on a disk is gone when the next disk comes
 or the PC is switched off: it is only in the PC's memory.
 
 This uses VICE's "binary monitor", a remote control **without a password**: whoever is in your
@@ -419,6 +447,20 @@ cargo xtask c64            # all examples, as .prg files in out/c64/
 cargo xtask c64 hello      # only this one
 cargo xtask c64 --doc      # the documentation: open out/c64/doc/c64/index.html
 ```
+
+## Three whole programs
+
+The folder [`acceptance`](../acceptance) has three projects of their own, as `cargo c64 new`
+makes them: go into one and type `cargo c64 run`.
+
+- [**demo**](../acceptance/demo/src/main.rs): three parts on the beat of the music. A copper bar
+  and balls flying through the opened borders; a FLI picture that the fast loader brings while
+  the first part still runs; 32 balls on the C64's 8 sprites.
+- [**game**](../acceptance/game/src/main.rs): "Skyward", the skeleton of an action game: a title
+  with a tune, the computer playing when nobody presses fire, a landscape that scrolls under a
+  panel, a ship, shots, saucers in waves, collisions, lives, a score and the best one.
+- [**shop**](../acceptance/shop/src/main.rs): the example `shop` with its two disks, for drives
+  8 and 9.
 
 ## The examples
 

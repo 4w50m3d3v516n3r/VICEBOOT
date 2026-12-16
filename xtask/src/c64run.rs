@@ -10,6 +10,8 @@
 //! - `c64rs-test-command`: `cargo c64 test`, with tests that pass, fail, hang and use the disk,
 //!   in VICE on this PC and with `--target`.
 //! - `c64rs-run-viceboot-bios`: a whole VICEBOOT machine in QEMU.
+//! - `c64rs-acceptance-linux`, `c64rs-acceptance-viceboot-bios`: the three projects of `acceptance/`
+//!   (`crate::acceptance`), on our x64sc and on VICEBOOT in QEMU.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -260,6 +262,17 @@ pub fn linux() -> Result<String, String> {
     let mut m = connect(&addr)?;
     wait_for(&mut m, "CALL ADA", Duration::from_secs(90))?;
     Ok(format!("game sent, basket with the stick in port 2: {begin} -> {right} -> {left}; disk sent, its file is on the screen"))
+}
+
+/// `c64rs-acceptance-linux`.
+pub fn acceptance_linux() -> Result<String, String> {
+    let dirs = crate::acceptance::build()?;
+    let port = crate::runner::port();
+    let addr = format!("127.0.0.1:{port}");
+    // At the C64's speed: the demo's parts wait for its music.
+    let _vice = start_vice(port, &[])?;
+    drop(connect(&addr)?);
+    crate::acceptance::deploy(&addr, &dirs, connect)
 }
 
 const DEBUGGED: &str = r#"#![no_std]
@@ -528,6 +541,24 @@ pub fn viceboot_case(name: &str, fw: Fw, img: &Path, port: u16) -> CaseResult {
             wait_for(&mut m, "SEARCHING FOR", Duration::from_secs(20))?;
             wait_for(&mut m, "WHAT IS YOUR NAME", Duration::from_secs(120))?;
             Ok(format!("program on the screen after {:.1} s, from a disk after {:.1} s", program.as_secs_f64(), t.elapsed().as_secs_f64()))
+        });
+        run?.1.map_err(|e| format!("{e} (log: {})", log.display()))
+    });
+    let (ok, detail) = r.map_or_else(|e| (false, e), |d| (true, d));
+    CaseResult { suite: "qemu", name: name.to_string(), ok, detail }
+}
+
+/// `c64rs-acceptance-viceboot-bios`: the three projects of `acceptance/` sent to VICEBOOT.
+pub fn acceptance_viceboot(name: &str, fw: Fw, img: &Path, port: u16) -> CaseResult {
+    let addr = format!("127.0.0.1:{port}");
+    // Compiled before the machine starts.
+    let r = crate::acceptance::build().and_then(|dirs| {
+        let log = qemu::log_path(name);
+        let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{port}-:6502");
+        let extra = ["-netdev", netdev.as_str(), "-device", "virtio-net-pci,netdev=n0"];
+        let run = qemu::run_session(fw, img, &log, Duration::from_secs(900), name, &extra, "VICEBOOT-HOLD", |_| {
+            connect(&addr)?.resume()?;
+            crate::acceptance::deploy(&addr, &dirs, connect)
         });
         run?.1.map_err(|e| format!("{e} (log: {})", log.display()))
     });

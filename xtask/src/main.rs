@@ -29,6 +29,7 @@ mod mos;
 mod c64examples;
 mod c64rs;
 mod c64run;
+mod acceptance;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -1823,6 +1824,12 @@ fn qemu_suite(results: &mut Results, parallel: usize) -> R<()> {
     if selected(name) {
         let img = im.base(&k, "viceboot")?;
         jobs.push(job(name, vec![img.clone()], move || Ok(c64run::viceboot_case(name, Fw::Bios, &img, runner::port()))));
+    }
+    // 1d'. The acceptance of c64-rs: its demo, game and shop over the network (ADR 0075).
+    let name = "c64rs-acceptance-viceboot-bios";
+    if selected(name) {
+        let img = im.base(&k, "viceboot")?;
+        jobs.push(job(name, vec![img.clone()], move || Ok(c64run::acceptance_viceboot(name, Fw::Bios, &img, runner::port()))));
     }
     // 1d'. VICE's text monitor, switched on in the menu (one firmware is enough).
     let name = "vice-text-monitor-bios";

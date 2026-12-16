@@ -1,0 +1,22 @@
+Binary monitor: DISPLAY_GET allocates and sends the 4 bytes of the buffer length
+
+The response is the length of the info (4 bytes), the info (13), the length
+of the buffer (4) and the buffer. response_length left out the third: the
+last 4 bytes were written behind the end of the allocated memory, and the
+response lacked the last 4 dots of the picture.
+
+Applied by xtask (vice-port/patches/, docs/adr/0075-acceptance.md).
+Upstreamable; GPL-2.0-or-later like the file.
+
+--- a/src/monitor/monitor_binary.c
++++ b/src/monitor/monitor_binary.c
+@@ -1385,7 +1385,8 @@
+     screenshot.y_offset = screenshot.first_displayed_line;
+ 
+     buffer_length = screenshot.debug_width * screenshot.debug_height * depth / 8;
+-    response_length = 4 + info_length + buffer_length;
++    /* the length of the info, the info, the length of the buffer, the buffer */
++    response_length = 4 + info_length + 4 + buffer_length;
+     response = lib_malloc(response_length);
+     response_cursor = response;
+ 

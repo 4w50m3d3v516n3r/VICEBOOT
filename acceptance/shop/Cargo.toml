@@ -1,0 +1,30 @@
+[package]
+name = "acceptance-shop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87" # the compiler for the C64; cargo chooses crates that fit it
+publish = false
+
+[dependencies]
+c64 = { path = "../../c64-rs/c64" }
+
+[package.metadata.c64]
+disk-name = "shop"
+disk-id = "s9"
+small = true # without the texts of error messages: the database and the windows need the room
+
+# The database's indexes: on a disk of their own, in drive 9. Empty at first.
+[[package.metadata.c64.disks]]
+drive = 9
+disk-name = "shop index"
+
+# The compiler for the C64 needs these.
+[profile.release]
+panic = "abort"
+opt-level = "s" # the smallest programs; 3 doesn't work with this compiler
+lto = true
+codegen-units = 1
+overflow-checks = true # a number that gets too big stops the program with a message
+
+# Keeps the project independent of other Rust projects in the folders above.
+[workspace]

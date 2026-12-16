@@ -6,12 +6,23 @@
 //! [package.metadata.c64]
 //! disk-name = "my game"    # up to 16 characters; default: the package's name
 //! disk-id = "26"           # two characters behind the name; default "01"
+//! small = true             # always built as with --small; default false
 //!
 //! [[package.metadata.c64.files]]   # more files for the disk, as many as you like
 //! path = "data/level1.bin"         # on the PC, seen from Cargo.toml
 //! name = "level1"                  # on the disk; default: the path's file name
 //! type = "data"                    # what it is for, see `Content`; default "data"
+//! part = [0x2502, 0x4442]          # only these bytes of the file: from, up to (without); default all
+//! drive = 9                        # on the disk for this drive (8 to 11); default 8
+//!
+//! [[package.metadata.c64.disks]]   # a disk for another drive, also an empty one
+//! drive = 9                        # 9 to 11
+//! disk-name = "my game data"       # default: the disk-name above
+//! disk-id = "27"                   # default: the disk-id above
 //! ```
+//!
+//! A disk for drive 9 is also made when only a file says `drive = 9`. Each disk goes into a 1541:
+//! `target/c64/<name>.d64` into drive 8, `<name>-9.d64` into drive 9, and so on.
 
 use std::io::{BufRead, BufReader, IsTerminal};
 use std::path::{Path, PathBuf};
@@ -77,6 +88,32 @@ pub struct DiskFile {
     pub path: PathBuf,
     pub name: String,
     pub content: Content,
+    /// Only the bytes from .0 up to .1 (without).
+    pub part: Option<(usize, usize)>,
+    /// On the disk for this drive.
+    pub drive: u8,
+}
+
+/// A disk and its drive.
+#[derive(Debug, PartialEq)]
+pub struct DiskSpec {
+    pub drive: u8,
+    pub name: String,
+    pub id: String,
+}
+
+impl DiskFile {
+    /// The bytes that go on the disk, before `Content::store`.
+    fn bytes(&self) -> R<Vec<u8>> {
+        let mut data = std::fs::read(&self.path).map_err(|e| format!("a file for the disk, {}: {e}", self.path.display()))?;
+        if let Some((from, to)) = self.part {
+            if to > data.len() {
+                return Err(format!("a file for the disk, {}: part = [{from}, {to}], but the file has only {} bytes", self.path.display(), data.len()));
+            }
+            data = data[from..to].to_vec();
+        }
+        Ok(data)
+    }
 }
 
 #[derive(Debug)]
@@ -86,9 +123,11 @@ pub struct Project {
     /// Where its `Cargo.toml` is.
     pub dir: PathBuf,
     pub target: PathBuf,
-    pub disk_name: String,
-    pub disk_id: String,
+    /// The disks, the one for drive 8 first, then by their drives.
+    pub disks: Vec<DiskSpec>,
     pub files: Vec<DiskFile>,
+    /// `small = true`: always without the texts of error messages (`--small`).
+    pub small: bool,
     /// The names of the programs in `tests/`.
     pub tests: Vec<String>,
     /// All crates that can be in the program, as Rust writes them.
@@ -156,14 +195,20 @@ impl Project {
         let name = p["name"].as_str().unwrap_or("program").to_string();
         let dir = manifest_dir(p);
         let c64 = &p["metadata"]["c64"];
-        if let Some(bad) = c64.as_object().and_then(|o| o.keys().find(|k| !["disk-name", "disk-id", "files"].contains(&k.as_str()))) {
-            return Err(format!("Cargo.toml: [package.metadata.c64] has an unknown setting \"{bad}\"; there are disk-name, disk-id and files"));
+        if let Some(bad) = c64.as_object().and_then(|o| o.keys().find(|k| !["disk-name", "disk-id", "files", "disks", "small"].contains(&k.as_str()))) {
+            return Err(format!("Cargo.toml: [package.metadata.c64] has an unknown setting \"{bad}\"; there are disk-name, disk-id, small, files and disks"));
         }
         let text = |v: &Value, what: &str| -> R<Option<String>> {
             match v {
                 Value::Null => Ok(None),
                 Value::String(s) => Ok(Some(s.clone())),
                 _ => Err(format!("Cargo.toml: {what} must be a text in quotation marks")),
+            }
+        };
+        let drive = |v: &Value, first: u8| -> R<Option<u8>> {
+            match v {
+                Value::Null => Ok(None),
+                v => v.as_u64().filter(|d| (first as u64..=11).contains(d)).map(|d| Some(d as u8)).ok_or_else(|| format!("Cargo.toml: a drive is a number from {first} to 11, without quotation marks")),
             }
         };
         let mut files = Vec::new();
@@ -173,21 +218,67 @@ impl Project {
             _ => return Err("Cargo.toml: write each file for the disk as [[package.metadata.c64.files]], with two brackets".into()),
         };
         for f in list {
-            if let Some(bad) = f.as_object().and_then(|o| o.keys().find(|k| !["path", "name", "type"].contains(&k.as_str()))) {
-                return Err(format!("Cargo.toml: a file for the disk has an unknown setting \"{bad}\"; there are path, name and type"));
+            if let Some(bad) = f.as_object().and_then(|o| o.keys().find(|k| !["path", "name", "type", "part", "drive"].contains(&k.as_str()))) {
+                return Err(format!("Cargo.toml: a file for the disk has an unknown setting \"{bad}\"; there are path, name, type, part and drive"));
             }
+            let part = match &f["part"] {
+                Value::Null => None,
+                Value::Array(a) => match (a.first().and_then(Value::as_u64), a.get(1).and_then(Value::as_u64), a.len()) {
+                    (Some(from), Some(to), 2) if from < to => Some((from as usize, to as usize)),
+                    _ => return Err("Cargo.toml: a file's part is [from, to]: two numbers, the first smaller, like part = [0x2502, 0x4442]".into()),
+                },
+                _ => return Err("Cargo.toml: a file's part is [from, to]: two numbers in brackets, like part = [0x2502, 0x4442]".into()),
+            };
             let path = text(&f["path"], "a file's path")?.ok_or("Cargo.toml: a file for the disk needs a path = \"...\"")?;
             let default = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             files.push(DiskFile {
                 name: text(&f["name"], "a file's name")?.unwrap_or(default),
                 content: text(&f["type"], "a file's type")?.map_or(Ok(Content::Data), |t| Content::parse(&t)).map_err(|e| format!("Cargo.toml: {e}"))?,
                 path: dir.join(path),
+                part,
+                drive: drive(&f["drive"], 8)?.unwrap_or(8),
             });
         }
+        let first = DiskSpec {
+            drive: 8,
+            name: text(&c64["disk-name"], "disk-name")?.unwrap_or_else(|| cut(&name)),
+            id: text(&c64["disk-id"], "disk-id")?.unwrap_or_else(|| "01".into()),
+        };
+        let mut disks = Vec::new();
+        let list = match &c64["disks"] {
+            Value::Null => &[][..],
+            Value::Array(a) => &a[..],
+            _ => return Err("Cargo.toml: write each disk for another drive as [[package.metadata.c64.disks]], with two brackets".into()),
+        };
+        for d in list {
+            if let Some(bad) = d.as_object().and_then(|o| o.keys().find(|k| !["drive", "disk-name", "disk-id"].contains(&k.as_str()))) {
+                return Err(format!("Cargo.toml: a disk has an unknown setting \"{bad}\"; there are drive, disk-name and disk-id"));
+            }
+            let n = drive(&d["drive"], 9)?.ok_or("Cargo.toml: a disk needs a drive = 9, 10 or 11 (the program's disk is in drive 8)")?;
+            if disks.iter().any(|d: &DiskSpec| d.drive == n) {
+                return Err(format!("Cargo.toml: two disks for drive {n}"));
+            }
+            disks.push(DiskSpec {
+                drive: n,
+                name: text(&d["disk-name"], "a disk's disk-name")?.unwrap_or_else(|| first.name.clone()),
+                id: text(&d["disk-id"], "a disk's disk-id")?.unwrap_or_else(|| first.id.clone()),
+            });
+        }
+        for f in files.iter().filter(|f| f.drive > 8) {
+            if !disks.iter().any(|d| d.drive == f.drive) {
+                disks.push(DiskSpec { drive: f.drive, name: first.name.clone(), id: first.id.clone() });
+            }
+        }
+        disks.push(first);
+        disks.sort_by_key(|d| d.drive);
         Ok(Project {
-            disk_name: text(&c64["disk-name"], "disk-name")?.unwrap_or_else(|| cut(&name)),
-            disk_id: text(&c64["disk-id"], "disk-id")?.unwrap_or_else(|| "01".into()),
+            disks,
             files,
+            small: match &c64["small"] {
+                Value::Null => false,
+                Value::Bool(b) => *b,
+                _ => return Err("Cargo.toml: small is true or false, without quotation marks".into()),
+            },
             target: PathBuf::from(meta["target_directory"].as_str().ok_or("cargo metadata: no target directory")?),
             crates: packages.iter().filter_map(|p| p["name"].as_str()).map(|n| n.replace('-', "_")).collect(),
             tests: p["targets"].as_array().into_iter().flatten().filter(|t| t["kind"][0] == "test").filter_map(|t| t["name"].as_str()).map(String::from).collect(),
@@ -204,6 +295,7 @@ impl Project {
     /// Compiles, and copies each program to `target/c64/<name>.prg`. Errors and warnings of
     /// the compiler go to the screen. `small`: without the texts of error messages.
     pub fn build(&self, tc: &Toolchain, what: &What, small: bool) -> R<Vec<Program>> {
+        let small = small || self.small;
         mkdirs(&self.out())?;
         let mut c = tc.cargo();
         c.current_dir(&self.dir).args(["build", "--release", "-p", &self.name]);
@@ -287,20 +379,32 @@ impl Project {
         Ok(Program { name, prg, elf, report, data })
     }
 
-    /// A disk with the program first (so that `LOAD"*",8,1` finds it) and then the files
-    /// from `Cargo.toml`. Gives its path and the free blocks.
-    pub fn disk(&self, p: &Program) -> R<(PathBuf, usize)> {
-        let mut d = Disk::new(&self.disk_name, &self.disk_id).map_err(|e| format!("Cargo.toml: {e}"))?;
-        d.add(&cut(&p.name), Kind::Prg, &p.data)?;
-        for f in &self.files {
-            let data = std::fs::read(&f.path).map_err(|e| format!("a file for the disk, {}: {e}", f.path.display()))?;
-            let (kind, data) = f.content.store(data).map_err(|e| format!("a file for the disk, {}: {e}", f.path.display()))?;
-            d.add(&f.name, kind, &data)?;
+    /// Does the program need more than itself: files, or more than one drive?
+    pub fn needs_disks(&self) -> bool {
+        !self.files.is_empty() || self.disks.len() > 1
+    }
+
+    /// The disks: drive 8's with the program first (so that `LOAD"*",8,1` finds it) and then
+    /// its files from `Cargo.toml`, then those of the other drives. Gives their drives, paths and
+    /// free blocks.
+    pub fn disks(&self, p: &Program) -> R<Vec<(u8, PathBuf, usize)>> {
+        let mut out = Vec::new();
+        for spec in &self.disks {
+            let mut d = Disk::new(&spec.name, &spec.id).map_err(|e| format!("Cargo.toml: {e}"))?;
+            if spec.drive == 8 {
+                d.add(&cut(&p.name), Kind::Prg, &p.data)?;
+            }
+            for f in self.files.iter().filter(|f| f.drive == spec.drive) {
+                let data = f.bytes()?;
+                let (kind, data) = f.content.store(data).map_err(|e| format!("a file for the disk, {}: {e}", f.path.display()))?;
+                d.add(&f.name, kind, &data).map_err(|e| format!("the disk for drive {}: {e}", spec.drive))?;
+            }
+            let path = if spec.drive == 8 { p.prg.with_extension("d64") } else { p.prg.with_file_name(format!("{}-{}.d64", p.name, spec.drive)) };
+            let free = d.free();
+            write(&path, d.image())?;
+            out.push((spec.drive, path, free));
         }
-        let path = p.prg.with_extension("d64");
-        let free = d.free();
-        write(&path, d.image())?;
-        Ok((path, free))
+        Ok(out)
     }
 }
 
@@ -391,7 +495,8 @@ mod tests {
     #[test]
     fn defaults() {
         let p = open(Value::Null).unwrap();
-        assert_eq!((p.name.as_str(), p.disk_name.as_str(), p.disk_id.as_str()), ("my-game", "my-game", "01"));
+        assert_eq!(p.name, "my-game");
+        assert_eq!(p.disks, [DiskSpec { drive: 8, name: "my-game".into(), id: "01".into() }]);
         assert_eq!((p.dir, p.files), (PathBuf::from("/w/game"), vec![]));
         assert_eq!(p.crates, ["my_game", "tool", "c64_sys"]);
         assert_eq!(p.target, Path::new("/w/target"));
@@ -407,15 +512,28 @@ mod tests {
 
     #[test]
     fn disk_settings() {
-        let p = open(json!({"disk-name": "fun", "disk-id": "xy", "files": [{"path": "data/l1.bin"}, {"path": "t", "name": "tune", "type": "prg"}]})).unwrap();
-        assert_eq!((p.disk_name.as_str(), p.disk_id.as_str()), ("fun", "xy"));
+        let p = open(json!({"disk-name": "fun", "disk-id": "xy", "files": [{"path": "data/l1.bin"}, {"path": "t", "name": "tune", "type": "prg", "part": [2, 5]}]})).unwrap();
+        assert_eq!(p.disks, [DiskSpec { drive: 8, name: "fun".into(), id: "xy".into() }]);
+        assert!(!p.small);
+        assert!(open(json!({"small": true})).unwrap().small);
         assert_eq!(
             p.files,
             [
-                DiskFile { path: "/w/game/data/l1.bin".into(), name: "l1.bin".into(), content: Content::Data },
-                DiskFile { path: "/w/game/t".into(), name: "tune".into(), content: Content::Raw(Kind::Prg) },
+                DiskFile { path: "/w/game/data/l1.bin".into(), name: "l1.bin".into(), content: Content::Data, part: None, drive: 8 },
+                DiskFile { path: "/w/game/t".into(), name: "tune".into(), content: Content::Raw(Kind::Prg), part: Some((2, 5)), drive: 8 },
             ]
         );
+    }
+
+    #[test]
+    fn more_drives() {
+        // A disk of its own; one that a file asks for; drive 8's stays first.
+        let p = open(json!({"disk-name": "shop", "disks": [{"drive": 10, "disk-id": "ix"}], "files": [{"path": "a", "drive": 9}]})).unwrap();
+        let d = |drive, name: &str, id: &str| DiskSpec { drive, name: name.into(), id: id.into() };
+        assert_eq!(p.disks, [d(8, "shop", "01"), d(9, "shop", "01"), d(10, "shop", "ix")]);
+        assert_eq!(p.files[0].drive, 9);
+        assert!(p.needs_disks());
+        assert!(!open(Value::Null).unwrap().needs_disks());
     }
 
     /// Mistakes are named, not ignored.
@@ -428,6 +546,17 @@ mod tests {
             (json!({"files": [{"name": "x"}]}), "needs a path"),
             (json!({"files": [{"path": "x", "kind": "seq"}]}), "unknown setting \"kind\""),
             (json!({"files": [{"path": "x", "type": "rel"}]}), "no type for a file on the disk"),
+            (json!({"files": [{"path": "x", "part": [5, 2]}]}), "the first smaller"),
+            (json!({"files": [{"path": "x", "part": [5]}]}), "two numbers"),
+            (json!({"files": [{"path": "x", "part": "5..7"}]}), "in brackets"),
+            (json!({"small": "yes"}), "true or false"),
+            (json!({"files": [{"path": "x", "drive": 12}]}), "from 8 to 11"),
+            (json!({"files": [{"path": "x", "drive": "9"}]}), "from 8 to 11"),
+            (json!({"disks": [{"drive": 8}]}), "from 9 to 11"),
+            (json!({"disks": [{"disk-name": "x"}]}), "needs a drive"),
+            (json!({"disks": [{"drive": 9}, {"drive": 9}]}), "two disks for drive 9"),
+            (json!({"disks": [{"drive": 9, "name": "x"}]}), "unknown setting \"name\""),
+            (json!({"disks": {"drive": 9}}), "with two brackets"),
         ] {
             let e = open(c64).unwrap_err();
             assert!(e.contains(want), "{e}");

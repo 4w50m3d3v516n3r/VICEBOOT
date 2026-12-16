@@ -13,7 +13,7 @@ pub fn screen(m: &mut Monitor) -> R<Vec<String>> {
     Ok(screen_text(&mem))
 }
 
-fn screen_text(mem: &[u8]) -> Vec<String> {
+pub fn screen_text(mem: &[u8]) -> Vec<String> {
     mem.chunks(40)
         .take(25)
         .map(|row| {

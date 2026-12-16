@@ -1,0 +1,37 @@
+[package]
+name = "acceptance-demo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87" # the compiler for the C64; cargo chooses crates that fit it
+publish = false
+
+[dependencies]
+c64 = { path = "../../c64-rs/c64" }
+
+[package.metadata.c64]
+disk-name = "c64-rs demo"
+disk-id = "s9"
+small = true # 50 KB with the texts of error messages: too big beside the picture
+
+# The northern lights of c64-fx's example `aurora` (tools/make_fli.py), an FLI Graph file, as two files: the
+# 8,000 dots, which the demo loads straight to where the VIC shows them, and everything before them.
+[[package.metadata.c64.files]]
+path = "../../c64-rs/c64-fx/examples/aurora.bml"
+name = "aurora dots"
+part = [0x2502, 0x4442]
+
+[[package.metadata.c64.files]]
+path = "../../c64-rs/c64-fx/examples/aurora.bml"
+name = "aurora"
+part = [0, 0x2502]
+
+# The compiler for the C64 needs these.
+[profile.release]
+panic = "abort"
+opt-level = "s" # the smallest programs; 3 doesn't work with this compiler
+lto = true
+codegen-units = 1
+overflow-checks = true # a number that gets too big stops the program with a message
+
+# Keeps the project independent of other Rust projects in the folders above.
+[workspace]

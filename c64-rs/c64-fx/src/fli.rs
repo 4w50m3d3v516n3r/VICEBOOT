@@ -66,6 +66,8 @@ pub enum FliKind {
 pub struct Fli<'a> {
     file: &'a [u8],
     kind: FliKind,
+    /// The dots are at $E000 already ([`Fli::without_dots`]).
+    placed: bool,
 }
 
 /// The 200 backgrounds of an AFLI picture: hires has none.
@@ -86,7 +88,39 @@ impl<'a> Fli<'a> {
             16386 => FliKind::Afli,
             _ => panic!("fx::Fli::new: an FLI picture has 17474 bytes (FLI Graph 2.2, .bml), an AFLI picture 16386 (AFLI-editor, .afl), both with their address"),
         };
-        Fli { file, kind }
+        Fli { file, kind, placed: false }
+    }
+
+    /// A picture whose dots the program has put at $E000 already: `head` is the file up to them, 9,474 bytes of
+    /// FLI Graph 2.2 (its address, the backgrounds, the colour RAM, the 8 screens) or 8,194 of AFLI-editor (its
+    /// address, the 8 screens). So a demo needs only 9 KB of room for the picture while it loads, not 17: the fast
+    /// loader puts the dots straight into the RAM under the KERNAL, where writing works also while it is in
+    /// (`c64::loader` loads them as a file of their own; `part` in `Cargo.toml` makes two
+    /// files of one picture).
+    ///
+    /// Panics if `head` has another length.
+    ///
+    /// ```ignore
+    /// # use c64::prelude::*;
+    /// # fn load(loader: &mut c64::loader::Loader) -> Result<(), disk::Error> {
+    /// // "lake dots": the last 8,000 bytes of lake.bml, "lake": the rest.
+    /// // SAFETY: $E000 to $FF3F is free RAM in this program.
+    /// let dots = unsafe { core::slice::from_raw_parts_mut(0xE000 as *mut u8, 8000) };
+    /// loader.load("lake dots", dots)?;
+    /// let head = mem::claim(9474).into_slice(0);
+    /// head[..2].copy_from_slice(&[0x00, 0x3B]); // the loader leaves the address out
+    /// loader.load("lake", &mut head[2..])?;
+    /// fx::Fli::without_dots(head).show();
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub const fn without_dots(head: &'a [u8]) -> Fli<'a> {
+        let kind = match head.len() {
+            0x2502 => FliKind::Fli,
+            0x2002 => FliKind::Afli,
+            _ => panic!("fx::Fli::without_dots: the file up to the dots has 9474 bytes (FLI Graph 2.2), 8194 (AFLI-editor), both with their address"),
+        };
+        Fli { file: head, kind, placed: true }
     }
 
     /// What kind of picture it is.
@@ -103,7 +137,9 @@ impl<'a> Fli<'a> {
     /// $E000. It shows from the next picture on in which [`fli`] runs; without it you see the colours of
     /// every eighth line. [`gfx::show_text`](c64_gfx::show_text) brings the text back.
     ///
-    /// The screen is empty while the picture is copied (a third of a second). The program must begin the
+    /// The screen is empty while the picture is copied: 430,000 cycles, about 22 pictures (measured by the test
+    /// `fx_fli_irq`). It copies a page at a time, so interrupts wait at most 4,100 cycles and music goes on
+    /// without a stumble. The program must begin the
     /// stack below the picture, with `c64::main!(start, stack_top = 0xC000)`; `show` panics if it doesn't,
     /// or if the program is so big that it reaches $C000.
     ///
@@ -120,13 +156,13 @@ impl<'a> Fli<'a> {
             // $3B00: backgrounds; $3C00: colour RAM; $4000: screens; $6000: dots.
             FliKind::Fli => {
                 mem::copy(part(0x102, 1000).as_ptr() as u16, color_ram::BASE, 1000);
-                (part(0x502, 0x2000), part(0x2502, 8000), part(2, 200))
+                (part(0x502, 0x2000), if self.placed { &[][..] } else { part(0x2502, 8000) }, part(2, 200))
             }
             // $4000: screens; $6000: dots.
-            FliKind::Afli => (part(2, 0x2000), part(0x2002, 8000), &NO_BACKGROUNDS[..]),
+            FliKind::Afli => (part(2, 0x2000), if self.placed { &[][..] } else { part(0x2002, 8000) }, &NO_BACKGROUNDS[..]),
         };
-        mem::ram_copy_in(SCREENS, screens);
-        mem::ram_copy_in(DOTS, dots);
+        in_pieces(SCREENS, screens);
+        in_pieces(DOTS, dots);
         // SAFETY: 200 bytes; the interrupt doesn't read them while its picture is dark.
         c64_irq::critical(|| unsafe { c64_fx_fli_colors(backgrounds.as_ptr()) });
         vic::wait_line(vic::LAST_LINE + 1);
@@ -135,6 +171,14 @@ impl<'a> Fli<'a> {
         vic::BACKGROUND0.write(Color::from_nibble(backgrounds[0]));
         // 25 rows, YSCROLL 3: line 51 is the first bad line.
         modify_control1(|c| Control1::from_bits_retain((c.bits() & !0x0F) | 0x0B) | Control1::DISPLAY_ON);
+    }
+}
+
+/// Copies into the RAM under the I/O area and the KERNAL, a page at a time: interrupts wait only
+/// for a page (4,100 cycles, 65 raster lines), not for 8 KB (2.6 pictures), and music goes on.
+fn in_pieces(to: u16, data: &[u8]) {
+    for (i, page) in data.chunks(256).enumerate() {
+        mem::ram_copy_in(to + 256 * i as u16, page);
     }
 }
 
