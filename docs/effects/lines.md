@@ -51,9 +51,24 @@ iny              ; 2  one line down (dey for up)
 + tax            ; 2  23 cycles a dot, 27 with a step
 ```
 
-After the 8th dot, the next column: add `8 × rows` to the pointer (27 to 31 cycles). The end of the line costs
-nothing per dot: the last column has a copy of the code with one byte more after each dot, a `NOP`, and the
-routine writes an `RTS` into the place after the line's last dot (and takes the one of the line before away).
+That is the line's last column. The end of the line costs nothing per dot: that code has one byte more after
+each dot, a `NOP`, and the routine writes an `RTS` into the place after the line's last dot (and takes the one
+of the line before away).
+
+**The columns before the last collect their dots**, as Bitbreaker does it (Codebase64, `base:lines`): why read,
+OR and write a byte eight times, when it can be written once? The error lives in A, and each dot is only a test:
+
+```text
+sbc dy           ; 3  error - dy
+bcc step_s_k     ; 2  below 0: a step after this dot
+```
+
+5 cycles a dot. The code knows which dot each test is for, and where the run of dots in this byte began: there
+is a chain of tests for each first dot `s` (8 + 7 + … + 1 = 36 tests). A step jumps to a little block that loads
+the run's mask (dots `s` to `k`, a constant), ORs it into the byte once, steps Y, and already tests the next dot,
+with both changes of the error in one addition (`+ dx − dy`). When a line steps after every dot, it stays in that
+chain of blocks: 24 cycles a dot. A byte without a step to its end costs 44 cycles to write and to take the next
+column. A flat line: 10.5 cycles a dot instead of 23; at 45 degrees 27.4 instead of 30.4.
 
 Steep lines (`dy > dx`) run down, one line each dot, and step to the side now and then. Here the end is a line,
 not a place in the code, so Y runs up to 0: the pointer is set lower by as much, and the end is one `beq`
@@ -61,16 +76,24 @@ not a place in the code, so Y runs up to 0: the pointer is set lower by as much,
 from left to right (flat) or top to bottom (steep), so a line has the same dots in both directions.
 
 Bitbreaker's vector filler on Codebase64 (`base:filling_the_vectors`) steps along the edges of its polygons
-the same way: `sbc dy : bcs : adc dx`, unrolled, with self-modifying code. Codebase64 has no article about
-drawing lines themselves.
+the same way: `sbc dy : bcs : adc dx`, unrolled, with self-modifying code. His steep lines take 23 cycles a dot,
+with the column's address written into the code; for a canvas of any size that means rewriting 16 addresses at
+each new column (about 70 cycles against 4 saved a dot): by that count it only pays for lines steeper than
+about 65 degrees, so ours stay at 27.
 
-**What a line costs besides its dots** is its setup, about 200 cycles: the differences, which code, where to
-put the `RTS`. Through `line` from Rust it is 430, because a call from Rust and its checks cost too. `edges`
-draws a whole wireframe in one call: points `[x, y]` and edges `[a, b]` between them. Rust checks them all
-at once with a little assembly routine (the largest x, y and point number: 31 cycles a pair; Rust's own loop
-took 140 an edge), and an assembly loop draws each edge: 314 cycles an edge besides its dots.
+**What a line costs besides its dots** is its setup, about 210 cycles: the differences, which code, where to
+put the `RTS`. Through `line` from Rust it is 537: Rust's call and checks, and the box below. `edges` draws a
+whole wireframe in one call: points `[x, y]` and edges `[a, b]` between them. Little assembly routines check
+them all at once (the largest point number of the edges, 31 cycles an edge; the box of the points, 43 a point;
+Rust's own loop took 140 an edge), and an assembly loop draws each edge: 324 cycles an edge besides its dots.
 
-`clear` zeros the canvas, 5.6 cycles a byte: `sta page,y` for each page in one loop, written in for the canvas.
+**Clearing only what was drawn.** Each canvas has a box round the points of its lines since the last clear
+(kept by the assembly for its character set). `clear` wipes that box, row by row, from the bottom up: a store
+`sta column,y` for each of the 32 columns (their addresses written in when the canvas is chosen), entered at
+the box's first column, with a `JMP` to the row's end written after its last: 5 cycles a byte and 12 a row.
+The cube's box is often half the canvas. `clear_all` zeros the whole canvas, 5.6 cycles a byte: `sta page,y`
+for each page in one loop. Codebase64 (`base:filling_the_vectors`) says plainly that clearing the whole buffer
+"brainlessly" is fastest for filled vectors, where most of it is drawn; for lines the box wins.
 
 ## Multiplying without multiplying
 
@@ -112,6 +135,8 @@ lines it saved.
 - **Every byte right:** 1,020 lines (fixed ones in every direction, random ones, short ones, shapes of 30
   edges) on five canvases (one character, 256 dots wide, columns that cross pages), against a model of the
   algorithm: 0 wrong bytes; nothing written after the canvas.
+- **`clear` wipes the box and nothing else**: 50 boxes of lines and shapes on the five canvases, up to the
+  last of 32 columns, the canvas full of $FF before each clear: 0 wrong bytes.
 - **All 65,536 products** of `mul` (checked with additions only: `a × (b + 1) = a × b + a`).
 - **Turns** exactly as their formula; rows within 1.4 % of their length and 1 degree of a right angle.
 - **Projections** exactly as the model, near (eye 20 away), far (30,000) and the table's ends.
@@ -120,13 +145,16 @@ Time, without the picture (`fx_lines`, `fx_vectors`):
 
 | | cycles |
 |---|---|
-| a flat line of 128 dots | 3,828 |
-| 120 dots at 45 degrees | 4,147 |
-| 120 dots straight down | 2,638 |
-| 120 dots steep (63 steps) | 4,155 |
-| 256 flat dots | 7,198 |
-| an edge, besides its dots | 314 |
-| `clear`, 2 KB | 11,578 |
+| a flat line of 128 dots, through `line` | 2,030 (3,828 writing each dot) |
+| 120 dots at 45 degrees | 3,926 (4,147) |
+| 120 dots straight down | 2,734 |
+| 120 dots steep (63 steps) | 4,239 |
+| 256 flat dots | 3,372 (7,198) |
+| a call of `line`, besides its dots | 537 |
+| an edge, besides its dots | 324 |
+| `clear`, a box of 4 columns of 10 dots | 558 |
+| `clear`, 1,920 bytes | 11,278 |
+| `clear_all`, 2 KB | 11,606 |
 | `mul` (with the call from Rust) | 108 |
 | `Matrix::turn` | 1,155 |
 | `project`, 8 points | 7,060 (764 each) |
@@ -166,7 +194,7 @@ Draw into one canvas while the VIC shows another (two character sets, the same c
 
 ## Limits
 
-- 255 characters a canvas, 32 columns, 25 rows; lines are ORed in (no erasing single lines; `clear` the canvas).
+- 255 characters a canvas, 32 columns, 25 rows; lines are ORed in (no erasing single lines; `clear` the box).
 - Points for `project` no further than 127 from the middle (73 in each direction); places that fall off the
   canvas make `edges` panic: keep the shape small enough for its nearest point.
 - The routines write into themselves: not reentrant, not from an interrupt while the main program draws.

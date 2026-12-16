@@ -555,6 +555,12 @@ real C64 yet.
   slice of pairs costs 70 to 140 cycles a pair (16-bit pointers, bounds checks): checking a wireframe's edges cost more
   than drawing them, and a hidden-face test with two products per face 7,880 cycles for 6 faces. Put such loops into
   assembly, or into tables built at compile time. *Measured* (ADR 0073).
+- **Passing a pointer from a Rust method to assembly costs about 100 cycles more than passing bytes**: `Lines::line`
+  with `&mut self.bounds` as a fifth argument took 654 cycles, with the box kept by the assembly itself (one for each
+  character set, chosen with the canvas) 537. The wrapper saved five registers and made a frame of 14 bytes on the soft
+  stack. Keep small state that assembly updates in the assembly's own memory. *Measured* (`fx_lines`, ADR 0073).
+- **Rust's `min` and `max` are no cheaper**: four of them per line, on a `[u8; 4]` in `self`, cost 185 cycles.
+  *Measured* (same test).
 - **A `static`'s initializer can't call a closure** (const evaluation): write `while` loops with plain expressions.
   *Happened* (`SHOWN` in the example `vectors`).
 - **No inline assembly, and `compiler_fence` doesn't compile** ("cannot select: G_FENCE"). What

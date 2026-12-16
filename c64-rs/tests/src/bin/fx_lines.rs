@@ -1,8 +1,8 @@
 //! c64::fx::Lines (ADR 0073), on PAL and the two NTSC machines: every byte of the canvas after lines in
 //! all directions (flat and steep, both ways, straight, one dot, across all columns), many random ones and
 //! shapes of `edges`, against a model of Bresenham as asm/lines.s does it, for five canvases (one character, 256 dots wide,
-//! columns that cross pages); `clear` (the canvas's pages, nothing after them), code 255, `show`; how long
-//! a dot, a line and a clear take. The picture: the picture test `fx_lines`; the example `vectors`:
+//! columns that cross pages); `clear` (the box round what was drawn, nothing else), `clear_all` (the canvas's pages, nothing
+//! after them), code 255, `show`; how long a dot, a line and a clear take. The picture: the picture test `fx_lines`; the example `vectors`:
 //! `fx_vectors`.
 #![no_std]
 #![no_main]
@@ -259,8 +259,13 @@ fn time() {
     let down = cycles(|| lines.line(3, 0, 3, 119));
     let flat = cycles(|| lines.line(0, 10, 127, 10));
     let flat_steps = cycles(|| lines.line(0, 0, 119, 119));
+    let short_steps = cycles(|| lines.line(0, 0, 7, 7));
     let steep = cycles(|| lines.line(0, 0, 63, 119));
     let clear = cycles(|| lines.clear());
+    lines.line(0, 0, 127, 119);
+    let clear_all = cycles(|| lines.clear_all());
+    lines.line(16, 20, 47, 29);
+    let clear_box = cycles(|| lines.clear());
     let mut wide = fx::Lines::new(SET, 32, 7);
     let short_flat = cycles(|| wide.line(0, 0, 7, 0));
     let flat256 = cycles(|| wide.line(0, 0, 255, 0));
@@ -272,11 +277,17 @@ fn time() {
     // Each more edge: the checks, the loop, the line's setup.
     let edge = (shape24 - shape) / 12 - (8 * 25 + 3);
     c64_test::log!(
-        "a line {call} cycles and its dots, an edge {edge}; flat 128 dots {flat}; 120 dots: 45 degrees {flat_steps}, straight down {down}, steep {steep}; flat 256 {flat256}; clear 2 KB {clear} cycles "
+        "empty {empty}; a line {call} cycles and its dots, an edge {edge}; flat 128 dots {flat}; 120 dots: 45 degrees {flat_steps} (8: {short_steps}), straight down {down}, steep {steep}; flat 256 {flat256}; clear 1,920 bytes {clear}, 4 columns of 10 {clear_box}, all 2 KB {clear_all} cycles "
     );
-    // Flat: 23 cycles a dot without a step, 27 to 31 to the next column, up to 1 where a column crosses a page.
+    // Flat: 31 columns collected, 5 cycles a dot and 44 for the byte (84 a column), 2 more to enter the
+    // last column; 4 more where a column begins in the next page, one where a branch crosses one.
     let wide_dots = flat256 - short_flat;
-    assert!(wide_dots >= 23 * 248 + 27 * 31 && wide_dots <= 23 * 248 + 31 * 31 + 248, "flat: 23 cycles a dot");
+    assert!(wide_dots >= 84 * 31 + 2 && wide_dots <= 84 * 31 + 2 + 4 * 31 + 31, "flat: 5 cycles a dot, 44 a byte");
+    // 45 degrees: a step after every dot, 219 cycles a column of 8; the first 13 more (its first test and
+    // S), into the last 3 fewer. 14 columns more than in a line of 8 dots; one more for each dot in the next
+    // page (here 56) and 4 for each column that begins in the next (here 6): 80, measured.
+    let steps = flat_steps - short_steps;
+    assert!(steps >= 219 * 14 + 10 && steps <= 219 * 14 + 10 + 8 * 15 + 4 * 14, "45 degrees: 27.4 cycles a dot");
     // Straight down: 18 a dot, one more in the next page.
     let down_dots = down - short_down;
     assert!(down_dots >= 18 * 118 && down_dots <= 19 * 118, "straight down: 18 cycles a dot");
@@ -284,11 +295,91 @@ fn time() {
     // page; and its setup takes about 50 cycles more than a straight line's.
     let steep_dots = steep - short_down;
     assert!(steep_dots >= 27 * 118 + 4 * 63 + 22 * 7 - 20 && steep_dots <= 27 * 118 + 4 * 63 + 26 * 7 + 118 + 70, "steep: 27 to 31 cycles a dot");
-    // An edge: its check (31), the loop (90), the setup of its line (about 195); a line alone also Rust's call.
-    assert!(edge >= 280 && edge <= 340, "an edge's fixed cost");
-    assert!(call < 450, "a line's fixed cost");
+    // An edge: its check (31), the loop (90), the setup of its line (about 205); a line alone also Rust's call.
+    assert!(edge >= 290 && edge <= 350, "an edge's fixed cost");
+    // Rust's call and checks (about 230), the box (about 110), the setup (about 210).
+    assert!(call < 560, "a line's fixed cost");
+    // The box of all lines: 120 rows of 16 columns, 5 cycles a byte and 12 a row.
+    // The box of all lines: 120 rows of 16 columns, 5 cycles a byte and 12 a row, and about 170 to set up.
+    assert!(clear - empty >= 120 * (16 * 5 + 12) && clear - empty < 120 * (16 * 5 + 12) + 300, "clear: 5 cycles a byte, 12 a row");
+    assert!(clear_box - empty >= 10 * (4 * 5 + 12) && clear_box - empty < 10 * (4 * 5 + 12) + 300, "clear: only the box");
     // 8 stores and the loop for each of 256 places: 45 cycles, 5.6 a byte.
-    assert!(clear >= 45 * 256 && clear < 45 * 256 + 200, "clear: 5.6 cycles a byte");
+    assert!(clear_all >= 45 * 256 && clear_all < 45 * 256 + 200, "clear_all: 5.6 cycles a byte");
 }
 
-c64_test::tests!(lines, largest, show, time);
+/// The box of a line or the points of `edges`: smallest x, largest x, smallest y, largest y.
+fn widen(b: &mut [u8; 4], [x, y]: [u8; 2]) {
+    b[0] = b[0].min(x);
+    b[1] = b[1].max(x);
+    b[2] = b[2].min(y);
+    b[3] = b[3].max(y);
+}
+
+/// The canvas's bytes outside the box `b` (in dots) that aren't `outside`, and inside it that aren't 0.
+fn check_box(columns: u8, rows: u8, b: [u8; 4], outside: u8) -> u16 {
+    let mut wrong = 0;
+    for i in 0..columns as u16 * rows as u16 * 8 {
+        let (c, y) = ((i / (8 * rows as u16)) as u8, (i % (8 * rows as u16)) as u8);
+        let inside = c >= b[0] >> 3 && c <= b[1] >> 3 && y >= b[2] && y <= b[3];
+        if read(SET + i) != if inside { 0 } else { outside } {
+            wrong += 1;
+        }
+    }
+    wrong
+}
+
+/// Every byte of the canvas $FF.
+fn fill(columns: u8, rows: u8) {
+    for a in SET..SET + columns as u16 * rows as u16 * 8 {
+        write(a, 0xFF);
+    }
+}
+
+/// `clear` zeros the box round what was drawn since the last clear, nothing else of the canvas: random
+/// lines and shapes on all five canvases, boxes up to the last column of 32 (where the wipe's own JMP is
+/// the store after it), and a second clear without lines in between that does nothing.
+fn wipe() {
+    let mut wrong = 0u16;
+    let mut boxes = 0u16;
+    for (columns, rows) in SIZES {
+        let mut lines = fx::Lines::new(SET, columns, rows);
+        let (w, h) = ((lines.width() - 1) as u8, lines.height() - 1);
+        for round in 0..8 {
+            let mut b = [255, 0, 255, 0];
+            let n = 1 + round % 3;
+            let mut points = [[0u8; 2]; 3];
+            for p in points.iter_mut().take(n) {
+                *p = [upto(w), upto(h)];
+                widen(&mut b, *p);
+            }
+            if round % 2 == 0 {
+                lines.edges(&points[..n], &[[0, n as u8 - 1]]);
+            } else {
+                let ([x1, y1], [x2, y2]) = (points[0], points[n - 1]);
+                lines.line(x1, y1, x2, y2);
+                if n == 3 {
+                    // The middle point drawn too.
+                    lines.line(points[1][0], points[1][1], x2, y2);
+                }
+            }
+            fill(columns, rows);
+            lines.clear();
+            wrong += check_box(columns, rows, b, 0xFF);
+            boxes += 1;
+        }
+        // The whole canvas, from corner to corner.
+        lines.line(w, 0, 0, h);
+        fill(columns, rows);
+        lines.clear();
+        wrong += check_box(columns, rows, [0, w, 0, h], 0xFF);
+        // Nothing drawn since: nothing to clear.
+        fill(columns, rows);
+        lines.clear();
+        wrong += check_box(columns, rows, [255, 0, 255, 0], 0xFF);
+        boxes += 2;
+    }
+    c64_test::log!("{boxes} boxes, {wrong} wrong bytes ");
+    assert!(wrong == 0, "clear: the box, nothing else");
+}
+
+c64_test::tests!(lines, largest, show, time, wipe);

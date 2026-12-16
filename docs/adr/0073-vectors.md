@@ -13,11 +13,13 @@ overflow checks this SDK keeps on) costs several hundred cycles?
 under the KERNAL, clipped to the picture: general, and 72 to 94 cycles a dot (320 dots in 23,000 and 30,200
 cycles). That is not a vector routine.
 
-References (read 2026-12-16 on codebase.c64.org): Bitbreaker's vector filler (`base:filling_the_vectors`)
-steps along its polygons' edges with `sbc dy : bcs : adc dx`, unrolled, self-modifying; his sprite vectors
-(`base:spritevectors`) use fixed point instead. Codebase64 has no article about drawing lines
-(`base:fast_line_drawing`, `base:line_drawing_in_a_charset` don't exist). Bresenham's integer form:
-Wikipedia.
+References (read 2026-12-16 on Codebase64, codebase.c64.org and codebase64.com): Bitbreaker's vector filler
+(`base:filling_the_vectors`) steps along its polygons' edges with `sbc dy : bcs : adc dx`, unrolled,
+self-modifying; his sprite vectors (`base:spritevectors`) use fixed point instead. His article on lines
+(`base:lines`, found later the same day: a first search had tried names that don't exist) draws steep lines
+in 23 cycles a dot (absolute addresses written into code per column) and collects the dots of flat lines in a
+register, to write each byte once; JackAsser's "seriously fast multiplication" is the table of squares of
+`fx::mul`. Bresenham's integer form: Wikipedia.
 
 ## Decision
 

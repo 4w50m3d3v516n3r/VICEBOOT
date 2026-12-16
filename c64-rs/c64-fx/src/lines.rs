@@ -7,6 +7,8 @@ unsafe extern "C" {
     fn c64_fx_lines_line(x1: u8, y1: u8, x2: u8, y2: u8);
     fn c64_fx_lines_edges(points: *const [u8; 2], edges: *const [u8; 2], count: u8);
     fn c64_fx_lines_max(pairs: *const [u8; 2], count: u8) -> u16;
+    fn c64_fx_lines_bounds(pairs: *const [u8; 2], count: u8) -> u16;
+    fn c64_fx_lines_wipe();
 }
 
 /// The largest first and the largest second byte of 0 to 128 pairs.
@@ -24,12 +26,13 @@ fn largest(pairs: &[[u8; 2]]) -> [u8; 2] {
 /// of bytes and a line steps from dot to dot with one instruction. The stuff of vector graphics:
 /// spinning cubes, wireframe ships, starfields of lines.
 ///
-/// [`line`](Lines::line) draws with Bresenham in unrolled 6502: 23 to 27 cycles a dot for a flat line,
-/// 27 to 31 for a steep one, 18 straight down (one more where a byte is in the next page), and about 200
-/// cycles to set up a line.
-/// [`edges`](Lines::edges) draws a whole wireframe in one call: 314 cycles an edge besides its dots.
-/// [`clear`](Lines::clear) zeros the canvas, 5.6 cycles a byte. For a picture without flicker, draw into
-/// one canvas while the VIC shows the other (the example `vectors`).
+/// [`line`](Lines::line) draws with Bresenham in unrolled 6502: a flat line collects the dots of a byte and
+/// writes it once: 10.5 cycles a dot for a flat line (5 for a dot, 44 for a byte), 27.4 at 45 degrees; a
+/// steep line 27 to 31 cycles a dot, straight down 18 (one more where a byte is in the next page); about
+/// 540 cycles for a call of `line`. [`edges`](Lines::edges) draws a whole wireframe in one call: 324 cycles
+/// an edge besides its dots, and 43 a point. [`clear`](Lines::clear) wipes the box round what was drawn since the last clear,
+/// 5 cycles a byte. For a picture without flicker, draw into one canvas while the VIC shows the other (the
+/// example `vectors`).
 ///
 /// ```ignore
 /// # use c64::prelude::*;
@@ -70,7 +73,7 @@ impl Lines {
         let mut lines = Lines { set, columns, rows, right: (8 * columns as u16 - 1) as u8, bottom: 8 * rows - 1 };
         // SAFETY: a byte of the asm routines: chosen again, with these sizes.
         unsafe { core::ptr::write_volatile(&raw mut c64_fx_lines_page, 0) };
-        lines.clear();
+        lines.clear_all();
         // SAFETY: code 255's 8 bytes, in the set checked above.
         unsafe { core::ptr::write_bytes((set + 255 * 8) as *mut u8, 0, 8) };
         lines
@@ -130,16 +133,34 @@ impl Lines {
         }
     }
 
-    /// Zeros the canvas: all its pages, so also the codes after the canvas in its last page (up to 31).
-    /// 5.6 cycles a byte with 8 pages (11,520 cycles).
+    /// Zeros what [`line`](Lines::line) and [`edges`](Lines::edges) drew since the last clear: the box
+    /// round their points (for `edges` all its points), row by row, 5 cycles a byte and 12 a row: in the
+    /// example `vectors` at most 6,200 cycles instead of 9,200 for the whole canvas. The box belongs to the
+    /// character set, so two canvases in the same set share it.
+    /// What was written into the set otherwise stays: [`clear_all`](Lines::clear_all).
     ///
     /// ```ignore
     /// # use c64::prelude::*;
     /// let mut lines = fx::Lines::new(0x3000, 16, 15);
     /// lines.line(0, 0, 127, 0);
-    /// lines.clear();
+    /// lines.clear(); // one row of 16 bytes
     /// ```
     pub fn clear(&mut self) {
+        self.select();
+        // SAFETY: inside the canvas: the asm keeps a box for each set, of points checked by line and edges.
+        unsafe { c64_fx_lines_wipe() }
+    }
+
+    /// Zeros the whole canvas: all its pages, so also the codes after the canvas in its last page (up to
+    /// 31). 5.6 cycles a byte with 8 pages (11,520 cycles).
+    ///
+    /// ```ignore
+    /// # use c64::prelude::*;
+    /// let mut lines = fx::Lines::new(0x3000, 16, 15);
+    /// mem::fill(0x3000, 8, 0xff); // code 0 written otherwise
+    /// lines.clear_all();
+    /// ```
+    pub fn clear_all(&mut self) {
         self.select();
         // SAFETY: the canvas's pages, inside its set (checked by new).
         unsafe { c64_fx_lines_clear() }
@@ -183,13 +204,14 @@ impl Lines {
         if edges.is_empty() {
             return;
         }
-        // The largest of each, in asm: a loop over slices costs Rust about 70 cycles a pair.
-        let [x, y] = largest(points);
-        assert!(x <= self.right && y <= self.bottom, "fx::Lines::edges: a point is off the canvas");
+        // The checks in asm: a loop over slices costs Rust about 70 cycles a pair.
         let [a, b] = largest(edges);
         let n = points.len() as u8;
         assert!(a < n && b < n, "fx::Lines::edges: an edge names a point that isn't there");
         self.select();
+        // SAFETY: 1 to 128 points (at least one: an edge names it), only read.
+        let m = unsafe { c64_fx_lines_bounds(points.as_ptr(), n) };
+        assert!(m as u8 <= self.right && (m >> 8) as u8 <= self.bottom, "fx::Lines::edges: a point is off the canvas");
         // SAFETY: all points on the canvas and all names below their number, checked above.
         unsafe { c64_fx_lines_edges(points.as_ptr(), edges.as_ptr(), edges.len() as u8) }
     }

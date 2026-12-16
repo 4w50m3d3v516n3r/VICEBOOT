@@ -7,8 +7,8 @@
 ;
 ; Bresenham, with the long side counted by the code itself:
 ;
-; Flat lines (dx >= dy) always run to the right; Y steps down (iny) or up (dey), two copies. Each of the
-; 8 dots of a byte has its own code (15 bytes), the error in X, the carry set on entry:
+; Flat lines (dx >= dy) always run to the right; Y steps down (iny) or up (dey), two copies. In the line's
+; last column each of the 8 dots of a byte has its own code (15 bytes), the error in X, the carry set on entry:
 ;       lda     (PTR),y         ; 5
 ;       ora     #dot            ; 2
 ;       sta     (PTR),y         ; 6
@@ -18,9 +18,8 @@
 ;       adc     DX              ; 3  (carry clear) + dx: carry set again
 ;       iny                     ; 2  (dey going up)
 ; 1:    tax                     ; 2  23 cycles a dot, 27 with a step
-; After the 8th dot the next column: 27 cycles, 31 in a new page. The last column of the line has a copy of its own with
-; one more byte after each dot: NOP, or the RTS that ends the line at its last dot (written in for each
-; line): no counting for each dot.
+; with one more byte after each dot: NOP, or the RTS that ends the line at its last dot (written in for each
+; line): no counting for each dot. The columns before collect their dots: see FLATS below.
 ;
 ; Steep lines (dy > dx) always run down; the dot moves right or left, two copies. Y runs up to 0: the
 ; pointer is set that much lower, so the end costs a BEQ and no compare. The carry is set on entry, as
@@ -45,7 +44,8 @@
 
 ; The registers, written directly: an alias (DX = __rc6) makes the assembler use absolute addressing.
 ;   __rc4/5 the byte's column, at line 0    __rc6 dx    __rc7 dy
-;   __rc10 flat: columns to go before the last    __rc11, __rc12 x1, y1    __rc2, __rc3 x2, y2
+;   __rc8 flat: dx - dy    __rc10 flat: columns to go before the last
+;   __rc11, __rc12 x1, y1    __rc2, __rc3 x2, y2
 
         .section .bss.c64_fx_lines,"aw",@nobits
         .globl  c64_fx_lines_page
@@ -57,6 +57,9 @@ base_lo:
 base_hi:
         .zero   32
 slot:   .zero   1               ; 16 * the dot whose RTS is in the last copies
+boxi:   .zero   1               ; 4 * the canvas's set (its page / 8): its box in boxes
+boxes:  .zero   128             ; for each set: the box round what was drawn since its last clear: the
+                                ; smallest x, the largest, the smallest y, the largest (255, 0, 255, 0: none)
 
 ; Flat lines: one dot of a byte. \mask the dot, \down iny or dey, \slot one more byte for the RTS.
 .macro FLAT mask, down, slot
@@ -76,6 +79,141 @@ slot:   .zero   1               ; 16 * the dot whose RTS is in the last copies
         .if     \slot
         nop                     ; 2  or RTS: the line's last dot
         .endif
+.endm
+
+; The flat lines' columns before the last, Bitbreaker's way (Codebase64, base:lines): the dots of a byte
+; are collected, and the byte written once, when the line steps up or down or leaves the byte. The error
+; in A, the carry set. Each dot is a test, and chain s holds the tests of a byte whose dots began at s:
+;       sbc     __rc7           ; 3  error - dy
+;       bcc     S(s, k)         ; 2/3  below 0: a step after dot k
+; 5 cycles a dot without a step. A step writes the dots s to k (the mask is known to the code):
+; S(s, k): tax : lda #mask : jmp W(k), and W(k) writes, steps and already tests the next dot, with the
+; error's two changes in one (+ dx - dy, the carry clear after the BCC):
+;       ora     (__rc4),y       ; 5
+;       sta     (__rc4),y       ; 6
+;       iny                     ; 2  (dey going up)
+;       txa                     ; 2
+;       adc     __rc8           ; 3  + dx - dy
+;       bcs     C(k)            ; 2/3  no step after dot k + 1: on in chain k + 1 (JMP)
+;       tax                     ; 2
+;       lda     #dot k + 1      ; 2  a step after it too: on into W(k + 1), 24 cycles a dot
+; A step from a test costs 34 cycles, the next dot's test included. A byte without a step to its end:
+; tax : lda #mask : jmp F, and F writes and takes the next column: 44 cycles. A flat line costs
+; (8 * 5 + 44) / 8 = 10.5 cycles a dot (measured: 84 a column), 27.4 at 45 degrees (a step after every
+; dot, 219 a column). A first version wrote each dot: 23 cycles, 27 with a step, 30.4 at 45 degrees.
+
+; The step of Y: \up 0 iny, 1 dey.
+.macro STEPY up
+        .if     \up
+        dey                             ; 2
+        .else
+        iny                             ; 2
+        .endif
+.endm
+
+; The tests of a byte whose dots began at \s, and their steps.
+.macro CHAIN up, s
+        .irp    k, 0, 1, 2, 3, 4, 5, 6, 7
+        .if     \k >= \s
+.Lt\up\()_\s\()_\k:
+        sbc     __rc7                   ; 3  error - dy
+        bcc     .Ls\up\()_\s\()_\k      ; 2/3  below 0: a step after dot k
+        .endif
+        .endr
+        tax                             ; 2  no step to the byte's end: dots s to 7
+        lda     #(255 >> \s)            ; 2
+        jmp     .Lf\up                  ; 3
+        .irp    k, 0, 1, 2, 3, 4, 5, 6, 7
+        .if     \k >= \s
+.Ls\up\()_\s\()_\k:
+        tax                             ; 2
+        lda     #((255 >> \s) & (255 << (7 - \k)) & 255) ; 2  dots s to k
+        jmp     .Lw\up\()_\k            ; 3
+        .endif
+        .endr
+.endm
+
+; After C(k): no step after dot k + 1, the next test is dot k + 2's in chain k + 1.
+.macro CONT up, k, s, n
+.Lc\up\()_\k:
+        jmp     .Lt\up\()_\s\()_\n      ; 3
+.endm
+
+; All of a direction: \up 0 down, 1 up; \last its last column's code.
+.macro FLATS up, last
+; A step after dot k: write, step, test the next dot.
+        .irp    k, 0, 1, 2, 3, 4, 5, 6
+.Lw\up\()_\k:
+        ora     (__rc4),y               ; 5/6
+        sta     (__rc4),y               ; 6
+        STEPY   \up                     ; 2
+        txa                             ; 2
+        adc     __rc8                   ; 3  + dx - dy: the next dot's error
+        bcs     .Lc\up\()_\k            ; 2/3  no step after it
+        tax                             ; 2
+        lda     #(128 >> (\k + 1))      ; 2  a step after it too: on into the next W, 24 cycles a dot
+        .endr
+.Lw\up\()_7:                            ; a step after the byte's last dot: the next column
+        ora     (__rc4),y               ; 5/6
+        sta     (__rc4),y               ; 6
+        STEPY   \up                     ; 2
+        lda     __rc4                   ; 3
+        clc                             ; 2
+        adc     stride                  ; 4
+        sta     __rc4                   ; 3
+        bcc     1f                      ; 3/2
+        inc     __rc5                   ; 5
+1:      dec     __rc10                  ; 5
+        beq     2f                      ; 2/3
+        txa                             ; 2
+        clc                             ; 2
+        adc     __rc8                   ; 3  + dx - dy: dot 0's error
+        bcs     .Lc\up\()_7            ; 2/3  no step after it
+        tax                             ; 2
+        lda     #$80                    ; 2
+        jmp     .Lw\up\()_0            ; 3  51 with the step after dot 7
+2:      txa                             ; 2  the last column: its code wants the error in X
+        clc                             ; 2
+        adc     __rc6                   ; 3  + dx: the carry set again
+        tax                             ; 2
+        jmp     \last                   ; 3
+.Lc\up\()_7:
+        jmp     .Lt\up\()_0_1          ; 3
+        CONT    \up, 0, 1, 2
+        CONT    \up, 1, 2, 3
+        CONT    \up, 2, 3, 4
+        CONT    \up, 3, 4, 5
+        CONT    \up, 4, 5, 6
+        CONT    \up, 5, 6, 7
+.Lc\up\()_6:                            ; no step after dot 7: it alone
+        tax                             ; 2
+        lda     #$01                    ; 2
+        jmp     .Lf\up                  ; 3
+        CHAIN   \up, 7
+        CHAIN   \up, 6
+        CHAIN   \up, 5
+        CHAIN   \up, 4
+        CHAIN   \up, 3
+        CHAIN   \up, 2
+        CHAIN   \up, 1
+.Lfl\up:
+        sec                             ; 2
+        jmp     \last                   ; 3
+; The byte's end without a step: write the dots (mask in A, error in X), the next column.
+.Lf\up:
+        ora     (__rc4),y               ; 5/6
+        sta     (__rc4),y               ; 6
+        lda     __rc4                   ; 3
+        clc                             ; 2
+        adc     stride                  ; 4
+        sta     __rc4                   ; 3
+        bcc     3f                      ; 3/2
+        inc     __rc5                   ; 5
+3:      dec     __rc10                  ; 5
+        beq     .Lfl\up                 ; 2/3
+        txa                             ; 2
+        sec                             ; 2  37, and on into chain 0
+        CHAIN   \up, 0
 .endm
 
 ; Steep lines: one dot of a byte; \done the RTS in reach.
@@ -105,21 +243,10 @@ slot:   .zero   1               ; 16 * the dot whose RTS is in the last copies
 .endm
 
         .section .text.c64_fx_lines_draw,"ax",@progbits
-; Flat, going down: the columns before the last ...
-flat_down:
-        FLAT    $80, 1, 0
-        FLAT    $40, 1, 0
-        FLAT    $20, 1, 0
-        FLAT    $10, 1, 0
-        FLAT    $08, 1, 0
-        FLAT    $04, 1, 0
-        FLAT    $02, 1, 0
-        FLAT    $01, 1, 0
-        NEXT
-        dec     __rc10           ; 5
-        beq     last_down       ; 2/3  the next code
-        jmp     flat_down       ; 3
-; ... and the last one.
+; Flat: the columns before the last, going down and going up.
+        FLATS   0, last_down
+        FLATS   1, last_up
+; The last column, going down ...
 last_down:
         FLAT    $80, 1, 1
         FLAT    $40, 1, 1
@@ -129,19 +256,7 @@ last_down:
         FLAT    $04, 1, 1
         FLAT    $02, 1, 1
         FLAT    $01, 1, 1
-flat_up:
-        FLAT    $80, 0, 0
-        FLAT    $40, 0, 0
-        FLAT    $20, 0, 0
-        FLAT    $10, 0, 0
-        FLAT    $08, 0, 0
-        FLAT    $04, 0, 0
-        FLAT    $02, 0, 0
-        FLAT    $01, 0, 0
-        NEXT
-        dec     __rc10           ; 5
-        beq     last_up         ; 2/3
-        jmp     flat_up         ; 3
+; ... and up.
 last_up:
         FLAT    $80, 0, 1
         FLAT    $40, 0, 1
@@ -192,13 +307,14 @@ done_l2:
         rts
 
         .section .rodata.c64_fx_lines,"a",@progbits
-; Where each dot's code begins: flat down, flat up, last down, last up, steep right, steep left.
+; Where each dot's code begins: flat down, flat up (each a chain's first test), last down, last up, steep
+; right, steep left.
 entry_lo:
         .irp    k, 0, 1, 2, 3, 4, 5, 6, 7
-        .byte   (flat_down + 15 * \k)@mos16lo
+        .byte   (.Lt0_\k\()_\k)@mos16lo
         .endr
         .irp    k, 0, 1, 2, 3, 4, 5, 6, 7
-        .byte   (flat_up + 15 * \k)@mos16lo
+        .byte   (.Lt1_\k\()_\k)@mos16lo
         .endr
         .irp    k, 0, 1, 2, 3, 4, 5, 6, 7
         .byte   (last_down + 16 * \k)@mos16lo
@@ -214,10 +330,10 @@ entry_lo:
         .endr
 entry_hi:
         .irp    k, 0, 1, 2, 3, 4, 5, 6, 7
-        .byte   (flat_down + 15 * \k)@mos16hi
+        .byte   (.Lt0_\k\()_\k)@mos16hi
         .endr
         .irp    k, 0, 1, 2, 3, 4, 5, 6, 7
-        .byte   (flat_up + 15 * \k)@mos16hi
+        .byte   (.Lt1_\k\()_\k)@mos16hi
         .endr
         .irp    k, 0, 1, 2, 3, 4, 5, 6, 7
         .byte   (last_down + 16 * \k)@mos16hi
@@ -306,12 +422,36 @@ c64_fx_lines_max:
         ldx     __rc5                   ; 3
         rts                             ; 6
 
+; The box of the canvas chosen last (boxes + boxi): its smallest \k = 0 x, 2 y widened to take in the
+; zero-page values \a and \b, its largest (\k + 1) too.
+.macro WIDEN k, a, b
+        lda     boxes+\k,x              ; 4  the smallest
+        cmp     \a                      ; 3
+        bcc     1f                      ; 3/2
+        lda     \a                      ; 3
+1:      cmp     \b                      ; 3
+        bcc     2f                      ; 3/2
+        lda     \b                      ; 3
+2:      sta     boxes+\k,x              ; 5
+        lda     boxes+\k+1,x            ; 4  the largest
+        cmp     \a                      ; 3
+        bcs     3f                      ; 3/2
+        lda     \a                      ; 3
+3:      cmp     \b                      ; 3
+        bcs     4f                      ; 3/2
+        lda     \b                      ; 3
+4:      sta     boxes+\k+1,x            ; 5  about 50
+.endm
+
 ; c64_fx_lines_line(x1: u8 in A, y1: u8 in X, x2: u8 in __rc2, y2: u8 in __rc3): the dots from (x1, y1)
-; to (x2, y2), both included, ORed into the canvas chosen last (Rust has checked that they are on
-; it). Changes A, X, Y, __rc2 to __rc12.
+; to (x2, y2), both included, ORed into the canvas chosen last (Rust has checked that they are on it),
+; and the canvas's box widened to take in both ends. Changes A, X, Y, __rc2 to __rc12.
 c64_fx_lines_line:
         sta     __rc11                  ; 3
         stx     __rc12                  ; 3
+        ldx     boxi                    ; 4
+        WIDEN   0, __rc11, __rc2
+        WIDEN   2, __rc12, __rc3        ;    about 110
 .Lline:
         lda     __rc2                   ; 3  dx = |x2 - x1|
         sec                             ; 2
@@ -371,6 +511,10 @@ c64_fx_lines_line:
         sta     __rc4                     ; 3
         lda     base_hi,x               ; 4
         sta     __rc5                   ; 3
+        lda     __rc6                   ; 3  dx - dy, for the columns before the last
+        sec                             ; 2
+        sbc     __rc7                   ; 3
+        sta     __rc8                   ; 3
 ; Which code: down or up (+8), the last column (+16), the dot x1 & 7.
         lda     __rc11                      ; 3
         and     #7                      ; 2
@@ -474,6 +618,8 @@ vertical:
 c64_fx_lines_select:
         sta     c64_fx_lines_page
         sta     __rc5
+        lsr                             ; its box: 4 * page / 8
+        sta     boxi
         txa
         asl
         asl
@@ -495,6 +641,19 @@ c64_fx_lines_select:
 2:      inx
         cpx     __rc2
         bne     1b
+; The wipe's stores: each column's first byte.
+        ldx     #0
+        ldy     #0
+4:      lda     base_lo,x
+        sta     wstores+1,y
+        lda     base_hi,x
+        sta     wstores+2,y
+        iny
+        iny
+        iny
+        inx
+        cpx     __rc2
+        bne     4b
 ; The pages to clear: __rc4/5 is now the canvas's end. Store i of the clearing writes page + 7 - i;
 ; the loop begins at store 8 - pages.
         lda     __rc4
@@ -539,8 +698,8 @@ c64_fx_lines_select:
         .p2align 6               ; the loop in one page: a branch to another page costs 1 cycle more,
                                 ; 256 a clear (measured: 11,833 instead of 11,578 cycles)
         .globl  c64_fx_lines_clear
-; c64_fx_lines_clear(): zeros the canvas's pages (the canvas and the rest of its last page). With 8
-; pages 5.6 cycles a byte.
+; c64_fx_lines_clear(): zeros the canvas's pages (the canvas and the rest of its last page) and empties
+; its box. With 8 pages 5.6 cycles a byte.
 c64_fx_lines_clear:
         lda     #0                      ; 2
         tay                             ; 2
@@ -552,4 +711,136 @@ clear_stores:
         .endr
         iny                             ; 2
 .Lcbne: bne     clear_stores            ; 3  to the first store, patched by select: 5 * pages + 5
-        rts                             ; 6
+        ldx     boxi                    ; the box empty: 255, 0, 255, 0
+        lda     #255
+        sta     boxes,x
+        sta     boxes+2,x
+        lda     #0
+        sta     boxes+1,x
+        sta     boxes+3,x
+        rts
+
+        .section .text.c64_fx_lines_wipe,"ax",@progbits
+        .globl  c64_fx_lines_wipe
+; c64_fx_lines_wipe(): zeros the box round what was drawn into the canvas chosen last since its last
+; clear (nothing if nothing was), and empties the box again. The box: the bytes y0 to y1 of the columns
+; c0 to c1. Row by row, from y1 up: a store for each column (its address written in by select), entered
+; at c0's; after c1's a JMP to the row's end, written in for this call. 5 cycles a byte and 12 a row.
+c64_fx_lines_wipe:
+        ldx     boxi                    ; 4
+        lda     boxes+1,x               ; 4  the largest x
+        cmp     boxes,x                 ; 4  and the smallest
+        bcs     1f                      ; 3/2
+        rts                             ;    below it: nothing drawn
+1:      lsr                             ; 2
+        lsr                             ; 2
+        lsr                             ; 2
+        sta     __rc6                   ; 3  c1
+        lda     boxes,x                 ; 4
+        lsr                             ; 2
+        lsr                             ; 2
+        lsr                             ; 2
+        sta     __rc4                   ; 3  c0
+        lda     boxes+2,x               ; 4
+        sta     __rc8                   ; 3  y0
+        lda     boxes+3,x               ; 4
+        sta     __rc9                   ; 3  y1
+        lda     #255                    ; 2  the box empty again: 255, 0, 255, 0
+        sta     boxes,x                 ; 5
+        sta     boxes+2,x               ; 5
+        lda     #0                      ; 2
+        sta     boxes+1,x               ; 5
+        sta     boxes+3,x               ; 5
+        ldx     __rc6                   ; 3
+        lda     __rc4                   ; 3
+        asl                             ; 2  3 c0 (c0 < 32: the carry clear)
+        adc     __rc4                   ; 3
+        adc     #mos16lo(wstores)       ; 2
+        sta     .Lwj+1                  ; 4
+        lda     #mos16hi(wstores)       ; 2
+        adc     #0                      ; 2
+        sta     .Lwj+2                  ; 4
+        inx                             ; 2  the slot after c1's store
+        stx     __rc5                   ; 3
+        txa                             ; 2
+        asl                             ; 2  3 (c1 + 1) <= 96
+        adc     __rc5                   ; 3
+        tax                             ; 2
+        lda     #$4c                    ; 2  JMP .Lwrow
+        sta     wstores,x               ; 5
+        lda     #mos16lo(.Lwrow)        ; 2
+        sta     wstores+1,x             ; 5
+        lda     #mos16hi(.Lwrow)        ; 2
+        sta     wstores+2,x             ; 5
+        ldy     __rc8                   ; 3  the loop ends at y0 - 1
+        dey                             ; 2
+        sty     .Lwcmp+1                ; 4
+        ldy     __rc9                   ; 3
+        lda     #0                      ; 2
+        jmp     .Lwj                    ; 3
+wstores:
+        .rept   32
+        sta     $ffff,y                 ; 5  a column's byte y
+        .endr
+        jmp     .Lwrow                  ; 3  after column 31 always
+.Lwrow: dey                             ; 2
+.Lwcmp: cpy     #0                      ; 2  y0 - 1
+        beq     .Lwdone                 ; 2/3
+.Lwj:   jmp     wstores                 ; 3  c0's store
+.Lwdone:
+        ldy     __rc5                   ; 3  the slot after c1 a store again: sta base(c1 + 1),y
+        cpy     #32                     ; 2
+        beq     1f                      ; 2/3
+        lda     #$99                    ; 2
+        sta     wstores,x               ; 5
+        lda     base_lo,y               ; 4
+        sta     wstores+1,x             ; 5
+        lda     base_hi,y               ; 4
+        sta     wstores+2,x             ; 5
+1:      rts                             ; 6
+
+        .section .text.c64_fx_lines_bounds,"ax",@progbits
+        .globl  c64_fx_lines_bounds
+; c64_fx_lines_bounds(pairs: *const [u8; 2] in __rc2/3, count: u8 in A, 1 to 128) -> u16: widens the box
+; of the canvas chosen last to take in the pairs [x, y]; its largest x in A, its largest y in X, for
+; Rust's check that all are on the canvas. 43 cycles a pair.
+c64_fx_lines_bounds:
+        asl                             ; 2  2 count; 128 pairs: 0, which is 256 for DEY
+        tay                             ; 2
+        ldx     boxi
+        lda     boxes,x
+        sta     __rc8
+        lda     boxes+1,x
+        sta     __rc9
+        lda     boxes+2,x
+        sta     __rc10
+        lda     boxes+3,x
+        sta     __rc11
+.Lb:    dey                             ; 2
+        lda     (__rc2),y               ; 5  y
+        cmp     __rc10                  ; 3
+        bcs     1f                      ; 3/2
+        sta     __rc10                  ; 3
+1:      cmp     __rc11                  ; 3
+        bcc     2f                      ; 3/2
+        sta     __rc11                  ; 3
+2:      dey                             ; 2
+        lda     (__rc2),y               ; 5  x
+        cmp     __rc8                   ; 3
+        bcs     3f                      ; 3/2
+        sta     __rc8                   ; 3
+3:      cmp     __rc9                   ; 3
+        bcc     4f                      ; 3/2
+        sta     __rc9                   ; 3
+4:      cpy     #0                      ; 2
+        bne     .Lb                     ; 3  43 a pair, 3 more for each new bound
+        lda     __rc8
+        sta     boxes,x
+        lda     __rc10
+        sta     boxes+2,x
+        lda     __rc11
+        sta     boxes+3,x
+        lda     __rc9
+        sta     boxes+1,x
+        ldx     __rc11
+        rts
