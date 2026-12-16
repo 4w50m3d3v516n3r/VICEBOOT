@@ -819,7 +819,20 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `fx_plasma` (colour RAM through a palette and screen codes, two plasmas). Example `plasma` (fire in
     multicolour, a dithered set of 256 shades). Found on the way: `$D012` from Rust missed NTSC's line 262;
     nested CIA timers; a second row wave left the example 281 cycles on old NTSC. Not tested: a real C64.
-  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8j** a charset rotozoomer, fast lines for vectors; **S8k** the demo
+  - [x] **S8j (part 2) `c64-fx`: rotozoomer** (2026-12-16, ADR 0072, `docs/effects/rotozoomer.md`):
+    `fx::Rotozoomer` (`new(target, columns, rows, area)`, `texture`, `draw(angle, step, u, v)`, `needs`, `free`): a
+    tile of 16 × 16 texels, positions in 4.4 bytes (the byte's wrap is the tiling); per cell
+    `lda XU+c : adc us : tax : lda XV+c : adc vs : and #$f0 : ora NIB,x : tax : lda TEX,x : sta base+c,y`, 33
+    cycles; one written routine per 6 rows (Y = 40 × row mod 6), a driver adds the row step; steps, the 8 × 8
+    multiplications and the top left cell (from the tables' high bytes) in assembly. Measured (`fx_roto`, three
+    machines): every cell as the model says for six areas, exact texels at 0 and 90 degrees, the code's bytes;
+    `draw` 37,920 cycles for 40 × 25, 31,000 for 40 × 20, 25,248 for 32 × 20; the example's 40 × 18 into two
+    screens at most 30,208 cycles with the picture (two pictures on every machine). Picture test `fx_roto`
+    (turned 28 degrees, letters along the tile's top row). Example `rotozoomer` (multicolour chessboard with
+    rings, 25 pictures a second). Found on the way: no rotozoomer reference on Codebase64; the steps in Rust
+    cost 2,700 cycles a picture, and 40 × 20 missed two NTSC pictures by 149 cycles until the middle came from
+    the tables. Not tested: a real C64.
+  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8j** fast lines for vectors; **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed

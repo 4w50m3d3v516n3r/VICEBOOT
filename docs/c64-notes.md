@@ -235,6 +235,18 @@ real C64 yet.
   outer one gave "1 picture" for 50 rounds. *Happened* (`fx_plasma`).
 - **Leave an example room on old NTSC**: its picture has 16,768 cycles. The plasma example's loop was 16,487 with a
   second wave in the rows, 281 to spare once the Rust code had moved a little; 15,455 without it. *Measured*.
+- **A texture position in a 4.4 byte wraps exactly with a 16-texel texture**: the high nibble is the texel, and
+  the byte's own wrap at 256 is the tiling, no compare. The index `(v & $F0) | NIB[u]` (NIB: x >> 4) costs 8
+  cycles. *Tested* (`fx_roto`, model and exact texels at 0 and 90 degrees).
+- **`sta base+c,y` with Y = 40 × (row mod 6) lets one routine write 6 rows**: `sta abs,y` takes 5 cycles against 4,
+  so 1 cycle a cell buys a sixth of the code (a full rotozoomer screen 6,214 bytes instead of 23,000).
+  *Measured* (`fx_roto`: 33 cycles a cell, as counted).
+- **Products you already have don't need a multiplication**: the rotozoomer's way from the middle cell to the
+  corner is `hc × step`, and the table of the columns' steps holds it. With high bytes only, off by 2/16 of a
+  texel. The setup fell from 2,869 cycles (16-bit products in Rust) to 1,846 (four products in assembly) to
+  about 1,050. *Measured* (`fx_roto`'s `time`).
+- **8 × 8 multiplication by shifting into the result** (`lsr` the multiplier, `adc`, `ror a`, `ror` the low
+  byte, 8 times) takes about 140 cycles, against 39 a bit for a 16 × 8 loop. *Counted*.
 
 ## SID
 

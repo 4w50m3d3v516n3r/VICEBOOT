@@ -135,6 +135,18 @@
 //! plasma.draw(0);
 //! ```
 //!
+//! A rotozoomer: [`Rotozoomer`] turns and scales a tile of 16 × 16 texels under an area of the screen,
+//! a texel per cell, 33 cycles a cell.
+//!
+//! ```ignore
+//! # use c64::prelude::*;
+//! let mut roto = fx::Rotozoomer::new(0x0400, 40, 25, mem::Region { start: 0x4000, len: 0x1900 });
+//! for (i, t) in roto.texture().iter_mut().enumerate() {
+//!     *t = if (i ^ i >> 4) & 4 != 0 { 160 } else { 32 };
+//! }
+//! roto.draw(32, 12, 0x80, 0x80); // 45 degrees, 12/16 of a texel a cell
+//! ```
+//!
 //! The sprites' version, DYSP: [`open_sides`] opens a band of the screen, without rows of text, in which
 //! the side borders are open in every line. Sprites wave through it over the whole width of the
 //! picture.
@@ -168,6 +180,7 @@ mod fld;
 mod fli;
 mod multiplexer;
 mod plasma;
+mod roto;
 mod sides;
 mod sine_scroll;
 mod techtech;
@@ -181,6 +194,7 @@ pub use fld::{fld, line_crunch, line_crunch_late};
 pub use fli::{Fli, FliKind, fli, fli_late};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
 pub use plasma::Plasma;
+pub use roto::Rotozoomer;
 pub use sides::{open_sides, open_sides_late};
 pub use sine_scroll::SineScroller;
 pub use techtech::{TECH_TECH_LINES, TechTech, tech_tech, tech_tech_late};
