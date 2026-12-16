@@ -261,12 +261,15 @@ roto.texture().copy_from_slice(&TILE);
 roto.draw(angle, step, 0x80, 0x80);
 ```
 
-Or vectors: lines in a canvas of characters, 23 cycles a dot, and 3D from tables of squares:
+Or vectors: lines in a canvas of characters, 10.5 cycles a dot when flat, 3D and hidden faces from tables of
+squares:
 
 ```text
-let mut canvas = fx::Lines::new(0x8800, 12, 12);
+let mut canvas = fx::Lines::new(0x8800, 14, 14);
 VIEW.project(&fx::Matrix::turn(a, b, 0), &CUBE, &mut points);
-canvas.edges(&points, &EDGES);
+let shown = fx::facing(&points, &FACES); // a bit for each face that looks at the eye
+canvas.clear();
+canvas.edges(&points, edges_of(shown));
 ```
 
 Or sprites at any height through the side borders, in a band of 160 lines:
@@ -442,7 +445,7 @@ something in each: another colour, another speed, another tune.
 | ![tech_tech](c64-fx/examples/tech_tech.png) | **[tech_tech](c64-fx/examples/tech_tech.rs)**: "C64" in balls, every line swaying on its own through 7 character sets, 50 pictures a second. |
 | ![plasma](c64-fx/examples/plasma.png) | **[plasma](c64-fx/examples/plasma.rs)**: fire over the whole screen, a dithered character set of 256 shades in multicolour, 50 and 60 pictures a second. |
 | ![rotozoomer](c64-fx/examples/rotozoomer.png) | **[rotozoomer](c64-fx/examples/rotozoomer.rs)**: a chessboard with rings that spins and swoops, 40 × 18 cells into two screens in turn, 25 pictures a second. |
-| ![vectors](c64-fx/examples/vectors.png) | **[vectors](c64-fx/examples/vectors.rs)**: a cube of lines that tumbles in perspective and hides its back faces, in two canvases of characters in turn, 25 pictures a second. |
+| ![vectors](c64-fx/examples/vectors.png) | **[vectors](c64-fx/examples/vectors.rs)**: a cube of lines that tumbles in perspective and hides its back faces, in two canvases of 14 × 14 characters in turn, 25 pictures a second. |
 | ![dycp](c64-fx/examples/dycp.png) | **[dycp](c64-fx/examples/dycp.rs)**: a rainbow scroll text on a wave, every letter at its own height. |
 | ![wander](c64-fx/examples/wander.png) | **[wander](c64-fx/examples/wander.rs)**: a world of 64 × 64 characters glides by in every direction, and the screen is never copied (AGSP). |
 | ![fast_picture](c64-loader/examples/fast_picture.png) | **[fast_picture](c64-loader/examples/fast_picture.rs)**: the same picture again, loaded from disk while an interrupt paints stripes into the border. |

@@ -512,6 +512,13 @@ real C64 yet.
   leave the same remainder; with the operand's low byte as the table address's low byte, `lda sq+a,x` adds `a + b` for
   free. Signed: the high byte loses b if a < 0 and a if b < 0. 61 to 69 cycles. For values with 127 = 1 use
   `g(x) = round(x² / 508)`: `a × b / 127` in one byte, within 1. *Tested*: all 65,536 products (`fx_vectors`).
+- **Products with the factor written into the code** (Codebase64, `base:3d_rotation`): for many points times the same
+  9 entries of a turn, write `127 + m` and `127 - m` into the low bytes of two lookups once per call
+  (`lda g+127+m,x : sec : sbc g+127-m,x`, X = the coordinate + 128), and a product is 10 cycles; x in X and y in Y
+  give two products a row without moving anything. 281 cycles a projected point instead of 764 with exact 16-bit
+  products. A perspective factor of 0 to 127 (64 = 1) keeps `(q + f)² / 256` within a byte. *Measured* (`fx_vectors`).
+- **Coordinates with 128 added work as indexes**, and sums of bytes may wrap: only the final place must fit (a place
+  on a canvas of 256 is right modulo 256). *Tested*: places off the canvas wrap round, the test compares modulo 256.
 - **Values with 127 standing for 1: divide products by 127, not 128.** By 128 and rounded down, a turn's rows came out 3 %
   short and `turn(0, 0, 0)` gave 126 instead of 127. *Measured* (`fx_vectors`).
 

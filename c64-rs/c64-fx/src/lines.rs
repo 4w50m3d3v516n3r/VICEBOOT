@@ -135,7 +135,7 @@ impl Lines {
 
     /// Zeros what [`line`](Lines::line) and [`edges`](Lines::edges) drew since the last clear: the box
     /// round their points (for `edges` all its points), row by row, 5 cycles a byte and 12 a row: in the
-    /// example `vectors` at most 6,200 cycles instead of 9,200 for the whole canvas. The box belongs to the
+    /// example `vectors` at most 8,250 cycles instead of 10,240 (counted) for the whole canvas. The box belongs to the
     /// character set, so two canvases in the same set share it.
     /// What was written into the set otherwise stays: [`clear_all`](Lines::clear_all).
     ///

@@ -147,9 +147,10 @@
 //! roto.draw(32, 12, 0x80, 0x80); // 45 degrees, 12/16 of a texel a cell
 //! ```
 //!
-//! Vectors: [`Lines`] draws lines into a canvas of characters numbered down the columns, 23 cycles a dot
-//! (Bresenham, unrolled), [`Matrix`] and [`Projection`] turn 3D points and put them on it in perspective,
-//! with tables of squares instead of multiplication ([`mul`]).
+//! Vectors: [`Lines`] draws lines into a canvas of characters numbered down the columns (Bresenham,
+//! unrolled; a flat line collects the dots of a byte, 10.5 cycles a dot), [`Matrix`] and [`Projection`] turn
+//! 3D points and put them on it in perspective, [`facing`] tells which faces look at the eye, all with tables
+//! of squares instead of multiplication ([`mul`]).
 //!
 //! ```ignore
 //! # use c64::prelude::*;
@@ -209,7 +210,7 @@ pub use wave::{sample, sample_add, sine};
 pub use fld::{fld, line_crunch, line_crunch_late};
 pub use fli::{Fli, FliKind, fli, fli_late};
 pub use lines::Lines;
-pub use vectors::{Matrix, Projection, mul};
+pub use vectors::{Matrix, Projection, facing, mul};
 pub use multiplexer::{MULTIPLEXED, Multiplexer, multiplexer};
 pub use plasma::Plasma;
 pub use roto::Rotozoomer;

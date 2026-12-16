@@ -1,7 +1,8 @@
 //! c64::fx::mul, fx::Matrix, fx::Projection (ADR 0073), on PAL and the two NTSC machines: all 65,536
 //! products (checked with additions: a × (b + 1) = a × b + a); `turn` against its formula in i32 for 64
-//! angles, and its rows' lengths and right angles; `project` against a model for random points and
-//! turns, near and far, and both table ends; how long each takes. The example `vectors`: `fx_cube`.
+//! angles, and its rows' lengths and right angles; `project` against a model of its table arithmetic for
+//! random points and turns, near and far, and both table ends, and how far it lands from exact
+//! perspective; how long each takes. `facing`: `fx_facing`. The example `vectors`: `fx_cube`.
 #![no_std]
 #![no_main]
 
@@ -92,29 +93,61 @@ static VIEW: fx::Projection = fx::Projection::new(DISTANCE, [52, 60]);
 static FLAT: fx::Projection = fx::Projection::new(30000, [128, 100]);
 static CLOSE: fx::Projection = fx::Projection::new(20, [100, 100]);
 
-/// asm/vectors.s's arithmetic: the turned point's coordinates / 128 as bytes (wrapping), the place
-/// middle + q × near[q.z] / 128 (wrapping).
-fn model_place(distance: u16, middle: [u8; 2], m: &[i8; 9], p: [i8; 3]) -> [u8; 2] {
-    let row = |k: usize| ((m[3 * k] as i32 * p[0] as i32 + m[3 * k + 1] as i32 * p[1] as i32 + m[3 * k + 2] as i32 * p[2] as i32) >> 7) as i8;
-    let z = row(2) as i32;
+/// The table g2 of asm/vectors.s: round((i - 255)² / 508).
+fn g(i: i32) -> i32 {
+    ((i - 255) * (i - 255) + 254) / 508
+}
+
+/// m × c / 127 as the asm makes it: g(c + 128 + 127 + m) - g(c + 128 + 127 - m), wrapping.
+fn t(m: i8, c: i8) -> u8 {
+    let i = c as i32 + 128;
+    (g(i + 127 + m as i32) - g(i + 127 - m as i32)) as u8
+}
+
+/// Projection::new's table: [z + 128] = 64 d / (d + z), rounded, at most 127.
+fn near(distance: u16, z: i32) -> i32 {
     let d = distance as i32;
-    let near = if d + z <= 0 { 255 } else { (128 * d / (d + z)).min(255) };
-    let place = |q: i8, mid: u8| mid.wrapping_add(((q as i32 * near) >> 7) as u8);
+    if d + z <= 0 { 127 } else { ((64 * d + (d + z) / 2) / (d + z)).min(127) }
+}
+
+/// asm/vectors.s's arithmetic: each coordinate of the turned point a sum of three products t (wrapping),
+/// the place middle + p1[q + 128 + f] - p2[q + 128 + 127 - f] with f = near(q.z) (wrapping).
+fn model_place(distance: u16, middle: [u8; 2], m: &[i8; 9], p: [i8; 3]) -> [u8; 2] {
+    let row = |k: usize| t(m[3 * k], p[0]).wrapping_add(t(m[3 * k + 1], p[1])).wrapping_add(t(m[3 * k + 2], p[2])) as i8;
+    let f = near(distance, row(2) as i32);
+    let p1 = |i: i32| (((i - 128) * (i - 128) + 128) / 256) as u8;
+    let p2 = |i: i32| (((i - 255) * (i - 255) + 128) / 256) as u8;
+    let place = |q: i8, mid: u8| {
+        let i = q as i32 + 128;
+        mid.wrapping_add(p1(i + f).wrapping_sub(p2(i + 127 - f)))
+    };
+    [place(row(0), middle[0]), place(row(1), middle[1])]
+}
+
+/// The exact place, × 16: the turn's rows / 127 and the perspective in i32.
+fn exact_place(distance: u16, middle: [u8; 2], m: &[i8; 9], p: [i8; 3]) -> [i32; 2] {
+    let row = |k: usize| m[3 * k] as i32 * p[0] as i32 + m[3 * k + 1] as i32 * p[1] as i32 + m[3 * k + 2] as i32 * p[2] as i32;
+    let d = distance as i32;
+    // The factor in 1024ths, at most 127 / 64 as in the table.
+    let z = row(2) / 127;
+    let f = if d + z <= 0 { 127 * 16 } else { (1024 * d / (d + z)).min(127 * 16) };
+    let place = |q: i32, mid: u8| mid as i32 * 16 + q * f / 127 / 64;
     [place(row(0), middle[0]), place(row(1), middle[1])]
 }
 
 fn projections() {
     let mut wrong = 0;
+    let mut off = 0;
     let mut points = [[0i8; 3]; 40];
     let mut out = [[0u8; 2]; 41];
     for round in 0..12u8 {
         for p in points.iter_mut() {
-            // Up to 73 in each direction: no further than 127 from the middle.
-            let c = || (random() % 147) as i16 - 73;
+            // Up to 69 in each direction: no further than 120 from the middle.
+            let c = || (random() % 139) as i16 - 69;
             *p = [c() as i8, c() as i8, c() as i8];
         }
         points[0] = [0, 0, 0];
-        points[1] = [73, -73, 73];
+        points[1] = [69, -69, 69];
         let m = fx::Matrix::turn(random(), random(), random());
         let (view, distance, middle) = match round % 3 {
             0 => (&VIEW, DISTANCE, [52, 60]),
@@ -128,6 +161,16 @@ fn projections() {
             if out[i] != model_place(distance, middle, &m.0, points[i]) {
                 wrong += 1;
             }
+            // How far from the exact place, in 16ths of a dot (the near view only: the close one is
+            // clamped, the flat one exact).
+            if round % 3 == 0 {
+                let e = exact_place(distance, middle, &m.0, points[i]);
+                for k in 0..2 {
+                    // Modulo 256 dots: places off the canvas wrap round.
+                    let d = (out[i][k] as i32 * 16 - e[k]).rem_euclid(4096);
+                    off = off.max(d.min(4096 - d));
+                }
+            }
         }
         // Nothing after the last place.
         if out[n] != [0xA5, 0x5A] {
@@ -136,9 +179,11 @@ fn projections() {
     }
     let mut middle = [[0u8; 2]; 1];
     VIEW.project(&fx::Matrix::NONE, &[[0, 0, 0]], &mut middle);
-    c64_test::log!("projections: {wrong} wrong ");
+    c64_test::log!("projections: {wrong} wrong, at most {off}/16 of a dot from the exact place ");
     assert!(wrong == 0 && middle[0] == [52, 60], "every place as the model says");
+    assert!(off <= 40, "within 2.5 dots of the exact place");
 }
+
 
 fn timed(f: impl FnOnce()) -> u32 {
     CIA2.set_timer_a(0xFFFF);
@@ -175,9 +220,9 @@ fn time() {
     let point = (sixteen - eight) / 8;
     c64_test::log!("mul {one}, turn {turn}, 8 points {eight}, each more {point} cycles ({r}) ");
     assert!(r == 7700, "the product");
-    // A point: 30 to load, 9 products (3 × 37 + 6 × 57, + 5 each with both negative), the factor 52,
-    // 3 × 10 for the rows, 2 places (52), 36 to go on.
-    assert!(point >= 30 + 3 * 37 + 6 * 57 + 52 + 30 + 2 * 48 + 30 && point <= 1000, "a point: about 750 cycles");
+    // A point: 11 to load z, 3 z products (48), 22 for x and y, 3 rows (78) and 6 to keep two, the
+    // factor (24), 2 places (52), 36 to go on: 277, one more for each of 23 table reads in the next page.
+    assert!(point >= 277 && point <= 277 + 23, "a point: about 280 cycles");
     assert!(one < 120 && turn < 3500, "mul and turn");
 }
 

@@ -848,6 +848,18 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     (again); Rust's multiplications and slice loops cost more than the lines (50,000 cycles for 8 points, 7,880 for a
     hidden-face test); branches across pages moved timings by 256 cycles until small loops got aligned sections;
     codebase64.org now redirects to an unrelated site (the wiki is codebase.c64.org). Not tested: a real C64.
+  - [x] **S8j (part 4) vectors after Codebase64** (2026-12-16, ADR 0073 addendum 1; the owner pointed to
+    codebase64.com): flat lines collect their dots (`base:lines`): 10.5 cycles a dot instead of 23, 27.4 at 45
+    degrees instead of 30.4; `clear` wipes only the box round what was drawn (kept by the asm for each set, 5
+    cycles a byte, 12 a row), `clear_all` the old way; `project` with the turn written into the lookups
+    (`base:3d_rotation`): 281 cycles a point instead of 764, within 1.8 dots of exact perspective; new
+    `fx::facing` (`base:backface_culling`): a bit for each face that looks at the eye, 343 cycles a face, for
+    any convex shape. Measured (`fx_lines`, `fx_vectors`, new `fx_facing`, `fx_cube`, three machines): every
+    byte of 1,020 lines as before, 50 boxes wiped and nothing else, places and faces as their models; the
+    example now a cube of 26 in 14 × 14 characters, at most 29,252 cycles on old NTSC (was 31,937 for a cube
+    of 22 in 12 × 12). Found on the way: passing a pointer from a Rust method to asm costs 100 cycles, Rust's
+    `min`/`max` 185 for a box; my first count for a point was 5 too high. Corrected: Codebase64 has an
+    article on lines (ADR 0073 had said it hadn't). Not tested: a real C64.
   - [ ] Still open in S8 (SPEC §6 list), in this order: **S8k** the demo
     framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
     splits exist: `c64lib-copper64`, `irq::Raster::stable`).

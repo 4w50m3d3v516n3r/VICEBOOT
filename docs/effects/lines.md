@@ -1,8 +1,8 @@
 # Vectors: fast lines and 3D
 
-`c64::fx::Lines`, `fx::Matrix`, `fx::Projection`, `fx::mul` · code: `c64-rs/c64-fx/asm/lines.s`,
+`c64::fx::Lines`, `fx::Matrix`, `fx::Projection`, `fx::facing`, `fx::mul` · code: `c64-rs/c64-fx/asm/lines.s`,
 `c64-rs/c64-fx/asm/vectors.s`, `c64-rs/c64-fx/src/lines.rs`, `c64-rs/c64-fx/src/vectors.rs` · tests:
-`c64rs-fx_lines`, `c64rs-fx_vectors`, `c64rs-fx_cube`, picture test `fx_lines` · example `vectors` ·
+`c64rs-fx_lines`, `c64rs-fx_vectors`, `c64rs-fx_facing`, `c64rs-fx_cube`, picture test `fx_lines` · example `vectors` ·
 decision: ADR 0073
 
 ## What you see
@@ -29,7 +29,7 @@ column_start[x / 8] + y          bit 7 - (x % 8)
 
 So one step down is `iny`, and one step to the right within a byte is just the next bit. `show` writes the codes
 into a screen; code 255 stays blank for the rest of it. A canvas is at most 255 characters: 16 × 15 (128 × 120
-dots), 32 × 7 (256 × 56), 12 × 12 for the example.
+dots), 32 × 7 (256 × 56), 14 × 14 for the example.
 
 ## Bresenham, unrolled
 
@@ -116,17 +116,36 @@ the whole turn. (The same in Rust took 3,785.)
 
 **Projecting** (`fx::Projection::project`) turns a list of points and puts them on the canvas in perspective:
 `middle + x × d / (d + z)`, with the eye `d` in front of the middle. The division is a table too, made by the
-compiler from `d` (`Projection::new` is a `const fn`). The turn's 9 entries are written into the code once per
-call, so each product costs one lookup: 764 cycles a point.
+compiler from `d` (`Projection::new` is a `const fn`). The way of Codebase64's `base:3d_rotation`: the turn's 9
+entries are written into the operands of the table lookups once per call, so each product is two lookups with
+the coordinate as the index (128 added to it, so that −127 to 127 become 1 to 255):
+
+```text
+lda g+127+m,x    ; 4  g(x + m)      m: the entry, written in once per call
+sec              ; 2
+sbc g+127-m,x    ; 4  − g(x − m): m × x / 127
+```
+
+x sits in X and y in Y, so a row is two products and the z product (made first, for all three rows) in 26
+cycles. The perspective is one more product, `q × f / 64` with `f` from the table for the turned z, from two
+tables of `x² / 256`. 281 cycles a point; a first version with exact 16-bit products and their signs took 764.
+The price: each coordinate is a sum of rounded products, so a place can be up to 2 dots from the exact one
+(measured: 1.8).
 
 ## Hidden faces
 
-A face of the cube looks at you when it points towards your eye. Its direction, turned, is a column of the
-turn's matrix, so its z is just an entry: with the eye 200 in front and the face 22 from the middle, the face
-shows when that z is below −22/200 of 127, about −14. That gives one of 27 sets of faces, and a table made at
-compile time holds the edges to draw for each: 4 to 9 instead of 12, for about 500 cycles. The first version
-tested each face on the screen with two products, and Rust's loops made it cost 7,880 cycles, more than the
-lines it saved.
+A face looks at you when its corners, as drawn on the canvas, go round clockwise: turned away, the same corners
+go round the other way. That is the sign of a cross product of two of its edges, `(b − a) × (c − a)`, two
+products of differences (Codebase64, `base:backface_culling`). `fx::facing(points, faces)` does it for up to 15
+faces in assembly, with exact products from the table of squares while the corners are less than 128 dots apart
+(else the differences are halved), and gives a bit for each face: 343 cycles a face. It works for any convex
+shape whose faces list their corners clockwise as seen from outside, in perspective too, and agrees with what
+is drawn, since it looks at the drawn corners.
+
+The example turns the bits into the edges to draw with a table made at compile time: 64 sets of faces, 4 to 9
+edges instead of 12. A first version tested the faces in Rust: 7,880 cycles, more than the lines it saved. A
+second looked at the turn instead (a face's direction, turned, is a column of the matrix), about 500 cycles,
+but only for a cube centred in its turn, and with a threshold that had to be worked out for each view.
 
 ## Measured
 
@@ -139,7 +158,10 @@ lines it saved.
   last of 32 columns, the canvas full of $FF before each clear: 0 wrong bytes.
 - **All 65,536 products** of `mul` (checked with additions only: `a × (b + 1) = a × b + a`).
 - **Turns** exactly as their formula; rows within 1.4 % of their length and 1 degree of a right angle.
-- **Projections** exactly as the model, near (eye 20 away), far (30,000) and the table's ends.
+- **Projections** exactly as the model of the table arithmetic, near (eye 20 away), far (30,000) and the
+  table's ends; at most 1.8 dots from exact perspective.
+- **`facing`** as the sign of the cross product for 295 random faces, small and anywhere on 256 × 256 (halved),
+  and fixed ones (clockwise, the other way round, three corners in a row).
 
 Time, without the picture (`fx_lines`, `fx_vectors`):
 
@@ -157,7 +179,8 @@ Time, without the picture (`fx_lines`, `fx_vectors`):
 | `clear_all`, 2 KB | 11,606 |
 | `mul` (with the call from Rust) | 108 |
 | `Matrix::turn` | 1,155 |
-| `project`, 8 points | 7,060 (764 each) |
+| `project`, 8 points | 3,140 (281 each; 764 before) |
+| `facing`, 6 faces | 2,190 (343 each) |
 
 **The example's loop** (`fx_cube`), every one of its 256 rounds (then the angles repeat), with the picture on:
 turn, corners, faces, clear, edges into the hidden canvas. It must fit two pictures, with time to wait for line
@@ -165,28 +188,32 @@ turn, corners, faces, clear, edges into the hidden canvas. It must fit two pictu
 
 | | the most work | two pictures |
 |---|---|---|
-| PAL | 31,370 | 39,312 |
-| NTSC | 31,851 | 34,190 |
-| old NTSC | 31,937 | 33,536 |
+| PAL | 28,702 | 39,312 |
+| NTSC | 29,172 | 34,190 |
+| old NTSC | 29,252 | 33,536 |
 
-A canvas of 13 × 13 missed old NTSC by 10 cycles: six pages to clear instead of four and a half. The example
-uses 12 × 12, with the same cube.
+At most: turn and corners 4,478, faces 2,675, clear 8,248, edges 13,982. The first version (every dot written,
+the whole canvas cleared, products with their signs, hidden faces from the turn) needed 31,937 cycles on old NTSC
+for a cube of 22 in a canvas of 12 × 12; a canvas of 13 × 13 missed by 10 cycles. This one draws a cube of 26 in
+14 × 14 (112 × 112 dots), with 4,000 cycles to spare.
 
 ## Using it
 
 ```rust
 use c64::prelude::*;
 
-static VIEW: fx::Projection = fx::Projection::new(200, [48, 48]);
+static VIEW: fx::Projection = fx::Projection::new(200, [56, 56]);
 const CUBE: [[i8; 3]; 8] = [/* corners */];
-const EDGES: [[u8; 2]; 12] = [/* pairs of corners */];
+const FACES: [[u8; 3]; 6] = [/* three corners of each face, clockwise from outside */];
+static SHOWN: [([[u8; 2]; 12], u8); 64] = /* the edges for each set of faces, made at compile time */;
 
-let mut canvas = fx::Lines::new(0x8800, 12, 12);   // 96 × 96 dots, character set at $8800
-canvas.show(0x8400, 6, 14);
+let mut canvas = fx::Lines::new(0x8800, 14, 14);   // 112 × 112 dots, character set at $8800
+canvas.show(0x8400, 5, 13);
 let mut points = [[0u8; 2]; 8];
 VIEW.project(&fx::Matrix::turn(a, b, 0), &CUBE, &mut points);
+let (edges, n) = &SHOWN[fx::facing(&points, &FACES) as usize];
 canvas.clear();
-canvas.edges(&points, &EDGES);
+canvas.edges(&points, &edges[..*n as usize]);
 ```
 
 Draw into one canvas while the VIC shows another (two character sets, the same codes on the screen), and switch
@@ -195,7 +222,7 @@ Draw into one canvas while the VIC shows another (two character sets, the same c
 ## Limits
 
 - 255 characters a canvas, 32 columns, 25 rows; lines are ORed in (no erasing single lines; `clear` the box).
-- Points for `project` no further than 127 from the middle (73 in each direction); places that fall off the
+- Points for `project` no further than 120 from the middle (69 in each direction); places that fall off the
   canvas make `edges` panic: keep the shape small enough for its nearest point.
 - The routines write into themselves: not reentrant, not from an interrupt while the main program draws.
 - Turns are accurate to about 1 %: fine for the eye, not for adding up thousands of small turns (start each

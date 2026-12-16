@@ -5,6 +5,7 @@ unsafe extern "C" {
     fn c64_fx_mul(a: i8, b: i8) -> i16;
     fn c64_fx_project(job: *const Job);
     fn c64_fx_turn(out: *mut [i8; 9], sine: *const [u8; 256], x: u8, y: u8, z: u8);
+    fn c64_fx_facing(points: *const [u8; 2], faces: *const [u8; 3], count: u8, points_len: u8) -> u16;
 }
 
 /// What `c64_fx_project` reads (asm/vectors.s).
@@ -56,7 +57,7 @@ impl Matrix {
 
     /// Turned by `x` round the x axis (to the right), then `y` round the y axis (down), then `z` round
     /// the z axis (into the screen); 256 make a whole turn. 14 products of two values, each a / 127:
-    /// g(a + b) − g(a − b) with g(x) = x² / 508 from a table (1 KB), within 1. About 700 cycles.
+    /// g(a + b) − g(a − b) with g(x) = x² / 508 from a table (1 KB), within 1: 1,155 cycles.
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -76,11 +77,37 @@ impl Matrix {
     }
 }
 
+/// Which faces of a shape look at the eye, from its points on the canvas: bit `i` is set when face `i`'s
+/// corners `[a, b, c]` turn clockwise on the canvas (with y going down: the cross product
+/// `(b − a) × (c − a)` is above 0). List each face's corners clockwise as seen from outside, and a convex
+/// shape (a cube, a pyramid, a ship without dents) shows exactly the faces whose bits are set: the others
+/// are behind it. The way of Codebase64's `base:backface_culling`, with exact products while the corners
+/// are less than 128 dots apart (else halved), in assembly: about 340 cycles a face.
+///
+/// Panics with more than 15 faces, or if a face names a point that isn't there.
+///
+/// ```ignore
+/// # use c64::prelude::*;
+/// // A square, clockwise on the canvas: it faces the eye. The same corners the other way round don't.
+/// let points = [[10, 10], [50, 10], [50, 50], [10, 50]];
+/// assert_eq!(fx::facing(&points, &[[0, 1, 2], [0, 2, 1]]), 0b01);
+/// ```
+pub fn facing(points: &[[u8; 2]], faces: &[[u8; 3]]) -> u16 {
+    assert!(faces.len() <= 15 && points.len() <= 255, "fx::facing: 15 faces and 255 points at most");
+    if faces.is_empty() {
+        return 0;
+    }
+    // SAFETY: reads the faces and the points they name, which the routine checks against points.len().
+    let bits = unsafe { c64_fx_facing(points.as_ptr(), faces.as_ptr(), faces.len() as u8, points.len() as u8) };
+    assert!(bits & 0x8000 == 0, "fx::facing: a face names a point that isn't there");
+    bits
+}
+
 /// Perspective: puts turned 3D points on a canvas of [`Lines`](crate::Lines). The eye is `distance`
 /// in front of the middle, so a point further away comes nearer to the middle of the picture:
 /// `middle + x × distance / (distance + z)`. Made at compile time (a `const fn`): a table of 256 bytes.
 ///
-/// [`project`](Projection::project) turns and projects a list of points: about 750 cycles a point.
+/// [`project`](Projection::project) turns and projects a list of points: about 280 cycles a point.
 ///
 /// ```ignore
 /// # use c64::prelude::*;
@@ -93,7 +120,7 @@ impl Matrix {
 /// VIEW.project(&fx::Matrix::turn(10, 20, 0), &CUBE, &mut corners);
 /// ```
 pub struct Projection {
-    /// [z as u8]: 128 × distance / (distance + z), at most 255.
+    /// [z + 128]: 64 × distance / (distance + z), rounded, at most 127 (asm/vectors.s: q × near / 64).
     near: [u8; 256],
     middle: [u8; 2],
 }
@@ -111,11 +138,11 @@ impl Projection {
         let mut near = [0u8; 256];
         let mut i = 0;
         while i < 256 {
-            let z = i as u8 as i8 as i32;
+            let z = i as i32 - 128;
             let d = distance as i32;
-            near[i] = if d + z <= 0 { 255 } else {
-                let f = 128 * d / (d + z);
-                if f > 255 { 255 } else { f as u8 }
+            near[i] = if d + z <= 0 { 127 } else {
+                let f = (64 * d + (d + z) / 2) / (d + z);
+                if f > 127 { 127 } else { f as u8 }
             };
             i += 1;
         }
@@ -123,8 +150,11 @@ impl Projection {
     }
 
     /// Each point of `points` turned by `turn`, in perspective, into `out`: `[x, y]` on the canvas.
-    /// Points are x (to the right), y (down), z (into the screen); no point should be further than 127
-    /// from the middle (at most 73 in each direction), or its turn overflows.
+    /// Points are x (to the right), y (down), z (into the screen); no point should be further than 120
+    /// from the middle (at most 69 in each direction), or its turn overflows. Each coordinate is a sum of
+    /// three products from a table, each within 1, and the perspective is one more: a place is within
+    /// about 2 dots of the exact one. Nearer than half the distance, things don't grow any more (a factor
+    /// of 2 at most).
     ///
     /// The places are where they fall: one off the canvas makes [`Lines::edges`](crate::Lines::edges)
     /// panic, so keep shapes small enough for their nearest point: `x × 128 / near` with near the table's

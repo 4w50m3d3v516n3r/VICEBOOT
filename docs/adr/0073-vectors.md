@@ -76,3 +76,35 @@ cycles. `fx_cube` runs all 256 rounds of its cycle: at most 31,937 cycles on old
 - 3 KB of tables for the 3D part (linked only when used), about 1.5 KB of code and tables for the lines.
 - The routines write into themselves: not reentrant, not from an interrupt while the main program draws.
 - Turns are about 1 % accurate: each picture's turn should come from the angles, not from adding small turns.
+
+## Addendum 1 (2026-12-16): after Codebase64's articles on lines and 3D
+
+The owner pointed to Codebase64's pages (now also at codebase64.com). Four of their techniques beat what this
+ADR first decided; each was measured on PAL and both NTSC machines before it replaced the old way:
+
+- **Flat lines collect their dots** (`base:lines`, Bitbreaker): a test per dot (`sbc dy : bcc step`, 5 cycles),
+  36 chains of tests that know where the byte's run of dots began, one write per run with a constant mask.
+  10.5 cycles a dot (84 a column) instead of 23; 27.4 at 45 degrees instead of 30.4. The line's last column
+  keeps the first version's code with its `RTS` written in. Not taken: his steep lines with the column's
+  address in the code (23 cycles a dot instead of 27), because a canvas of any size would rewrite 16 addresses
+  at each column: by count that only pays above about 65 degrees.
+- **Clear only what was drawn** (the idea of a map of used blocks from the same article, simplified): the
+  assembly keeps a box for each character set, widened by `line` (about 110 cycles) and `edges` (43 a point);
+  `clear` wipes the box row by row through 32 unrolled stores, 5 cycles a byte and 12 a row; `clear_all` is
+  the old clear. A first version kept the box in the Rust struct: `min`/`max` in Rust cost 185 cycles a line,
+  passing a pointer to the assembly 100.
+- **`project` with the turn written into the lookups** (`base:3d_rotation`): each product `m × c / 127` is two
+  lookups in the table `g` (the turn's), the coordinate as the index; the perspective one more product from two
+  tables of `x² / 256` (1 KB). 281 cycles a point instead of 764, each place within 2 dots of exact perspective
+  (measured 1.8). Points must stay within 120 of the middle (was 127). The near table now holds
+  `64 × d / (d + z)` up to 127 (was 128 × and 255), so a product stays within a byte.
+- **`fx::facing`** (`base:backface_culling`): the sign of the cross product of each face's drawn corners, exact
+  products from the table of squares while the corners are less than 128 dots apart, a bit for each of up to 15
+  faces: 343 cycles a face. For any convex shape, in perspective. The example uses it (2,190 cycles for 6 faces
+  instead of about 500 for the turn's normals, which only fit a cube centred in its turn).
+
+The example now draws a cube of 26 in a canvas of 14 × 14 (112 × 112 dots): at most 29,252 cycles on old NTSC
+for all 256 rounds of its cycle (of 33,536), where the first version needed 31,937 for a cube of 22 in 12 × 12.
+Costs (measured in the objects): 1,354 bytes more code for the lines (2,830 in all), 1 KB more tables for the
+perspective, 128 bytes for the boxes; `facing` brings in the 2 KB of squares that `mul` uses; a call of `line`
+from Rust 537 cycles instead of 430.
