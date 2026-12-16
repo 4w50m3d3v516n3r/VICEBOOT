@@ -914,6 +914,20 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] Full suite (`cargo xtask test qemu`, 2026-12-16): 504 passed, 0 failed.
   - [ ] The owner's run on a real PC: `cargo c64 run --target <address>` in each of the three folders, with a
     VICEBOOT image built from this version (v0.1.0 can't receive disks for drive 9). **STOP for owner review.**
+- **rust-mos-sync 1.100.1 and Windows** (2026-12-16, during the review stop; not decided yet: switch from rust-mos
+  1.87.0-dev on Linux and Windows). Our side builds on Windows: the build scripts call `mos-c64-clang.bat` there,
+  `cargo_c64::project::find_elf` finds the `.elf` in cargo 1.100's `build/<package>/<hash>/out/` (c64-notes). Still
+  Linux-only: `cargo-c64/src/toolchain.rs` (download, `curl`, `sha256sum`, `tar`, `:` in `PATH`), and `RUSTC_BOOTSTRAP=1`
+  plus the linker setting are set by hand. All 140 test programs built with the Windows toolchain (the `rustc` of the
+  local `mos-dev` build: the installed package had no `rust-src`, fixed in rust-mos-sync 2c4df0f) and run in our x64sc:
+  135 as with 1.87, 5 fail:
+  - `kernal_float`: every float comparison is wrong. Toolchain bug (`CmpResult`, c64-notes), passed to rust-mos-sync.
+  - `sys_mem`: passes, but in 22.0 M cycles (1.87: 18.2 M) against the limit of 20 M. Why slower: not looked at.
+  - `kernal_float_text`, `machine_sound`: from some point on, all formatted text is garbage, even `log!("{:04x}")`.
+    The same probe program is right with 1.87; with 1.100 it fails or passes depending on how the code lies in memory.
+    Ruled out: BASIC's `FOUT` and `c64_basic`, `pad_integral`, `from_utf8`, the zero page layout, the hardware stack,
+    the known stack pointer mistake (`check.rs`: none in any of the 141 programs). Not found yet.
+  - `sound_sidtune_ram`: 117 calls of the tune where 118–121 are expected. Not looked at.
 
 ## Input check against SPEC §1 (2026-11-30)
 

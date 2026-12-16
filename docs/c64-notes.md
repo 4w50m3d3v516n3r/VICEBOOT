@@ -746,6 +746,20 @@ real C64 yet.
   arguments went from about 8 to 9.2 KB, `mem_report` lost 900 bytes of stack room; with the value read once and three
   arguments it is 8,005 bytes. Compare function sizes against a build of `HEAD` (`git worktree`, `llvm-nm -S --size-sort`).
   *Measured* (ADR 0064).
+- **rust-mos-sync 1.100.1 compares every `f32` and `f64` wrongly**: `0.0 == 0.0` and `1.0 < 2.0` are false, only `!=` is
+  right; adding and dividing are right. The MOS backend takes the result of `__eqsf2`, `__ltdf2` ... as 32 bits
+  (`legalizeFCmp` in `MOSLegalizerInfo.cpp`: `getInt32Ty`), the newer `compiler_builtins` returns `isize`, 16 bits on the
+  6502 (`CmpResult` in `compiler-builtins/src/float/cmp.rs`; aarch64 and wasm get `i32` there). The two bytes above are
+  whatever was in `__rc4/__rc5`. rust-mos 1.87.0-dev was right. *Tested* (a probe program of three lines; `kernal_float`'s
+  `to_and_from_f32` failed with it), passed to rust-mos-sync (2026-12-16).
+- **From cargo 1.100 on the linker's `.elf` lies in `build/<package>/<hash>/out/<name>.elf`**, beside the linked program
+  (no hash in the name), not in `deps/<name>-<hash>.elf`. `cargo_c64::project::find_elf` looks in both. *Seen* in the build
+  folder of the Windows toolchain (test `elf_files`).
+- **On Windows the llvm-mos SDK's platform drivers are `.bat` files** (`mos-c64-clang.bat` calls `mos-clang --config
+  mos-c64.cfg`). `Command::new("mos-c64-clang")` doesn't find them: Rust adds only `.exe`. The build scripts of the SDK call
+  `mos-c64-clang.bat` on Windows, and cargo needs `CARGO_TARGET_MOS_UNKNOWN_NONE_LINKER` with the full path. A stable compiler
+  (rust-mos-sync 1.100.1, unlike 1.87.0-dev) also refuses `-Z` and `build-std` without `RUSTC_BOOTSTRAP=1`. *Tested*
+  (all 140 test programs built on Windows in 16 s).
 
 ## The screen
 

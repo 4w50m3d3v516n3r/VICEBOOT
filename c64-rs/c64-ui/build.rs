@@ -62,7 +62,7 @@ fn main() {
     for src in srcs {
         println!("cargo:rerun-if-changed={}", src.display());
         let obj = out.join(src.file_stem().unwrap()).with_extension("o");
-        run(Command::new("mos-c64-clang").arg("-c").arg(&src).arg("-o").arg(&obj));
+        run(Command::new(if cfg!(windows) { "mos-c64-clang.bat" } else { "mos-c64-clang" }).arg("-c").arg(&src).arg("-o").arg(&obj));
         check_opcodes(&obj, &src);
         objs.push(obj);
     }

@@ -440,19 +440,24 @@ fn is_noise(message: &Value) -> bool {
     message["level"] == "warning" && message["message"].as_str().is_some_and(|t| t.contains("unstable feature specified for `-Ctarget-feature`: `static-stack`"))
 }
 
-/// The linker writes `<name>-<hash>.elf` beside `<name>-<hash>`, of which cargo's result is
-/// a copy. Old ones stay there, so compare.
+/// The linker writes `<name>.elf` beside the program it links, of which cargo's result is a
+/// copy: up to cargo 1.9x `deps/<name>-<hash>`, from cargo 1.100 on `build/<package>/<hash>/out/<name>`
+/// (without a hash). Old ones stay there, so compare.
 pub fn find_elf(file: &Path, data: &[u8]) -> Option<PathBuf> {
     let crate_name = file.file_name()?.to_str()?.replace('-', "_");
     let dir = file.parent()?;
-    let mut found: Vec<(std::time::SystemTime, PathBuf)> = [dir.join("deps"), dir.to_path_buf()]
+    // build/<package>/<hash>/out, of every package: what lies there is looked at by name only.
+    let outs = std::fs::read_dir(dir.join("build")).into_iter().flatten().flatten().filter_map(|p| std::fs::read_dir(p.path()).ok()).flatten().flatten().map(|h| h.path().join("out"));
+    let dirs: Vec<PathBuf> = [dir.join("deps"), dir.to_path_buf()].into_iter().chain(outs).collect();
+    let named = |stem: &str| stem.replace('-', "_") == crate_name || stem.rsplit_once('-').is_some_and(|(n, _)| n.replace('-', "_") == crate_name);
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = dirs
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flatten()
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "elf"))
-        .filter(|p| p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.rsplit_once('-')).is_some_and(|(n, _)| n.replace('-', "_") == crate_name))
+        .filter(|p| p.file_stem().and_then(|s| s.to_str()).is_some_and(named))
         .filter(|p| std::fs::read(p.with_extension("")).is_ok_and(|d| d == data))
         .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
         .collect();
@@ -464,6 +469,37 @@ pub fn find_elf(file: &Path, data: &[u8]) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Both places where cargo leaves what the linker wrote; an older link of the same name with other
+    /// bytes is left alone.
+    #[test]
+    fn elf_files() {
+        let base = std::env::temp_dir().join(format!("cargo-c64-elf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let put = |p: &Path, data: &[u8]| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, data).unwrap();
+        };
+        // cargo up to 1.9x
+        let old = base.join("old/release");
+        put(&old.join("my-game"), b"new");
+        put(&old.join("deps/my_game-1111"), b"old");
+        put(&old.join("deps/my_game-1111.elf"), b"elf of old");
+        put(&old.join("deps/my_game-2222"), b"new");
+        put(&old.join("deps/my_game-2222.elf"), b"elf of new");
+        assert_eq!(find_elf(&old.join("my-game"), b"new"), Some(old.join("deps/my_game-2222.elf")));
+        // cargo 1.100: build/<package>/<hash>/out
+        let new = base.join("new/release");
+        put(&new.join("my-game"), b"new");
+        put(&new.join("build/my-game/aaaa/out/my_game"), b"old");
+        put(&new.join("build/my-game/aaaa/out/my_game.elf"), b"elf of old");
+        put(&new.join("build/my-game/bbbb/out/my_game"), b"new");
+        put(&new.join("build/my-game/bbbb/out/my_game.elf"), b"elf of new");
+        put(&new.join("build/c64-sys/cccc/out/libc64sys.a"), b"");
+        assert_eq!(find_elf(&new.join("my-game"), b"new"), Some(new.join("build/my-game/bbbb/out/my_game.elf")));
+        assert_eq!(find_elf(&new.join("my-game"), b"other"), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn linker_errors() {
