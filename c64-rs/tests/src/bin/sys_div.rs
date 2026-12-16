@@ -140,7 +140,7 @@ fn many_values() {
 /// All lengths around a page, the bytes before and behind stay, dst comes back.
 fn memcpy_lengths() {
     unsafe extern "C" {
-        fn memcpy(dst: *mut u8, src: *const u8, len: usize) -> *mut u8;
+        fn memcpy(dst: *mut core::ffi::c_void, src: *const core::ffi::c_void, len: usize) -> *mut core::ffi::c_void;
     }
     static mut SRC: [u8; 600] = [0; 600];
     static mut DST: [u8; 600] = [0; 600];
@@ -153,7 +153,7 @@ fn memcpy_lengths() {
         dst.fill(0xEE);
         let to = core::ptr::addr_of_mut!(dst[5]);
         // SAFETY: 5 + 590 < 600.
-        let r = unsafe { memcpy(to, src.as_ptr(), black_box(len)) };
+        let r = unsafe { memcpy(to.cast(), src.as_ptr().cast(), black_box(len)) };
         assert_eq!(r as u16, to as u16, "result, {} bytes", len);
         for (i, &b) in dst.iter().enumerate() {
             let want = if i >= 5 && i < 5 + len { src[i - 5] } else { 0xEE };

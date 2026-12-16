@@ -62,7 +62,7 @@ fn flat(seed: u8) -> u8 {
 }
 
 unsafe extern "C" {
-    fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8;
+    fn memcpy(dst: *mut core::ffi::c_void, src: *const core::ffi::c_void, n: usize) -> *mut core::ffi::c_void;
 }
 
 /// A copy with `memcpy`, which the compiler also calls on its own. It is one
@@ -74,10 +74,10 @@ fn copies(fill: u8, n: usize) -> u8 {
     let (a, mut b) = ([fill; 14], [0u8; 14]);
     // Through a pointer the compiler can't see through: it knows what memcpy
     // returns and would drop the comparison.
-    let f: unsafe extern "C" fn(*mut u8, *const u8, usize) -> *mut u8 = core::hint::black_box(memcpy);
+    let f: unsafe extern "C" fn(*mut core::ffi::c_void, *const core::ffi::c_void, usize) -> *mut core::ffi::c_void = core::hint::black_box(memcpy);
     // SAFETY: n is at most 14, both arrays are that long.
-    let p = unsafe { f(b.as_mut_ptr(), a.as_ptr(), core::hint::black_box(n)) };
-    if p != b.as_mut_ptr() {
+    let p = unsafe { f(b.as_mut_ptr().cast(), a.as_ptr().cast(), core::hint::black_box(n)) };
+    if p.cast() != b.as_mut_ptr() {
         return 100;
     }
     b.iter().enumerate().filter(|&(i, &x)| x != if i < n { fill } else { 0 }).count() as u8

@@ -3,7 +3,6 @@
 #![no_main]
 
 use c64::loader::Loader;
-use c64::prelude::*;
 
 static mut ROOM: [u8; 300] = [0; 300];
 

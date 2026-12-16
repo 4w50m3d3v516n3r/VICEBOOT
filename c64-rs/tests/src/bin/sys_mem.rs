@@ -9,7 +9,7 @@ use core::hint::black_box;
 
 unsafe extern "C" {
     fn __memset(to: *mut u8, value: u8, len: usize);
-    fn memmove(to: *mut u8, from: *const u8, len: usize) -> *mut u8;
+    fn memmove(to: *mut core::ffi::c_void, from: *const core::ffi::c_void, len: usize) -> *mut core::ffi::c_void;
 }
 
 static mut A: [u8; 1100] = [0; 1100];
@@ -45,7 +45,7 @@ fn memmove_overlaps() {
             }
             let p = a.as_mut_ptr();
             // SAFETY: 399 + 600 < 1100.
-            let r = unsafe { memmove(p.add(to), p.add(from), black_box(len)) };
+            let r = unsafe { memmove(p.add(to).cast(), p.add(from).cast(), black_box(len)) };
             assert_eq!(r as u16, p as u16 + to as u16);
             for (i, &b) in a.iter().enumerate() {
                 let want = if i >= to && i < to + len { pattern(i - to + from) } else { pattern(i) };

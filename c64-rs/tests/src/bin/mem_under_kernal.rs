@@ -55,7 +55,7 @@ fn high_end() -> u16 {
 fn everything_is_there() {
     let in_high = |a: u16| (0xE000..high_end()).contains(&a);
     assert!(in_high(&raw const TABLE as u16) && in_high(&raw const PAGE as u16));
-    assert!(in_high(rom_byte as usize as u16) && in_high(add as usize as u16) && in_high(nothing as usize as u16));
+    assert!(in_high(rom_byte as *const () as usize as u16) && in_high(add as *const () as usize as u16) && in_high(nothing as *const () as usize as u16));
     assert_eq!(&raw const PAGE as u16 & 0xFF, 0);
     assert!(core::hint::black_box(&PAGE).0 == [1, 2, 3, 4]);
     let t = core::hint::black_box(&TABLE);

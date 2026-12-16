@@ -436,9 +436,9 @@ pub fn install() {
             vic::IRQ_ENABLE.write(Interrupts::empty());
             vic::acknowledge(Interrupts::all());
             let (vector, entry) = if current().e000() == Area::Ram {
-                (map::IRQ_VECTOR, c64_irq_entry_ram as usize as u16)
+                (map::IRQ_VECTOR, c64_irq_entry_ram as *const () as usize as u16)
             } else {
-                (map::VECTORS, c64_irq_entry_kernal as usize as u16)
+                (map::VECTORS, c64_irq_entry_kernal as *const () as usize as u16)
             };
             c64_irq_old = read16(vector);
             write16(vector, entry);
@@ -709,8 +709,8 @@ fn route_timer_a() {
     unsafe {
         let kernal = KERNAL_TICK && VECTOR.get() == map::VECTORS;
         let background = matches!(BACKGROUND_END, Some(_));
-        c64_background_next = if kernal { c64_irq_old } else { c64_irq_exit as usize as u16 };
-        c64_irq_tick_vec = if background { c64_background_entry as usize as u16 } else { c64_irq_old };
+        c64_background_next = if kernal { c64_irq_old } else { c64_irq_exit as *const () as usize as u16 };
+        c64_irq_tick_vec = if background { c64_background_entry as *const () as usize as u16 } else { c64_irq_old };
         core::ptr::addr_of_mut!(c64_irq_tick).write_volatile((kernal || background) as u8);
     }
 }
@@ -848,7 +848,7 @@ pub fn set_nmi_handler(h: Option<extern "C" fn(CiaInterrupts)>) {
                 if !NMI_INSTALLED {
                     OLD_NMI = read16(vector);
                     NMI_INSTALLED = true;
-                    write16(vector, c64_nmi_entry as usize as u16);
+                    write16(vector, c64_nmi_entry as *const () as usize as u16);
                 }
             }
             None => {

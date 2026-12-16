@@ -10,7 +10,9 @@ fn beginning() {
     vic::BORDER.write(Color::Red);
     // The first and the last byte of the dots, and the one behind them.
     let bytes = [0xE000, 0xFF00, 0xFF3F, 0xFF40];
-    bytes.map(|at| mem::ram_write(at, 0x5A));
+    for at in bytes {
+        mem::ram_write(at, 0x5A);
+    }
     let canvas = Canvas::multicolor(Color::Blue, [Color::Red, Color::Green, Color::White]);
     assert!(bytes.map(mem::ram_read) == [0, 0, 0, 0x5A]);
     assert!(canvas.width() == 160 && canvas.height() == 200);

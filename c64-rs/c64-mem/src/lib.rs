@@ -359,8 +359,8 @@ pub unsafe fn switch(c: Config) {
 /// ($FFFA/$FFFE) at the acknowledge-and-return handlers. Writes reach that
 /// RAM in every configuration.
 fn install_ram_vectors() {
-    let nmi = c64_mem_nmi_stub as usize as u16;
-    let irq = c64_mem_irq_stub as usize as u16;
+    let nmi = c64_mem_nmi_stub as *const () as usize as u16;
+    let irq = c64_mem_irq_stub as *const () as usize as u16;
     // SAFETY: $FFFA-$FFFF of RAM, reserved for these vectors (see the crate docs).
     unsafe {
         let v = 0xFFFA as *mut u8;

@@ -6,7 +6,6 @@
 use c64::cia::{CIA2, ControlA, ControlB};
 use c64::crunch::Packed;
 use c64::prelude::*;
-use c64::mem::ZeroPage;
 use c64_test::{Log, log};
 
 const NOISE_FILE: &[u8] = include_bytes!("../../packed/noise.packed");

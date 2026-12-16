@@ -762,6 +762,11 @@ real C64 yet.
 - **From cargo 1.100 on the linker's `.elf` lies in `build/<package>/<hash>/out/<name>.elf`**, beside the linked program
   (no hash in the name), not in `deps/<name>-<hash>.elf`. `cargo_c64::project::find_elf` looks in both. *Seen* in the build
   folder of the Windows toolchain (test `elf_files`).
+- **Rust 1.100 warns about two things 1.87 took silently**: a function cast straight to a number (`f as usize as u16`,
+  for an interrupt vector) must go through a pointer, `f as *const () as usize as u16` (lint `function_casts_as_integer`;
+  the same code), and a declaration of `memcpy`/`memmove`/`memset` must use `c_void` like the standard library (lint
+  `suspicious_runtime_symbol_definitions`). Both spellings build with 1.87 too. *Tested* (the SDK and its 140 test
+  programs build without warnings with 1.100, apart from `static-stack`, which rust-mos-sync's patch 0012 knows).
 - **On Windows the llvm-mos SDK's platform drivers are `.bat` files** (`mos-c64-clang.bat` calls `mos-clang --config
   mos-c64.cfg`). `Command::new("mos-c64-clang")` doesn't find them: Rust adds only `.exe`. The build scripts of the SDK call
   `mos-c64-clang.bat` on Windows, and cargo needs `CARGO_TARGET_MOS_UNKNOWN_NONE_LINKER` with the full path. A stable compiler

@@ -250,8 +250,8 @@ fn enter() -> Before {
         // With the KERNAL in but the chips out, its own handlers stay: nobody has set any
         // in the RAM.
         if config.e000() == Area::Ram {
-            write16(IRQ, c64_kernal_irq as usize as u16);
-            write16(NMI, c64_kernal_nmi as usize as u16);
+            write16(IRQ, c64_kernal_irq as *const () as usize as u16);
+            write16(NMI, c64_kernal_nmi as *const () as usize as u16);
         }
         // SAFETY: the program is below $D000; IRQs are blocked, and the NMI vector is
         // valid on both sides.
@@ -266,10 +266,10 @@ fn leave(before: &Before) {
         // SAFETY: back to what the program had.
         unsafe { c64_mem::switch(before.config) };
         // Unless `f` has changed them (raw::restor, vectors::set).
-        if read16(IRQ) == c64_kernal_irq as usize as u16 {
+        if read16(IRQ) == c64_kernal_irq as *const () as usize as u16 {
             write16(IRQ, before.irq);
         }
-        if read16(NMI) == c64_kernal_nmi as usize as u16 {
+        if read16(NMI) == c64_kernal_nmi as *const () as usize as u16 {
             write16(NMI, before.nmi);
         }
     });

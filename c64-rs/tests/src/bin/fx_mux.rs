@@ -163,7 +163,7 @@ fn swarm() {
         p.2 = (seed & 3) as i16 - 2;
         p.3 = ((seed >> 2) & 3) as i16 - 1;
     }
-    for i in 0..50 {
+    for _ in 0..50 {
         vic::wait_frames(1);
         for (n, p) in pos.iter_mut().enumerate() {
             p.0 += p.2;
