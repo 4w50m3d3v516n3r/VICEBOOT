@@ -911,8 +911,9 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     `Shapes::load` goes into the VIC bank of the moment; VICE autostarts a `.prg` on a disk of its own unless
     `-autostartprgmode 1`; 32 KB through the KERNAL take 89 M cycles. Not tested: a real C64; nobody has listened
     to the demo.
-  - [ ] Full suite (`cargo xtask test qemu`), then the owner's run on a real PC: `cargo c64 run --target <address>`
-    in each of the three folders, with a VICEBOOT image built from this version.
+  - [x] Full suite (`cargo xtask test qemu`, 2026-12-16): 504 passed, 0 failed.
+  - [ ] The owner's run on a real PC: `cargo c64 run --target <address>` in each of the three folders, with a
+    VICEBOOT image built from this version (v0.1.0 can't receive disks for drive 9). **STOP for owner review.**
 
 ## Input check against SPEC §1 (2026-11-30)
 
