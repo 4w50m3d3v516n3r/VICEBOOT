@@ -80,11 +80,30 @@ is inside the black band anyway.
 ## Writing the edges
 
 The screen holds 1024 characters, the VIC shows 22 rows of 40 = 880 of them; 144 are out of sight. When the
-screen moves one character to the right (`start + 1`), the new right column of row `r` is at
-`start + 40 r + 39`: that is where the left column of row `r + 1` was. The program writes the new characters
-there **after** the picture is shown and before the next one begins (between line 247 and the interrupt in line
-34), so no picture shows half of a step. `wander` does exactly this, with a world of 64 × 64 characters and
-their colours in two arrays.
+screen moves one character, the characters coming in at one side are those going out at the other, one row
+away. The program writes them, and then everything must change at once: the start, the fine scrolling down
+(both in the entry) and the fine scrolling sideways (`$D016`). Changed in the middle of a picture, the picture is
+torn, and the screen jumps by 8 pixels for one picture.
+
+The time between two pictures is short: from line 247 to the entry in line 34, 99 lines on PAL, only 50 on NTSC.
+`wander`'s first version did all its work there, and when a row and a column came in at once it took 233 lines
+and ended at line 168 to 222 of the next picture: the screen flickered on its way (measured, test `fx_wander`).
+The way out is to write each new character where the picture on the screen doesn't show it:
+
+| the screen moves | the new characters | where they are in the picture on the screen | written |
+|---|---|---|---|
+| up (`start − 40`) | row 0 | out of sight, below the 22 rows | before the change |
+| down (`start + 40`) | row 21 | out of sight, below the 22 rows | before the change |
+| left (`start − 1`) | column 0 | column 39, which 38 columns always hide | before the change |
+| right (`start + 1`) | column 39 | column 0, of which 38 columns still show 1 to 8 pixels | **after** the change: it is column 39 then |
+
+38 columns show the pixels 31 to 334 (40 columns: 24 to 343): column 0, at 24 + XSCROLL, keeps 1 to 8 pixels,
+column 39 none. A step right and up at once: row 0 without its column 39, which the column after the change
+writes.
+
+So the main loop computes the next picture and writes its new characters while this one is shown, waits for line
+250, and changes the start, `fine` and XSCROLL together (build the entry, `fx::agsp(start, fine)`, before waiting;
+`Copper::set` then takes about 600 cycles). That leaves the whole picture for the work, minus the entry's lines.
 
 ## Try it
 

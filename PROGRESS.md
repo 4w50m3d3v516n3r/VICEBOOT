@@ -879,6 +879,15 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     buffer, a tune at $A000): the sunset now comes as two files, its dots straight to $E000, the tune at $BC00;
     xtask's example disks can hold parts of a file (`DISK_PARTS`). Not tested: a real C64; nobody has listened.
     The acceptance demo itself (stable raster, multiplexer, open borders, FLI with the loader, music) is S9.
+  - [x] **Fix: `wander` flickered on its way** (2026-12-16, the owner saw it): its loop wrote the edges after line
+    247 and then changed the start and XSCROLL; with a row and a column that took up to 233 lines, into the next
+    picture, so XSCROLL changed mid-picture and the start a picture late (8-pixel jumps). Now each new character is
+    written where the shown picture can't see it (before the change: left column, top and bottom rows; after it:
+    the right column, then column 39), and start, fine and XSCROLL change together at line 250. Camera from a table
+    (2,021 → 339 cycles), `fx::agsp` without a division (957 → 451). New test `fx_wander` (three machines): the
+    example's loop for the camera's whole way, 1024 rounds in 1024 pictures, the change 13 to 15 lines after 250,
+    at most 212 lines of work, every place of the screen right at the end. `docs/effects/agsp.md` rewritten
+    ("Writing the edges"). Not tested: a real C64.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
   over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
 

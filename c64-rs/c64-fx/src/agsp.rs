@@ -8,6 +8,17 @@ unsafe extern "C" {
     static mut c64_fx_agsp_late: u8;
 }
 
+/// n / 5 for n from 0 to 127.
+const FIFTHS: [u8; 128] = {
+    let mut t = [0u8; 128];
+    let mut n = 0;
+    while n < 128 {
+        t[n] = (n / 5) as u8;
+        n += 1;
+    }
+    t
+};
+
 /// The interrupt comes 14 lines before line 48: the gap, the crunch and the VSP after it.
 const AGSP_LEAD: u8 = 8 + 6;
 /// The line of the first row with `fine` 0 (`asm/agsp.s`, FIRST): with [`agsp`]`(start, fine)` the
@@ -63,8 +74,10 @@ pub const AGSP_FIRST_LINE: u16 = 75;
 pub const fn agsp(start: u16, fine: u8) -> Raster {
     assert!(start < 1024, "fx::agsp: start is 0 to 1023");
     assert!(fine < 8, "fx::agsp: fine is 0 to 7");
-    let rows = (start / 40) as u8;
-    let v = 40 - (start % 40) as u8;
+    // start / 40 is (start / 8) / 5: a table of 128 bytes instead of a division, which took about 800
+    // cycles in a program that moves its screen in every picture (the example wander).
+    let rows = FIFTHS[(start >> 3) as usize];
+    let v = 40 - (start - ((rows as u16) << 5) - ((rows as u16) << 3)) as u8;
     // SAFETY: c64_fx_agsp is a direct routine (asm/agsp.s): it reads its arguments at (c64_irq_cur) + 4
     // and + 5, works up to line 74 + fine and ends with `jmp c64_irq_next`.
     unsafe { Raster::direct_lines(48, AGSP_LEAD, c64_fx_agsp, [rows | fine << 5, v], 27 + fine) }

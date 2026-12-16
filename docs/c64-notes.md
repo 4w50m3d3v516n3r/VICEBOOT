@@ -156,6 +156,21 @@ real C64 yet.
   24 rows. A program that writes only 21 rows' edges shows stale cells there. *Seen* (`wander`, first version). With
   25 rows and fine 5 to 7, row 21 would begin at 248 to 250, where no row can begin: the idle byte shows until the border
   at 251; 24 rows hide that. *Derived* (bad lines only from 48 to 247).
+- **A scrolling screen's start and its fine scrolling must change together, between two pictures.** `wander`
+  wrote its edges from line 247 and then changed both: with a row and a column coming in, that took up to 233 lines
+  and ended in line 168 to 222 of the next picture (PAL, NTSC, old NTSC). XSCROLL then changed in the middle of a
+  picture whose start was still the old one, and the AGSP entry (line 34) got its new start a picture late: the
+  screen jumped by 8 pixels, a flicker on its way. Fixed by writing each new character where the shown picture
+  can't see it, before the change (left column, top and bottom rows) or after it (right column), and changing
+  start, fine and XSCROLL at line 250. *Measured* (test `fx_wander`: 1024 rounds in 1024 pictures, the change done
+  13 to 15 lines after 250, the screen right to the place; `docs/effects/agsp.md`).
+- **38 columns hide 7 pixels on the left and 9 on the right** (pixels 31 to 334 instead of 24 to 343): column 0, at
+  24 + XSCROLL, always shows 1 to 8 pixels, column 39 never shows. So a new column on the right can only be
+  written once it is column 39. *Derived* (Bauer's VIC article, the X coordinates of CSEL; seen in `wander`).
+- **What looks cheap in Rust can cost a frame's tenth**: a parabola in `u32` (`x * (512 − x) * 15`) took about
+  1,000 cycles per call; `fx::agsp(start, fine)` at run time 957 because of `start / 40` and `% 40` (now a table
+  of n / 5 for start / 8: 451). A row of 40 characters with colours, copied by a Rust loop, 3,300 cycles; a column
+  of 22, stepping 40 and 64, 4,800. *Measured* (`fx_wander`'s `time`).
 - **A drawing effect's budget is the time between two passes of the beam, measured with the screen on.** DYCP's
   routine took 11,200 cycles in the test (screen off) and 14,600 in the example; on NTSC only 215 lines lie between two
   bands. A test that runs the example's own loop on all three machines and asserts the end line (`fx_dycp`'s
