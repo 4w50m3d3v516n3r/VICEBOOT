@@ -751,7 +751,14 @@ real C64 yet.
   (`legalizeFCmp` in `MOSLegalizerInfo.cpp`: `getInt32Ty`), the newer `compiler_builtins` returns `isize`, 16 bits on the
   6502 (`CmpResult` in `compiler-builtins/src/float/cmp.rs`; aarch64 and wasm get `i32` there). The two bytes above are
   whatever was in `__rc4/__rc5`. rust-mos 1.87.0-dev was right. *Tested* (a probe program of three lines; `kernal_float`'s
-  `to_and_from_f32` failed with it), passed to rust-mos-sync (2026-12-16).
+  `to_and_from_f32` failed with it), passed to rust-mos-sync (2026-12-16), fixed there in patch 0011.
+- **Rust 1.100's `fmt::Arguments` keeps a flag in the lowest bit of a pointer**: odd means "a plain string, no
+  arguments". The 6502 has no alignment, so an argument array on our soft stack can lie at an odd address; then the
+  template and the memory after it are printed as text, and every `write!` with arguments after that is garbage. That is
+  why it came and went with the layout of the program (`kernal_float_text`, `machine_sound`). Lesson: a bug that moves
+  with the layout can be a pointer's spare bits, not only memory being overwritten. rust-mos-sync keeps the flag in a field
+  of its own on MOS (patch 0013, 0.14 % bigger programs). *Found* by the rust-mos-sync session (2026-12-16), with its test
+  program `regress`.
 - **From cargo 1.100 on the linker's `.elf` lies in `build/<package>/<hash>/out/<name>.elf`**, beside the linked program
   (no hash in the name), not in `deps/<name>-<hash>.elf`. `cargo_c64::project::find_elf` looks in both. *Seen* in the build
   folder of the Windows toolchain (test `elf_files`).

@@ -921,13 +921,17 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   plus the linker setting are set by hand. All 140 test programs built with the Windows toolchain (the `rustc` of the
   local `mos-dev` build: the installed package had no `rust-src`, fixed in rust-mos-sync 2c4df0f) and run in our x64sc:
   135 as with 1.87, 5 fail:
-  - `kernal_float`: every float comparison is wrong. Toolchain bug (`CmpResult`, c64-notes), passed to rust-mos-sync.
-  - `sys_mem`: passes, but in 22.0 M cycles (1.87: 18.2 M) against the limit of 20 M. Why slower: not looked at.
-  - `kernal_float_text`, `machine_sound`: from some point on, all formatted text is garbage, even `log!("{:04x}")`.
-    The same probe program is right with 1.87; with 1.100 it fails or passes depending on how the code lies in memory.
-    Ruled out: BASIC's `FOUT` and `c64_basic`, `pad_integral`, `from_utf8`, the zero page layout, the hardware stack,
-    the known stack pointer mistake (`check.rs`: none in any of the 141 programs). Not found yet.
-  - `sound_sidtune_ram`: 117 calls of the tune where 118–121 are expected. Not looked at.
+  - `kernal_float`: every float comparison is wrong. Toolchain bug (`CmpResult`, c64-notes); fixed in rust-mos-sync
+    (patch 0011, not released yet).
+  - `kernal_float_text`, `machine_sound`: from some point on, all formatted text is garbage. Toolchain bug: Rust 1.100's
+    `fmt::Arguments` keeps a flag in the lowest bit of a pointer, and our stack isn't aligned (c64-notes); fixed in
+    rust-mos-sync (patch 0013, not released yet).
+  - `sys_mem`: passes, but in 21.4 M cycles (1.87: 18.2 M; slower code for loop variables that an `assert!` message
+    borrows). Its limit is now 40 M (`xtask/src/c64rs.rs`).
+  - `sound_sidtune_ram`: 117 calls where 118–121 are expected: our test's mistake, it started counting inside a frame.
+    It now waits for a frame first: 120 calls with 1.100.
+  Next, if the owner decides to switch: rust-mos-sync's release v1.100.1-mos.2 with these fixes and `rust-src` in the
+  Linux package, then the whole suite with it, then `toolchain.rs` for both systems.
 
 ## Input check against SPEC §1 (2026-11-30)
 

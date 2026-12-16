@@ -16,6 +16,9 @@ fn under_the_kernal() {
     for song in [1, 2] {
         TUNE.play_song(song);
         assert!(mem::ram_read(0xE006) == song as u8 - 1 && sound::is_tune_playing());
+        // Start at a frame's beginning: from somewhere inside one, 50 frames would be 49 to 50 frames long
+        // (117.6 to 120 calls of song 2).
+        vic::wait_frames(1);
         let before = calls();
         vic::wait_frames(50);
         let n = calls() - before;

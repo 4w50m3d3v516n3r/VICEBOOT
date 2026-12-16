@@ -25,10 +25,16 @@ const LIMIT_CYCLES_SMALL: &str = "60000000";
 const LIMIT_CYCLES_LONG: &str = "300000000";
 /// For databases: about 15 minutes.
 const LIMIT_CYCLES_DATA: &str = "900000000";
+/// `sys_mem` goes through all of the memory several times: 18.2 million cycles with rust-mos 1.87, 21.7 million with
+/// rust-mos-sync 1.100 (whose code keeps loop variables that an `assert!` message borrows on the stack).
+const LIMIT_CYCLES_SYS_MEM: &str = "40000000";
 
 fn limit_cycles(program: &str) -> &'static str {
     if program.starts_with("data_") || program.starts_with("iec_records_") {
         return LIMIT_CYCLES_DATA;
+    }
+    if program == "sys_mem" && !SMALL.load(Relaxed) {
+        return LIMIT_CYCLES_SYS_MEM;
     }
     if has_disks(program) || ["gfx_", "sound_", "ui_", "crunch_", "fx_"].iter().any(|p| program.starts_with(p)) { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
 }
