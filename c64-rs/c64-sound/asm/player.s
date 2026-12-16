@@ -490,14 +490,15 @@ c64_sound_tick:
         sta     parts           ; 4
         rts                     ; 6
 
-; --- The music from a music program: its next moment, if it is time. 70 cycles, and what the music needs. Carry set:
+; --- The music from a music program: its next moment, if it is time. 82 cycles (87 once in 256), and what the
+; music needs. Carry set:
 ; another 60th of a second is over.
 .Lmusic:
         dec     c64_sound_count ; 6
         bne     .Lm1            ; 3
         lda     c64_sound_every ; 4
         sta     c64_sound_count ; 4
-        jsr     c64_sound_moment ; 6
+        jsr     c64_sound_counted ; 6  the moment, counted
         lda     c64_sound_effects ; 4
         beq     .Lm1            ; 3
         jsr     .Lghost         ; 6
@@ -880,3 +881,16 @@ c64_sound_end_music:
         sta     s_ticks,x       ; 5  not 0: no note of the program
         sta     of_tune,x       ; 5
 .Lr5:   rts                     ; 6
+
+; A moment of music, counted for music_time. Code and counter in sections of their own, so that the player's code
+; and data keep their places.
+        .section .bss.c64_sound_moments,"aw",@nobits
+        .globl  c64_sound_moments
+c64_sound_moments: .zero 2      ; moments of music since it began (music_time)
+
+        .section .text.c64_sound_counted,"ax",@progbits
+c64_sound_counted:
+        inc     c64_sound_moments ; 6
+        bne     1f              ; 3/2
+        inc     c64_sound_moments+1 ; 6
+1:      jmp     c64_sound_moment ; 3

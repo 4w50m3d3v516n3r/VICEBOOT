@@ -20,6 +20,7 @@ unsafe extern "C" {
     static mut c64_sound_kernal: u16;
     static mut c64_sound_volume: u8;
     static mut c64_sound_ghost: [u8; 25];
+    static mut c64_sound_moments: u16;
     fn c64_sound_end_music();
     fn c64_sound_kernal_timer();
     fn c64_sound_show();
@@ -36,6 +37,31 @@ enum Speed {
     Ntsc,
     /// In every frame, whatever the C64.
     Both,
+}
+
+/// The music's clock: how many moments of the [`SidTune`] that plays have passed since its
+/// [`play`](SidTune::play), one each time its play routine is called: 50 a second for most tunes, on
+/// PAL and NTSC alike. Wait for it to let something happen on the beat, as demos do (`c64::demo`): it
+/// keeps counting while the program loads or is busy, so nothing comes late or never. After 65,535 (about
+/// 22 minutes) it starts at 0 again.
+///
+/// ```ignore
+/// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];
+/// static MUSIC: SidTune = SidTune::from_prg(&FILE); // FILE has the bytes of a file
+/// MUSIC.play();
+/// while sound::music_time() < 8 * 50 {} // the first 8 seconds
+/// vic::BORDER.write(Color::White); // the drums come in
+/// ```
+pub fn music_time() -> u16 {
+    let p = core::ptr::addr_of!(c64_sound_moments) as *const u8;
+    // Without blocking interrupts: if the high byte changes meanwhile, once more.
+    loop {
+        // SAFETY: plain reads of the two bytes the player counts.
+        let (h, l, h2) = unsafe { (p.add(1).read_volatile(), p.read_volatile(), p.add(1).read_volatile()) };
+        if h == h2 {
+            return u16::from_le_bytes([l, h]);
+        }
+    }
 }
 
 /// Music from a music program: a `.sid` file.
@@ -340,6 +366,7 @@ impl SidTune {
                 return changed;
             }
             (c64_sound_period, c64_sound_clock) = (period, 0);
+            c64_sound_moments = 0;
             (c64_sound_every, c64_sound_count) = (every, every);
             c64_sound_effects = self.effects;
             if self.effects {

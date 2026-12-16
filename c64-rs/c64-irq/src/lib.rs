@@ -80,6 +80,7 @@ unsafe extern "C" {
     static mut c64_irq_count: u8;
     static mut c64_irq_left: u8;
     static mut c64_irq_chain: u8;
+    static mut c64_irq_frames: u16;
     static mut c64_irq_old: u16;
     static mut c64_irq_tick_vec: u16;
     static mut c64_background_vec: unsafe extern "C" fn();
@@ -870,6 +871,32 @@ pub fn set_nmi_handler(h: Option<extern "C" fn(CiaInterrupts)>) {
 pub fn nmi_missed() -> u8 {
     // SAFETY: a byte the entry code writes.
     unsafe { core::ptr::addr_of!(c64_nmi_missed).read_volatile() }
+}
+
+/// Frames since the program began, counted by the raster interrupts: one each time the table of
+/// [`set_rasters`] begins its next round, 50 a second on PAL, 60 on NTSC. After 65,535 it starts at 0
+/// again, so compare with `wrapping_sub`. It stands still while no table runs. Unlike a loop that waits
+/// for a line, it misses no frame while the main program is busy: what a demo needs to change its
+/// parts in time (`c64::demo`). It is counted after the handler of the table's last entry, so it delays no entry; it costs every
+/// entry about 14 cycles after its handler.
+///
+/// ```ignore
+/// let start = irq::frames();
+/// while irq::frames().wrapping_sub(start) < 100 {
+///     // two seconds on PAL
+/// }
+/// ```
+pub fn frames() -> u16 {
+    let p = core::ptr::addr_of!(c64_irq_frames) as *const u8;
+    // Without blocking interrupts, which would delay raster entries in a loop that asks again and again:
+    // if the high byte has changed meanwhile, the low one is read again.
+    loop {
+        // SAFETY: plain reads of the two bytes the entry code counts.
+        let (h, l, h2) = unsafe { (p.add(1).read_volatile(), p.read_volatile(), p.add(1).read_volatile()) };
+        if h == h2 {
+            return u16::from_le_bytes([l, h]);
+        }
+    }
 }
 
 const PAINT: u8 = 0xA5;

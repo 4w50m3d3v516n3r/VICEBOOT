@@ -247,6 +247,15 @@ real C64 yet.
   about 1,050. *Measured* (`fx_roto`'s `time`).
 - **8 × 8 multiplication by shifting into the result** (`lsr` the multiplier, `adc`, `ror a`, `ror` the low
   byte, 8 times) takes about 140 cycles, against 39 a bit for a 16 × 8 loop. *Counted*.
+- **The raster line has 9 bits in two registers: read the low byte, `$D011`, the low byte again**, and take them only
+  if both low bytes agree. Read once each, the step from line 255 to 256 can give bit 8 of the old line with the low
+  byte of the new one: line 0, a frame that never ended. *Happened* (`loader_demo`'s `frames`: 50 frames counted
+  wrong until the read was fixed).
+- **The colours' brightness** (Pepto, levels of 32, all VIC revisions after the first): black 0; blue, brown 8; red,
+  dark grey 10; purple, orange 12; grey, light blue 15; green, light red 16; light grey, cyan 20; yellow, light
+  green 24; white 32. The first VIC had four levels: red, blue, brown, dark grey 8; purple, green, orange, light red,
+  grey, light blue 16; cyan, yellow, light green, light grey 24; white 32. Fades to black: `demo::darker`. *Read*
+  (https://www.pepto.de/projects/colorvic/).
 
 ## SID
 
@@ -282,6 +291,11 @@ real C64 yet.
   value. *Known*.
 - **An NMI whose source isn't acknowledged blocks all later ones.** With I/O
   switched out, the handler has to switch it in first. *Tested* (`mem_alloc`).
+- **A key can be pressed by the program itself**: switch CIA 1's port B line to an output at 0 (`$DC03`, `$DC01`),
+  and a keyboard read sees the key down in every column. Space is line 4, as joystick 1's fire button. *Tested*
+  (`loader_demo`'s `space_key`).
+- **Two-byte counters that interrupts change: read high, low, high again** and repeat if the high bytes differ.
+  No `sei`, so a loop that asks again and again delays no raster entry. *Tested* (`irq::frames`, `sound::music_time`).
 
 ## KERNAL and BASIC ROM
 
@@ -761,6 +775,16 @@ real C64 yet.
   found that half of them were gone without `sei`. *Happened* (`gfx_canvas_irq`).
 - **Test drawing with a second, simple program of the same shapes** and compare all 8000 bytes. `Pen::Invert` shows dots drawn
   twice. *Tested* (`gfx_model.rs`).
+- **Count the memory of a demo before writing it**: the runtime with its error screen, the loader and the music
+  player are 30 KB before the first part; `little_demo` had 43 KB, and a 10 KB picture buffer plus a tune at `$A000`
+  didn't fit (`SidTune::play` stopped with its message). Load what has a fixed place straight there (a Koala
+  picture's dots to `$E000`) and keep only what must change. Claims stay below a kept tune (`free_low`). *Happened*.
+- **A picture that shows how far a program counts measures where its code lies**: `music_box` counted 353, 346 or
+  another number depending on which of two changes (code that never runs there) was in. Retake such pictures
+  after a change of code size; don't read a slowdown into them. *Happened* (S8k).
+- **Nothing timing-related before an interrupt handler**: 9 cycles added where the raster table starts its next
+  round made the last entry late in every table, and `fx_sides` and five example pictures failed. Count after
+  the handler. *Happened* (S8k).
 - **`ram_read` in a loop is slow under the KERNAL**: it switches the memory for each byte, and 18,000 of them broke the
   20 M cycle limit. `ram_copy_out` 100 bytes at a time. *Tested* (`gfx_picture`).
 - **A test program that is short of memory can declare its stack and have it measured**: `tests_small!(stack = 700; ..)`

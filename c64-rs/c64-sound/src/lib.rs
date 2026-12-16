@@ -65,4 +65,4 @@ pub use notes::{Effect, Instrument, Note, Part, Step, Tune, Wave};
 #[doc(hidden)]
 pub use notes::{count_notes, parse_notes};
 pub use player::{end_note, is_tune_playing, play, play_tune, set_volume, start_note, stop, stop_tune};
-pub use sidtune::{SidText, SidTune};
+pub use sidtune::{SidText, SidTune, music_time};

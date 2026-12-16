@@ -286,6 +286,16 @@ How each trick works, with every cycle counted, is in [`docs/effects`](../docs/e
 `tiles::View`, by copying, in
 [scrolling](../docs/effects/scrolling.md).
 
+And a whole demo: parts that follow one another on the beat of the music, the next one loading while
+the one before still shows ([demo](../docs/effects/demo.md)):
+
+```text
+demo::run(
+    &mut [demo::Step::new(&mut bars, Until::Music(900)), demo::Step::new(&mut picture, Until::Music(1500))],
+    Some(&mut loader),
+);
+```
+
 ### A disk
 
 `cargo c64 build --d64` also makes `target/c64/my-game.d64`: a floppy disk with your program on
@@ -449,6 +459,7 @@ something in each: another colour, another speed, another tune.
 | ![dycp](c64-fx/examples/dycp.png) | **[dycp](c64-fx/examples/dycp.rs)**: a rainbow scroll text on a wave, every letter at its own height. |
 | ![wander](c64-fx/examples/wander.png) | **[wander](c64-fx/examples/wander.rs)**: a world of 64 × 64 characters glides by in every direction, and the screen is never copied (AGSP). |
 | ![fast_picture](c64-loader/examples/fast_picture.png) | **[fast_picture](c64-loader/examples/fast_picture.rs)**: the same picture again, loaded from disk while an interrupt paints stripes into the border. |
+| ![little_demo](c64/examples/little_demo.png) | **[little_demo](c64/examples/little_demo.rs)**: a demo in three parts with `c64::demo`: colour bars while the sunset loads, the sunset, which fades to black, and the end, on the beat of the music. |
 | ![chart](c64-gfx/examples/chart.png) | **[chart](c64-gfx/examples/chart.rs)**: a chart with numbers and names: lines, bars and text on a picture. |
 | ![cube](c64-gfx/examples/cube.png) | **[cube](c64-gfx/examples/cube.rs)**: a cube turns in space, without flicker. |
 | ![sea](c64-gfx/examples/sea.png) | **[sea](c64-gfx/examples/sea.rs)**: hundreds of waves move, and only one character changes. |
@@ -485,7 +496,7 @@ something in each: another colour, another speed, another tune.
 
 | Crate | What it does |
 |---|---|
-| [`c64`](c64/src/lib.rs) | The one to use. Program start, text on the screen, the error screen; all others are in it. |
+| [`c64`](c64/src/lib.rs) | The one to use. Program start, text on the screen, the error screen, demos of several parts (`demo`); all others are in it. |
 | [`c64-sys`](c64-sys/src/lib.rs) | The chips: graphics (`vic`), sound (`sid`), timers and ports (`cia`), the processor (`cpu`). |
 | [`c64-mem`](c64-mem/src/lib.rs) | Memory: which part is free, own characters and sprites, switching off the built-in ROMs. |
 | [`c64-irq`](c64-irq/src/lib.rs) | Interrupts: functions the C64 calls at a line of the picture or many times per second. |

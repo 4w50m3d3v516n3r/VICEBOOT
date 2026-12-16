@@ -34,6 +34,7 @@ c64_irq_cur:    .zero 2
         .globl  c64_nmi_stack, c64_nmi_stack_top
         .globl  c64_irq_tick_vec, c64_background_vec, c64_background_next
         .globl  c64_background_busy
+        .globl  c64_irq_frames
 ; Vectors for `jmp (...)` first, at even addresses: with a vector at $xxFF the 6502
 ; takes the high byte from $xx00 (this happened: ADR 0042).
         .p2align 1
@@ -48,11 +49,13 @@ c64_irq_first:  .zero 2         ; the table's first entry
 c64_irq_count:  .zero 1         ; its number of entries
 c64_irq_left:   .zero 1         ; entries left in this frame, with c64_irq_ptr's
 c64_irq_chain:  .zero 1         ; not 0: go on to the KERNAL's handler
+c64_irq_frames: .zero 2         ; rounds of the raster table: frames (irq::frames)
 c64_irq_compare8: .zero 1       ; bit 7: bit 8 of the compare line
 c64_irq_cia:    .zero 1         ; $DC0D as the last interrupt found it
 c64_irq_tick:   .zero 1         ; 1: timer A's interrupts go on to the KERNAL
 c64_irq_other_vec: .zero 2      ; the Rust function for the other sources
 irq_flags:      .zero 1         ; the entry's flags (Rust: STABLE, DIRECT)
+not_raster:     .zero 1         ; 1 while another source than a raster entry is handled
 c64_irq_stack:  .zero 256
 c64_irq_stack_top:
 c64_nmi_config: .zero 1         ; $01 bits 0-2 while it runs
@@ -125,6 +128,8 @@ c64_irq_entry_kernal:
         sta     c64_irq_vec+1   ; 4
         lda     #0              ; 2
         sta     irq_flags       ; 4
+        lda     #1              ; 2
+        sta     not_raster      ; 4  for .Lreturn: no frame to count
         jmp     .Lcall          ; 3
 
 ; Raster: note the handler, program the next line, then call the handler. While a direct routine
@@ -195,6 +200,21 @@ c64_irq_raster:
         jsr     .Ljump          ; 6
 .Lreturn:
         RESTORE_RC              ; 140
+; After the table's last entry a frame is over (irq::frames). Counted here, after the handler, so that it delays
+; no entry: 14 cycles for an entry, 6 to 11 more for the last; 12 after another source.
+        lda     not_raster      ; 4
+        bne     .Lother         ; 2
+        lda     c64_irq_left    ; 4
+        cmp     c64_irq_count   ; 4
+        bne     .Lcounted       ; 3/2  not the last entry: the table goes on
+        inc     c64_irq_frames  ; 6
+        bne     .Lcounted       ; 3/2
+        inc     c64_irq_frames+1 ; 6
+        jmp     .Lcounted       ; 3
+.Lother:
+        lda     #0              ; 2
+        sta     not_raster      ; 4
+.Lcounted:
         lda     c64_irq_chain   ; 4
         bne     .Lchain         ; 2
 .Lexit:
@@ -253,7 +273,7 @@ c64_background_entry:
 c64_irq_next:
         lda     c64_irq_left    ; 4
         cmp     c64_irq_count   ; 4
-        beq     .Lout           ; 2  the next one is the first of the next picture
+        beq     .Lframe         ; 2  the next one is the first of the next picture
         ldy     #1              ; 2
         lda     (c64_irq_ptr),y ; 5
         and     #2              ; 2
@@ -285,6 +305,11 @@ c64_irq_next:
         bcs     .Lout           ; 2
 .Lagain:
         jmp     .Lraster        ; 3
+; The table's last entry was a direct one: a frame is over (irq::frames). 9 cycles, 14 once in 256.
+.Lframe:
+        inc     c64_irq_frames  ; 6
+        bne     .Lout           ; 3/2
+        inc     c64_irq_frames+1 ; 6
 .Lout:  pla                     ; 4
         tay                     ; 2
         pla                     ; 4

@@ -41,6 +41,7 @@
 //! | draw characters of your own | [`shape`] |
 //! | load quickly while music plays and the screen moves (demos, games) | [`loader`] |
 //! | sprites in the border, and the other tricks of demos | [`fx`] |
+//! | a demo: parts one after another, on the beat of the music, the next one loading meanwhile | [`demo`] |
 //! | pack data, so that it needs less memory and disk | [`crunch`] |
 //! | pack a picture of few colours in a simple way | [`rle`] |
 //! | do something at an exact line of the screen, or many times per second | [`irq`] |
@@ -72,6 +73,7 @@
 
 #![no_std]
 
+pub mod demo;
 pub mod joystick;
 pub mod screen;
 
@@ -114,7 +116,7 @@ pub use c64lib_text::tiles;
 ///
 /// - the modules [`vic`] (picture), [`sid`] (the sound chip), [`cia`] (timers, joystick lines),
 ///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
-///   [`drive`] (directories and more from disk drives), [`data`] (databases), [`loader`] (fast loading while interrupts run), [`crunch`] (packed data), [`fx`] (demo effects), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
+///   [`drive`] (directories and more from disk drives), [`data`] (databases), [`loader`] (fast loading while interrupts run), [`crunch`] (packed data), [`fx`] (demo effects), [`demo`] (parts of a demo, with [`Until`](demo::Until)), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
 ///   pictures), [`tiles`] (scrolling maps), [`copper`] (colours at chosen lines), [`gfx`] (pictures, drawing, sprites and characters),
 ///   [`sound`] (tunes and sound effects that play by themselves), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
@@ -130,13 +132,14 @@ pub use c64lib_text::tiles;
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
 /// - the macros [`print!`], [`println!`] [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page).
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, copper, crunch, data, disk, drive, file, fx, gfx, irq, joystick, kernal, keyboard, loader, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
+    pub use crate::{cia, clock, color_ram, copper, crunch, data, demo, disk, drive, file, fx, gfx, irq, joystick, kernal, keyboard, loader, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
     pub use crate::{breakpoint, print, println};
     pub use c64_crunch::Packed;
     pub use c64_data::{Database, Date, Id, Money, Text};
     pub use c64_gfx::{Actor, Canvas, Characters, Pen, Picture, Shapes};
     pub use c64_irq::Raster;
     pub use c64_loader::Loader;
+    pub use crate::demo::Until;
     pub use c64_sound::{Effect, Instrument, Note, Part, SidTune, Tune, Wave, notes};
     pub use c64_kernal::file::File;
     pub use c64_kernal::keyboard::Key;

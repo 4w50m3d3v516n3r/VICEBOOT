@@ -860,9 +860,25 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     of 22 in 12 × 12). Found on the way: passing a pointer from a Rust method to asm costs 100 cycles, Rust's
     `min`/`max` 185 for a box; my first count for a point was 5 too high. Corrected: Codebase64 has an
     article on lines (ADR 0073 had said it hadn't). Not tested: a real C64.
-  - [ ] Still open in S8 (SPEC §6 list), in this order: **S8k** the demo
-    framework (parts, transitions, loader calls, music timing) and the acceptance demo's parts (raster bars and colour
-    splits exist: `c64lib-copper64`, `irq::Raster::stable`).
+  - [x] **S8k the demo framework** (2026-12-16, ADR 0074, `docs/effects/demo.md`): `c64::demo` with Spindle's
+    lifecycle (lft's manual read): `Part` (`prepare` while the part before shows, `start` with interrupts blocked,
+    `run`, `fade` until true, `stop`), `Until` (`Space`, `Frames`, `Music`, `Done`), `Step`, `run(steps, loader)`,
+    transitions `darker` (Pepto's brightness table, checked) and `Blank`; new clocks `irq::frames` (counted after
+    the handler of a table's last entry: counted before it, the 9 cycles made the last entry late, `fx_sides` failed
+    and five example pictures moved) and `sound::music_time` (12 cycles a play call), both read without `sei`.
+    `music_box`'s picture taken again: its count (353 → 346) moves with the code's places, whichever of the changes
+    is in (three variants, three counts; the new code doesn't run there). Also taken again: `stable_split` (its
+    trembling lines of `Raster::new`; the stable ones the same), `stopwatch` (one hundredth: its CIA handler starts a
+    little later), the demo template (an edge of its ordinary raster bars). Test
+    `loader_demo` (three machines, 7 tests): the order of the steps, `Frames(10)` 10 frames, 50 frames counted as
+    50 and 7 while the program is busy, 100 moments of a PAL tune within 300 cycles of 2 s, `Until::Music` on time,
+    space (pressed by CIA 1 itself) only after it was let go, a file loaded in `prepare` while the first part's
+    interrupts ran, `Blank`. Example `little_demo` (bars while the sunset loads, the sunset fading to black, the
+    end, on the music's beat; looked at in five pictures). Found on the way: reading the raster line's two
+    registers once each gave a false frame at line 256; the example first didn't fit (43 KB of program, a 10 KB
+    buffer, a tune at $A000): the sunset now comes as two files, its dots straight to $E000, the tune at $BC00;
+    xtask's example disks can hold parts of a file (`DISK_PARTS`). Not tested: a real C64; nobody has listened.
+    The acceptance demo itself (stable raster, multiplexer, open borders, FLI with the loader, music) is S9.
 - [ ] **S9 Acceptance**: demo, game skeleton, business app built with one command each, deployed
   over the network to VICEBOOT in QEMU; owner check on a real PC. Then STOP for owner review.
 
