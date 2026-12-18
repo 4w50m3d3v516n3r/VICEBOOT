@@ -998,7 +998,8 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   at step 77), passes with it. Sweep like theirs, today's code, 48 placements of data on the runner's disks: 2 fail
   without the cure (pads 5, 6), 48 of 48 pass with it. Costs: in `iec_records_many` 753 → 823 ms per read, 1033 →
   1101 ms per write on average (half the steps with another file open). xtask: `C64RS_PRG=<file>` (run someone
-  else's build instead of ours), `C64RS_VICE=<options>` (e.g. a monitor script).
+  else's build instead of ours), `C64RS_VICE=<options>` (e.g. a monitor script). Checked independently by
+  rust-mos-sync's author on b253b34: their sweep (their builds, our judge) 48 of 48, before 41 of 48.
 
 ## Input check against SPEC §1 (2026-11-30)
 
