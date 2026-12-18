@@ -402,7 +402,27 @@ real C64 yet.
     quiet. It worked too, but took 7 % more time and 1.2 KB more, which was too much for the biggest programs.
   - *Tested*: `iec_records_decimal`, with a copy of the ROM that makes the mistake about 100 times as often: 6 of 30 blocks lost
     without a cure, 12 with my first one, none now.
-  - Normal files shouldn't be affected: their next block waits for the job and repeats it (`watjob`, `recov`). *Read* only.
+  - Normal files don't lose a block that way: their next block waits for the job and repeats it (`watjob`, `recov`). *Read*.
+    **But until then, the buffer is locked**, and that hits a card index open beside them (next entry).
+- **A card index beside another file can get "70, no channel" from a job that went wrong.** A 1541 has four buffers for
+  files; a relative file takes three, a normal file the fourth, and they lend each other their second one (`stlbuf` in
+  `tst3.s`). Since ROM 901229-05 (`ptch54`), the drive no longer lends a buffer whose last job ended with an error, and
+  then has none for the relative file: `dblbuf` ends with error 70. When the other file's block is still being written
+  while the drive answers us, decimal mode (entry above) makes exactly such errors: the write's verify (`$A0`, made by
+  the controller itself in `lcc.wrt.s`) doesn't find its header, error 2. **The 70 can even be lost**: the cure for the
+  bug of relative files sends two `P` commands, and only the message of the second is read. *Happened*: rust-mos-sync's
+  author saw `iec_records_many` fail in 7 of 48 code placements (every function at the same address, only data moved:
+  timing); VICE's log of the drive (`trace store 8:$0000 $0004`, `trace exec 8:cf76`, `trace store 8:02d5 02d6` for the
+  messages) showed: `LOG`'s block written from buffer 2 at cycle 107.65 M, its verify running while our `P 42` was
+  answered, error 2 at 108.96 M, error 70 at 109.84 M, then `P 19`'s "00", then 70 for writing card 19.
+  - The cure, in `Records::go_to`: while another file is open in the drive, it lets the drive finish or repeat every
+    block that is being written (the same 26 bytes of `M-E` as above) before each card. *Tested*:
+    `iec_records_decimal_other` (the ROM with 100 times the mistake, and a file written beside): without it, "70" at
+    step 77; with it, passes. And their sweep, today's code: 2 of 48 placements of data fail without it, none with it.
+    Costs: 753 → 823 ms per read and 1033 → 1101 ms per write in `iec_records_many`, on average (*measured*; half of
+    its steps have another file open). Cheaper would be to cure only after a 70, but the 70 of the first `P` is lost.
+  - The 70 the other way round, for the normal file, is still possible if one of the card index's own reads went wrong
+    and that file's block fills before the next card: `File::write` would report it. Not seen.
 - **A test with a drive or another chip always sees the same timing**: the emulator starts the same way each time. Random
   pauses between the steps, and many different runs, find what one run can't: 18 errors in 18,000 steps. *Happened* with
   the errors above; the random test without pauses had missed them. The easiest way: the same program with other

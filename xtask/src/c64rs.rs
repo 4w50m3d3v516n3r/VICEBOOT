@@ -205,7 +205,7 @@ pub struct Run {
     pub disks: Vec<Vec<u8>>,
 }
 
-/// A copy of the 1541's ROM with its mistake 100 times as often (docs/c64-notes.md, "decimal mode"), for `iec_records_decimal`:
+/// A copy of the 1541's ROM with its mistake 100 times as often (docs/c64-notes.md, "decimal mode"), for the programs named `iec_records_decimal*`:
 /// when it makes a message, it stays in decimal mode for 1,300 cycles more. All else is the same. The copy is only for this PC.
 fn often_decimal(rom: &[u8]) -> R<Vec<u8>> {
     const BASE: usize = 0xC000;
@@ -321,8 +321,8 @@ pub fn run_with(vice: &Vice, prg: &Path, name: &str, video: &[&str]) -> R<Run> {
     let sid = dir.join(format!("{name}.sid"));
     let _ = std::fs::remove_file(&sid);
     let (disks, mut disk_args) = disks(name, &dir)?;
-    if name == "iec_records_decimal" {
-        let (from, to) = (sys.join("DRIVES/dos1541-325302-01+901229-05.bin"), dir.join("often-decimal.bin"));
+    if name.starts_with("iec_records_decimal") {
+        let (from, to) = (sys.join("DRIVES/dos1541-325302-01+901229-05.bin"), dir.join(format!("{name}-often-decimal.bin")));
         let rom = std::fs::read(&from).map_err(|e| format!("{}: {e}", from.display()))?;
         std::fs::write(&to, often_decimal(&rom)?).map_err(|e| format!("{}: {e}", to.display()))?;
         disk_args.extend(["-dos1541".into(), to.display().to_string()]);
@@ -338,6 +338,9 @@ pub fn run_with(vice: &Vice, prg: &Path, name: &str, video: &[&str]) -> R<Run> {
         .args(["-limitcycles", limit_cycles(name)])
         .args(video)
         .args(&disk_args)
+        // `C64RS_VICE=<options>`: more for x64sc, such as `-moncommands <file>` with `trace exec 8:<address>`: watching
+        // without stopping keeps every timing.
+        .args(std::env::var("C64RS_VICE").unwrap_or_default().split_whitespace())
         .arg("-directory")
         .arg(sys)
         .args(["-autostartprgmode", "1", "-autostart"])
@@ -541,6 +544,12 @@ pub fn suite(results: &mut Results) {
     };
     let mut jobs: Vec<(String, String, PathBuf, &[&str])> = Vec::new();
     for (n, prg) in built.into_iter().filter(|(n, _)| names.contains(n)) {
+        // `C64RS_PRG=<file>`: a build from elsewhere, with its `.elf` beside it, runs instead of ours when its name is
+        // the program's, on the same disks and machines (someone else's failing build, reproduced).
+        let prg = match std::env::var_os("C64RS_PRG").map(PathBuf::from) {
+            Some(p) if p.file_stem().is_some_and(|s| s == n.as_str()) => p,
+            _ => prg,
+        };
         for (suffix, video) in machines(&n) {
             jobs.push((format!("{n}{suffix}"), n.clone(), prg.clone(), video));
         }

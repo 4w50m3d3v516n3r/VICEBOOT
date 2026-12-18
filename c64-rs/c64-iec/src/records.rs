@@ -59,7 +59,8 @@ const SETTLE: [u8; 31] = [
 /// - **Write the last card first** if you know how many there will be. The drive makes all cards up to it at once; that takes
 ///   a while, but then the room is yours, and each new card is fast.
 /// - **The file grows only while nothing else is open** in the same drive. Otherwise `write` gives
-///   [`Error::TooManyFiles`] for a card behind the last one, and changes nothing.
+///   [`Error::TooManyFiles`] for a card behind the last one, and changes nothing. Each card takes a bit longer then: the
+///   drive first finishes the other file's blocks, because a 1541 can get stuck otherwise.
 /// - **Open it first**, before any other file in the same drive: it needs three of a 1541's four buffers. Otherwise you
 ///   get [`Error::TooManyFiles`]. One normal file, a [`Directory`](crate::Directory) or [`Sectors`](crate::Sectors) fit
 ///   beside it, a second card index doesn't. With two drives, each can have its own.
@@ -238,8 +239,8 @@ impl Records {
         self.go_to(number)
     }
 
-    /// Waits until the last block is on the disk, and helps if it isn't. A 1541 doesn't care for that by itself, and two
-    /// things can go wrong (docs/c64-notes.md):
+    /// Waits until every block that is being written, also of other files in the drive, is on the disk, and helps if it
+    /// isn't. A 1541 doesn't care for that by itself, and two things can go wrong (docs/c64-notes.md):
     ///
     /// - If the next card needs the same block, the drive may read it before it has written it, and gives what was there.
     /// - Each command makes the drive calculate in decimal mode for some cycles. If its disk controller gets its turn just
@@ -260,6 +261,13 @@ impl Records {
     /// `false`: there is no such card yet.
     fn go_to(&mut self, number: u16) -> Result<bool, Error> {
         assert!(number >= 1, "Records: the first card has the number 1");
+        // Another file in this drive: its last block may still be on its way to the disk. If the drive makes our message
+        // meanwhile, the job can end with an error (decimal mode, see `settle`), and the drive won't lend that buffer any
+        // more. We need it, though, and would get "70, no channel" (docs/c64-notes.md). So the drive finishes, or repeats,
+        // that block first.
+        if self.waits && open_in(self.file.place().0) > 1 {
+            self.settle()?;
+        }
         // The bug for which relative files are known (docs/c64-notes.md). The drive has two blocks in its memory, and
         // thinks that the second one follows the first. That is wrong when it has gone from a changed block to the next: then
         // it gives and changes wrong cards. Going back to the last card makes it load both again.

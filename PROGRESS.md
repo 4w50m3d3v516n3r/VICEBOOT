@@ -988,14 +988,17 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   which flips between two states with the code's timing; each looked at). Second quick suite: **365/365**. xtask:
   `C64RS_SEED=<n>` runs the test programs with another `-seed`. On Windows: mos.4 installs and `cargo c64 build`
   works (153 s with the download). Committed (a11939b). **Full suite 2026-12-18: 505 passed, 0 failed.**
-- [!] **`iec_records_many`: "too many files are open"**, seen by rust-mos-sync's author (2026-12-18) on HEAD 03acaf6
-  in 16 of 48 code placements with mos.4, and with 1 or 2 NOPs in `card()` without it: `Records::write` got status 50
-  ("record not present") for card 90, which step 65 had written (the file grew then; `LOG` was opened after it).
-  Timing between our commands and the drive, not the compiler. **Not reproduced here** with the current code: 24
-  seeds (`C64RS_SEED`), 48 placements (NOPs in `.init.999`, everything behind them moves) and 48 delays in `card()`
-  (0-47 rounds of a loop), each on a fresh disk: 120 runs, all passed. Next: one of their failing `.prg` files and
-  the disk it ran on, to trace the drive (`trace store`, as for the decimal-mode bug). Guess, not checked: the
-  growth to card 90 is not completely on the disk when `LOG` takes a buffer.
+- [x] **`iec_records_many`: "too many files are open"** (2026-12-18), seen by rust-mos-sync's author on 03acaf6 in 7
+  of 48 placements of data (their builds in `E:\rms\c64-repro`; pad6 fails every time on our runner, pad5 passes).
+  Not a compiler error and not status 50: the drive said **70, "no channel"**. Its traced cause: the other file's
+  block was still being written (its verify) while the drive answered our `P`; decimal mode made that job end with
+  error 2, and a 1541 doesn't lend a buffer whose job went wrong (`stlbuf`, `ptch54`), so the relative file got none
+  (docs/c64-notes.md). Cure in `Records::go_to`: with another file open, the drive finishes that file's blocks first
+  (`SETTLE`). New test `iec_records_decimal_other` (ROM with 100 times the mistake): fails without the cure ("70"
+  at step 77), passes with it. Sweep like theirs, today's code, 48 placements of data on the runner's disks: 2 fail
+  without the cure (pads 5, 6), 48 of 48 pass with it. Costs: in `iec_records_many` 753 → 823 ms per read, 1033 →
+  1101 ms per write on average (half the steps with another file open). xtask: `C64RS_PRG=<file>` (run someone
+  else's build instead of ours), `C64RS_VICE=<options>` (e.g. a monitor script).
 
 ## Input check against SPEC §1 (2026-11-30)
 
