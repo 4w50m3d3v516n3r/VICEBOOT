@@ -302,6 +302,16 @@ pub fn compiler_check(prg: &Path) -> R<()> {
     cargo_c64::check::problem(&cargo_c64::check::stack_pointer(&parsed, &bytes)).map_or(Ok(()), Err)
 }
 
+/// `C64RS_SEED=<n>`: VICE's `-seed` for the test programs instead of 1. It changes VICE's delay before a program
+/// starts, and with it every timing between the C64 and its drives: a sweep over seeds finds what depends on it
+/// (docs/c64-notes.md, "A test with a drive or another chip always sees the same timing").
+fn with_seed(mut args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    if let (Ok(seed), Some(i)) = (std::env::var("C64RS_SEED"), args.iter().position(|a| a == "-seed")) {
+        args[i + 1] = seed.into();
+    }
+    args
+}
+
 pub fn run_with(vice: &Vice, prg: &Path, name: &str, video: &[&str]) -> R<Run> {
     compiler_check(prg)?;
     let (x64sc, sys) = (&vice.x64sc, &vice.sys);
@@ -324,7 +334,7 @@ pub fn run_with(vice: &Vice, prg: &Path, name: &str, video: &[&str]) -> R<Run> {
         .env_clear()
         .env("HOME", &home)
         .arg("-default")
-        .args(reporting(x64sc, &sid)?)
+        .args(with_seed(reporting(x64sc, &sid)?))
         .args(["-limitcycles", limit_cycles(name)])
         .args(video)
         .args(&disk_args)

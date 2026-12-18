@@ -979,6 +979,23 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   `~/.cache/viceboot/mos/{rust,llvm-mos}`. On 2026-12-16 23:14 someone ran `cargo fmt` over cargo-c64, xtask and
   shared (rustfmt defaults, not our style); undone after checking it was only formatting (backup in the session's
   scratchpad).
+- [~] **Release v1.100.1-mos.4** (2026-12-18, ADR 0076 addendum 1): one more LLVM patch (values before a loop no
+  longer pinned to A/X/Y). Pinned in `toolchain.rs` (SHA-256 as in the release's `.sha256` files = GitHub's digests),
+  installed in WSL. First quick suite: 355/365; the 10: `fx_afli` (a bug of ours: `fli.s`'s `beq` crossed a page,
+  line 52 without FLI; cured so that placement can't matter, trace: writes in cycles 10 and 13; all of c64-fx/c64-irq
+  checked), `fx_sides` (its "on time" limit counted the line of a read 12 cycles into the handler, start measured
+  at line 246, cycle 37-51 with mos.2 and mos.4: limit 7), pictures that move (5 examples, the `demo` template,
+  which flips between two states with the code's timing; each looked at). Second quick suite: **365/365**. xtask:
+  `C64RS_SEED=<n>` runs the test programs with another `-seed`. On Windows: mos.4 installs and `cargo c64 build`
+  works (153 s with the download). Committed; full suite next.
+- [!] **`iec_records_many`: "too many files are open"**, seen by rust-mos-sync's author (2026-12-18) on HEAD 03acaf6
+  in 16 of 48 code placements with mos.4, and with 1 or 2 NOPs in `card()` without it: `Records::write` got status 50
+  ("record not present") for card 90, which step 65 had written (the file grew then; `LOG` was opened after it).
+  Timing between our commands and the drive, not the compiler. **Not reproduced here** with the current code: 24
+  seeds (`C64RS_SEED`), 48 placements (NOPs in `.init.999`, everything behind them moves) and 48 delays in `card()`
+  (0-47 rounds of a loop), each on a fresh disk: 120 runs, all passed. Next: one of their failing `.prg` files and
+  the disk it ran on, to trace the drive (`trace store`, as for the decimal-mode bug). Guess, not checked: the
+  growth to card 90 is not completely on the disk when `LOG` takes a buffer.
 
 ## Input check against SPEC §1 (2026-11-30)
 

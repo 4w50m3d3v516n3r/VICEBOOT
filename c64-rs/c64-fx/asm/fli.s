@@ -89,6 +89,8 @@ c64_fx_fli_late: .zero 1                ; pictures in which the interrupt came t
 4:      dex                             ; 2
         bne     1b                      ; 3  58 per block on NTSC, 57 on the old NTSC
         jmp     .Lend
+.Llate: inc     c64_fx_fli_late         ;    late: this picture without FLI
+        jmp     .Lend
 
 ; A direct entry for line 51 (c64-irq/asm/beam.s).
 c64_fx_fli:
@@ -101,15 +103,15 @@ c64_fx_fli:
         jsr     c64_beam_wait           ;    back in cycle N - 9 of line 50
         lda     $d012                   ; 4  read in N - 6
         cmp     #FIRST-1                ; 2
-        beq     .Lfirst                 ; 3  ends in cycle N - 1
-        inc     c64_fx_fli_late         ;    late: this picture without FLI
-        jmp     .Lend
+        ; Not taken when on time: 2 cycles wherever the linker puts this. A taken `beq` here crossed a page in
+        ; some programs (4 cycles instead of 3): line 52 then missed its FLI (docs/c64-notes.md).
+        bne     .Llate                  ; 2  ends in cycle N - 2
 ; Line 51, an ordinary bad line: its background and screen 0 before the VIC reads the colours (14 on).
 .Lfirst:
         lda     #0                      ; 2  c64_fx_fli_colors
-        sta     $d021                   ; 4  cycle 5: still the left border
+        sta     $d021                   ; 4  cycle 4: still the left border
         lda     #$08                    ; 2  screen 0
-        sta     $d018                   ; 4  cycle 11; the next read waits for cycle 54
+        sta     $d018                   ; 4  cycle 10, before the VIC takes the bus (11); the next read waits for cycle 54
 .Lblocks:
         .irp    l,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99
         LINE    \l

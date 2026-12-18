@@ -70,8 +70,10 @@ fn band() {
     let (calls, latest, late) = run(&BAND);
     c64_test::log!("up to {latest} lines after 240 ");
     assert!((29..=31).contains(&calls), "the entry at line 240 in every picture");
-    // Raster::new starts 4 to 5 lines late (c64-irq).
-    assert!(latest <= 6, "on time");
+    // Raster::new starts 4 to 5 lines late (c64-irq); here, with sprites in those lines, at line 246, cycle 37 to 51
+    // (VICE trace; Rust 1.100, mos.2 and mos.4), and `at_240` reads $D012 12 cycles later: 6, or 7 at the end of
+    // the line. A band that reached line 240 would make it later still.
+    assert!(latest <= 7, "on time");
     assert_eq!(late, 0, "never late");
     // The band ends with line 234, 235 shows the background, the rows go on from 236.
     assert_eq!(scroll_y(), 236 % 8, "the rows after the band");
@@ -81,7 +83,7 @@ fn second_line() {
     sprites();
     let (calls, latest, late) = run(&SECOND_LINE);
     assert!((29..=31).contains(&calls), "the entry at line 240 in every picture");
-    assert!(latest <= 6, "on time");
+    assert!(latest <= 7, "on time");
     assert_eq!(late, 0, "not late: it does nothing");
     assert_eq!(scroll_y(), 3, "the scrolling as it was");
 }
@@ -89,9 +91,9 @@ fn second_line() {
 fn late() {
     sprites();
     let (calls, latest, late) = run(&LATE);
-    c64_test::log!("{late} pictures late ");
+    c64_test::log!("{late} pictures late, up to {latest} lines after 240 ");
     assert!((29..=31).contains(&calls), "the entry at line 240 in every picture");
-    assert!(latest <= 6, "on time");
+    assert!(latest <= 7, "on time");
     assert!((29..=31).contains(&late), "late in every picture");
     assert_eq!(scroll_y(), 3, "the scrolling as it was");
 }

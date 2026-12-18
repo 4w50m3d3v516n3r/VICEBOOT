@@ -406,7 +406,11 @@ real C64 yet.
 - **A test with a drive or another chip always sees the same timing**: the emulator starts the same way each time. Random
   pauses between the steps, and many different runs, find what one run can't: 18 errors in 18,000 steps. *Happened* with
   the errors above; the random test without pauses had missed them. The easiest way: the same program with other
-  values of `-seed`, which changes VICE's delay before a program starts.
+  values of `-seed`, which changes VICE's delay before a program starts (`C64RS_SEED=<n> cargo xtask test qemu --only
+  c64rs-<name>`). Two more ways, tried on `iec_records_many` (2026-12-18): move all code with NOPs in `.init.999` (the
+  start-up pieces run straight through, then `.text` begins; a `#[used] #[unsafe(link_section = ".init.999")]` static
+  of 0xEA bytes, since the target has no inline assembly), and a loop of N rounds in a function between two drive
+  commands. Over seeds the C64's times in ms barely change (7 different logs of 24); the loop moves them most.
 - **A test for an error has to fail without the cure.** Five tests for the error above didn't, although each seemed to aim
   at it. Only a list of all 18 cases showed what they have in common (15 of them: the last block of a track). *Happened*.
 - **A program that is too big doesn't always say so.** The linker only knows that it ends below `$CC00`. Two databases of 47 KB
@@ -469,7 +473,15 @@ real C64 yet.
   entries vary by 5 to 25 cycles in `irq_stable`.
 - **A taken branch across a page costs a cycle more.** Put timed loops and clock
   slides inside one page with `.p2align`, and look at the disassembly.
-  *Known*; done for all timed code.
+  *Known*. **Not only loops**: in `fli.s` a single `beq` after `c64_beam_wait` ("3 cycles") crossed a page in some
+  programs, because where a routine lies depends on the size of the Rust code before it. Then `sta $d018` reached
+  cycle 11 with a read, the VIC took the bus for line 51's bad line, and line 52's block wrote `$d011` in cycle 14
+  instead of 13: no FLI in line 52 (`fx_afli`'s picture, 2026-12-18, after a compiler update moved the code). The
+  cure without bytes: let the timed way go through the branch **not taken** (2 cycles, wherever it lies), the rare
+  way jumps. Between a point that synchronizes (the beam wait, a bad line, a slide on the stable timer) and a write
+  that must come in one cycle, no taken branch may count, unless its section is aligned. Checked for all of
+  `c64-fx` and `c64-irq` on that day: the others have windows (polls) or synchronize again (`sides.s`'s slides).
+  *Measured* (VICE trace: `sta $d018` writes in cycle 10, line 52's `$d011` in 13).
 - **A poll loop of L cycles sees an event 0 to L − 1 cycles late.** L samples whose
   distance, modulo L, is constant and shares no factor with L see every case
   once. L = 7 is a prime, so nearly every distance works. *Tested* (ADR 0041).

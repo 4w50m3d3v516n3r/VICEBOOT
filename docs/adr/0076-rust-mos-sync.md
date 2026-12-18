@@ -81,3 +81,20 @@ released for Linux and, since 2026-12-16, for Windows (`x86_64-pc-windows-msvc`)
 - Rust 1.100 can show new warnings in users' code (the two lints above).
 - A new release of rust-mos-sync means: new hashes in `toolchain.rs`, the full suite (`cargo xtask test qemu`), and a
   build on Windows.
+
+## Addendum 1 (2026-12-18): release v1.100.1-mos.4
+
+rust-mos-sync's next release has the same Rust tree and llvm-mos SDK, and one more LLVM patch (0005): values defined
+before a loop are no longer held in A, X or Y for the whole loop (`-C llvm-args=-mos-widen-loop-regs=false` switches
+it off). Its author measured 2,990 bytes less over the 140 test programs and `sys_mem` 8 % faster. We follow it:
+`toolchain.rs` pins its two archives (SHA-256 from the release's `.sha256` files, the same as GitHub's digests).
+
+What it found here was ours, not the compiler's. The code moved, and two things that depended on where code lies
+showed up:
+
+- `fx_afli`'s picture: a `beq` in `fli.s` crossed a page (4 cycles instead of 3), and line 52 lost its FLI. Cured in
+  the assembly so that it can't depend on placement any more (docs/c64-notes.md, "A taken branch across a page").
+- `fx_sides`: its limit for "on time" (6 lines) counted the line of a read 12 cycles into the handler; the handler
+  starts in line 246, cycle 37 to 51, with mos.2 as with mos.4. The limit is 7 now, with the measurement beside it.
+
+And the pictures of things that move, as with every compiler change.

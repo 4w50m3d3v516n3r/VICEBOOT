@@ -86,7 +86,7 @@ c64_fx_open_borders:
         jsr     c64_beam_wait           ;    back in cycle N - 9 of line 248, or of a later line
         lda     $d012                   ; 4  read in N - 6
         cmp     #248                    ; 2
-        beq     2f                      ; 3
+        beq     2f                      ; 3  (4 across a page: the write below then comes in cycle 1, still early in line 249)
         jmp     c64_irq_next            ;    late: this picture keeps its border
 2:      stx     $d011                   ; 4  writes in cycle 0 of line 249
 .Lcount:
