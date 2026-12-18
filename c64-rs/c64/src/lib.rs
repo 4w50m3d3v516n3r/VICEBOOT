@@ -185,6 +185,29 @@ pub mod prelude {
 /// The program then has 4 KB less ([`mem::stack_top`] says where the stack begins); `cargo c64 build`
 /// counts with it.
 ///
+/// # A smaller stack, for a program that doesn't fit
+///
+/// Below the stack's top, 1 KB stays free for the stack ([`mem::STACK_RESERVE`]). A program whose
+/// functions need less can say so, and has the rest for itself. `cargo c64 build` shows how deep the
+/// stack can get (`Stack: up to N bytes deep`), and with this setting it refuses a program that
+/// could go deeper:
+///
+/// ```ignore
+/// # #![no_std]
+/// # #![no_main]
+/// c64::main!(start, stack_reserve = 768);
+/// # fn start() {}
+/// ```
+///
+/// Both together, the top first:
+///
+/// ```ignore
+/// # #![no_std]
+/// # #![no_main]
+/// c64::main!(start, stack_top = 0xC000, stack_reserve = 768);
+/// # fn start() {}
+/// ```
+///
 /// # When something goes wrong
 ///
 /// If the program panics, it stops: sound off, sprites off, red border, and the
@@ -194,8 +217,17 @@ pub mod prelude {
 /// `error_screen` shows it.
 #[macro_export]
 macro_rules! main {
-    ($start:path, stack_top = $top:expr) => {
+    // The stack's room, and a copy for `cargo c64 build` (its check and its report).
+    (@reserve $bytes:expr) => {
+        const RESERVE: u16 = $bytes;
+        const _: () = assert!(RESERVE >= 256 && RESERVE <= 4096, "c64::main!: stack_reserve must be 256 to 4096 bytes");
+        #[used]
+        #[unsafe(export_name = "c64_stack_reserve")]
+        static C64_STACK_RESERVE: u16 = RESERVE;
+    };
+    (@top $start:path, $top:expr, { $($items:tt)* }, $before:expr) => {
         const _: () = {
+            $($items)*
             const TOP: u16 = $top;
             const _: () = assert!(TOP >= 0xC000 && TOP <= 0xD000 && TOP % 0x100 == 0, "c64::main!: the stack's top must be $C000 to $D000, at the start of a page");
             // For `cargo c64 build`: where the stack begins (its analysis and its report).
@@ -203,6 +235,7 @@ macro_rules! main {
             #[unsafe(export_name = "c64_stack_top")]
             static C64_STACK_TOP: u16 = TOP;
             extern "C" fn c64_body() {
+                $before;
                 $crate::run($start);
             }
             #[unsafe(export_name = "main")]
@@ -217,6 +250,27 @@ macro_rules! main {
                 $crate::stop_with(info)
             }
         };
+    };
+    ($start:path, stack_reserve = $bytes:expr) => {
+        const _: () = {
+            $crate::main!(@reserve $bytes);
+            #[unsafe(export_name = "main")]
+            extern "C" fn c64_main() -> i16 {
+                $crate::mem::set_stack_reserve(RESERVE);
+                $crate::run($start);
+                0
+            }
+            #[panic_handler]
+            fn c64_panic(info: &core::panic::PanicInfo) -> ! {
+                $crate::stop_with(info)
+            }
+        };
+    };
+    ($start:path, stack_top = $top:expr, stack_reserve = $bytes:expr) => {
+        $crate::main!(@top $start, $top, { $crate::main!(@reserve $bytes); }, $crate::mem::set_stack_reserve(RESERVE));
+    };
+    ($start:path, stack_top = $top:expr) => {
+        $crate::main!(@top $start, $top, {}, ());
     };
     ($start:path) => {
         const _: () = {
@@ -259,7 +313,7 @@ pub fn breakpoint() {
 /// The program between start-up and BASIC; called by [`main!`].
 #[doc(hidden)]
 pub fn run(start: fn()) {
-    assert!(mem::program_end() < mem::stack_top() - mem::STACK_RESERVE, "the program is too big: it must end 1 KB below the stack's top ($CC00)");
+    assert!(mem::program_end() < mem::stack_top() - mem::stack_reserve(), "the program is too big: it reaches into the stack's room (1 KB below its top, or c64::main!'s stack_reserve)");
     start();
     mem::run_exit_hook();
     let own_screen = mem::VideoLayout::current().screen() != mem::VideoLayout::START.screen();

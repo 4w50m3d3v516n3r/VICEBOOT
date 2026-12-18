@@ -86,15 +86,18 @@ extern "C" fn count() {
 
 static RASTERS: [Raster; 2] = [Raster::new(50, count), Raster::new(200, count)];
 
-/// Unpacked to the screen, with interrupts all the time: they use the same zero page registers.
+/// Unpacked to the screen, with interrupts all the time: they use the same zero page registers. The noise has exactly
+/// the screen's 1,000 bytes. (The text has 1,521: it went on over the program's own code from $0800, unseen as long
+/// as only code that never ran again lay there.)
 fn to_an_address() {
+    assert!(NOISE.unpacked_len() == 1000, "fits the screen");
     irq::set_rasters(&RASTERS);
     for _ in 0..10 {
-        unsafe { TEXT.unpack_to(0x0400 as *mut u8) };
+        unsafe { NOISE.unpack_to(0x0400 as *mut u8) };
     }
     irq::uninstall();
-    let screen = unsafe { core::slice::from_raw_parts(0x0400 as *const u8, TEXT.unpacked_len()) };
-    assert!(screen == TEXT_FILE);
+    let screen = unsafe { core::slice::from_raw_parts(0x0400 as *const u8, 1000) };
+    assert!(screen.iter().copied().eq(noise()), "the noise on the screen");
     assert!(CALLS.get() > 2, "the interrupts ran");
 }
 

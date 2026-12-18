@@ -104,21 +104,25 @@ pub fn find_vice() -> R<PathBuf> {
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     in_path(std::env::split_paths(&path).collect()).ok_or_else(|| {
-        "there is no VICE (x64sc) on this PC, or it isn't in the PATH. Get it from https://vice-emu.sourceforge.io \
-         and say where it is, for example: export C64_VICE=/mnt/c/vice/bin/x64sc.exe. \
-         Or start the program on a VICEBOOT machine: cargo c64 run --target <its IP address>"
-            .into()
+        format!(
+            "there is no VICE (x64sc) on this PC, or it isn't in the PATH. Get it from https://vice-emu.sourceforge.io \
+             and say where it is, for example: {SAY_WHERE}. \
+             Or start the program on a VICEBOOT machine: cargo c64 run --target <its IP address>"
+        )
     })
 }
+
+/// How to tell us where VICE is, in this PC's shell.
+const SAY_WHERE: &str = if cfg!(windows) { r#"$env:C64_VICE="C:\vice\bin\x64sc.exe""# } else { "export C64_VICE=/mnt/c/vice/bin/x64sc.exe" };
 
 /// One for Linux first: it starts faster and has no trouble with Linux's paths.
 fn in_path(dirs: Vec<PathBuf>) -> Option<PathBuf> {
     ["x64sc", "x64sc.exe"].iter().find_map(|n| dirs.iter().map(|d| d.join(n)).find(|p| p.is_file()))
 }
 
-/// The path as this VICE understands it.
+/// The path as this VICE understands it: under WSL, the VICE of Windows needs Windows' paths.
 pub(crate) fn path_for(vice: &Path, file: &Path) -> R<OsString> {
-    if vice.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+    if cfg!(unix) && vice.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
         return Ok(output(Command::new("wslpath").arg("-w").arg(file))?.trim_end().into());
     }
     Ok(file.into())
@@ -152,12 +156,42 @@ pub fn start_here(vice: &Path, file: &Path, drives: &[(u8, PathBuf)], log: &Path
     // Ctrl-C in this terminal is not meant for VICE.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut c, 0);
+    // CREATE_NEW_PROCESS_GROUP: Windows' Ctrl-C then doesn't reach it either.
+    #[cfg(windows)]
+    {
+        std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0000_0200);
+        own_handles_only();
+    }
     let mut child = c.spawn().map_err(|e| format!("cannot start {}: {e}", vice.display()))?;
     // Does it give up at once? (No display, a wrong option in its settings.)
     std::thread::sleep(Duration::from_millis(1500));
     match child.try_wait() {
         Ok(Some(s)) if !s.success() => Err(format!("VICE stopped at once ({s}). Its messages are in {}", log.display())),
         _ => Ok(()),
+    }
+}
+
+/// Windows gives a new program every handle of ours that may be inherited, our own output
+/// as well: whoever reads it (a pipe, an editor's task) would then wait until VICE is
+/// closed. Rust gives programs that share our output a copy of their own (`Stdio::inherit`).
+#[cfg(windows)]
+fn own_handles_only() {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    // STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE: -10, -11, -12.
+    for which in [-10i32, -11, -12] {
+        // SAFETY: both only look at the handle; one that is missing or invalid gives an error, which changes nothing.
+        unsafe {
+            let h = GetStdHandle(which as u32);
+            if !h.is_null() && h as isize != -1 {
+                SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
     }
 }
 

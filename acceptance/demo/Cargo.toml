@@ -2,7 +2,7 @@
 name = "acceptance-demo"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87" # the compiler for the C64; cargo chooses crates that fit it
+rust-version = "1.100" # the compiler for the C64; cargo chooses crates that fit it
 publish = false
 
 [dependencies]

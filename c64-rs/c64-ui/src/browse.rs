@@ -203,10 +203,17 @@ fn step(bottom: bool, forward: bool, draw: bool) -> bool {
 fn shift(up: bool) {
     // SAFETY: `Cell` has the layout of what is in it, and nobody else uses the `Id`s meanwhile.
     let ids = unsafe { &mut *(IDS.as_ptr() as *mut [Option<Id<()>>; ROWS as usize]) };
+    // By one place, with a copy: `rotate_left`/`right` bring `core`'s rotation for any distance
+    // (230 bytes with Rust 1.100).
+    let last = ROWS as usize - 1;
     if up {
-        ids.rotate_left(1);
+        let first = ids[0];
+        ids.copy_within(1.., 0);
+        ids[last] = first;
     } else {
-        ids.rotate_right(1);
+        let end = ids[last];
+        ids.copy_within(..last, 1);
+        ids[0] = end;
     }
 }
 

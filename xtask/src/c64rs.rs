@@ -379,21 +379,28 @@ fn judge(name: &str, r: &Run) -> Result<String, String> {
     }
 }
 
-/// The program's `.elf`, read, with what cargo-c64/src/stack.rs finds in it.
-fn analysed(prg: &Path) -> R<(cargo_c64::elf::Elf, cargo_c64::stack::Stack)> {
+/// The program's `.elf`, read, with what cargo-c64/src/stack.rs finds in it: the stack, its top and the room the
+/// program keeps for it (`c64::main!`'s `stack_top` and `stack_reserve`).
+fn analysed(prg: &Path) -> R<(cargo_c64::elf::Elf, cargo_c64::stack::Stack, u32, Option<u32>)> {
     let data = std::fs::read(prg).map_err(|e| format!("{}: {e}", prg.display()))?;
     let elf = cargo_c64::project::find_elf(prg, &data).ok_or_else(|| format!("no .elf file beside {}", prg.display()))?;
     let bytes = std::fs::read(&elf).map_err(|e| format!("{}: {e}", elf.display()))?;
     let parsed = cargo_c64::elf::Elf::parse(&bytes)?;
     let stack = cargo_c64::stack::deepest(&parsed, &bytes).ok_or("the program has no frame sizes (-Z emit-stack-sizes)")?;
-    Ok((parsed, stack))
+    let (top, reserve) = (cargo_c64::stack::top(&parsed, &bytes), cargo_c64::stack::reserve(&parsed, &bytes));
+    Ok((parsed, stack, top, reserve))
 }
 
-/// What `cargo c64 build` would warn about the stack of a program built by xtask (cargo-c64/src/stack.rs), as an error.
+/// What `cargo c64 build` would refuse (too big for the room of its stack, cargo-c64/src/report.rs) or warn about (its
+/// stack, cargo-c64/src/stack.rs) in a program built by xtask, as an error. A program that is too big would only stop
+/// at its start (`c64::run`'s check), and a picture test would see its error screen.
 pub fn stack_warning(prg: &Path) -> R<()> {
-    let (elf, stack) = analysed(prg)?;
+    let (elf, stack, top, reserve) = analysed(prg)?;
     let mut report = cargo_c64::report::Report::new(&elf, "program", &[])?;
-    report.stack = Some(stack);
+    (report.stack, report.top, report.reserve) = (Some(stack), top, reserve);
+    if let Some(p) = report.problem() {
+        return Err(format!("cargo c64 build would refuse it: {p}"));
+    }
     report.warning().map_or(Ok(()), |w| Err(format!("cargo c64 build would warn: {w}")))
 }
 
@@ -405,7 +412,7 @@ fn stack_against_analysis(name: &str, prg: &Path, log: &str) -> Result<String, S
     let Some(used) = log.lines().find_map(|l| l.strip_prefix("stack used: ")?.split(' ').next()?.parse::<u32>().ok()) else {
         return Ok(String::new());
     };
-    let (_, s) = analysed(prg)?;
+    let (_, s, ..) = analysed(prg)?;
     let way = || s.path.iter().map(|p| format!("{} {}", p.0, p.1)).collect::<Vec<_>>().join(" > ");
     if used > s.deepest + 32 {
         return Err(format!("the stack measured {used} bytes, the analysis says at most {}: {}", s.deepest, way()));

@@ -100,7 +100,7 @@ fn build() -> R<()> {
         c.current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", small_only_dir());
         c.args(["build", "--release", "-p", package, "--example", name, "--features", "small-examples"]);
         // As `cargo c64 build --small` (cargo-c64/src/project.rs): every error is a call of `abort`.
-        c.env("CARGO_UNSTABLE_BUILD_STD_FEATURES", "optimize_for_size,panic_immediate_abort");
+        cargo_c64::shrink::smallest(&mut c);
         cargo_c64::shrink::use_for(&mut c, &tool()?);
         crate::util::run(&mut c)?;
     }
@@ -326,7 +326,7 @@ fn check_melody(sid: &[(u8, u8)]) -> Result<String, String> {
 }
 
 fn check_example(name: &str, src: &Path) -> Result<String, String> {
-    // An example that a user builds should get no warning.
+    // An example that a user builds should get no warning, and must not be refused as too big.
     crate::c64rs::stack_warning(&prg(name))?;
     let s = show(name)?;
     let stored = src.with_extension("png");
@@ -384,9 +384,26 @@ pub fn cargo_c64_env(dir: &Path, args: &[&str], input: &str, env: &[(&str, &Path
     let typed = cache().join(format!("c64-typed-{}.txt", crate::runner::port()));
     std::fs::write(&typed, input).map_err(|e| format!("{}: {e}", typed.display()))?;
     let stdin = std::fs::File::open(&typed).map_err(|e| format!("{}: {e}", typed.display()))?;
-    let r = crate::util::output(Command::new(&exe).current_dir(dir).env("CARGO_TARGET_DIR", target_dir()).envs(env.iter().copied()).arg("c64").args(args).stdin(stdin));
+    // With a limit: `c` in `cargo c64 debug` waits for a stop as long as nobody presses Return,
+    // and a program that never stops again would hold up the whole suite (8 hours once).
+    let mut c = Command::new("timeout");
+    c.args(["--kill-after=10", &LIMIT.as_secs().to_string()]).arg(&exe);
+    let r = crate::util::output(c.current_dir(dir).env("CARGO_TARGET_DIR", target_dir()).envs(env.iter().copied()).arg("c64").args(args).stdin(stdin));
     let _ = std::fs::remove_file(&typed);
-    r
+    r.map_err(|e| if e.contains("exit status: 124") { format!("no end after {} minutes: {e}", LIMIT.as_secs() / 60) } else { e })
+}
+
+/// The most a call of `cargo c64` may take here, a first build included.
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+
+#[cfg(test)]
+mod limit_tests {
+    #[test]
+    fn exit_status_text() {
+        // `output` reports the status as std shows it: the test above looks for this text.
+        let s = std::process::Command::new("sh").args(["-c", "exit 124"]).status().unwrap();
+        assert!(format!("{s}").contains("exit status: 124"));
+    }
 }
 
 /// Makes a project from a template in `dir`, as a user does; gives its folder. `app` gets a

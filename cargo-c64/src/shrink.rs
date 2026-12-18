@@ -29,7 +29,7 @@ use crate::R;
 /// Set for cargo, and so for this program when cargo or rustc start it.
 pub const VARIABLE: &str = "CARGO_C64_SHRINK";
 
-const LINKER: &str = "mos-c64-clang";
+use crate::toolchain::LINKER;
 const PREFIX: &str = "c64_shared_";
 /// Longer ones are rare; what is left of them is found in the next round.
 const LONGEST: usize = 64;
@@ -363,6 +363,24 @@ pub fn shrink(text: &str) -> Option<(String, Done)> {
     }
     Some((p.write(), Done { before, after }))
 }
+
+/// The compiler's settings for `--small`.
+///
+/// Without the texts of error messages: every error is a call of `abort` (c64-sys/asm/abort.s).
+/// Since Rust 1.100 a panic strategy of its own (before: `panic_immediate_abort`, a feature of
+/// `core`); `core` is built with it as well.
+///
+/// And less inlining: a function is built into its callers only if that makes the program
+/// smaller. Rust 1.100's LLVM inlines more than 1.87's did (5 % more code in the shop).
+pub fn smallest(cargo: &mut Command) {
+    cargo.env("CARGO_UNSTABLE_BUILD_STD_FEATURES", "optimize_for_size");
+    cargo.env("CARGO_UNSTABLE_PANIC_IMMEDIATE_ABORT", "true").env("CARGO_PROFILE_RELEASE_PANIC", "immediate-abort");
+    // Added to the flags of the settings file (cargo joins lists).
+    cargo.args(["--config", &format!("target.mos-unknown-none.rustflags=[\"-C\", \"llvm-args=-inline-threshold={INLINE_THRESHOLD}\"]")]);
+}
+
+/// LLVM's limit for the cost of a function that is built into its caller.
+pub const INLINE_THRESHOLD: u32 = 0;
 
 /// Puts this tool before the compiler and the linker of this call of cargo. `tool`: the program `cargo-c64`.
 pub fn use_for(cargo: &mut Command, tool: &Path) {

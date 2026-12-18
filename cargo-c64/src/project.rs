@@ -312,10 +312,11 @@ impl Project {
                 write(&file, CONFIG)?;
             }
             c.arg("--config").arg(&file);
+            // After the file, so that it wins: the variable that `tc.cargo()` sets doesn't win against a file given here.
+            c.arg("--config").arg(format!("target.mos-unknown-none.linker={:?}", tc.linker().display().to_string()));
         }
         if small {
-            // Every error then is a call of `abort` (c64-sys/asm/abort.s).
-            c.env("CARGO_UNSTABLE_BUILD_STD_FEATURES", "optimize_for_size,panic_immediate_abort");
+            crate::shrink::smallest(&mut c);
             // This program stands before the compiler, and before the linker.
             let me = std::env::current_exe().map_err(|e| format!("where is cargo-c64? {e}"))?;
             crate::shrink::use_for(&mut c, &me);
@@ -372,6 +373,7 @@ impl Project {
         let mut report = Report::new(&parsed, &name.replace('-', "_"), &self.crates)?;
         report.stack = crate::stack::deepest(&parsed, &bytes);
         report.top = crate::stack::top(&parsed, &bytes);
+        report.reserve = crate::stack::reserve(&parsed, &bytes);
         let dir = if test { self.out().join("tests") } else { self.out() };
         mkdirs(&dir)?;
         let prg = dir.join(format!("{name}.prg"));
@@ -446,8 +448,10 @@ fn is_noise(message: &Value) -> bool {
 pub fn find_elf(file: &Path, data: &[u8]) -> Option<PathBuf> {
     let crate_name = file.file_name()?.to_str()?.replace('-', "_");
     let dir = file.parent()?;
-    // build/<package>/<hash>/out, of every package: what lies there is looked at by name only.
-    let outs = std::fs::read_dir(dir.join("build")).into_iter().flatten().flatten().filter_map(|p| std::fs::read_dir(p.path()).ok()).flatten().flatten().map(|h| h.path().join("out"));
+    // build/<package>/<hash>/out, of every package: what lies there is looked at by name only. Beside `release/examples/`
+    // it is `release/build/`.
+    let builds = [Some(dir.join("build")), dir.parent().filter(|_| dir.ends_with("examples")).map(|p| p.join("build"))];
+    let outs = builds.into_iter().flatten().filter_map(|b| std::fs::read_dir(b).ok()).flatten().flatten().filter_map(|p| std::fs::read_dir(p.path()).ok()).flatten().flatten().map(|h| h.path().join("out"));
     let dirs: Vec<PathBuf> = [dir.join("deps"), dir.to_path_buf()].into_iter().chain(outs).collect();
     let named = |stem: &str| stem.replace('-', "_") == crate_name || stem.rsplit_once('-').is_some_and(|(n, _)| n.replace('-', "_") == crate_name);
     let mut found: Vec<(std::time::SystemTime, PathBuf)> = dirs
@@ -498,6 +502,11 @@ mod tests {
         put(&new.join("build/c64-sys/cccc/out/libc64sys.a"), b"");
         assert_eq!(find_elf(&new.join("my-game"), b"new"), Some(new.join("build/my-game/bbbb/out/my_game.elf")));
         assert_eq!(find_elf(&new.join("my-game"), b"other"), None);
+        // An example: release/examples/<name>, its .elf in release/build/<package>/<hash>/out.
+        put(&new.join("examples/hello"), b"hi");
+        put(&new.join("build/c64/dddd/out/hello"), b"hi");
+        put(&new.join("build/c64/dddd/out/hello.elf"), b"elf of hello");
+        assert_eq!(find_elf(&new.join("examples/hello"), b"hi"), Some(new.join("build/c64/dddd/out/hello.elf")));
         let _ = std::fs::remove_dir_all(&base);
     }
 

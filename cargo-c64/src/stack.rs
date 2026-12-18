@@ -196,12 +196,23 @@ pub fn deepest(elf: &Elf, file: &[u8]) -> Option<Stack> {
 /// Where the stack begins: `c64::main!(start, stack_top = ..)` writes it into `c64_stack_top`, else the link script's
 /// `__stack`, else $D000.
 pub fn top(elf: &Elf, file: &[u8]) -> u32 {
-    let chosen = elf.symbols.iter().find(|s| s.name == "c64_stack_top").and_then(|s| {
+    let chosen = word(elf, file, "c64_stack_top");
+    chosen.unwrap_or_else(|| elf.symbols.iter().find(|s| s.name == "__stack" && s.section.is_none()).map_or(TOP, |s| s.addr))
+}
+
+/// What the program keeps for its stack, if it says so: `c64::main!(start, stack_reserve = ..)` writes it into
+/// `c64_stack_reserve`.
+pub fn reserve(elf: &Elf, file: &[u8]) -> Option<u32> {
+    word(elf, file, "c64_stack_reserve")
+}
+
+/// The two bytes of a variable in the file.
+fn word(elf: &Elf, file: &[u8], name: &str) -> Option<u32> {
+    elf.symbols.iter().find(|s| s.name == name).and_then(|s| {
         let sec = &elf.sections[s.section?];
         let at = (sec.offset + s.addr.checked_sub(sec.addr)?) as usize;
         file.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u32)
-    });
-    chosen.unwrap_or_else(|| elf.symbols.iter().find(|s| s.name == "__stack" && s.section.is_none()).map_or(TOP, |s| s.addr))
+    })
 }
 
 /// Assembly routines of the SDK whose `JMP ($xx)` goes into the ROM (`c64-kernal/asm/call.s`).
@@ -372,6 +383,15 @@ mod tests {
         let at = elf.sections[1].addr;
         elf.symbols.push(Symbol { name: "c64_stack_top".into(), addr: at, size: 2, section: Some(1) });
         assert_eq!(top(&elf, &file), 0xC000);
+    }
+
+    #[test]
+    fn the_chosen_reserve() {
+        let (mut elf, file) = program(&[("main", &[0x60], Some(0))], &[0x00, 0x03]);
+        assert_eq!(reserve(&elf, &file), None);
+        let at = elf.sections[1].addr;
+        elf.symbols.push(Symbol { name: "c64_stack_reserve".into(), addr: at, size: 2, section: Some(1) });
+        assert_eq!(reserve(&elf, &file), Some(768));
     }
 
     /// A program: functions as (name, code, frame size or None for assembly) one after the other from $0900, and data.

@@ -15,7 +15,9 @@
 use c64::prelude::*;
 use c64::ui::{self, Desk, Entry, Menu};
 
-c64::main!(start);
+// 768 bytes for the stack instead of 1 KB: `cargo c64 build` finds that it gets at most 500 deep, and checks it.
+// With Rust 1.100 the program needs the room (ADR 0077).
+c64::main!(start, stack_reserve = 768);
 
 data::table! {
     /// An article on the shelf.

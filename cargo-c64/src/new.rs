@@ -68,13 +68,13 @@ pub fn create(parent: &Path, name: &str, template: &str, sdk: &Path) -> R<PathBu
 
 fn manifest(name: &str, sdk: &Path) -> String {
     // Quoted as TOML wants it: \ and " in a folder's name.
-    let path = format!("{:?}", sdk.join("c64").display().to_string());
+    let path = format!("{:?}", toml_path(&sdk.join("c64")));
     format!(
         r#"[package]
 name = "{name}"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87" # the compiler for the C64; cargo chooses crates that fit it
+rust-version = "1.100" # the compiler for the C64; cargo chooses crates that fit it
 
 [dependencies]
 c64 = {{ path = {path} }}
@@ -117,6 +117,13 @@ fn readme(name: &str) -> String {
          Drop the `.prg` or the `.d64` file onto the window of VICE, the C64 emulator. The program is\n\
          in `src/main.rs`.\n"
     )
+}
+
+/// A path for `Cargo.toml`: with `/` on Windows too (cargo takes both), so that the file reads the same
+/// everywhere and needs no `\\`.
+pub fn toml_path(p: &Path) -> String {
+    let s = p.display().to_string();
+    if cfg!(windows) { s.replace('\\', "/") } else { s }
 }
 
 #[cfg(test)]

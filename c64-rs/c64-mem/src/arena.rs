@@ -8,13 +8,35 @@ use c64_sys::vic::{self, Control1};
 use crate::{Area, Region, VideoLayout, current, high, program_end};
 
 /// Bytes that [`claim`] leaves for the stack, where the program keeps its local
-/// variables. Printing numbers needs a few hundred bytes of it.
+/// variables, unless the program says otherwise ([`stack_reserve`]). Printing numbers
+/// needs a few hundred bytes of it.
 ///
 /// ```ignore
 /// // Nearly all memory there is: the stack keeps 2 KB, twice of what claim() leaves anyway.
 /// let bytes = mem::claim(mem::free_low() - mem::STACK_RESERVE).into_slice(0);
 /// ```
 pub const STACK_RESERVE: u16 = 1024;
+
+/// What this program keeps for its stack: [`STACK_RESERVE`], or what it says with
+/// `c64::main!(start, stack_reserve = ..)`. The program must end that far below the
+/// stack's top ([`stack_top`](crate::stack_top)), and [`claim`] leaves it free.
+///
+/// ```ignore
+/// println!("{} bytes for the stack", mem::stack_reserve());
+/// ```
+pub fn stack_reserve() -> u16 {
+    // SAFETY: single-threaded; written only by `c64::main!` before the program begins.
+    unsafe { RESERVE }
+}
+
+/// For `c64::main!(start, stack_reserve = ..)`, before the program begins.
+#[doc(hidden)]
+pub fn set_stack_reserve(bytes: u16) {
+    // SAFETY: as above.
+    unsafe { RESERVE = bytes };
+}
+
+static mut RESERVE: u16 = STACK_RESERVE;
 
 /// The first address of low RAM not claimed yet; 0 = nothing claimed.
 static mut LOW_AT: u16 = 0;
@@ -50,7 +72,7 @@ pub fn keep(start: u16, len: u16) -> bool {
             }
             (KERNAL_RAM_TAKEN, HIGH_KEPT) = (true, true);
         } else {
-            if start < LOW_AT.max(program_end()) || end > (crate::stack_top() - STACK_RESERVE) as u32 {
+            if start < LOW_AT.max(program_end()) || end > (crate::stack_top() - stack_reserve()) as u32 {
                 return false;
             }
             let (from, to) = KEPT;
@@ -137,7 +159,7 @@ impl Block {
 }
 
 /// How many bytes [`claim`] can still give you (what is left for the stack,
-/// [`STACK_RESERVE`], is subtracted already).
+/// [`stack_reserve`], is subtracted already).
 ///
 /// ```ignore
 /// println!("{} bytes free", mem::free_low());
@@ -147,7 +169,7 @@ pub fn free_low() -> u16 {
     let at = unsafe { LOW_AT }.max(program_end());
     // SAFETY: as above.
     let (kept, _) = unsafe { KEPT };
-    (if kept == 0 { crate::stack_top() - STACK_RESERVE } else { kept }).saturating_sub(at)
+    (if kept == 0 { crate::stack_top() - stack_reserve() } else { kept }).saturating_sub(at)
 }
 
 /// What [`paint_stack`] fills the free RAM with.

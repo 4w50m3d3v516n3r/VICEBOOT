@@ -356,6 +356,7 @@ impl<const N: usize> Text<N> {
     /// let name = Text::<8>::new("Commodore"); // 9 letters
     /// assert!(name == "Commodor");
     /// ```
+    #[inline(always)]
     pub fn new(text: &str) -> Self {
         const { assert!(N >= 1 && N <= 240, "Text: it can have 1 to 240 characters") };
         let mut b = [0; N];

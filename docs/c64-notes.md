@@ -772,6 +772,60 @@ real C64 yet.
   `mos-c64-clang.bat` on Windows, and cargo needs `CARGO_TARGET_MOS_UNKNOWN_NONE_LINKER` with the full path. A stable compiler
   (rust-mos-sync 1.100.1, unlike 1.87.0-dev) also refuses `-Z` and `build-std` without `RUSTC_BOOTSTRAP=1`. *Tested*
   (all 140 test programs built on Windows in 16 s).
+- **A `--config <file>` on cargo's command line wins against `CARGO_TARGET_<triple>_LINKER`** (the file is a command-line
+  value, the variable only an environment value). `cargo c64 build` gives projects outside `c64-rs` our config file that
+  way, with `linker = "mos-c64-clang"` in it, so on Windows a second `--config target.mos-unknown-none.linker=<full path to
+  the .bat>` must follow it; of two `--config` the later wins. *Tested* (`linker mos-c64-clang not found` before).
+- **Rust 1.100 made `panic_immediate_abort` a panic strategy of its own**: `build-std-features = ["panic_immediate_abort"]`
+  stops `core` with a `compile_error!`. Now: `-Z panic-immediate-abort` for cargo and `panic = "immediate-abort"` in the
+  profile, as variables `CARGO_UNSTABLE_PANIC_IMMEDIATE_ABORT=true` and `CARGO_PROFILE_RELEASE_PANIC=immediate-abort`
+  (`cargo_c64::shrink::smallest`, for `--small` and the examples that need it). *Tested* (the quick suite: 58
+  cases failed with the old feature).
+- **Rust 1.100 names functions in the v0 way by default**: `_RNvNtCs5LptatdTK4S_3c646screen6COLUMN` instead of
+  `_ZN3c646screen6COLUMN17h…E`. `cargo c64 debug` found no `add` and no `SCORE` then, `cargo c64 test` no `c64_test::tests!`
+  and the size report no crates, and VICE's monitor showed the long names. Our `config.toml` asks for the old way:
+  `-Z unstable-options -C symbol-mangling-version=legacy` (also for `core`, which build-std compiles with the same flags).
+  If `legacy` ever goes away, `cargo_c64::names::readable` and `report::origin` must learn v0. *Tested* (the quick suite).
+- **Rust 1.100 makes code-heavy programs about 5 % bigger than 1.87** (before `--small`'s shrink step: the shop 51,915
+  against 49,288 bytes of code), spread over nearly every function; programs that print numbers got smaller through the
+  new `core`. Measured on the acceptance shop with `--small` (bytes over the limit; 624 at first): `-C
+  llvm-args=-inline-threshold=0` is the best (-1,145; 25: less, -30: far worse, 1,590 over), and `--small` uses it now
+  (`cargo_c64::shrink::smallest`). Worse: also `-inlinehint-threshold=0` (1,476 over), `opt-level = "z"` with it (966
+  over), `-C jump-tables=no` (+80). No change: `-Z inline-mir=no`, and `--two-entry-phi-node-folding-threshold=0`, which
+  rust-mos 1.87's target had (1.100's has `--speculate-blocks=0`). Small code changes that paid: `Text::new`
+  `#[inline(always)]` (-233: alone it zeroed an array, called `write_text` and copied the result), `mem::with`'s work in
+  `enter`/`leave` instead of in each copy (-104), `rotate_left(1)` replaced by `copy_within` (-28). One loop for
+  `File::begin`'s three made it 120 bytes *worse*: with `--small` every change moves what the shrink step finds, so
+  measure each one. The last 139 bytes came from a smaller stack room (ADR 0077). *Measured*.
+- **A program that links has not been shown to fit.** The linker only knows the link script's regions; the 1 KB (or
+  `stack_reserve`) below the stack's top is checked by `cargo c64 build` (`report::problem`) and by `c64::run` at the
+  start. c64-ui's example `shop` linked with Rust 1.100 and then showed only "the program stopped at $172A" (with
+  `--small` there is no message): VICE's monitor with `break 172a` and `command 1 "chis 1500"` (`-moncommands`, `log
+  on`) showed the check at cycle 3.1 M, the program's end $CC8C against $CC00. xtask's example cases now ask
+  `report::problem` as well, before they start a program. *Measured*.
+- **Never run `cargo xtask` in a git worktree**: it shares `~/.cache/viceboot` with the main checkout, also the VICE
+  build tree. A worktree of the commit before copied its `vice/` there, and VICE's configure failed (the C compiler of
+  `out/` is missing in a worktree): 343 cases failed, and the shared tree was marked unbuilt until a run from the main
+  checkout built it again. For a comparison with an older commit, build its programs with cargo directly (its own
+  `CARGO_TARGET_DIR`) and run them in the existing x64sc. *Measured* (2026-12-18).
+- **The `--small` run (ADR 0057) had not been made for months**, and timing tests added since then failed there with
+  Rust 1.87 already (`fx_lines`, `fx_wander` on NTSC, `irq_stable` on the old NTSC machine). A run that is made only
+  "after a change of X" falls behind; PROGRESS.md has the list.
+- **Faster code moves what the pictures of animated examples show** (16 of them with Rust 1.100, plus the template
+  `demo`): sprites, scrollers and counters at another moment, more free bytes. Each was looked at beside the old one
+  before it was taken again; the parts that must not change (`stable_split`'s stable lines) were the same.
+- **`cargo c64 debug` with commands from a file waits for ever after `c`** if the program never stops again: only a
+  person's Return key ends the wait. One debug session of the suite hung for 8 hours that way; xtask now ends every
+  `cargo c64` it starts after 20 minutes (`timeout`).
+- **On Windows a started program inherits every handle of ours that may be inherited, our output pipe too.** `cargo c64
+  run` leaves VICE open, so whoever reads the tool's output (a pipe, an editor's task) waited until VICE was closed.
+  `run::own_handles_only` makes our three standard handles non-inheritable first (`SetHandleInformation`); Rust gives a
+  program that shares our output a copy of its own. `CREATE_NEW_PROCESS_GROUP` keeps Ctrl-C from VICE, as
+  `process_group(0)` does under Linux. *Tested* (PowerShell waited 5 minutes for the pipe before, returned at once after).
+- **Windows 10 and 11 bring `curl.exe` and `tar.exe` (bsdtar) in `System32`**; bsdtar unpacks `.tar.xz` and `.7z` both,
+  so the toolchain needs no other program. Git for Windows' `tar` must not be the one: it can't read 7z and takes `C:` for
+  the name of another computer. `cargo-c64/src/toolchain.rs` calls them by their full path. *Tested* (install from
+  nothing in 133 s).
 
 ## The screen
 
@@ -821,6 +875,13 @@ real C64 yet.
 
 ## Testing on the C64
 
+- **A test that writes to a fixed address must count what fits there.** `crunch_unpack`'s `to_an_address` unpacked
+  1,521 bytes of text to the screen, which has 1,000: the rest went over $0800-$09F0, the beginning of the program. Until
+  now only code that never ran again lay there; with Rust 1.100's other names the linker put
+  `Packed::unpacked_len` at $0954, the next test called it and the processor ran into text until a JAM opcode. Found
+  with VICE's monitor (`chis`: the last instructions, then `m`: the memory, which ended with the text's last line).
+  Lesson: a hang that comes with another layout can be the program overwriting itself; look at what is at the place
+  that is jumped to. *Happened* (now the noise, exactly 1,000 bytes, with an `assert!` on its length).
 - **The samples in the documentation are compiled, not run**: one used `~`, which the C64 doesn't have, and only the example program
   with the same mistake showed it. Run a new sample once. *Happened* (S6c).
 - **Count interrupts against a clock, not against each other**: a lost raster interrupt makes a table wait for a whole
@@ -856,7 +917,7 @@ real C64 yet.
   more)") and fails if it was more than declared. Without `stack =` it keeps 2 KB free. *Tested* (`data_browse`).
 - **An example that fits only with `cargo c64 build --small`** gets `required-features = ["small-examples"]` in its crate's
   `Cargo.toml`, so `cargo build --examples` leaves it out, and xtask's `SMALL_ONLY` builds it with shrinking *and* without
-  error texts (`panic_immediate_abort`), in a target folder of its own (other features of `core`). With error texts the
+  error texts (`panic = "immediate-abort"`, before Rust 1.100 `panic_immediate_abort`), in a target folder of its own (another `core`). With error texts the
   program `stock` had 48,189 bytes and the start check stopped it ("must end below $CC00"), without them 39,257. *Tested*.
 - **While `c64::ui`'s desk is open, the text screen $0400-$07FF is free**: a test can keep `data::Memory<4>` there.
   *Tested* (`data_browse`).
@@ -899,7 +960,7 @@ real C64 yet.
 - **A heavy handler starves the main program**: `wait_frames` then misses frames.
 - **`$CC00` to `$CFFF` is not free**: the compiler's stack grows down from `$D000`. In bank 3 the VIC sees the RAM at
   `$D000`, so a picture's colours can lie under the I/O chips. *Tested* (S7c, `ui_paint`).
-- **The texts of error messages cost 14 KB of 77** in a big program: `panic_immediate_abort` in `build-std-features`. Overflow
+- **The texts of error messages cost 14 KB of 77** in a big program: `panic_immediate_abort` in `build-std-features` (since Rust 1.100: `panic = "immediate-abort"`, see above). Overflow
   checks cost 2 KB. (`cargo c64 build --small`; llvm-mos's `abort` hangs silently, so c64-sys has its own.) `opt-level = "z"` is bigger than `"s"`, by 1 %. *Measured* with a database, menus and a form (S7c).
 - **The compiler's code repeats itself**: saving registers, pointers through the zero page. LLVM's outliner doesn't know the
   6502. Repeated sequences as subroutines (`cargo-c64/src/shrink.rs`) make programs 13 to 18 % smaller and about 13 % slower.

@@ -28,8 +28,9 @@ below it, `c64::main!` says where it begins, and the rest reads like any other R
 
 You need:
 
-- Linux, or Windows with **WSL2** (Linux inside Windows: type `wsl --install` in PowerShell);
-- **Rust** from [rustup.rs](https://rustup.rs), installed there;
+- Linux or Windows (64-bit), or Windows' **WSL2** (Linux inside Windows);
+- **Rust** from [rustup.rs](https://rustup.rs). On Windows its installer also offers Microsoft's
+  C++ build tools, which Rust needs there: say yes;
 - this repository. Go into its folder and install the tool:
 
 ```sh
@@ -46,10 +47,13 @@ cargo c64 run
 
 This builds the game and starts it in [VICE](https://vice-emu.sourceforge.io), the C64 emulator,
 if you have it; VICE for Windows is fine, also from WSL2. If the tool doesn't find it, tell it
-the place: `export C64_VICE=/mnt/c/vice/bin/x64sc.exe`.
+the place: in PowerShell `$env:C64_VICE="C:\vice\bin\x64sc.exe"`, under Linux or WSL2
+`export C64_VICE=/mnt/c/vice/bin/x64sc.exe`.
 
-The first time, it downloads the compiler for the C64's processor, about 300 MB; that takes a
-few minutes, once. Your program is then in `target/c64/my-game.prg`.
+The first time, it downloads the compiler for the C64's processor, about 700 MB
+([rust-mos-sync](https://github.com/4w50m3d3v516n3r/rust-mos-sync), Rust 1.100 for the 6502, and
+the [llvm-mos SDK](https://github.com/llvm-mos/llvm-mos-sdk)); that takes a few minutes, once.
+Your program is then in `target/c64/my-game.prg`.
 
 A `.prg` file is a C64 program. You can also drop it onto VICE's window, or give it to
 friends. On a real C64 you load it from a disk or an SD card adapter and type `RUN`.

@@ -33,10 +33,12 @@ pub struct Report {
     pub parts: Vec<(String, u32)>,
     /// How deep the stack can get (`crate::stack`); None if the program has no frame sizes.
     pub stack: Option<Stack>,
-    /// The program can claim memory (`mem::claim`), which leaves [`STACK`] bytes for the stack.
+    /// The program can claim memory (`mem::claim`), which leaves [`Report::kept`] bytes for the stack.
     pub claims: bool,
     /// Where the stack begins: $D000, or what `c64::main!(start, stack_top = ..)` chose (`crate::stack::top`).
     pub top: u32,
+    /// What `c64::main!(start, stack_reserve = ..)` keeps for the stack, if the program says so (`crate::stack::reserve`).
+    pub reserve: Option<u32>,
 }
 
 /// The crate a function comes from, by its name in the `.elf`: `_ZN`, then the parts of its
@@ -106,7 +108,7 @@ impl Report {
         parts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         // `mem::claim` keeps its place in `LOW_AT`: without it the program claims nothing.
         let claims = elf.symbols.iter().any(|s| s.name.contains("7c64_mem5arena6LOW_AT"));
-        Ok(Report { program: (start, file_end), end, high, zero_page: in_memory(true).map(|s| s.size).sum(), parts, stack: None, claims, top: TOP })
+        Ok(Report { program: (start, file_end), end, high, zero_page: in_memory(true).map(|s| s.size).sum(), parts, stack: None, claims, top: TOP, reserve: None })
     }
 
     /// When the stack can get so deep that it overwrites something, what to do about it. Not an error: it is the
@@ -132,28 +134,67 @@ impl Report {
                 thousands(room)
             ));
         }
-        (self.claims && s.deepest > STACK).then(|| {
+        // With `stack_reserve` this is an error (`problem`).
+        (self.claims && self.reserve.is_none() && s.deepest > self.kept()).then(|| {
             format!(
                 "the stack can grow to {} bytes, but mem::claim() leaves only {} for it: memory that is claimed up to the end \
                  would be overwritten. Claim at most mem::free_low() - {} bytes, or make the largest local variables on that \
                  way smaller: {largest}{pointer}",
                 thousands(s.deepest),
-                thousands(STACK),
-                thousands(s.deepest - STACK)
+                thousands(self.kept()),
+                thousands(s.deepest - self.kept())
             )
         })
     }
 
-    /// What is too big, if something is.
+    /// What the program keeps for its stack: `c64_mem::STACK_RESERVE`, or its `stack_reserve`.
+    pub fn kept(&self) -> u32 {
+        self.reserve.unwrap_or(STACK)
+    }
+
+    /// What is too big, if something is. A `stack_reserve` the program chose must hold the deepest stack the analysis
+    /// finds: it is the only thing that speaks for less than the 1 KB.
     pub fn problem(&self) -> Option<String> {
-        let limit = self.top - STACK;
-        (self.end > limit).then(|| {
-            format!(
+        let limit = self.top - self.kept();
+        if self.end > limit {
+            // The stack needs less than the 1 KB, and that would be enough: say so.
+            let smaller = self.stack.as_ref().filter(|s| self.reserve.is_none() && s.recursive.is_none()).map(|s| s.deepest.max(256).next_multiple_of(64));
+            let hint = match smaller {
+                Some(r) if r < STACK && self.end <= self.top - r => format!(
+                    " Or: its stack gets at most {} bytes deep, and c64::main!(start, stack_reserve = {r}) keeps only that much \
+                     for it instead of 1 KB",
+                    thousands(self.stack.as_ref().map_or(0, |s| s.deepest))
+                ),
+                _ => String::new(),
+            };
+            return Some(format!(
                 "the program is too big: it ends at ${:04X} and must end at ${limit:04X}, {} bytes earlier. \
                  See \"What takes the space\" above. Printing numbers and large static arrays are good places to begin; \
-                 pictures and music can be loaded from the disk into memory the program gets with mem::claim()",
+                 pictures and music can be loaded from the disk into memory the program gets with mem::claim().{hint}",
                 self.end,
                 self.end - limit
+            ));
+        }
+        let reserve = self.reserve?;
+        let Some(s) = &self.stack else {
+            return Some("c64::main!'s stack_reserve needs to know how deep the stack can get, but the program has no frame sizes \
+                         (-Z emit-stack-sizes, which cargo c64 gives it). Leave stack_reserve out"
+                .into());
+        };
+        if let Some(f) = &s.recursive {
+            return Some(format!(
+                "{f} calls itself (or through others), so nobody can say how deep the stack gets, and c64::main!'s \
+                 stack_reserve can't be checked. Leave stack_reserve out: then the stack has 1 KB"
+            ));
+        }
+        (s.deepest > reserve).then(|| {
+            format!(
+                "the stack can grow to {} bytes, but c64::main! keeps only {} for it (stack_reserve): it would overwrite the \
+                 variables. Give it at least {}, or make the largest local variables on that way smaller: {}",
+                thousands(s.deepest),
+                thousands(reserve),
+                thousands(s.deepest),
+                largest(s)
             )
         })
     }
@@ -161,7 +202,7 @@ impl Report {
     /// The report as text. `program`: the name to call the program by.
     pub fn text(&self, program: &str) -> String {
         let mut t = String::new();
-        let (top, limit) = (self.top, self.top - STACK);
+        let (top, limit) = (self.top, self.top - self.kept());
         let (start, file_end) = self.program;
         let mut line = |from: u32, to: u32, what: &str| {
             if to > from {
@@ -394,6 +435,45 @@ mod tests {
         let mut r = Report::new(&elf(), "my_game", &crates()[..3]).unwrap();
         r.stack = Some(Stack { recursive: Some("my_game::fill".into()), ..stack(500) });
         assert!(r.text("my_game").contains("  my_game::fill calls itself"));
+    }
+
+    #[test]
+    fn a_smaller_stack_reserve() {
+        // The variables end at $CD00: 256 bytes too many for 1 KB of stack.
+        let mut e = elf();
+        e.sections[2].size = 0xCD00 - 0x1801;
+        let mut r = Report::new(&e, "my_game", &crates()[..3]).unwrap();
+        r.stack = Some(stack(466));
+        let p = r.problem().unwrap();
+        assert!(p.contains("must end at $CC00, 256 bytes earlier") && p.contains("at most 466 bytes deep, and c64::main!(start, stack_reserve = 512)"), "{p}");
+        // Too deep for a smaller reserve to help: no hint.
+        r.stack = Some(stack(900));
+        assert!(!r.problem().unwrap().contains("stack_reserve"));
+        r.stack = None;
+        assert!(!r.problem().unwrap().contains("stack_reserve"));
+
+        r.reserve = Some(768);
+        r.stack = Some(stack(466));
+        assert_eq!(r.problem(), None);
+        let t = r.text("my_game");
+        assert!(t.contains("  $CD00-$CFFF     768  stack"), "{t}");
+        r.stack = Some(stack(800));
+        let p = r.problem().unwrap();
+        assert!(p.contains("can grow to 800 bytes, but c64::main! keeps only 768 for it") && p.contains("main 500, my_game::draw 200"), "{p}");
+        r.stack = Some(Stack { recursive: Some("my_game::fill".into()), ..stack(500) });
+        assert!(r.problem().unwrap().contains("my_game::fill calls itself"));
+        r.stack = None;
+        assert!(r.problem().unwrap().contains("no frame sizes"));
+        // Claiming: an error already, no warning as well.
+        r.stack = Some(stack(800));
+        r.claims = true;
+        assert!(!r.warning().is_some_and(|w| w.contains("mem::claim")));
+        // One byte more than 768 is too big.
+        r.stack = Some(stack(466));
+        e.sections[2].size += 1;
+        let mut r2 = Report::new(&e, "my_game", &crates()[..3]).unwrap();
+        r2.reserve = Some(768);
+        assert!(r2.problem().unwrap().contains("ends at $CD01 and must end at $CD00"));
     }
 
     /// The C64 side has the same number.

@@ -930,8 +930,55 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     borrows). Its limit is now 40 M (`xtask/src/c64rs.rs`).
   - `sound_sidtune_ram`: 117 calls where 118–121 are expected: our test's mistake, it started counting inside a frame.
     It now waits for a frame first: 120 calls with 1.100.
-  Next, if the owner decides to switch: rust-mos-sync's release v1.100.1-mos.2 with these fixes and `rust-src` in the
-  Linux package, then the whole suite with it, then `toolchain.rs` for both systems.
+  **Switch in progress (ADR 0076, not committed yet, 2026-12-17)**: the owner approved rust-mos-sync's release
+  v1.100.1-mos.2 (out since 2026-12-16 22:19 UTC, Linux package with `rust-src`). Done in the working tree:
+  `cargo-c64/src/toolchain.rs` installs mos.2 + llvm-mos SDK v23.2.0 on Linux and Windows into
+  `<cache>/mos/v1.100.1-mos.2/` (SHA-256 in the tool, Windows' own curl/tar, `RUSTC`, `RUSTC_BOOTSTRAP=1`, linker
+  with full path); `project.rs` passes the linker after the settings file; `shrink.rs` uses `toolchain::LINKER`;
+  `new.rs`/`testing.rs` write `/` into `Cargo.toml` paths (`new::toml_path`); `docs/adr/0076-rust-mos-sync.md`,
+  `docs/resources.md`. Tested: cargo-c64's 76 tests on Windows; on Windows a new project installs mos.2 and builds
+  without warnings. The first quick suite with mos.2: 303 passed, 61 failed, all explained and fixed:
+  `panic_immediate_abort` is a panic strategy since Rust 1.100 (58 cases; `shrink::without_error_texts`), and v0
+  symbol names (3 cases; `-C symbol-mangling-version=legacy` in `c64-rs/.cargo/config.toml`); `c64rs-debug-linux`
+  hung 8 hours on it (xtask now ends every `cargo c64` after 20 minutes). Also done: `run.rs` on Windows (no
+  `wslpath`, own process group, `own_handles_only`: VICE held the output pipe open), `cargo c64 run` and
+  `build --small` tried on Windows with VICE 3.8; README (Windows without WSL), CLAUDE.md, notes, ADR; new projects
+  and `acceptance/` say `rust-version = "1.100"`. Second quick suite: 306 passed, 58 failed. (1) `crunch_unpack`
+  hung: its `to_an_address` unpacked 1,521 bytes to the 1,000-byte screen, over the program's code from $0800, which
+  the new layout made visible (`Packed::unpacked_len` at $0954); our test's mistake, fixed (noise, 1,000 bytes; note
+  in c64-notes). (2) The `shop` example and `acceptance/shop` (`--small`) are 624 bytes too big: 1.100's code before
+  the shrink step is 5.3 % bigger for this code-heavy program (shop without customers: 1.87 45,819 bytes, 1.100
+  47,663; spread over nearly every function; shrink itself saves as much as before; `opt-level = "z"` -376). All
+  other examples fail only because xtask builds them together with `shop`. Measured since (acceptance shop, bytes
+  over the $CC00 limit): `--small` now adds `-C llvm-args=-inline-threshold=0` (`shrink::smallest`; 25: worse, -30:
+  1,590 over, also `-inlinehint-threshold=0`: 1,476 over, `-C jump-tables=no`: +80, `opt-level = "z"`: 966 over,
+  `--two-entry-phi-node-folding-threshold=0` of rust-mos 1.87's target: no change, `-Z inline-mir=no`: no change);
+  `Text::new` `#[inline(always)]` (-233), `browse::shift` with `copy_within` (-28), `mem::with` split into `enter`/
+  `leave` (-104): **139 bytes over** (`c64-ui`'s example `shop`, the same program, too: it linked, but stopped at
+  the start, see c64-notes). Tried and undone: one loop in `File::begin`
+  (+120: the shrink step then finds other repeats). The owner chose a smaller stack room for the last 139 bytes
+  (ADR 0077): `c64::main!(start, stack_reserve = 768)` (also after `stack_top`), `mem::stack_reserve()`, checked
+  by `cargo c64 build` as an error when the analysis finds deeper; the shop has 103 bytes free with it, its stack at
+  most 500 deep. Test program `mem_stack_reserve` passes. Quick suite 3rd run: 348 passed, 17 failed: the shop
+  example (too big, fixed the same way; xtask's example cases now also ask `report::problem`) and 16 example pictures
+  plus the template `demo`, all timing (looked at, taken again). `find_elf` also looks in `release/build/` for
+  examples. Quick suite 4th run: 365 passed, 0 failed. **Full suite (2026-12-18): 504 passed, 1 failed**:
+  `ktest-vice-uefi`, the fast clock 5.85 ms from the precise one (limit 5; the open item below, 6.01/6.43 ms before;
+  no kernel or VICE change here). Committed.
+- [!] **`cargo xtask test qemu --small --only c64rs-` with 1.100: 326 passed, 23 failed** (2026-12-18). Not a wrong
+  result among them: timing limits and pictures of things that move. Baseline with 1.87 (the commit before, built the
+  same way by hand, run in our x64sc): `fx_lines` (PAL, NTSC: its `time` test), `fx_wander` (both NTSC: a round longer
+  than a picture) and `irq_stable` (old NTSC: entry 0 one line late once) **failed with 1.87 as well**, never noticed:
+  this run had not been made since ADR 0057 (202/203), and these programs are newer. **New with 1.100**:
+  `irq_stable_ram` (old NTSC, the same as `irq_stable`), `machine_tiles` (20 pictures for 16 steps: `scroll_to`'s
+  promise, made for normal builds) and `sys_div` (`speed`: 808 cycles for 65535/1, limit 800; 1.87: 749; every 16-bit
+  case about 60 cycles more, so the code around the call, not the division). The pictures: `fx_sides`, `fx_sides_end`
+  (rows 0 to 2 one line higher, all three machines) and the examples `dysp`, `no_borders`, `plasma`, `roll`,
+  `stopwatch`, `swarm`, `tech_tech`, `vectors` (another moment). Next: decide how this run treats limits of time
+  (ADR 0057 says only pictures may differ), look at `fx_sides` under `--small`, and make it pass again. The 1.87 install stays in
+  `~/.cache/viceboot/mos/{rust,llvm-mos}`. On 2026-12-16 23:14 someone ran `cargo fmt` over cargo-c64, xtask and
+  shared (rustfmt defaults, not our style); undone after checking it was only formatting (backup in the session's
+  scratchpad).
 
 ## Input check against SPEC §1 (2026-11-30)
 

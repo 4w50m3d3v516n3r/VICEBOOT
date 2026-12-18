@@ -133,7 +133,7 @@ pub unsafe fn run_on_stack(top: u16, f: extern "C" fn()) {
     unsafe { c64_mem_on_stack(top, f) }
 }
 
-pub use arena::{Arena, Block, STACK_RESERVE, claim, claim_under_kernal, free_low, paint_stack, stack_used, try_claim, try_claim_under_kernal};
+pub use arena::{Arena, Block, STACK_RESERVE, claim, claim_under_kernal, free_low, paint_stack, set_stack_reserve, stack_reserve, stack_used, try_claim, try_claim_under_kernal};
 pub use copy::{copy, copy_fast, fill, kb, rotate_left, rotate_left_fast, rotate_right};
 pub use heap::Heap;
 #[doc(hidden)]
@@ -410,9 +410,19 @@ fn check_basic(c: Config) {
 /// out, they go to a handler that acknowledges CIA 2 and returns. If the KERNAL was
 /// out before, the vectors at $FFFA–$FFFF stay as they are (a handler of the
 /// program's own must then cope with I/O switched out).
-// Not inlined: in a function of `under_kernal!` this would hide itself.
+// Not inlined: in a function of `under_kernal!` this would hide itself. The work before and after `f` is in two
+// functions of its own, not in each copy of this one (one per `f`): 104 bytes less in the acceptance shop (Rust 1.100).
 #[inline(never)]
 pub fn with<R>(c: Config, f: impl FnOnce() -> R) -> R {
+    let (p, before) = enter(c);
+    let r = f();
+    leave(p, before);
+    r
+}
+
+/// The beginning of [`with`]: gives the status register and the configuration before.
+#[inline(never)]
+fn enter(c: Config) -> (u8, Config) {
     check_basic(c);
     // SAFETY: assembly; returns the status register and sets I.
     let p = unsafe { c64_mem_irq_disable() };
@@ -422,11 +432,16 @@ pub fn with<R>(c: Config, f: impl FnOnce() -> R) -> R {
     }
     // SAFETY: see above; no IRQ can run, the NMI vector is valid.
     unsafe { switch(c) };
-    let r = f();
+    (p, before)
+}
+
+/// The end of [`with`].
+#[inline(never)]
+fn leave(p: u8, before: Config) {
+    // SAFETY: as in `enter`: the configuration of before, with I still set.
     unsafe { switch(before) };
     // SAFETY: assembly; I as before.
     unsafe { c64_mem_irq_restore(p) };
-    r
 }
 
 /// Runs `f` without being interrupted.

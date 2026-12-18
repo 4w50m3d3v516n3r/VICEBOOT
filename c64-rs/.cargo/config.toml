@@ -11,9 +11,12 @@ linker = "mos-c64-clang"
 # program returns to BASIC (llvm-mos's default is an endless loop).
 # The size of each function's stack frame, in the section .stack_sizes (not loaded): cargo c64 build adds them up
 # along the calls and warns when the stack could reach the variables (cargo-c64/src/stack.rs, ADR 0059).
+# The old names of functions in the .elf (`_ZN3c646screen5clear17h…E`): cargo c64 debug, test and the
+# report read them. Rust 1.100 writes v0 names by default (`_RNvNtCs…_3c646screen5clear`).
 rustflags = [
     "-C", "target-feature=-static-stack",
     "-Z", "emit-stack-sizes",
+    "-Z", "unstable-options", "-C", "symbol-mangling-version=legacy",
     "-C", "link-arg=-l:save-basic.o",
     "-C", "link-arg=-lexit-return",
 ]

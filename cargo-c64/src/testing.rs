@@ -266,7 +266,7 @@ fn with_test(manifest: &str, name: &str, sdk: &Path) -> String {
     let mut t = manifest.trim_end().to_string();
     let needs = |line: &str| line.trim_start().starts_with("c64-test");
     if !t.lines().any(needs) {
-        let line = format!("c64-test = {{ path = {:?} }}", sdk.join("c64-test").display().to_string());
+        let line = format!("c64-test = {{ path = {:?} }}", crate::new::toml_path(&sdk.join("c64-test")));
         const TABLE: &str = "[dev-dependencies]";
         t = if t.lines().any(|l| l.trim() == TABLE) {
             t.lines().flat_map(|l| if l.trim() == TABLE { vec![l, &line] } else { vec![l] }).collect::<Vec<_>>().join("\n")
