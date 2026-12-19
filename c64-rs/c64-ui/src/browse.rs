@@ -71,7 +71,7 @@ impl Row {
 
 impl Desk {
     /// Shows a list of records in the window, and waits until somebody chooses something from the menus. Gives what belongs
-    /// to the entry, and the record of the dark row (`None`: the list is empty).
+    /// to the entry, and the [`Id`] of the record in the dark row (`None`: the list is empty).
     ///
     /// The window shows each record as soon as it is read: a 1541 needs nearly a second for each. Meanwhile people can already
     /// press keys. The cursor keys up and down move the dark row, and further on, the list moves and one more record is read.

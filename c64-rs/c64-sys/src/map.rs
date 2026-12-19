@@ -55,7 +55,7 @@ pub const VECTORS: u16 = 0x0314;
 ///
 /// ```ignore
 /// use c64::sys::map;
-/// // Room for three sprites. Their addresses must be multiples of 64: $0340 is the first.
+/// // Room for three sprites: $0340, $0380, $03C0 (multiples of 64; the third ends at $03FE, in unused bytes).
 /// static BALL: [u8; 63] = [0xFF; 63];
 /// VideoLayout::START.load_sprite(Sprite::S0, map::CASSETTE_BUFFER + 4, &BALL);
 /// ```

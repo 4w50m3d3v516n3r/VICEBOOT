@@ -111,8 +111,8 @@ impl SineScroller {
     /// A band of `rows` rows (2 to 6), drawn into the two character sets `chars`, with the characters
     /// of the font at `font`, the heights of `wave`, and code for each screen code in `letters` (a
     /// scroll text itself will do: each letter gets its code once). Letters that aren't there leave
-    /// their column empty. Writes the tables and the code into `area`: about 20,000 cycles a letter
-    /// (29 letters: 640,000, a third of a second; measured: `fx_sine`). Do it once, at the start.
+    /// their column empty. Writes the tables and the code into `area`: about 22,000 cycles a letter
+    /// (29 letters: 640,000, two thirds of a second; measured: `fx_sine`). Do it once, at the start.
     ///
     /// Panics if `rows` isn't 2 to 6, if a character set doesn't begin at a multiple of `$800` or both
     /// are the same, if `font` or `area` doesn't begin at a multiple of 256, if a height of the wave is

@@ -42,8 +42,8 @@ unsafe extern "C" {
 /// whole numbers afterwards. Comparing, [`abs`](Float::abs), negating and
 /// [`is_negative`](Float::is_negative) don't need BASIC, and are fast.
 ///
-/// Rust's own `f32` is much faster for `+ - * /` (530, 1,750 and 2,170 cycles for adding,
-/// multiplying, dividing), with 7 digits. But on the C64 it has no roots and sines, and it
+/// Rust's own `f32` is much faster for `+ - * /` (530 cycles for adding or subtracting,
+/// 1,750 for multiplying, 2,170 for dividing), with 7 digits. But on the C64 it has no roots and sines, and it
 /// can't be printed: `println!("{}", 2.5f32)` makes today's compiler crash. So use both,
 /// with `Float::from(x)` and [`to_f32`](Float::to_f32):
 ///

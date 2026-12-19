@@ -7,7 +7,7 @@ use crate::sprites;
 /// Where [`Characters`] and [`Shapes`](crate::Shapes) put the text: the screen at $C000, the characters under the
 /// chips at $D800.
 ///
-/// The shapes of sprites lie between them, from $D000 on. Your program loses only the 1000 bytes of the screen.
+/// The shapes of sprites lie between them, from $D000 on. Your program loses only the 1,000 bytes of the screen.
 ///
 /// All of it is in the VIC's bank 3 ($C000 to $FFFF), which the graphics chip sees together. The characters lie
 /// under the chips, where the processor doesn't see them but the VIC does: 2 KB that a program can rarely use

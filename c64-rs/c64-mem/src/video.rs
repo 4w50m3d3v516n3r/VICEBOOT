@@ -101,7 +101,7 @@ impl VideoLayout {
     /// at $0000 or $8000 (the VIC sees the built-in characters in its middle), and no
     /// screen at $1000–$1FFF or $9000–$9FFF.
     ///
-    /// This doesn't switch the bitmap on:
+    /// This doesn't switch the bitmap on; do that yourself:
     ///
     /// ```ignore
     /// const PICTURE: VideoLayout = VideoLayout::bitmap(0xC000, 0xE000);

@@ -46,7 +46,7 @@ sets `RC` to 0 in cycle 13 anyway.
 
 | line | what the routine does |
 |---|---|
-| 34 | the interrupt; the routine prepares its values (its 14 lines of lead: it runs from line 37, the gap from 41) |
+| 34 | the interrupt; the routine prepares its values (its 14 lines of lead, measured: its entry runs from line 37, the code of the gap from 41, 6 lines to spare) |
 | 48 to G − 1 | the gap: YSCROLL = `(r + 3) & 7`, which fits no line nearby |
 | G to F − 2 | crunch: the write in cycle 6 of each line, a loop of exactly one line through a slide |
 | F − 1 | VSP: the write in cycle 13 + v (v = 40 − `start % 40`), after a slide of N − 21 + v cycles |

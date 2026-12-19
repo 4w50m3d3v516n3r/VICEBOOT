@@ -9,7 +9,7 @@ use c64_sys::vic::{self, Color, Control1, Mode};
 /// Where [`Picture::show`] and [`load`] put a picture: the dots at $E000, the colours at $C000.
 ///
 /// The dots lie under the KERNAL: the processor sees the KERNAL there and the graphics chip the
-/// memory below it, so nothing is lost. The colours need the 1000 bytes from $C000 on. Very big programs
+/// memory below it, so nothing is lost. The colours need the 1,000 bytes from $C000 on. Very big programs
 /// reach that far; then there is a message, and you choose another place with
 /// [`show_at`](Picture::show_at).
 ///
@@ -40,16 +40,16 @@ pub const PLACE: VideoLayout = VideoLayout::bitmap(0xC000, 0xE000);
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
-    /// Koala Painter, multicolor, 10003 bytes. Most pictures are saved like this: `.koa`, `.kla`. After the load
+    /// Koala Painter, multicolor, 10,003 bytes. Most pictures are saved like this: `.koa`, `.kla`. After the load
     /// address: 8,000 bytes of dots, 1,000 of the screen (two colours per field), 1,000 of the colour memory (the
-    /// third) and the background. Files of 10006 bytes are read as well.
+    /// third) and the background. Files of 10,006 bytes are read as well.
     Koala,
-    /// Advanced Art Studio, multicolor, 10018 bytes: `.ocp`. The same parts as Koala, in another order.
+    /// Advanced Art Studio, multicolor, 10,018 bytes: `.ocp`. The same parts as Koala, in another order.
     AdvancedArtStudio,
-    /// Art Studio, hires, 9009 bytes: `.art`. After the load address: 8,000 bytes of dots and 1,000 of the
-    /// screen, the two colours of each field. Files of 9002 and 9003 bytes are read as well.
+    /// Art Studio, hires, 9,009 bytes: `.art`. After the load address: 8,000 bytes of dots and 1,000 of the
+    /// screen, the two colours of each field. Files of 9,002 and 9,003 bytes are read as well.
     ArtStudio,
-    /// Doodle, hires, 9218 bytes: `.dd`. The screen comes first, then the dots. Files of 9026, 9217 and 9346
+    /// Doodle, hires, 9,218 bytes: `.dd`. The screen comes first, then the dots. Files of 9,026, 9,217 and 9,346
     /// bytes are read as well.
     Doodle,
 }
@@ -225,7 +225,7 @@ impl<'a> Picture<'a> {
 pub enum LoadError {
     /// Something is wrong with the drive, the disk or the name: the [`file::Error`] says what.
     Disk(file::Error),
-    /// The file is there, but it is none of the [`Format`]s: its length is none of theirs. The screen hasn't
+    /// The file is there, but it is none of the [`Format`]s: no format has its length. The screen hasn't
     /// changed.
     NotAPicture,
 }
@@ -261,7 +261,7 @@ impl From<file::Error> for LoadError {
 /// If there is an error, the screen doesn't change. The [`Format`] is recognized by the file's length.
 ///
 /// Names and drives: see [`disk`](c64_kernal::disk). Besides the place for the picture ([`PLACE`]) it uses
-/// 1016 bytes of the memory under the chips, from $D800 on, while it loads. So [`Characters`](crate::Characters) of your
+/// 1,016 bytes of the memory under the chips, from $D800 on, while it loads. So [`Characters`](crate::Characters) of your
 /// own are gone afterwards, and there can't be more than 32 [`Shapes`](crate::Shapes).
 ///
 /// Panics as [`load_at`] does.

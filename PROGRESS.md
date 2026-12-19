@@ -1167,8 +1167,19 @@ no pictures, English only. Phases (each ends with its tests passing):
     a picture alone in its paragraph), their first lines link the API, the code, the example and the ADR; every
     code block in them compiles now (hidden `# ` lines declare what a fragment uses; the multiplexer's block
     also starts the stable timer, as the one in its rustdoc).
-- [ ] **D5 German.** Guide, explanations, articles, and all API entries (`docs/sdk/de/api/`, fingerprints of the
-  English they translate; a missing or stale section fails `c64rs-site`).
+- [x] **D5 German** (2026-12-20, ADR 0080 addendum 3). All 1,361 API entries (`docs/sdk/de/api/`, 20 files), the
+  guide (10 pages), the 6 tools, the 16 effect articles and the 54 examples' texts (`docs/sdk/de/examples.md`), by
+  14 translators from one brief (`Sie`, numbers in German form, code byte for byte, headings with their English
+  `{#id}`), each checked by a script, then by the site build. `c64rs-site` now fails on a missing or stale German
+  section or a German page showing English. Found on the way and fixed: links of German pages resolved from
+  `docs/sdk/de/` (now from the English file); a macro and a function of the same name (`mem::prepare`) shared one key
+  (macros now end in `!`); the examples' code in their first comment lost its lines (now a code block). Terms made
+  the same across the translators (kompilieren, Display-/Idle-Zustand, feines Scrollen, der Loader).
+  The translators found about 50 things in the English, fixed in both languages: wrong numbers (loader NTSC 758 B/s,
+  install 3.5 s, the sine scroller's 640,000 cycles are two thirds of a second, the plasma's 49 shades, the sprite
+  editor's shared colours, a bad line's 40 to 43 cycles), unclear ones (FLI's 19 cycles, AGSP's line 41, RLE's 80 =
+  30 + 50, copper's last NTSC line, the multiplexer's sprite numbers), a `chars()` sample that asserted the wrong
+  value, `Desk::browse` gives an `Id`, and `compiler_fence` still doesn't compile on 1.100.1-mos.5 (c64-notes).
 - [x] **D6 Pages to try things out** (2026-12-19, ADR 0080 addendum 2). Colours (with a warning for pairs a
   television blurs), sprite and character editor (hires and multicolour, mirror, invert, paste Rust code back in;
   they start with the shapes of their pages' samples, which run as doc pictures), register explorer (all registers

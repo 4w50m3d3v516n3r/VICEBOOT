@@ -483,7 +483,7 @@ fn leave(p: u8, before: Config) {
 ///
 /// For experts: blocks IRQs and restores the flag as it was, so calls can be nested.
 /// NMIs still come. Ordinary accesses to a `static` may be moved out of `f` by the
-/// compiler (rust-mos 1.87 can't compile a `compiler_fence`); those of [`ZeroPage`]
+/// compiler (rust-mos can't compile a `compiler_fence`, still not 1.100.1-mos.5); those of [`ZeroPage`]
 /// are volatile and stay.
 #[inline]
 pub fn without_irqs<R>(f: impl FnOnce() -> R) -> R {
@@ -797,7 +797,7 @@ pub unsafe fn copy_down(dst: u16, src: u16, len: u16) {
 /// stack needs, and without looking at what was claimed. [`free_low`] tells how much
 /// you can still claim now.
 ///
-/// (From the program's end to the stack's top, $D000 ([`stack_top`]), and the RAM under the KERNAL if it is out. With
+/// (From the program's end to the stack's top ([`stack_top`], usually $D000), and the RAM under the KERNAL if it is out. With
 /// BASIC in, $A000–$BFFF doesn't count; a program that reaches into it doesn't fit
 /// there at all, and its free memory is counted as without BASIC.)
 ///

@@ -20,8 +20,8 @@
 //!
 //! Each line of the list is made by one of the functions of this module. The first number is the
 //! line of the picture: **51 is the first of the screen, 250 the last**, and each row of text has 8.
-//! A change holds until another one; after the last entry the list begins again at the top. So the
-//! first entry says what is in force at the top of the picture.
+//! A change holds until another one; after the last entry the list begins again at the top. So what the
+//! last entry sets holds at the top of the next picture too, up to the first entry's line.
 //!
 //! # What you can change
 //!
@@ -57,7 +57,7 @@
 //! - Sprites take time from the processor, too. One sprite on the lines of a [`wave`] does no harm; with
 //!   more of them, or with a bar, the left edge of some lines comes a little late. Keep sprites off
 //!   the lines of bars.
-//! - Lines go from 16 to 311 on a PAL C64, and to 262 on an NTSC one.
+//! - Lines go from 16 to 311 on a PAL C64, to 262 on an NTSC one, and to 261 on an old NTSC one.
 //! - In your program, change `$D011` only with [`irq::modify_control1`](c64_irq::modify_control1).
 //!
 //! # For experts

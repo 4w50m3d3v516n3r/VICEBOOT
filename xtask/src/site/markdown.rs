@@ -1,7 +1,7 @@
 //! Markdown to HTML for the SDK's documentation site (ADR 0080): the subset these docs use, and
 //! nothing that would have to be guessed.
 //!
-//! Blocks: ATX headings (`#` to `######`), paragraphs, fenced code (```` ``` ````, `~~~`), lists
+//! Blocks: ATX headings (`#` to `######`, with `{#id}` at the end an id of their own), paragraphs, fenced code (```` ``` ````, `~~~`), lists
 //! (`-`, `*`, `+`, `1.`; nested by indentation), block quotes (`>`), tables (GitHub's pipes, with
 //! alignment), rules (`---`, `***`), reference definitions (`[label]: url`), HTML comments (dropped:
 //! the German texts keep their fingerprints in them).
@@ -443,9 +443,15 @@ impl Renderer<'_, '_> {
 
     fn heading(&mut self, level: u8, text: &str) -> String {
         let level = (level + self.cx.shift).min(6);
+        // `## Eigene Zeichen {#characters-of-your-own}`: an id of its own, so that a translated heading keeps the
+        // English anchor, and every link into it works in both languages.
+        let (text, own) = match text.trim_end().strip_suffix('}').and_then(|t| t.rsplit_once("{#")) {
+            Some((t, id)) if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => (t.trim_end(), Some(id)),
+            _ => (text, None),
+        };
         let inner = self.inline(text);
         let plain = strip_tags(&inner);
-        let base = format!("{}{}", self.cx.id_prefix, slug(&plain));
+        let base = format!("{}{}", self.cx.id_prefix, own.map_or_else(|| slug(&plain), str::to_string));
         let n = self.ids.entry(base.clone()).or_insert(0);
         let id = if *n == 0 { base.clone() } else { format!("{base}-{n}") };
         *n += 1;
@@ -814,6 +820,14 @@ mod tests {
         assert_eq!(r.html, "<h1 id=\"a-title\"><a class=\"anchor\" href=\"#a-title\" aria-hidden=\"true\">#</a>A title</h1>\n<p>Some <em>text</em> and <strong>more</strong>.</p>\n<h2 id=\"a-title-1\"><a class=\"anchor\" href=\"#a-title-1\" aria-hidden=\"true\">#</a>A title</h2>\n");
         assert_eq!(r.headings.len(), 2);
         assert!(r.errors.is_empty());
+    }
+
+    #[test]
+    fn headings_with_their_own_id() {
+        let r = md("## Eigene Zeichen {#characters-of-your-own}\n\n## Not {#an id}\n");
+        assert!(r.html.starts_with("<h2 id=\"characters-of-your-own\"><a class=\"anchor\" href=\"#characters-of-your-own\" aria-hidden=\"true\">#</a>Eigene Zeichen</h2>"), "{}", r.html);
+        assert_eq!(r.headings[0].text, "Eigene Zeichen");
+        assert_eq!(r.headings[1].id, "not-an-id");
     }
 
     #[test]

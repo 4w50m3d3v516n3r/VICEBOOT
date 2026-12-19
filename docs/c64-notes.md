@@ -303,6 +303,11 @@ real C64 yet.
   measurements on the chip). A data sheet's decay or release time is the whole way from 255 to 0. Attack 1, decay 1,
   sustain 0 take 32,352 cycles: the sum of reSID's own periods. Its comment says "756*32" for the same; the steps add
   up to 1,011 periods, not 756. Count it yourself. *Counted* (`docs/sdk/assets/tools.test.js`, ADR 0080 addendum 2).
+- **The envelope falls in six straight pieces, not along a curve**: going down, each step of the counter takes 1 rate
+  period above level 93, then 2 above 54, 4 above 26, 8 above 14, 16 above 6 and 30 below (reSID's `envelope.cc`, from
+  measurements on the chip). A data sheet's decay or release time is the whole way from 255 to 0. Attack 1, decay 1,
+  sustain 0 take 32,352 cycles: the sum of reSID's own periods. Its comment says "756*32" for the same; the steps add
+  up to 1,011 periods, not 756. Count it yourself. *Counted* (`docs/sdk/assets/tools.test.js`, ADR 0080 addendum 2).
 - **Logging takes time in which music goes on**: 56 values of `expect_sid_writes` take 26 frames. A comparison of "now" looked at
   the wrong moments and missed an error. Announce later moments. *Measured*.
 
@@ -607,6 +612,11 @@ real C64 yet.
   short and `turn(0, 0, 0)` gave 126 instead of 127. *Measured* (`fx_vectors`).
 
 ## rust-mos and llvm-mos
+
+- **`core::sync::atomic::compiler_fence` doesn't compile**: "rustc-LLVM ERROR: unable to legalize instruction: G_FENCE
+  7, 0". So nothing keeps the compiler from moving ordinary accesses to a `static` out of a block with IRQs off
+  (`mem::without_irqs`); only volatile ones stay (`ZeroPage`, `read_volatile`). *Tried* with 1.87 and again with
+  1.100.1-mos.5 (2026-12-20, a project of `cargo c64 new` with one fence).
 
 - **`i16` arithmetic in a loop with more than about ten live bytes goes to the soft stack and is slow**: a circle's loop
   took 2700 cycles per step, with `u8` in a function of its own half of the whole time. Look at the type of each
@@ -926,6 +936,16 @@ real C64 yet.
   picture through the DevTools protocol differ when it moves, but take them at uneven times: `fld`'s bouncing logo
   was the same after exactly 1.5 s once, a whole number of bounces. Lazily loaded pictures must be scrolled to first.
   *Happened* (the suite failed on it); *tested* (29 animations, three runs; a still picture in their place failed).
+
+## The documentation site in a browser
+
+- **WSL can run Windows' Node and Chrome**: `/mnt/c/Program Files/nodejs/node.exe` with a script path from `wslpath -w`,
+  and Chrome opens a page on WSL's disk as `file://wsl.localhost/<distribution>/...` (Node's `pathToFileURL` makes that
+  from the `\\wsl.localhost\...` path). Chrome holds its profile folder a moment after it is killed: wait for its exit
+  before deleting it. *Tested* (`c64rs-site-browser`, 57 pages).
+- **Headless Chrome plays an APNG in real time only**: `--virtual-time-budget` didn't advance it. Two screenshots of
+  the picture 1.5 s apart through the DevTools protocol differ when it moves; lazily loaded pictures must be scrolled
+  to first. *Tested* (29 animations; a still picture in their place failed).
 
 ## VICE by remote control (binary monitor)
 

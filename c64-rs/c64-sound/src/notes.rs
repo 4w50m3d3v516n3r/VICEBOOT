@@ -10,7 +10,8 @@ const BEAT: u16 = 12;
 /// A tone, by its name: a letter, `#` or `b` if you like, and the octave from 0 (low) to 7 (high).
 ///
 /// `A4` is the tone of a tuning fork, `C4` the C in the middle of a piano. Each octave begins with C, so `B3` is
-/// right below `C4`. There are 95 tones, from `C0` to `A#7`.
+/// right below `C4`. There are 95 tones, from `C0` to `A#7`. The names are the English ones: the German H is `B`, and
+/// the German B is `Bb` (or `A#`).
 ///
 /// The SID doesn't know names: it plays a frequency, a 16-bit number in two registers of each voice. The player
 /// has a table with that number for each tone, one for PAL and one for NTSC, whose SID runs 4 % faster: so a
@@ -329,7 +330,7 @@ impl Instrument {
     /// How the loudness changes, the "envelope". Four numbers from 0 to 15:
     ///
     /// - `attack`: how long it takes to full loudness: 0 at once, 8 a tenth of a second, 15 eight seconds;
-    /// - `decay`: how long it then falls: 0 at once, 9 three quarters of a second, 15 24 seconds;
+    /// - `decay`: how long it then falls: 0 at once, 9 three quarters of a second, 15 as long as 24 seconds;
     /// - `sustain`: down to this loudness, 0 (silent) to 15 (full). There it stays until the note ends;
     /// - `release`: how long it then rings on, like `decay`, but four seconds at most: the player frees the voice
     ///   after 255 sixtieths of a second.
@@ -506,7 +507,7 @@ impl Effect {
     }
 }
 
-/// One voice of a [`Tune`]: an instrument and its notes, from [`notes!`](crate::notes!).
+/// One part of a [`Tune`], played by one voice: an instrument and its notes, from [`notes!`](crate::notes!).
 ///
 /// The first part of a tune plays on voice 1 of the SID, the second on voice 2, the third on voice 3. A part
 /// takes 11 bytes, and its notes two bytes each.

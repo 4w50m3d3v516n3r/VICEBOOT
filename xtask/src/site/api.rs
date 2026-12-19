@@ -296,7 +296,10 @@ impl Api {
                         }
                         other => {
                             let short = short_kind(other);
-                            Place { url: format!("@/{dir}/index.html#{short}.{n}"), key: ck.clone() }
+                            // A macro may share its name with a function (`c64_mem::prepare` and `prepare!`):
+                            // its key ends in `!`, so that each has its own German text.
+                            let key = if other == "macro" { format!("{ck}!") } else { ck.clone() };
+                            Place { url: format!("@/{dir}/index.html#{short}.{n}"), key }
                         }
                     };
                     by_path.insert(ck.clone(), place.clone());

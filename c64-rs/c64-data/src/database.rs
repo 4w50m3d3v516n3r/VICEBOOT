@@ -504,7 +504,7 @@ impl<'a> Database<'a> {
     /// A first line with the names of the fields is skipped. Gives the number of records.
     ///
     /// [`Error::BadLine`]: this line has too few or too many values, or one that doesn't fit, or it has 255 characters
-    /// or more. [`Error::Exists`]: so does a field marked `#[unique]`. The lines before it are in the table then.
+    /// or more. [`Error::Exists`]: a field marked `#[unique]` has a value another record has already. The lines before it are in the table then.
     /// Empty lines are skipped. Each value is read with its type's [`Field::parse`]: a number like `12.50`, a day like
     /// `1982-08-01`, `yes` or `no`.
     ///

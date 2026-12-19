@@ -61,7 +61,7 @@ const SETTLE: [u8; 31] = [
 ///
 /// # Good to know
 ///
-/// - **Number 1 is the first one.** A 1541 can have 720 blocks in such a file, so the whole disk: 5,500 cards of 30 bytes.
+/// - **Number 1 is the first one.** Such a file may have 720 blocks, more than a 1541 disk holds (664 free): so it can fill the whole disk, about 5,500 cards of 30 bytes.
 /// - **Write the last card first** if you know how many there will be. The drive makes all cards up to it at once; that takes
 ///   a while, but then the room is yours, and each new card is fast.
 /// - **The file grows only while nothing else is open** in the same drive. Otherwise `write` gives

@@ -579,7 +579,7 @@ pub unsafe fn load(verify: bool, address: u16) -> Result<u16, Error> {
 
 /// SAVE, `$FFD8`: saves memory from `start` up to the byte before `end` into the file chosen
 /// with [`setlfs`] and [`setnam`]. The file begins with `start`, two bytes, as every PRG file
-/// does. What lies under a ROM isn't saved, but the ROM.
+/// does. Where a ROM is switched in, the ROM's bytes are saved, not the RAM under it.
 ///
 /// It uses the zero-page bytes `$FB`–`$FC` for a moment and puts them back. An error of the
 /// drive, such as "disk full", comes from [`disk::status`](crate::disk::status), not from

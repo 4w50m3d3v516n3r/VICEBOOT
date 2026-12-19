@@ -58,6 +58,8 @@ pub struct Report {
     pub entries: usize,
     pub german_entries: usize,
     pub german_stale: usize,
+    /// German pages that show the English text (no `docs/sdk/de/` page, or an API page without its German).
+    pub untranslated: Vec<String>,
     pub pictures: usize,
     pub problems: Vec<String>,
 }
@@ -185,25 +187,43 @@ fn german_api() -> R<HashMap<String, (String, String)>> {
     let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")).collect();
     files.sort();
     for f in files {
-        let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-        let mut cur: Option<(String, String, String)> = None;
-        for l in text.lines() {
-            if let Some(rest) = l.trim().strip_prefix("<!-- entry: ").and_then(|r| r.strip_suffix(" -->")) {
-                if let Some((k, t, fp)) = cur.take() {
-                    out.insert(k, (t.trim().to_string(), fp));
-                }
-                let (key, fp) = rest.split_once(" en:").ok_or_else(|| format!("{}: `{l}`: want `<!-- entry: <key> en:<fingerprint> -->`", f.display()))?;
-                cur = Some((key.trim().to_string(), String::new(), fp.trim().to_string()));
-            } else if let Some((_, t, _)) = cur.as_mut() {
-                t.push_str(l);
-                t.push('\n');
-            }
-        }
-        if let Some((k, t, fp)) = cur {
-            out.insert(k, (t.trim().to_string(), fp));
-        }
+        german_sections(&f, "entry", &mut out)?;
     }
     Ok(out)
+}
+
+/// The German texts of the examples (what their first comment says): `docs/sdk/de/examples.md`, each beginning
+/// with `<!-- example: <name> en:<fingerprint> -->`.
+fn german_examples() -> R<HashMap<String, (String, String)>> {
+    let mut out = HashMap::new();
+    let f = root().join("docs/sdk/de/examples.md");
+    if f.exists() {
+        german_sections(&f, "example", &mut out)?;
+    }
+    Ok(out)
+}
+
+/// The sections of a German file: `<!-- <tag>: <key> en:<fingerprint> -->`, then the text.
+fn german_sections(f: &Path, tag: &str, out: &mut HashMap<String, (String, String)>) -> R<()> {
+    let text = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
+    let start = format!("<!-- {tag}: ");
+    let mut cur: Option<(String, String, String)> = None;
+    for l in text.lines() {
+        if let Some(rest) = l.trim().strip_prefix(start.as_str()).and_then(|r| r.strip_suffix(" -->")) {
+            if let Some((k, t, fp)) = cur.take() {
+                out.insert(k, (t.trim().to_string(), fp));
+            }
+            let (key, fp) = rest.split_once(" en:").ok_or_else(|| format!("{}: `{l}`: want `<!-- {tag}: <key> en:<fingerprint> -->`", f.display()))?;
+            cur = Some((key.trim().to_string(), String::new(), fp.trim().to_string()));
+        } else if let Some((_, t, _)) = cur.as_mut() {
+            t.push_str(l);
+            t.push('\n');
+        }
+    }
+    if let Some((k, t, fp)) = cur {
+        out.insert(k, (t.trim().to_string(), fp));
+    }
+    Ok(())
 }
 
 /// Builds the site into `out`, from rustdoc's JSON in `json`.
@@ -224,6 +244,7 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
     let entries = api.entries();
     let german = german_api()?;
     let mut german_stale = 0;
+    let mut untranslated = Vec::new();
     let mut texts_de = api::Texts::new();
     for (key, en) in &entries {
         if let Some((t, fp)) = german.get(key) {
@@ -234,14 +255,57 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
             }
         }
     }
+    // `SITE_GERMAN_TODO=<folder>`: what is missing or out of date, one file per crate, in the form of
+    // `docs/sdk/de/api/<crate>.md` with the English still in it: a translator replaces the text under each line.
+    if let Ok(dir) = std::env::var("SITE_GERMAN_TODO") {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut files: BTreeMap<String, String> = BTreeMap::new();
+        for (key, en) in &entries {
+            if german.get(key).is_some_and(|(_, fp)| *fp == fingerprint(en)) {
+                continue;
+            }
+            let krate = key.split("::").next().unwrap_or(key).to_string();
+            let f = files.entry(krate).or_default();
+            f.push_str(&format!("<!-- entry: {key} en:{} -->\n{}\n\n", fingerprint(en), en.trim()));
+        }
+        for (krate, text) in files {
+            let f = dir.join(format!("{krate}.md"));
+            std::fs::write(&f, text).map_err(|e| format!("{}: {e}", f.display()))?;
+        }
+    }
     for k in german.keys() {
         if !entries.iter().any(|(e, _)| e == k) {
             problems.push(format!("docs/sdk/de/api: `{k}` isn't an entry of the API (any more)"));
         }
     }
 
-    // The examples.
+    // The examples, and their German texts where they are up to date.
     let examples = crate::c64examples::examples()?;
+    let mut examples_de: HashMap<String, String> = HashMap::new();
+    {
+        let german = german_examples()?;
+        let mut todo = String::new();
+        for (n, src) in &examples {
+            let code = std::fs::read_to_string(src).map_err(|e| format!("{}: {e}", src.display()))?;
+            let fp = fingerprint(&example_flat(&code));
+            match german.get(n.as_str()) {
+                Some((t, f)) if *f == fp => {
+                    examples_de.insert(n.clone(), t.clone());
+                }
+                _ => todo.push_str(&format!("<!-- example: {n} en:{fp} -->\n{}\n\n", example_about(&code).trim())),
+            }
+        }
+        for k in german.keys() {
+            if !examples.iter().any(|(n, _)| n == k) {
+                problems.push(format!("docs/sdk/de/examples.md: `{k}` isn't an example (any more)"));
+            }
+        }
+        if let (Ok(dir), false) = (std::env::var("SITE_GERMAN_TODO"), todo.is_empty()) {
+            let f = PathBuf::from(dir).join("examples.md");
+            std::fs::write(&f, todo).map_err(|e| format!("{}: {e}", f.display()))?;
+        }
+    }
     let mut sources = Sources { api: &api, pages: HashMap::new(), pictures: Default::default(), sources: Default::default(), anims };
     for (page, src) in GUIDE {
         sources.pages.insert(PathBuf::from(src), format!("@/{page}"));
@@ -283,7 +347,8 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
         // The examples.
         let mut cards = String::new();
         for (n, src) in &examples {
-            let (page, card) = example_page(&sources, lang, n, src, anims.contains_key(n.as_str()), &mut problems)?;
+            let german = if lang == Lang::De { examples_de.get(n.as_str()).map(String::as_str) } else { None };
+            let (page, card) = example_page(&sources, lang, n, src, german, anims.contains_key(n.as_str()), &mut problems)?;
             cards.push_str(&card);
             pages.push(page);
         }
@@ -326,6 +391,9 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
         let nav = navigation(lang, &pages, &api);
         let dir = out.join(lang.code());
         for p in &pages {
+            if !p.translated {
+                untranslated.push(p.url.clone());
+            }
             let html = layout::frame(&Framed { lang, url: &p.url, title: &p.title, kind: &p.kind, body: &p.body, headings: &p.headings, nav: &nav, translated: p.translated });
             write(&dir.join(&p.url), html.as_bytes())?;
         }
@@ -361,7 +429,7 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
             write(&out.join("assets/c64data.js"), tools::data_js(&registers).as_bytes())?;
             write(&out.join("index.html"), ENTRANCE.as_bytes())?;
             problems.extend(check::check(out));
-            return Ok(Report { pages: count, entries: entries.len(), german_entries: texts_de.len(), german_stale, pictures, problems });
+            return Ok(Report { pages: count, entries: entries.len(), german_entries: texts_de.len(), german_stale, untranslated, pictures, problems });
         }
     }
     unreachable!()
@@ -412,7 +480,9 @@ fn markdown_page(sources: &Sources, lang: Lang, url: &str, src: &Path, kind: &st
     let de = german_source(url);
     let (file, translated) = if lang == Lang::De && de.exists() { (de.strip_prefix(root()).unwrap().to_path_buf(), true) } else { (src.to_path_buf(), lang == Lang::En) };
     let text = std::fs::read_to_string(root().join(&file)).map_err(|e| format!("{}: {e}", file.display()))?;
-    let link = |t: &str| sources.resolve(&file, t);
+    // Links are resolved from the English file: the German one has the same name in `docs/sdk/de/`, and its
+    // links point to the same pages.
+    let link = |t: &str| sources.resolve(src, t);
     let code = |l: &str, c: &str| highlight::highlight(l, c);
     let r = markdown::render(&text, &markdown::Context { link: &link, code: &code, shift: 0, id_prefix: "" });
     if lang == Lang::En || translated {
@@ -431,11 +501,11 @@ fn first_paragraph(md: &str) -> String {
 }
 
 /// An example: its picture, what its first comment says, how to start it, and its source.
-fn example_page(sources: &Sources, lang: Lang, name: &str, src: &Path, moves: bool, problems: &mut Vec<String>) -> R<(Page, String)> {
+fn example_page(sources: &Sources, lang: Lang, name: &str, src: &Path, german: Option<&str>, moves: bool, problems: &mut Vec<String>) -> R<(Page, String)> {
     let code = std::fs::read_to_string(src).map_err(|e| format!("{}: {e}", src.display()))?;
     let rel = src.strip_prefix(root()).unwrap().to_path_buf();
-    // The first comment lines: what it shows.
-    let about: String = code.lines().take_while(|l| l.starts_with("//")).map(|l| l.trim_start_matches('/').trim_start_matches('!').trim()).collect::<Vec<_>>().join(" ");
+    // The first comment lines: what it shows (in German from `docs/sdk/de/examples.md`).
+    let about = german.map_or_else(|| example_about(&code), str::to_string);
     let picture = src.with_extension("png");
     let pic = if picture.exists() { sources.resolve(&rel, &format!("{name}.png")) } else { None };
     let krate = rel.components().nth(1).map(|c| c.as_os_str().to_string_lossy().replace('-', "_")).unwrap_or_default();
@@ -466,7 +536,34 @@ fn example_page(sources: &Sources, lang: Lang, name: &str, src: &Path, moves: bo
     );
     let headings = vec![Heading { level: 2, id: "start".into(), text: start.into() }, Heading { level: 2, id: "source".into(), text: source_text.into() }];
     let records = vec![Record { title: name.into(), url: format!("examples/{name}.html"), kind: "example".into(), summary: api::summary(&plain(&about)) }];
-    Ok((Page { url: format!("examples/{name}.html"), title: name.into(), kind: "example".into(), body, headings, text: format!("{about}\n{code}"), records, translated: lang == Lang::En }, card))
+    Ok((Page { url: format!("examples/{name}.html"), title: name.into(), kind: "example".into(), body, headings, text: format!("{about}\n{code}"), records, translated: lang == Lang::En || german.is_some() }, card))
+}
+
+/// What an example shows: its first comment lines, as Markdown. Empty lines part paragraphs; lines indented by
+/// four spaces more are code (a `Cargo.toml` piece, a command).
+fn example_about(code: &str) -> String {
+    let mut out = String::new();
+    let mut in_code = false;
+    for l in code.lines().take_while(|l| l.starts_with("//")) {
+        let t = l.trim_start_matches('/').trim_start_matches('!');
+        let t = t.strip_prefix(' ').unwrap_or(t);
+        let is_code = t.starts_with("    ");
+        if is_code != in_code {
+            out.push_str(if is_code { "\n```text\n" } else { "```\n\n" });
+            in_code = is_code;
+        }
+        out.push_str(if is_code { &t[4..] } else { t.trim_end() });
+        out.push('\n');
+    }
+    if in_code {
+        out.push_str("```\n");
+    }
+    out
+}
+
+/// The same comment as one line of text: what the German text's fingerprint is made of, and the summary.
+fn example_flat(code: &str) -> String {
+    code.lines().take_while(|l| l.starts_with("//")).map(|l| l.trim_start_matches('/').trim_start_matches('!').trim()).collect::<Vec<_>>().join(" ")
 }
 
 /// A source file (highlighted) or a folder (its files) of the repository.

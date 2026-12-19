@@ -48,8 +48,8 @@ use c64_sys::cia::CIA1;
 
 /// What a joystick was doing when you asked ([`port1`], [`port2`]).
 ///
-/// Two directions at once are a diagonal. The same two opposite ones never come from
-/// a real joystick, but some gamepads can do it.
+/// Two directions at once are a diagonal. Two opposite ones at once (left and right, up and
+/// down) never come from a real joystick, but some gamepads can do it.
 ///
 /// It is a copy of the five switches at the moment you asked: ask again for the
 /// next picture. Two of them can be compared with `==`, to see whether anything changed.

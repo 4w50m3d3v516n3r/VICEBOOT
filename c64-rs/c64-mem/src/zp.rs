@@ -4,7 +4,7 @@ use core::cell::UnsafeCell;
 
 /// A variable in the zero page, defined with [`zero_page!`](crate::zero_page).
 ///
-/// Change it with [`get`](ZeroPage::get) and [`set`](ZeroPage::set), from anywhere in
+/// Read and change it with [`get`](ZeroPage::get) and [`set`](ZeroPage::set), from anywhere in
 /// the program, without `unsafe`. Also the right kind of variable to share with an
 /// interrupt handler: the compiler really reads and writes it every time.
 ///

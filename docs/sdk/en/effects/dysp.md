@@ -15,7 +15,7 @@ Eight sprites at eight heights is nothing special on the C64: every sprite has i
 *where* they are. The side borders hide everything outside the 320 dots of the screen, sprites too. To show them
 there, the border has to be opened in **every line** they cross, and that is where it gets hard.
 
-The references are two articles by Compyx (2016) on [Codebase64](https://codebase.c64.org/doku.php?id=base:dysp_d017):
+The references are two articles by Compyx (2016) on Codebase64:
 [DYSP with `$D017` stretching](https://codebase.c64.org/doku.php?id=base:dysp_d017) and
 [with a cycle table](https://codebase.c64.org/doku.php?id=base:dysp_cycle_table). Our code is our own; it goes a
 third way.

@@ -118,7 +118,7 @@ On PAL, NTSC and old NTSC (`c64rs-loader_demo`):
 | Steps of three parts in Spindle's order (also: next part prepared after the fade of one that runs, `fade` until true, `run` during the fade) | as expected | as expected | as expected |
 | `Until::Frames(10)`, from `start` to the first `fade` | 10 | 10 | 10 |
 | 50 frames counted by watching the raster line, by `irq::frames` | 50 | 50 | 50 |
-| Cycles of a frame (from that) | 19,656 | 17,096 | 16,770 |
+| Cycles of a frame (from that; measured with a timer, exactly 19,656, 17,095 and 16,768) | 19,656 | 17,096 | 16,770 |
 | The main program busy for 7 frames without looking: `irq::frames` | 7 | 7 | 7 |
 | 100 moments of a PAL tune, in cycles (expected 1/50 s each: 1,965,600 / 2,040,400) | 1,965,328 | 2,040,080 | 2,040,080 |
 | `Until::Music`: late by | 0 | 0 | 0 |

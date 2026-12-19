@@ -1,7 +1,7 @@
 # Opening the borders
 
-[`c64::fx::open_borders`] · code: [`c64-rs/c64-fx/asm/borders.s`](../../../../c64-rs/c64-fx/asm/borders.s) · test: `c64rs-fx_borders`, picture test
-`fx_borders`, example [`no_borders`](../../../../c64-rs/c64-fx/examples/no_borders.rs) · decision: [ADR 0062](../../../adr/0062-fx.md)
+[`c64::fx::open_borders`] · code: [`c64-rs/c64-fx/asm/borders.s`](../../../../c64-rs/c64-fx/asm/borders.s) · test: `c64rs-fx_borders`, picture tests
+`fx_borders` and `fx_borders_full`, example [`no_borders`](../../../../c64-rs/c64-fx/examples/no_borders.rs) · decision: [ADR 0062](../../../adr/0062-fx.md)
 
 ![The example `no_borders`: balls fly through the border below and above the text](../../../../c64-rs/c64-fx/examples/no_borders.png)
 

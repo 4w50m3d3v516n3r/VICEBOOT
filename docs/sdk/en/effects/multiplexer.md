@@ -86,8 +86,8 @@ write:  ldx $d012     ; the line, for the check below
         ; the next one: due now → its block; due soon → wait; later → an interrupt
 ```
 
-Eight such blocks, one for each hardware sprite, follow each other in memory. Sprite 8 falls through from
-block 7 to block 0. Everything a block writes was worked out by `show()`, including the X bit-8 register
+Eight such blocks, one for each hardware sprite, follow each other in memory. After the 8th sprite of the
+order, the 9th falls through from block 7 to block 0. Everything a block writes was worked out by `show()`, including the X bit-8 register
 `$D010`, which holds bit 8 of *all* eight X positions. The interrupt only copies.
 
 Each write counts itself in `late()` when the line it read before Y is already Y or later. A correct
@@ -155,7 +155,7 @@ The interrupt waits in place for writes less than 5 lines apart; for rows of 8 t
 
 **Bad lines without a table.** A first version kept a table of 256 bytes, "lines from here to the next bad
 line", made again when YSCROLL changed: 9,250 cycles each time, a whole picture for a scroller. Now the
-plan works it out: from line L the next line with line & 7 = YSCROLL is L + ((YSCROLL − L) & 7), and
+plan works it out: from line L the next line whose number & 7 = YSCROLL is L + ((YSCROLL − L) & 7), and
 the rules span at most 4 lines, so only that one line can be in them (26 cycles).
 
 ## Together with other entries

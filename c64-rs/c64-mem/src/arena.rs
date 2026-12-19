@@ -16,7 +16,7 @@ use crate::{Area, Region, VideoLayout, current, high, program_end};
 /// [`stack_used`] measure it while the program runs.
 ///
 /// ```ignore
-/// // Nearly all memory there is: the stack keeps 2 KB, twice of what claim() leaves anyway.
+/// // Nearly all memory there is: the stack keeps 2 KB, the 1 KB claim() leaves anyway and 1 KB more.
 /// let bytes = mem::claim(mem::free_low() - mem::STACK_RESERVE).into_slice(0);
 /// ```
 pub const STACK_RESERVE: u16 = 1024;

@@ -66,7 +66,7 @@
 //!
 //! ```ignore
 //! # use c64::prelude::*;
-//! // The screen begins at its 517th character, the first row at line 76.
+//! // The screen begins at its character 517 (counted from 0), the first row at line 76.
 //! static TABLE: [Raster; 1] = [fx::agsp(517, 1)];
 //! irq::start_stable_timer();
 //! irq::set_rasters(&TABLE);

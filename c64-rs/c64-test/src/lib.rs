@@ -218,7 +218,7 @@ fn log_formatted(a: fmt::Arguments) {
 }
 
 /// Asks the runner to check, after the program ended, that the SID got
-/// exactly these writes (register offset 0–$1E, value), in this order and
+/// exactly these writes (register offset 0–$18, the registers one can write; value), in this order and
 /// one right after the other. VICE records every SID write
 /// (`-sounddev dump`); the SID's registers are write-only, so this is the
 /// only way to see what reached them. Call it right before the writes.
@@ -247,8 +247,8 @@ pub fn expect_sid_writes(writes: &[(u8, u8)]) {
 /// type byte ($81 SEQ, $82 PRG), contents.
 ///
 /// The runner reads the disk image on the PC, after the program has ended: what the C64 believes about its own files
-/// doesn't count. The contents must be the same, byte for byte, and as long; a PRG file's begin with its two bytes
-/// of address. A difference fails the test program, even though the C64 said that every test passed. The list goes
+/// doesn't count. The contents must be the same, byte for byte, and as long; a PRG file's contents begin with its two
+/// bytes of address. A difference fails the test program, even though the C64 said that every test passed. The list goes
 /// into the [`Log`] as hexadecimal digits: 2 bytes of log for each byte of contents. [`expect_no_file`] checks the
 /// opposite.
 ///
@@ -566,7 +566,7 @@ macro_rules! tests {
 /// use Rust's formatting.
 ///
 /// So don't use it either: `log!` with fixed texts and [`Log::number`], `assert!(a == b)` instead of `assert_eq!`, and
-/// `expect("...")` on an `Option` instead of `unwrap()` on a `Result` (that would print the error). If a test fails, you
+/// `.ok().expect("...")` instead of `unwrap()` on a `Result` (that would format the error). If a test fails, you
 /// see where, and the message unless it has numbers in it.
 ///
 /// ```ignore

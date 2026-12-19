@@ -107,8 +107,9 @@ sta $d011 ; 4   lands in cycle 13
 **The VIC times the loop by itself.** Each block makes a bad line. The VIC stops the processor until our
 cycle 54 of that line, whatever the processor was doing. The next block starts there, and its write must come
 in cycle 13 of the next line: `N − 54 + 13 = N − 41` cycles later, where N is the cycles per line. The block above
-has 23 cycles, its write comes in its last cycle (the 22nd counted from 0), so it needs `N − 44`: **19 on PAL (63
-cycles per line), 20 on the old NTSC (64), 21 on NTSC (65)**. Two of the stores become `sta $d021,x` and
+has 23 cycles, its write comes in its last cycle (the 22nd counted from 0), 3 cycles after its last store begins. So
+the instructions before that store must take `N − 41 − 3 = N − 44` cycles: **19 on PAL (63 cycles per line), as
+above, 20 on the old NTSC (64), 21 on NTSC (65)**. Two of the stores become `sta $d021,x` and
 `sta $d018,x` (X = 0, one cycle more, the same 3 bytes). The routine patches them once in the program's first
 picture on NTSC. PAL needs no patch, because the blocks as assembled are PAL's.
 
@@ -151,7 +152,7 @@ line). `fx::fli_late()` counts such pictures. The tests assert none in 100 pictu
 
 ## PAL and NTSC
 
-The same 196 blocks run on all three machines, with 19, 20 or 21 cycles up to the write (above). The lines are the same
+The same 196 blocks run on all three machines, with 19, 20 or 21 cycles before their last store (above). The lines are the same
 on all of them, because the VIC's bad lines are the same: 51 to 250 is the picture everywhere. NTSC has fewer lines
 outside it, which is why less time is left there.
 

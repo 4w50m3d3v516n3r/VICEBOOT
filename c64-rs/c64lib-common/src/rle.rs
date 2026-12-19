@@ -2,8 +2,8 @@
 //!
 //! A screen often has the same character many times in a row. Run-length encoding (RLE) stores
 //! how often and which: 40 spaces become 2 bytes. It is the simplest packing there is, and the
-//! fastest to unpack: 11 clock cycles per byte, and about 80 for each run (`asm/rle.s` counts
-//! them). Data that changes all the time gets bigger with it, up to twice the size.
+//! fastest to unpack: 11 clock cycles per byte, and about 80 for each run, 30 to check it and 50 to write it
+//! (`asm/rle.s` counts them). Data that changes all the time gets bigger with it, up to twice the size.
 //!
 //! ```ignore
 //! // Packed by the compiler: only the packed bytes are in the program.
@@ -147,7 +147,7 @@ pub fn unpacked_len(packed: &[u8]) -> Option<usize> {
 /// in `to` stays as it was. For a fixed address such as the screen, [`unpack_to`] is shorter.
 ///
 /// It first checks the data, like [`unpacked_len`], then writes: 11 cycles for each byte and about
-/// 50 for each pair (`asm/rle.s`). The test `common_shape_rle` unpacks 1,000 equal bytes in less
+/// 50 for each pair, after the check's 30 (`asm/rle.s`). The test `common_shape_rle` unpacks 1,000 equal bytes in less
 /// than 12,500 cycles.
 ///
 /// Panics if `to` is too small or the data damaged ([`unpacked_len`] says `None`).

@@ -2,7 +2,7 @@
 //
 //     static SUNSET: Picture = Picture::new(include_bytes!("sunset.koa"));
 //
-// This one has no file: the compiler paints it, dot by dot, while it translates the program.
+// This one has no file: the compiler paints it, dot by dot, while it compiles the program.
 #![no_std]
 #![no_main]
 #![allow(long_running_const_eval)] // the compiler has to calculate 32000 dots

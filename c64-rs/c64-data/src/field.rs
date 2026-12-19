@@ -639,7 +639,7 @@ pub type Money = Fixed<2>;
 ///
 /// **How it works:** it keeps all digits as one whole number, an `i32`: 1.250 is 1250. So adding and subtracting are
 /// those of whole numbers, and only printing puts the point in. The range is that of an `i32`, -2,147,483,648 to
-/// 2,147,483,647 digits: for `Money` about 21 million either way. In a record it takes 4 bytes.
+/// 2,147,483,647, counted in the last digit (cents for `Money`): for `Money` about 21 million either way. In a record it takes 4 bytes.
 ///
 /// It can be added, subtracted, negated, and multiplied by an `i32` (a price times a number of pieces). For
 /// anything else, calculate with [`digits`](Fixed::digits) and make a new one with [`new`](Fixed::new).

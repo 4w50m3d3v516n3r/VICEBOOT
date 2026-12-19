@@ -10,7 +10,7 @@ turns into the sprite's 63 bytes while your program is compiled. Click or drag t
 A sprite is 24 dots wide and 21 high: 3 bytes for each row, 63 in all, the leftmost dot in the highest bit
 ([the machine](../machine.md#sprites)). In **multicolour** two bits make a dot twice as wide, and a sprite has
 three colours of its own and the transparent background: `+` is [`vic::SPRITE_MULTICOLOR0`], `o` the sprite's own
-colour ([`vic::set_sprite_color`]), `#` [`vic::SPRITE_MULTICOLOR1`]. The first two are shared by all eight sprites.
+colour ([`vic::set_sprite_color`]), `#` [`vic::SPRITE_MULTICOLOR1`]. `+` and `#` are shared by all eight sprites.
 
 Paste the rows of a sprite you have into the box below the code, and it is in the editor again.
 

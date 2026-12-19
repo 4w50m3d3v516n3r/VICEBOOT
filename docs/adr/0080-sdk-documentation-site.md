@@ -187,3 +187,24 @@ panic checked against the code (a `const` that doesn't compile says so), a sampl
 in the docs (a division by 128 that is 127; "about 100,000 cycles" where the test measures 56,596; "a stable interrupt"
 that is a direct one) and in the code; two were fixed at once (`SineScroller::free` and `SidTune::play_song(256)`
 overflowed), the others are listed in `PROGRESS.md`.
+
+## Addendum 3 (2026-12-19): how the German half is written (D5)
+
+- **Code stays English, byte for byte**, in German pages too: comments in code blocks, `text` blocks, hidden lines.
+  The blocks are compiled and photographed by their exact bytes (`picture_key`); a translated comment would make a
+  second picture of the same program, and code that nobody compiles. Rust's own words are English anyway.
+- **A translated heading keeps its English anchor**: `## Eigene Zeichen {#characters-of-your-own}`
+  (`markdown.rs`). Links into a page are the same in both languages, and a German page can be written without
+  knowing which links point into it.
+- **Numbers in German form** (19.656 Takte, 2,5 ms); hex as in English.
+- **What is missing**: `SITE_GERMAN_TODO=<folder> cargo xtask c64 --site` writes, per crate, every API entry without
+  an up-to-date German section, in the form of `docs/sdk/de/api/<crate>.md` with the English still in it. A crate's
+  entries may be spread over several files (`c64_sys.md`, `c64_sys-vic.md`).
+- **Examples**: what an example shows is its program's first comment; its German is `docs/sdk/de/examples.md`, a
+  section `<!-- example: <name> en:<fingerprint> -->` each (the fingerprint of the comment as one line, so that
+  paragraphs and code in it don't count). The program's code and its comments stay English.
+- **Keys**: a macro's key ends in `!` (`c64_mem::prepare!`), as a macro and a function may share a name.
+- **Links** in a German page are resolved from its English file: both have the same name, and so the same links.
+- From D5 on `c64rs-site` fails while an API entry lacks its German (or its English changed since) or a German page
+  shows English, as this ADR's "Sources" planned. The first translation was made by thirteen translators in
+  parallel from one brief, then read and checked by the site's own tests.

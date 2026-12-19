@@ -965,6 +965,15 @@ fn site_built() -> Result<(PathBuf, std::sync::Arc<crate::site::Report>), String
 fn check_site() -> Result<String, String> {
     let (_, r) = site_built()?;
     let german = format!("German: {} of {} API entries ({} out of date)", r.german_entries, r.entries, r.german_stale);
+    // Both halves complete (ADR 0080): an English change needs its German in the same commit.
+    if r.german_entries < r.entries || !r.untranslated.is_empty() {
+        let pages: Vec<&str> = r.untranslated.iter().take(8).map(String::as_str).collect();
+        return Err(format!(
+            "{german}; German pages showing English: {} ({}). SITE_GERMAN_TODO=<folder> cargo xtask c64 --site lists the API entries to write, with their fingerprints",
+            r.untranslated.len(),
+            pages.join(", ")
+        ));
+    }
     if !r.problems.is_empty() {
         let n = r.problems.len();
         let shown: Vec<&String> = r.problems.iter().take(25).collect();

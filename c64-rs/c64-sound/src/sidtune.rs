@@ -426,7 +426,7 @@ impl SidTune {
     }
 
     /// The address it is made for: where [`play`](Self::play) copies its machine code. Your program must end
-    /// below it, and no picture may be there (see "The address" above).
+    /// below it, and no picture may be there (see "The address" on the page of [`SidTune`]).
     ///
     /// ```ignore
     /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];

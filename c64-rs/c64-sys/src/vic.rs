@@ -473,7 +473,7 @@ impl MemoryPointers {
     /// multiple of $800.
     ///
     /// ```ignore
-    /// assert_eq!(vic::MEMORY.read().chars(), 0x1800); // small letters and capitals
+    /// assert_eq!(vic::MEMORY.read().chars(), 0x1000); // at the start: capitals and graphics ($1800: small letters)
     /// ```
     #[inline(always)]
     pub const fn chars(self) -> u16 {

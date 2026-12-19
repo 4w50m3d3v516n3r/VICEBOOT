@@ -115,7 +115,7 @@ pub struct RW<T> {
     _t: PhantomData<T>,
 }
 
-/// A read-only register. Reading may have an effect; the type documents it.
+/// A read-only register. Reading may have an effect; the register's own documentation says which.
 ///
 /// ```ignore
 /// use c64::sys::reg::RO;

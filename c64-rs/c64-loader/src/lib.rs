@@ -43,7 +43,7 @@
 //! DATA within 13 µs; the C64 reads it 20 cycles after its edge. CLK and DATA are switched with the direction
 //! register `$DD02`, so `$DD00` stays free for the VIC bank. ATN isn't used: the other drives on the bus see nothing.
 //!
-//! Measured in VICE with a true 1541: 790 bytes per second (PAL; NTSC 760), the KERNAL 365. Most of a block's time is
+//! Measured in VICE with a true 1541: 790 bytes per second (PAL; NTSC 758), the KERNAL 365. Most of a block's time is
 //! the DOS's own reading: 50 to 60 ms from the job to the decoded block. With the transfer's 60 ms, the next block of
 //! a file, 10 sectors further on the disk, has just passed the head, and the drive waits for it most of a turn. Why it
 //! is so, and what would be faster: ADR 0061 in the repository.
@@ -97,7 +97,7 @@ pub struct Loader {
 }
 
 impl Loader {
-    /// Installs the loader in the [selected](c64_kernal::disk::select) drive: 3.6 seconds (measured: 3.5 million
+    /// Installs the loader in the [selected](c64_kernal::disk::select) drive: about 3.5 seconds (measured: 3.5 million
     /// cycles on PAL, 3.6 million on NTSC).
     ///
     /// It finds out what the drive is ([`kind`](c64_iec::kind)), has it look at the disk again (`I`), writes the

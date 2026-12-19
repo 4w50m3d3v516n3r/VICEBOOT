@@ -61,9 +61,10 @@ impl Desk {
     ///
     /// Opening it again draws a new, empty desk.
     ///
-    /// Panics if a SID tune of `c64-sound` plays from `$E000` or above (export the tune for another address), or if part
-    /// of your program lies under the KERNAL ([`under_kernal!`](c64_mem::under_kernal)): the desk's picture belongs
-    /// there, or if your program has claimed that memory ([`mem::claim_under_kernal`](c64_mem::claim_under_kernal)).
+    /// Panics if a SID tune of `c64-sound` plays from `$E000` or above (export the tune for another address). The desk's
+    /// picture lies under the KERNAL: so it also panics if part of your program lies there
+    /// ([`under_kernal!`](c64_mem::under_kernal)), or if your program has claimed that memory
+    /// ([`mem::claim_under_kernal`](c64_mem::claim_under_kernal)).
     pub fn open(name: &str) -> Desk {
         assert!(!mem::is_kept(0xD000, 0x2000), "ui::Desk: a SidTune lies where the desk belongs. Let the music program write the tune for another address");
         assert!(!mem::is_kernal_ram_claimed(), "ui::Desk: the memory under the KERNAL is claimed (mem::claim_under_kernal), and the desk's picture lies there");

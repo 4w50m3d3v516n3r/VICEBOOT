@@ -105,8 +105,8 @@ nothing else meanwhile; [interrupts](interrupts.md) do the same and leave the pr
 ### A line's 63 cycles
 
 In one raster line the processor has 63 cycles (65 on NTSC). In most of them it runs. But every 8th line of the
-screen, the VIC needs the bus itself to read the next row of characters, and stops the processor for about 40
-cycles: a **bad line**. Sprites take 2 cycles each in the lines where they are:
+screen, the VIC needs the bus itself to read the next row of characters, and stops the processor for 40 to 43
+cycles (40 to read, up to 3 to stop it): a **bad line**. Sprites take 2 cycles each in the lines where they are:
 
 ![The cycles of a raster line](diagram:raster-line)
 

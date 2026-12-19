@@ -5,7 +5,7 @@
 // into the database.
 //
 // This is the business program of c64-rs. It fits with `cargo c64 build --small`, and with 768 bytes for its stack
-// instead of 1 KB: `cargo c64 build` finds that it gets at most 500 deep, and checks it (ADR 0077).
+// instead of 1 KB: `cargo c64 build` finds that it gets at most 500 bytes deep, and checks it (ADR 0077).
 #![no_std]
 #![no_main]
 
