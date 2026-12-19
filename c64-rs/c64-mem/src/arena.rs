@@ -8,8 +8,12 @@ use c64_sys::vic::{self, Control1};
 use crate::{Area, Region, VideoLayout, current, high, program_end};
 
 /// Bytes that [`claim`] leaves for the stack, where the program keeps its local
-/// variables, unless the program says otherwise ([`stack_reserve`]). Printing numbers
-/// needs a few hundred bytes of it.
+/// variables, unless the program says otherwise ([`stack_reserve`]): 1,024. Printing
+/// numbers needs a few hundred bytes of it.
+///
+/// It is a promise of [`claim`], not a wall: nothing stops a stack that grows deeper.
+/// `cargo c64 build` adds up how deep it can get and warns; [`paint_stack`] and
+/// [`stack_used`] measure it while the program runs.
 ///
 /// ```ignore
 /// // Nearly all memory there is: the stack keeps 2 KB, twice of what claim() leaves anyway.
@@ -20,6 +24,9 @@ pub const STACK_RESERVE: u16 = 1024;
 /// What this program keeps for its stack: [`STACK_RESERVE`], or what it says with
 /// `c64::main!(start, stack_reserve = ..)`. The program must end that far below the
 /// stack's top ([`stack_top`](crate::stack_top)), and [`claim`] leaves it free.
+///
+/// A program that needs little stack says `stack_reserve = 768` or less and gets that
+/// much more to claim; `cargo c64 build` shows how deep the stack can get.
 ///
 /// ```ignore
 /// println!("{} bytes for the stack", mem::stack_reserve());
@@ -107,6 +114,10 @@ fn stack_end() -> u16 {
 /// [`claim_under_kernal`]. Turn it into bytes ([`into_slice`](Block::into_slice)), an
 /// [`Arena`] or a [`Heap`](crate::Heap).
 ///
+/// A block can't be copied or cloned: whoever has it owns the memory, and turning it into
+/// one of those uses it up. Nothing gives a block back; it stays yours until the program
+/// ends.
+///
 /// ```ignore
 /// let level = mem::claim(1000).into_slice(0); // bytes
 /// let things = mem::Arena::new(mem::claim(500)); // room for things of all kinds
@@ -142,7 +153,8 @@ impl Block {
         self.0
     }
 
-    /// The block as bytes, all set to `fill` first.
+    /// The block as bytes, all set to `fill` first (9 to 11 cycles per byte). The slice
+    /// lives as long as the program, `'static`.
     ///
     /// ```ignore
     /// let table: &'static mut [u8] = mem::claim(256).into_slice(0);
@@ -160,6 +172,11 @@ impl Block {
 
 /// How many bytes [`claim`] can still give you (what is left for the stack,
 /// [`stack_reserve`], is subtracted already).
+///
+/// It counts from the end of the program, or of the last claim, up to the stack's top
+/// ([`stack_top`](crate::stack_top)) minus the reserve. The 8 KB under the KERNAL aren't
+/// in it: those come from [`claim_under_kernal`]. While BASIC is switched in, [`claim`]
+/// gives nothing, whatever this says.
 ///
 /// ```ignore
 /// println!("{} bytes free", mem::free_low());
@@ -206,7 +223,8 @@ fn full() -> ! {
 /// ```
 ///
 /// (It fills the free memory with a pattern, and [`stack_used`] looks how much of it
-/// is left.)
+/// is left. It writes every free byte up to the stack, 9 to 11 cycles each: with 30,000
+/// bytes free that is about a third of a second.)
 #[inline(never)]
 pub fn paint_stack() {
     // SAFETY: single-threaded; nothing uses the RAM up to the stack pointer.
@@ -227,6 +245,10 @@ pub fn paint_stack() {
 /// Without [`paint_stack`] first the result means nothing. It can be 64 bytes too
 /// high: that much can't be measured.
 ///
+/// It looks for the first byte that has lost the pattern, from the end of the program
+/// and of the claimed memory upwards; from there to [`stack_top`](crate::stack_top) the
+/// stack has been.
+///
 /// ```ignore
 /// assert!(mem::stack_used() < mem::STACK_RESERVE);
 /// ```
@@ -244,8 +266,14 @@ pub fn stack_used() -> u16 {
 
 /// Gives you `len` bytes of the free memory. They are yours until the program ends.
 ///
-/// Panics if there isn't enough: [`free_low`] tells how much there is, [`try_claim`]
-/// lets you decide what to do. Not for interrupt handlers.
+/// The first block begins right after the program ([`program_end`](crate::program_end)),
+/// each further one after the one before. Nothing is written yet:
+/// [`into_slice`](Block::into_slice) fills it, an [`Arena`] or a [`Heap`](crate::Heap)
+/// takes it as it is.
+///
+/// Panics if there isn't enough, if `len` is 0, or while BASIC is switched in:
+/// [`free_low`] tells how much there is, [`try_claim`] lets you decide what to do. Not
+/// for interrupt handlers.
 ///
 /// ```ignore
 /// let level = mem::claim(2048).into_slice(0);
@@ -260,7 +288,7 @@ pub fn claim(len: u16) -> Block {
 }
 
 /// Like [`claim`], but returns `None` if there isn't enough memory (or if `len` is 0,
-/// or BASIC is switched in and hides a part of it).
+/// or BASIC is switched in and hides a part of it). Then nothing is claimed.
 ///
 /// ```ignore
 /// if let Some(block) = mem::try_claim(8000) {
@@ -290,9 +318,14 @@ pub fn is_claimed(start: u16, len: u16) -> bool {
     start < end && start.saturating_add(len - 1) >= program_end() || is_kept(start, len)
 }
 
-/// Gives you the 8186 bytes under the KERNAL, `$E000`–`$FFF9`, or what
+/// Gives you the 8,186 bytes under the KERNAL, `$E000`–`$FFF9`, or what
 /// [`under_kernal!`](macro@crate::under_kernal) left of them. Only in programs that
-/// switched the KERNAL off, and only once: panics otherwise.
+/// switched the KERNAL off, and only once.
+///
+/// Panics if the KERNAL is still there, if this memory was claimed before, or if
+/// `under_kernal!` left nothing; [`try_claim_under_kernal`] returns `None` instead. The
+/// last 6 bytes, `$FFFA`–`$FFFF`, aren't in it: the processor finds its interrupt vectors
+/// there.
 ///
 /// ```ignore
 /// mem::prepare!(mem::Config::Io); // outside of any function
@@ -310,8 +343,9 @@ pub fn claim_under_kernal() -> Block {
     b
 }
 
-/// Like [`claim_under_kernal`], but returns `None` if the KERNAL is there or the
-/// memory is claimed already.
+/// Like [`claim_under_kernal`], but returns `None` if the KERNAL is there, the
+/// memory is claimed already, or [`under_kernal!`](macro@crate::under_kernal) left
+/// nothing of it.
 ///
 /// ```ignore
 /// let more = mem::try_claim_under_kernal();
@@ -348,6 +382,10 @@ pub fn try_claim_under_kernal() -> Option<Block> {
 /// afterwards. It is the fastest way there is: getting memory only moves a pointer up
 /// (a "bump allocator"), nothing is remembered about each piece. Values in it are not
 /// dropped.
+///
+/// The arena itself is 6 bytes (where it begins, ends, and how far it is used); its
+/// memory is the [`Block`] you give it. For `Vec`, `Box` and `String`, which give single
+/// pieces back, take a [`Heap`](crate::Heap).
 pub struct Arena {
     start: u16,
     end: u16,
@@ -355,7 +393,10 @@ pub struct Arena {
 }
 
 impl Arena {
-    /// An empty arena in `block`.
+    /// An empty arena in `block`: all of the block is free.
+    ///
+    /// Panics if the block reaches the last address, `$FFFF`. Blocks of [`claim`] and
+    /// [`claim_under_kernal`] never do; only one of [`Block::from_region`] can.
     ///
     /// ```ignore
     /// let arena = mem::Arena::new(mem::claim(1024));
@@ -377,7 +418,11 @@ impl Arena {
         Some(at)
     }
 
-    /// Puts a value into the arena. Panics if the arena is full.
+    /// Puts a value into the arena and gives it back to you to use: `size_of::<T>()`
+    /// bytes of the arena, at the next place that suits `T`'s alignment. It stays until
+    /// [`reset`](Arena::reset).
+    ///
+    /// Panics if the arena is full; [`try_alloc`](Arena::try_alloc) returns `None` instead.
     ///
     /// ```ignore
     /// let arena = mem::Arena::new(mem::claim(100));
@@ -389,10 +434,11 @@ impl Arena {
         self.try_alloc(v).unwrap_or_else(|| full())
     }
 
-    /// Like [`alloc`](Arena::alloc), but returns `None` if the arena is full.
+    /// Like [`alloc`](Arena::alloc), but returns `None` if the arena is full; then the
+    /// arena is as before.
     ///
     /// ```ignore
-    /// let arena = mem::Arena::new(mem::claim(3));
+    /// let arena = mem::Arena::new(mem::claim(3)); // room for one u16, and a byte
     /// assert!(arena.try_alloc(1u16).is_some());
     /// assert!(arena.try_alloc(2u16).is_none());
     /// ```
@@ -407,8 +453,11 @@ impl Arena {
         }
     }
 
-    /// An array of `n` values, all equal to `v` at first. Panics if the arena is
-    /// full.
+    /// An array of `n` values, all equal to `v` at first: `n * size_of::<T>()` bytes of
+    /// the arena. Each value is written in a loop.
+    ///
+    /// Panics if the arena is full; [`try_alloc_slice`](Arena::try_alloc_slice) returns
+    /// `None` instead.
     ///
     /// ```ignore
     /// let arena = mem::Arena::new(mem::claim(1000));
@@ -420,7 +469,7 @@ impl Arena {
     }
 
     /// Like [`alloc_slice`](Arena::alloc_slice), but returns `None` if the arena is
-    /// full.
+    /// full; then the arena is as before.
     ///
     /// ```ignore
     /// let arena = mem::Arena::new(mem::claim(1000));
@@ -443,8 +492,10 @@ impl Arena {
     /// 8192. (It also has to see that part of the memory:
     /// [`VideoLayout`](crate::VideoLayout).)
     ///
-    /// The bytes skipped to get there are lost until the next reset. Panics if the
-    /// arena is full, or if `align` isn't 1, 2, 4, 8, ...
+    /// The bytes skipped to get there are lost until the next reset: put the aligned
+    /// things first. Filling with 0 takes 9 to 11 cycles per byte.
+    ///
+    /// Panics if the arena is full, or if `align` isn't 1, 2, 4, 8, ...
     ///
     /// ```ignore
     /// let arena = mem::Arena::new(mem::claim(1000));
@@ -456,7 +507,10 @@ impl Arena {
     }
 
     /// Like [`alloc_aligned`](Arena::alloc_aligned), but returns `None` if the arena is
-    /// full.
+    /// full; then the arena is as before.
+    ///
+    /// Panics if `align` isn't 1, 2, 4, 8, ...: that is a mistake in the program, not a
+    /// lack of memory.
     ///
     /// ```ignore
     /// let arena = mem::Arena::new(mem::claim(1000));
@@ -474,16 +528,20 @@ impl Arena {
     }
 
     /// Bytes used so far, with those skipped by [`alloc_aligned`](Arena::alloc_aligned).
+    /// `used() + remaining()` is the size of the block.
     ///
     /// ```ignore
     /// let arena = mem::Arena::new(mem::claim(100));
     /// assert_eq!(arena.used(), 0);
+    /// arena.alloc_slice(10, 0u8);
+    /// assert_eq!(arena.used(), 10);
     /// ```
     pub fn used(&self) -> u16 {
         self.at.get() - self.start
     }
 
-    /// Bytes left.
+    /// Bytes left. A piece of this size fits if it needs no alignment; an
+    /// [`alloc_aligned`](Arena::alloc_aligned) may have to skip some first.
     ///
     /// ```ignore
     /// let arena = mem::Arena::new(mem::claim(100));
@@ -493,8 +551,9 @@ impl Arena {
         self.end - self.at.get()
     }
 
-    /// Frees everything at once. The compiler refuses it while something from the
-    /// arena is still in use later.
+    /// Frees everything at once: the next piece begins at the block's start again. The
+    /// compiler refuses it while something from the arena is still in use later. Nothing
+    /// is cleared or dropped, and it takes the same few cycles however much was in it.
     ///
     /// ```ignore
     /// let mut arena = mem::Arena::new(mem::claim(100));

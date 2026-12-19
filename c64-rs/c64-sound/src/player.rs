@@ -172,22 +172,41 @@ pub(crate) fn start_player() {
     unsafe { c64_irq::set_background(c64_sound_tick, end) };
 }
 
-/// Plays a sound effect, beside everything else. The program goes on at once.
+/// Plays a sound effect, beside everything else: a coin, a jump, a laser. The program goes on at once.
 ///
-/// It takes a voice by itself: a free one if there is one, otherwise one of the tune's (that of its last part first, so
-/// write the melody as the first one), otherwise the one whose effect is over first. Notes of [`start_note`] are
-/// never interrupted. More than five in the same 60th of a second are too many: the rest is left out.
+/// The effect waits in a queue, and the player starts it within a 60th of a second (2/60 if its voice still
+/// sounds). It takes a voice by itself: a silent one if there is one, otherwise one that fades, otherwise one of the
+/// tune's (that of its last part first, so write the melody as the first one), otherwise the one whose effect is over
+/// first. The tune's part is silent on that voice while the effect sounds. Notes of [`start_note`] are never
+/// interrupted: while all three voices hold one, effects are left out. More than five in the same 60th of a second
+/// are too many: the rest is left out, too.
+///
 /// While a [`SidTune`](crate::SidTune) plays, effects are heard only if it plays
 /// [`with_effects`](crate::SidTune::with_effects).
 ///
+/// You may call it from an interrupt handler, too.
+///
 /// ```ignore
-/// sound::play(Effect::LASER);
+/// if joystick::port2().fire() {
+///     sound::play(Effect::LASER);
+/// }
 /// ```
+///
+/// See also [`Effect`] for the ready-made ones and your own, [`start_note`] for a note that lasts as long as you
+/// like.
 pub fn play(effect: Effect) {
     wish(Wish::Play(effect));
 }
 
-/// Starts a note on this voice. It sounds until [`end_note`].
+/// Starts a note on this voice, [`V1`](Voice::V1), [`V2`](Voice::V2) or [`V3`](Voice::V3). It sounds until
+/// [`end_note`]: for a piano on the keyboard, or an engine that hums while the joystick is pushed.
+///
+/// The voice is the program's from now on: effects don't take it, and a part of a tune that plays there is silent
+/// until the note ends. The note begins within a 60th of a second, or 2/60 if the voice still sounds. While a
+/// [`SidTune`](crate::SidTune) plays without [`with_effects`](crate::SidTune::with_effects), nothing happens.
+///
+/// For a note of a fixed length, an [`Effect`] with [`play`] is simpler. To drive the SID's registers yourself,
+/// see [`c64_sys::sid`]; then don't use this voice here.
 ///
 /// ```ignore
 /// // A piano with one key.
@@ -205,7 +224,9 @@ pub fn start_note(voice: Voice, instrument: Instrument, note: Note) {
     wish(Wish::Start(voice, e));
 }
 
-/// Ends the note of [`start_note`]: it fades out as its instrument does. Without one, nothing happens.
+/// Ends the note of [`start_note`] on this voice: it fades out as the release of its instrument says (see
+/// [`Instrument::envelope`]), and then the voice is free again. Without such a note, nothing happens. A note
+/// that hasn't begun yet is still heard, as short as possible.
 ///
 /// ```ignore
 /// sound::start_note(Voice::V2, Instrument::STRINGS, Note::new("D4"));
@@ -216,7 +237,13 @@ pub fn end_note(voice: Voice) {
     wish(Wish::End(voice));
 }
 
-/// Plays a tune, from its beginning. Another one that plays stops. Part 1 gets voice 1, and so on.
+/// Plays a tune, from its beginning. Another one that plays stops, also a [`SidTune`](crate::SidTune). Part 1
+/// gets voice 1, and so on. The program goes on at once; the player plays the tune beside everything else.
+/// Its first notes sound within 4/60 of a second: the player first gets the voices ready (see the crate's
+/// overview, "hard restart").
+///
+/// It repeats until [`stop_tune`] or [`stop`], unless it was made [`once`](Tune::once). Effects of [`play`] borrow
+/// the voice of its last part when no other is free. [`is_tune_playing`] says whether it is still on.
 ///
 /// ```ignore
 /// static TUNE: Tune = Tune::new(100, &[Part::new(Instrument::PIANO, notes!("C4 E4 G4 | F4 D4 B3"))]);
@@ -241,9 +268,14 @@ fn no_tune() -> u8 {
     })
 }
 
-/// Stops the tune. Its last notes fade; effects go on.
+/// Stops the tune of [`play_tune`] or a [`SidTune`](crate::SidTune), within a 60th of a second. The last
+/// notes of a tune fade as their instrument does; those of a `SidTune` end at once. Effects and the notes of
+/// [`start_note`] go on. [`stop`] ends everything.
 ///
 /// ```ignore
+/// # static TUNE: Tune = Tune::new(100, &[Part::new(Instrument::PIANO, notes!("C4 E4 G4"))]);
+/// sound::play_tune(&TUNE);
+/// keyboard::wait_key();
 /// sound::stop_tune();
 /// ```
 pub fn stop_tune() {
@@ -251,7 +283,9 @@ pub fn stop_tune() {
     wish(Wish::Tune(None, no_tune()));
 }
 
-/// Is a tune playing? One that plays only [`once`](Tune::once) ends by itself.
+/// Whether a tune is playing: one of [`play_tune`], or a [`SidTune`](crate::SidTune). `true` from the call that
+/// starts it on, `false` after [`stop_tune`] or [`stop`]. A tune that plays only [`once`](Tune::once) ends by
+/// itself, and then this says `false`: wait for that, and the next thing happens when the music is over.
 ///
 /// ```ignore
 /// while sound::is_tune_playing() {
@@ -265,7 +299,10 @@ pub fn is_tune_playing() -> bool {
     c64_irq::has_background() && critical(|| shared!(STARTED) != shared!(c64_sound_over))
 }
 
-/// The loudness of everything, 0 (silent) to 15. It begins with 15.
+/// The loudness of everything, 0 (silent) to 15. It begins with 15, and it changes at once.
+///
+/// The SID has one volume for all three voices: the low four bits of its register `$D418`. This writes it, and
+/// the player keeps it from now on.
 ///
 /// (A [`SidTune`](crate::SidTune) sets it as it likes, many times per second, unless it plays
 /// [`with_effects`](crate::SidTune::with_effects).)
@@ -288,10 +325,15 @@ pub fn set_volume(volume: u8) {
     sid::set_volume(volume);
 }
 
-/// Silence: ends the tune, all effects and notes, at once.
+/// Silence: ends the tune (also a [`SidTune`](crate::SidTune)), all effects and the notes of [`start_note`],
+/// within a 60th of a second. Nothing fades: the voices are cut off. [`stop_tune`] ends only the tune.
+///
+/// The volume of [`set_volume`] stays as it is.
 ///
 /// ```ignore
-/// sound::stop();
+/// sound::play(Effect::EXPLOSION);
+/// vic::wait_frames(10);
+/// sound::stop(); // the game is paused
 /// ```
 pub fn stop() {
     start_player();

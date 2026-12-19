@@ -38,7 +38,15 @@ const HIDDEN: u8 = 255;
 /// panel, music). Below `end` it doesn't change sprites any more: there you only see sprites from the upper 8
 /// of a picture, if they are there. 256 lets the sprites go down to the lower border.
 ///
-/// Panics if `end` isn't 40 to 256.
+/// Panics (in a `const`: doesn't compile) if `end` isn't 40 to 256.
+///
+/// Call [`irq::start_stable_timer`](c64_irq::start_stable_timer) once before [`irq::set_rasters`](c64_irq::set_rasters)
+/// with this entry: its routine waits for the exact cycle of a line with that timer, and `set_rasters` stops the
+/// program with a message if the timer doesn't run.
+///
+/// The interrupt's share of the time, measured with a counting loop (test `fx_mux`): with nothing to
+/// show the main program keeps 97.6 % of an ordinary picture's time on PAL, with 32 sprites in 4 rows
+/// of 8 it keeps 68.2 % (62.8 % on NTSC), what the VIC takes for drawing the sprites included.
 ///
 /// ```ignore
 /// // Sprites down to the last line of the screen, the music below.
@@ -63,11 +71,12 @@ pub const fn multiplexer(end: u16) -> Raster {
 /// the VIC's sprite that has just finished the one 8 places above it.
 ///
 /// ```ignore,picture
+/// screen::clear();
 /// static BALL: [[u8; 63]; 1] = [[0xFF; 63]];
 /// let ball = Shapes::load(&BALL);
 /// let mut sprites = fx::Multiplexer::new();
 /// static TABLE: [Raster; 1] = [fx::multiplexer(256)];
-/// irq::start_stable_timer(); // the multiplexer's interrupt is a stable one
+/// irq::start_stable_timer(); // the multiplexer's entry waits for its cycle with the stable timer
 /// irq::set_rasters(&TABLE);
 /// for n in 0..24 {
 ///     sprites.set_shape(n, ball, 0);
@@ -85,6 +94,14 @@ pub const fn multiplexer(end: u16) -> Raster {
 /// see it again when it has moved on; [`show`](Self::show) tells you how many are on the screen. The sprites share
 /// the settings of the VIC's sprites that are the same for all of them in this way: multicolour, the two colours for
 /// it, wide and tall, in front of or behind the text.
+///
+/// Memory: the sprites' places, shapes and colours (5 bytes each) and two buffers for the interrupt
+/// are in the crate's memory, not in the `Multiplexer`: there is one multiplexer, and
+/// [`new`](Self::new) starts it afresh. The sprite pointers are those of the screen that
+/// [`VideoLayout`] names.
+///
+/// The article *The multiplexer* in the guide explains the sort, the plan and the cycles behind what
+/// it leaves out.
 pub struct Multiplexer {
     _only_one: (),
 }
@@ -93,6 +110,9 @@ impl Multiplexer {
     /// The multiplexer, with all sprites hidden. Load the [`Shapes`] before: they can move the text to another place,
     /// and the multiplexer must know the screen. Put [`multiplexer`] into the raster table, then you see the sprites
     /// after [`show`](Self::show).
+    ///
+    /// Panics if the screen is at $D000-$DFFF, where the processor sees the chips and can't write the
+    /// sprite pointers.
     ///
     /// ```ignore
     /// let mut sprites = fx::Multiplexer::new();
@@ -124,7 +144,10 @@ impl Multiplexer {
         }
     }
 
-    /// Hides sprite `n`, till the next [`move_to`](Self::move_to).
+    /// Hides sprite `n`, till the next [`move_to`](Self::move_to). Like every change, it shows from the
+    /// next [`show`](Self::show) on.
+    ///
+    /// Panics if there is no sprite `n`.
     ///
     /// ```ignore
     /// let mut sprites = fx::Multiplexer::new();
@@ -154,7 +177,10 @@ impl Multiplexer {
         unsafe { c64_fx_mux_ptr[n] = shapes.pointer(frame) };
     }
 
-    /// Sprite `n` gets this colour.
+    /// Sprite `n` gets this colour, one of the 16 (`$D027` to `$D02E` for the VIC's sprite that shows
+    /// it), from the next [`show`](Self::show) on.
+    ///
+    /// Panics if there is no sprite `n`.
     ///
     /// ```ignore
     /// let mut sprites = fx::Multiplexer::new();
@@ -169,7 +195,11 @@ impl Multiplexer {
     /// Shows everything set so far from the next picture on, and tells how many of the sprites can be shown. Call it
     /// once per picture, after `vic::wait_frames(1)` or whenever you have moved them. For 32 sprites it takes about
     /// 10,000 cycles, half a picture, when their order from top to bottom has changed little since the last time:
-    /// about 55 for each in the sort, 260 to plan its write (measured: `docs/sdk/en/effects/multiplexer.md`).
+    /// about 55 for each in the sort, 260 to plan its write; when their order is reversed, the sort's
+    /// worst case, 23,001 (measured: test `fx_mux`).
+    ///
+    /// Panics if the screen is at $D000-$DFFF, where the processor sees the chips and can't write the
+    /// sprite pointers.
     ///
     /// ```ignore
     /// let mut sprites = fx::Multiplexer::new();

@@ -21,6 +21,10 @@ pub(crate) fn used() -> u8 {
 
 /// The shapes a sprite can have: one, or several for an animation.
 ///
+/// A sprite is a small picture of 24 x 21 dots that the VIC draws over the text or the picture, wherever you put
+/// it. Its shape is 63 bytes, 3 for each row. The VIC finds it by a number, its address divided by 64, in the
+/// 16 KB it sees; [`Shapes`] copies the shapes there and remembers their numbers. An [`Actor`] shows them.
+///
 /// ```ignore
 /// static BIRD: [[u8; 63]; 2] = [
 ///     shape::sprite([
@@ -53,9 +57,10 @@ pub(crate) fn used() -> u8 {
 /// }
 /// ```
 ///
-/// You don't have to care where they lie in memory: they go under the chips, where nothing else is. There is
-/// room for 32 of them, and for 64 while a picture ([`Canvas`](crate::Canvas), [`Picture`](crate::Picture)) is on
-/// the screen. Several actors can share the same shapes.
+/// You don't have to care where they lie in memory: they go under the chips, from $D000 on, where nothing else is.
+/// There is room for 32 of them, and for 64 while a picture ([`Canvas`](crate::Canvas), [`Picture`](crate::Picture))
+/// is on the screen. Several actors can share the same shapes. A `Shapes` is a small handle (a few bytes); copying
+/// it copies no shapes.
 #[derive(Clone, Copy)]
 pub struct Shapes {
     /// All bytes, in the program itself: [`Actor::touches`] looks there.
@@ -73,8 +78,12 @@ impl Shapes {
     ///
     /// If the text is at its usual place, it moves to [`TEXT_PLACE`]; you don't see anything of it.
     ///
-    /// Panics if there is no room for so many, or if the screen is at a place that the VIC can't
-    /// show together with $D000.
+    /// The shapes are copied, 64 bytes for each, behind those loaded before; [`free_all`](Self::free_all) makes room
+    /// again. The 63 bytes of each stay in your program, too: [`Actor::touches`] reads them there.
+    ///
+    /// Panics if there is no room for so many, if `shapes` is empty, or if the screen is at a place that the VIC
+    /// can't show together with $D000 (outside of $C000 to $FFFF). Moving the text panics as
+    /// [`Characters::start`](crate::Characters::start) does.
     ///
     /// ```ignore
     /// static BALL: [[u8; 63]; 1] = [[0xFF; 63]]; // a simple one
@@ -91,7 +100,7 @@ impl Shapes {
     /// Shapes from a file, as sprite editors make it: 64 bytes for each, of which the last one isn't used. Two
     /// bytes more at the beginning, the load address, don't matter.
     ///
-    /// Panics if the length isn't right, and like [`load`](Self::load).
+    /// Panics if the length isn't a multiple of 64 (after the two bytes), and like [`load`](Self::load).
     ///
     /// ```ignore
     /// // Yours comes from include_bytes!("ship.spr").
@@ -128,7 +137,7 @@ impl Shapes {
         Shapes { bytes, step, first: ((MEMORY & 0x3FFF) >> 6) as u8 + first, count: count as u8 }
     }
 
-    /// How many there are.
+    /// How many there are: the frames that [`Actor::set_frame`] counts from 0.
     ///
     /// ```ignore
     /// static WALK: [[u8; 63]; 4] = [[0xFF; 63]; 4];
@@ -156,6 +165,8 @@ impl Shapes {
     /// Forgets all shapes: the next ones you load take their place. For a game with levels. Make new
     /// actors then; the old ones would show the new shapes.
     ///
+    /// It changes nothing in the memory, and nothing on the screen until new shapes are loaded.
+    ///
     /// ```ignore
     /// static FOREST: [[u8; 63]; 20] = [[0xFF; 63]; 20];
     /// static CASTLE: [[u8; 63]; 25] = [[0x55; 63]; 25];
@@ -178,6 +189,10 @@ fn in_bank(now: VideoLayout) {
 }
 
 /// A sprite that plays a role: the hero, a monster, a ball. It knows its place and its shapes.
+///
+/// The VIC has eight sprites, and their registers are at `$D000` to `$D02E` ([`c64_sys::vic`]). An actor writes
+/// them for you: the position (with the border counted in, as the VIC wants it), switched on or off, its shape's
+/// number and its colour. It also hides the sprite when it is completely outside of the screen.
 ///
 /// ```ignore
 /// static BALL: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -210,7 +225,11 @@ impl Actor {
     /// A new actor, in the left upper corner, with the first of its shapes. You don't see it before
     /// [`show`](Self::show).
     ///
-    /// Panics after [`Canvas::double`](crate::Canvas::double): there the screen isn't always where the VIC sees the shapes.
+    /// It sets the sprite to one colour, normal size, in front of the text or picture, and writes its colour and
+    /// shape. Another actor with the same [`Sprite`] would take it over.
+    ///
+    /// Panics if the screen isn't between $C000 and $FFFF, for example after [`Canvas::double`](crate::Canvas::double):
+    /// there the screen isn't always where the VIC sees the shapes.
     ///
     /// ```ignore
     /// static SHIP: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -229,9 +248,13 @@ impl Actor {
         actor
     }
 
-    /// From now on you see it, if it is on the screen.
+    /// From now on you see it, if it is on the screen. It writes the VIC's registers at once; call it after
+    /// `vic::wait_frames(1)`, then it doesn't appear halfway.
     ///
-    /// Also after `gfx::show_text()` or a new picture, to bring an actor back.
+    /// Also after `gfx::show_text()` or a new picture, to bring an actor back: it writes its shape's number again,
+    /// which lies next to the screen.
+    ///
+    /// Panics as [`new`](Self::new) does, if the screen isn't between $C000 and $FFFF.
     ///
     /// ```ignore
     /// # static COIN: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -245,7 +268,7 @@ impl Actor {
         self.place();
     }
 
-    /// [`move_to`](Self::move_to) and [`show`](Self::show) together.
+    /// [`move_to`](Self::move_to) and [`show`](Self::show) together. Panics as `show` does.
     ///
     /// ```ignore
     /// # static COIN: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -257,7 +280,8 @@ impl Actor {
         self.show();
     }
 
-    /// Makes it invisible. It keeps its place, and it doesn't [touch](Self::touches) anybody any more.
+    /// Makes it invisible, at once: its bit in the VIC's register `$D015` is cleared. It keeps its place and its
+    /// shape, and it doesn't [touch](Self::touches) anybody any more. [`show`](Self::show) brings it back.
     ///
     /// ```ignore
     /// # static COIN: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -284,7 +308,9 @@ impl Actor {
         self.shown
     }
 
-    /// Moves it to this place.
+    /// Moves it to this place: `x` dots from the left edge of the screen, `y` lines from the top, for its left upper
+    /// corner. It writes the VIC's registers at once; call it after `vic::wait_frames(1)`, then nobody sees half of
+    /// a movement. Outside of the screen it is switched off, and on again when it comes back.
     ///
     /// ```ignore
     /// # static SHIP: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -301,7 +327,8 @@ impl Actor {
         self.place();
     }
 
-    /// Moves it from where it is: `dx` dots to the right and `dy` lines down; with a minus to the left and up.
+    /// Moves it from where it is: `dx` dots to the right and `dy` lines down; with a minus to the left and up. As
+    /// [`move_to`](Self::move_to); the numbers stop at -32,768 and 32,767 instead of running over.
     ///
     /// ```ignore
     /// # static SHIP: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -313,7 +340,8 @@ impl Actor {
         self.move_to(self.x.saturating_add(dx), self.y.saturating_add(dy));
     }
 
-    /// Where its left edge is.
+    /// Where its left edge is, in dots from the left edge of the screen: as given to [`move_to`](Self::move_to),
+    /// also when it is outside.
     ///
     /// ```ignore
     /// # static SHIP: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -327,7 +355,8 @@ impl Actor {
         self.x
     }
 
-    /// Where its upper edge is.
+    /// Where its upper edge is, in lines from the top of the screen: as given to [`move_to`](Self::move_to),
+    /// also when it is outside.
     ///
     /// ```ignore
     /// # static SHIP: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -341,7 +370,10 @@ impl Actor {
         self.y
     }
 
-    /// Shows another one of its shapes, counted from 0. Panics if there aren't so many.
+    /// Shows another one of its shapes, counted from 0, at once: it writes the shape's number into the sprite
+    /// pointer, the last bytes of the screen's kilobyte.
+    ///
+    /// Panics if there aren't so many, or as [`new`](Self::new) does if the screen isn't between $C000 and $FFFF.
     ///
     /// ```ignore
     /// // One shape for each direction.
@@ -359,7 +391,7 @@ impl Actor {
     }
 
     /// Shows the next one of its shapes, and after the last one the first one again: so it walks, flaps its wings
-    /// or turns.
+    /// or turns. Panics as [`set_frame`](Self::set_frame) does.
     ///
     /// ```ignore
     /// static MAN: [[u8; 63]; 2] = [[0xF0; 63], [0x0F; 63]];
@@ -390,7 +422,8 @@ impl Actor {
         self.frame
     }
 
-    /// Gives it other shapes, beginning with the first of them: an explosion instead of the ship.
+    /// Gives it other shapes, beginning with the first of them: an explosion instead of the ship. Panics as
+    /// [`set_frame`](Self::set_frame) does.
     ///
     /// ```ignore
     /// static SHIP: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -405,7 +438,8 @@ impl Actor {
         self.set_frame(0);
     }
 
-    /// Gives it another colour.
+    /// Gives it another colour, at once: the dots of its shape that are 1 (in multicolor: its own colour). The
+    /// VIC has a colour register for each sprite, `$D027` to `$D02E`.
     ///
     /// ```ignore
     /// # static SHIP: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -420,7 +454,8 @@ impl Actor {
     /// Shows it with three colours and dots that are twice as wide, for shapes from `shape::multicolor_sprite`.
     ///
     /// One colour is its own, the two others are the same for all sprites: `vic::SPRITE_MULTICOLOR0` and
-    /// `vic::SPRITE_MULTICOLOR1`.
+    /// `vic::SPRITE_MULTICOLOR1`. `false` goes back to one colour. It sets the sprite's bit in `$D01C`, at once;
+    /// [`touches`](Self::touches) knows about it.
     ///
     /// ```ignore
     /// # static MAN: [[u8; 63]; 1] = [[0x1B; 63]];
@@ -436,7 +471,9 @@ impl Actor {
     }
 
     /// Lets it walk behind the text or the picture instead of in front of it: behind a tree, for example. You
-    /// see it only where the background is.
+    /// see it only where the background is. `false` brings it to the front again. It sets the sprite's bit in
+    /// `$D01B`, at once. (In multicolor text and pictures the VIC counts the dots with the bits `01` as background,
+    /// too.)
     ///
     /// ```ignore
     /// # static MAN: [[u8; 63]; 1] = [[0xFF; 63]];
@@ -453,6 +490,11 @@ impl Actor {
     /// don't count, so nobody loses a game unfairly.
     ///
     /// Someone who is [hidden](Self::hide) touches nobody.
+    ///
+    /// It compares the shapes in your program, not what the VIC has drawn, so it gives the answer at once, also
+    /// for actors outside of the screen. Two actors that are 24 dots or 21 lines apart cost almost nothing; for
+    /// closer ones the assembly counts about 110 cycles for each row they share, up to 21, and more if they are
+    /// not a multiple of 8 dots apart. It stops at the first dot they share.
     ///
     /// ```ignore
     /// static SHIP: [[u8; 63]; 1] = [[0x3C; 63]];

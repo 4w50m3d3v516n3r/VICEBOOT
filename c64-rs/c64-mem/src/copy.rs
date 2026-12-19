@@ -4,7 +4,8 @@ use crate::check_target;
 
 /// `n` kilobytes in bytes: `kb(4)` is 4096.
 ///
-/// Panics for more than 63: the C64 has 64 KB, and a `u16` ends one byte earlier.
+/// Panics for more than 63: the C64 has 64 KB, and a `u16` ends one byte earlier. In a
+/// `const` the program then doesn't compile.
 ///
 /// ```ignore
 /// let level = mem::claim(mem::kb(2)).into_slice(0); // 2048 bytes
@@ -24,8 +25,9 @@ pub const fn kb(n: u16) -> u16 {
 /// use [`ram_copy_in`](crate::ram_copy_in) and [`ram_copy_out`](crate::ram_copy_out). For your
 /// own arrays Rust has `copy_from_slice` and `copy_within`, which are as fast.
 ///
-/// Panics if it would run past the last address, $FFFF, or write over the program itself, its
-/// stack or the first 512 bytes of memory.
+/// Panics if it would run past the last address, $FFFF, or write over the program itself (also
+/// what [`under_kernal!`](macro@crate::under_kernal) put there), its stack or the first 512 bytes
+/// of memory. Copying 0 bytes does nothing.
 ///
 /// ```ignore
 /// // Scroll the screen up by one row: rows 1 to 24 move to rows 0 to 23.
@@ -63,7 +65,9 @@ pub fn fill(to: u16, len: u16, value: u8) {
 /// Moves every byte one place towards the beginning; the first goes to the end. Turn a row of
 /// the screen, or the bytes of a character, and they run in a circle.
 ///
-/// The same as Rust's `bytes.rotate_left(1)`, but 4 times faster: 18 cycles per byte.
+/// The same as Rust's `bytes.rotate_left(1)`, but 4 times faster: 18 cycles per byte, Rust's
+/// 84. An empty slice stays as it is. For an array of up to 256 bytes that must be faster still,
+/// [`rotate_left_fast`].
 ///
 /// ```ignore
 /// let mut text = *b"HELLO ";
@@ -83,7 +87,8 @@ pub fn rotate_left(bytes: &mut [u8]) {
 
 /// Moves every byte one place towards the end; the last comes to the beginning.
 ///
-/// The same as Rust's `bytes.rotate_right(1)`, but 3 times faster: 18 cycles per byte.
+/// The same as Rust's `bytes.rotate_right(1)`, but 3 times faster: 18 cycles per byte, Rust's
+/// 62. An empty slice stays as it is. The other way round: [`rotate_left`].
 ///
 /// ```ignore
 /// let mut text = *b"HELLO ";
@@ -120,6 +125,12 @@ macro_rules! unrolled {
 /// The price is memory: 6 bytes of program for each byte, at every place where you call it.
 /// Up to 256 bytes; everywhere else take `copy_from_slice` or [`copy`].
 ///
+/// How it works: it is one `lda` and one `sta` for each byte, with the addresses written into
+/// the instructions, and no loop: 4 + 4 cycles for arrays at fixed addresses (`static`), more for
+/// arrays that the compiler reaches through a pointer.
+///
+/// For more than 256 bytes the program doesn't compile.
+///
 /// ```ignore
 /// static NEXT: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 /// let mut now = [0; 8];
@@ -138,7 +149,10 @@ pub fn copy_fast<const N: usize>(from: &[u8; N], to: &mut [u8; N]) {
 }
 
 /// [`rotate_left`] as fast as the processor can: 8 clock cycles per byte for a `static`, and 6
-/// bytes of program for each byte. See [`copy_fast`]. Up to 256 bytes.
+/// bytes of program for each byte, at every place where you call it. See [`copy_fast`]. For
+/// colours that run along a line of text, every picture.
+///
+/// For an empty array, or one of more than 256 bytes, the program doesn't compile.
 ///
 /// ```ignore
 /// let mut colors = [2, 8, 7, 5, 6, 4];

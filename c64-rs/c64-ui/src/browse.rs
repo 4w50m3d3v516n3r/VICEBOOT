@@ -23,6 +23,9 @@ const DOTS: u16 = (WIDE - 2) as u16 * 8;
 
 /// A row of [`Desk::browse`]: here your program writes what people see of a record.
 ///
+/// You don't make one: `browse` gives it to your function, once for each record it reads, and draws the row when the
+/// function returns. A row has room for 280 dots; put the columns at fixed places with `x`, so that they line up.
+///
 /// ```ignore
 /// # data::table! { struct Item in "items" { #[index] name: Text<24>, price: Money, } }
 /// fn row(item: &Item, row: &mut ui::Row) {
@@ -33,7 +36,8 @@ const DOTS: u16 = (WIDE - 2) as u16 * 8;
 pub struct Row(());
 
 impl Row {
-    /// Text, `x` dots from the left of the row (0 to 279). What doesn't fit is left out.
+    /// Text, `x` dots from the left of the row (0 to 279). What doesn't fit is left out: a letter that would go beyond
+    /// the row, and all behind it. Texts can be written one after the other into the same row.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, town: Text<16>, } }
@@ -46,7 +50,9 @@ impl Row {
         paint::text(x.saturating_add(4), DOTS, text.as_bytes());
     }
 
-    /// A value, as a form shows it: a number, an amount of money, a day.
+    /// A value, as a form shows it: a number, an amount of money, a day. It is written with the type's
+    /// [`show`](c64_data::Field::show) and begins `x` dots from the left, as with [`text`](Row::text); up to 80
+    /// characters of it.
     ///
     /// ```ignore
     /// # data::table! { struct Item in "items" { #[index] name: Text<24>, pieces: u16, price: Money, } }
@@ -73,6 +79,15 @@ impl Desk {
     /// with RETURN or `←`, or with the entry's key at once.
     ///
     /// `show` writes what people see of a record into its [`Row`]. 14 rows fit.
+    ///
+    /// **How it works:** the picture itself keeps the rows. In memory there are only their [`Id`]s and two places in
+    /// the list, at the top row and at the bottom one: so going further reads one new record, and the rows that are there
+    /// move up or down. It ends when people choose an entry of a menu; then you do what it says, and call `browse` again
+    /// with a new list, which shows the changes.
+    ///
+    /// `Err`: the database had a problem while reading; the list stops at once and gives it.
+    ///
+    /// Panics if an action of the menus has more than about 250 bytes; take a number or an `enum`.
     ///
     /// ```ignore
     /// data::table! {

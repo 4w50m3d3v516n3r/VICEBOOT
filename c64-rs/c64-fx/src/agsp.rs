@@ -55,9 +55,17 @@ pub const AGSP_FIRST_LINE: u16 = 75;
 ///
 /// The vertical scrolling stays at `(3 + fine) & 7` after it; the entry needs no
 /// `copper::scroll_y` for the next picture. No sprites in the band. It costs the main program's time
-/// from line 34 to the first row, and it needs
+/// from line 34 to the first row: the test `fx_vsp` measured 855 per mille of an ordinary text
+/// screen's time left on PAL, 825 and 824 on the two NTSC machines. It needs
 /// [`irq::start_stable_timer`](c64_irq::start_stable_timer) (`Copper::start` starts it). Pictures in
 /// which the interrupt came too late show the screen from character 0: [`agsp_late`] counts them.
+///
+/// Change `start`, `fine` and the fine scrolling to the side together, below the screen
+/// (`vic::wait_line(251)`, then `Copper::set`), or the picture tears. Panics (in a `const`: doesn't
+/// compile) if `start` is 1024 or more or `fine` 8 or more.
+///
+/// The article *AGSP* in the guide explains the three tricks, their cycles, and which characters to
+/// write before and after a step.
 ///
 /// ```ignore
 /// # use c64::prelude::*;

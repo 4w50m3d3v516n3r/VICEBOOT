@@ -22,7 +22,7 @@
 //!
 //! # How it works, and its limits
 //!
-//! The screen is 1000 bytes of memory, one per character, and the **colour RAM**
+//! The screen is 1,000 bytes of memory, one per character, and the **colour RAM**
 //! holds the colour of each ([`color_ram`]). The functions here
 //! write straight into both, without the KERNAL (the C64's built-in operating
 //! system), so they also work when it is switched off. They find the screen
@@ -30,6 +30,23 @@
 //! [`VideoLayout::apply`](crate::mem::VideoLayout::apply), if the processor can see
 //! that memory (not below the chips at `$D000`, and not below the KERNAL at `$E000`
 //! while it is switched in). Don't call them from interrupt handlers.
+//!
+//! A byte of the screen holds a **screen code**: the number of a character in the
+//! character set, which isn't the same as its ASCII number. These functions turn text
+//! into screen codes for you; [`codes`] does it for your own use of the memory.
+//!
+//! The cursor here is this module's own: it is not the KERNAL's, and it doesn't blink
+//! (only [`read_line`] shows one). It starts in the top left corner, over what BASIC
+//! left on the screen, so most programs begin with [`clear`]. The text colour starts
+//! light blue, as at switching on.
+//!
+//! # When it panics
+//!
+//! Everything that reads or writes the screen ([`clear`], [`print`], [`print!`](crate::print),
+//! [`print_hex`], [`draw_block`], [`Scroller`], [`read_line`], [`Screen`]) panics if the
+//! VIC's screen is where the processor can't see it: at `$D000`–`$DFFF`, or at
+//! `$E000`–`$FFFF` while the KERNAL is switched in. `mem::prepare!(mem::Config::Io)`
+//! switches the KERNAL out.
 
 use core::fmt;
 
@@ -38,7 +55,7 @@ use c64_mem::{Area, VideoLayout, ZeroPage};
 use c64_sys::vic::Color;
 use c64_sys::{color_ram, screen_codes};
 
-/// Characters per row.
+/// Characters per row: 40, the columns 0 to 39.
 ///
 /// ```ignore
 /// let title = "SPACE TAXI";
@@ -46,7 +63,7 @@ use c64_sys::{color_ram, screen_codes};
 /// println!("{title}");
 /// ```
 pub const COLUMNS: u8 = 40;
-/// Rows on the screen.
+/// Rows on the screen: 25, the rows 0 to 24. With [`COLUMNS`], 1,000 characters.
 ///
 /// ```ignore
 /// screen::move_to(0, screen::ROWS - 1); // the last row
@@ -77,7 +94,16 @@ fn base() -> u16 {
 /// Empties the screen and puts the cursor into the top left corner. The
 /// characters printed from now on have the colour of [`set_text_color`].
 ///
+/// It writes 1,000 spaces into the screen's memory and the text colour into all
+/// 1,000 places of the colour RAM, so the background colour shows everywhere
+/// ([`vic::BACKGROUND0`](crate::vic::BACKGROUND0)). Characters that the program later
+/// writes into the screen's memory itself, without [`print`], show in that colour.
+///
+/// Panics if the processor can't see the screen (see the [module](self)).
+///
 /// ```ignore
+/// vic::BACKGROUND0.write(Color::Black);
+/// screen::set_text_color(Color::White);
 /// screen::clear();
 /// ```
 pub fn clear() {
@@ -99,6 +125,10 @@ fn poke(a: u16, v: u8) {
 /// The colour of everything printed from now on. What is on the screen
 /// already keeps its colour.
 ///
+/// Each character's colour is in the colour RAM ([`color_ram`]); the functions here
+/// write this one there with each character, and [`clear`] fills it with this one. It
+/// starts light blue. The background is the VIC's: [`vic::BACKGROUND0`](crate::vic::BACKGROUND0).
+///
 /// ```ignore
 /// screen::set_text_color(Color::Green);
 /// println!("All right.");
@@ -108,7 +138,7 @@ pub fn set_text_color(c: Color) {
 }
 
 /// Moves the cursor: the next character goes to `column` (0–39) and `row`
-/// (0–24).
+/// (0–24). Nothing on the screen changes; [`cursor`] tells where it is.
 ///
 /// Panics if that is outside the screen.
 ///
@@ -124,7 +154,8 @@ pub fn move_to(column: u8, row: u8) {
 }
 
 /// The number of a place on the screen: `column` (0–39) and `row` (0–24), counted from the top
-/// left corner, row by row. It is the same for the character and for its colour.
+/// left corner, row by row: `row * 40 + column`, 0 to 999. It is the same for the character and for its colour:
+/// add it to the screen's address (`$0400` at the start) or give it to [`color_ram::write`].
 ///
 /// Panics if that is outside the screen (in a `const`: the program doesn't compile).
 ///
@@ -145,7 +176,7 @@ pub const fn cell(column: u8, row: u8) -> u16 {
 ///
 /// After a character in the last column this is the start of the next row; after
 /// one in the bottom right corner the row is 25, and the screen scrolls up when
-/// the next character comes.
+/// the next character comes. [`move_to`] sets it.
 ///
 /// ```ignore
 /// let (column, row) = screen::cursor();
@@ -174,6 +205,15 @@ fn scroll_up(base: u16) {
 /// [`print!`](crate::print) does the same and can also print numbers and other
 /// values. A program that only ever prints fixed text with this function is
 /// several KB smaller, because it doesn't need Rust's number formatting.
+///
+/// Each character goes into the screen's memory as its screen code, with the colour of
+/// [`set_text_color`] into the colour RAM, and the cursor moves on. At the end of a row
+/// the text goes on in the next one, also in the middle of a word. Below the last row,
+/// everything moves up by a row first: 960 characters and their colours are copied.
+/// Characters the C64 doesn't have come out as `?` (see the [module](self)); other
+/// control characters than `\n` too.
+///
+/// Panics if the processor can't see the screen (see the [module](self)).
 ///
 /// ```ignore
 /// screen::print("GAME OVER\n");
@@ -228,11 +268,18 @@ pub(crate) fn print_bytes(text: &[u8]) {
 /// but this one doesn't need Rust's number formatting, which takes several KB.
 ///
 /// It also prints **BCD** numbers, which have one decimal digit in each half of a byte. Many games
-/// count their points that way, because the 6502 can add such numbers directly.
+/// count their points that way, because the 6502 can add such numbers directly (in its decimal mode).
+///
+/// The digits go to the cursor, in the colour of [`set_text_color`], as with [`print`]. Panics if
+/// the processor can't see the screen (see the [module](self)).
 ///
 /// ```ignore
 /// screen::print_hex(0xD0); // D0
 /// screen::print_hex(0x20); // 20
+/// // A score of 4 digits in BCD, two bytes: 0x12, 0x50 prints 1250.
+/// let score = [0x12, 0x50];
+/// screen::print_hex(score[0]);
+/// screen::print_hex(score[1]);
 /// ```
 pub fn print_hex(byte: u8) {
     let digit = |d: u8| if d < 10 { b'0' + d } else { b'A' - 10 + d };
@@ -244,9 +291,16 @@ pub fn print_hex(byte: u8) {
 ///
 /// `add` is added to each of them. With 128 you get the characters with inverted colours, and
 /// with 64, 128 and 192 the other backgrounds of [`Mode::ExtendedColorText`](c64_sys::vic::Mode).
+/// That mode has only the first 64 characters: small letters, digits and signs. Capitals have
+/// the numbers 65 to 90 already, and come out there as small letters on the second background.
 ///
-/// Panics if the length is wrong or a character is not ASCII (in a `const`: the program doesn't
-/// compile).
+/// The numbers are those [`print`] writes with that character set: `a` is 1, `A` is 65, `0` is 48, a space 32. `\` becomes
+/// `£`, `^` `↑`, and characters the C64 doesn't have (`{`, `~`, control characters) `?`. Best
+/// in a `const` or a `static`: then the compiler works them out, and the program only has the
+/// numbers.
+///
+/// Panics if `N` isn't the text's length, or a character is not ASCII (in a `const`: the program
+/// doesn't compile).
 ///
 /// ```ignore
 /// const MENU: [u8; 6] = screen::codes(" MENU ", 128); // dark on a light bar
@@ -269,7 +323,12 @@ pub const fn codes<const N: usize>(text: &str, add: u8) -> [u8; N] {
 /// ([screen codes](codes)), row by row, `width` in each. `color` says which colour a
 /// character has: a function that gets its code.
 ///
-/// The cursor stays where it is. Panics if the block doesn't fit on the screen there.
+/// The block's top left character goes to `column` and `row`. The codes go into the screen's
+/// memory as they are, and `color` is asked once for each character. The cursor stays where it is.
+///
+/// Panics if `width` is 0, if the last row of `codes` has fewer than `width` characters, if the
+/// block doesn't fit on the screen there, or if the processor can't see the screen (see the
+/// [module](self)).
 ///
 /// ```ignore
 /// // A house of 4 x 3 characters, from the built-in ones.
@@ -301,6 +360,15 @@ pub fn draw_block(column: u8, row: u8, width: u8, codes: &[u8], color: impl Fn(u
 /// One line of text that runs from the right to the left, without an end: the demo scene's
 /// favourite. Its colours are yours, see [`color_ram`].
 ///
+/// It moves the characters of one row of the screen, and the colours stay where they are: colour
+/// the row once, dark at the edges and bright in the middle, and the text runs through the colours.
+/// Two speeds:
+///
+/// - [`step`](Self::step) moves it by a whole character, 8 dots at once. Simple, and fine for a line of
+///   news; the jumps show.
+/// - [`advance`](Self::advance) moves it by a few dots in each picture, smoothly, with the VIC's fine
+///   scrolling. That needs a raster interrupt or two, as the example `scroll_text` shows.
+///
 /// ```ignore
 /// let mut news = screen::Scroller::new("PRESS FIRE TO START ...   ", 24); // in the last row
 /// while !joystick::port2().fire() {
@@ -317,8 +385,14 @@ pub struct Scroller {
 }
 
 impl Scroller {
-    /// A scroller in this row (0–24). It starts with what is there now. After the end of the text
-    /// it begins again: put some spaces there.
+    /// A scroller in this row (0–24). It starts with what is there now: that moves out to the left
+    /// while the text comes in on the right. After the end of the text it begins again: put some
+    /// spaces there, or the end runs into the beginning. Nothing changes on the screen yet.
+    ///
+    /// The text is printed as by [`print`]: characters the C64 doesn't have become `?`.
+    ///
+    /// Panics if the text is empty or `row` is 25 or more (in a `const` or a `static`: the program
+    /// doesn't compile).
     ///
     /// ```ignore
     /// static HELLO: &str = "Hello, world! This is a Commodore 64 ...          ";
@@ -331,6 +405,13 @@ impl Scroller {
     }
 
     /// Moves the row by one character, and the next one comes in on the right.
+    ///
+    /// It copies the row's last 39 characters one place to the left and writes the next character of
+    /// the text into column 39; the colour RAM stays as it is, and so does the cursor. The change is
+    /// immediate: call it below the screen ([`vic::wait_frames`](crate::vic::wait_frames) returns
+    /// there), so that the row doesn't tear in the middle of a picture.
+    ///
+    /// Panics if the processor can't see the screen (see the [module](self)).
     ///
     /// ```ignore
     /// let mut scroller = screen::Scroller::new("Hello!   ", 24);
@@ -362,9 +443,18 @@ impl Scroller {
     /// Moves the text by 1 to 8 dots, for smooth scrolling. Call it once per frame when the raster
     /// beam is not in the row.
     ///
-    /// It gives you the number for [`vic::set_scroll_x`](c64_sys::vic::set_scroll_x). That moves
-    /// the whole screen, so a raster interrupt switches it on above this row and off below. The
-    /// example `scroll_text` is a complete program.
+    /// It gives you the number for [`vic::set_scroll_x`](c64_sys::vic::set_scroll_x), 0 to 7: how
+    /// many dots the VIC moves the screen to the right. Each call makes that number smaller by
+    /// `dots`; when it would go below 0, the characters move one place with [`step`](Self::step), and
+    /// the number goes up by 8. So the text moves `dots` dots to the left in every call, and only
+    /// every eighth dot costs the copying of a row.
+    ///
+    /// `set_scroll_x` moves the whole screen, so a raster interrupt switches it on above this row and
+    /// off below. The example `scroll_text` is a complete program: it also switches the screen to 38
+    /// columns in that row, which hides the characters at the edges while they come and go.
+    ///
+    /// Panics if `dots` is 0 or more than 8, or if the processor can't see the screen (see the
+    /// [module](self)).
     ///
     /// ```ignore
     /// let mut scroller = screen::Scroller::new("Smooth as silk ...   ", 24);
@@ -404,7 +494,17 @@ pub(crate) fn print_number(mut n: u32) {
 /// character. Not more than fits into `buffer` can be typed.
 ///
 /// The text appears at the cursor, in the colour of [`set_text_color`]. Afterwards a new row
-/// begins.
+/// begins. You get the text as a `&str` in `buffer`, without the RETURN; empty if RETURN came
+/// first.
+///
+/// It looks at the keyboard ([`keyboard::key`]) once per picture and waits for the next picture
+/// in between ([`vic::wait_frames`](crate::vic::wait_frames)), so the program does nothing else
+/// meanwhile. The cursor is an inverted space that blinks: 16 pictures on, 16 off. Only characters
+/// that ASCII has can be typed; the cursor keys, `£`, `↑`, `←`, colours and the function keys do
+/// nothing. With the KERNAL switched off it works too, because `keyboard::key` then looks at the
+/// keyboard itself.
+///
+/// Panics if the processor can't see the screen (see the [module](self)).
 ///
 /// ```ignore
 /// print!("Your name: ");
@@ -473,6 +573,9 @@ pub fn read_line(buffer: &mut [u8]) -> &str {
 /// The screen as a target for `write!` and for functions that want a
 /// [`core::fmt::Write`], like [`mem::report`](crate::mem::report).
 ///
+/// It prints with [`print`], at the cursor and in the colour of [`set_text_color`]. Writing never
+/// fails; it panics if the processor can't see the screen (see the [module](self)).
+///
 /// ```ignore
 /// mem::report(mem::current(), &mut screen::Screen).unwrap();
 /// ```
@@ -519,6 +622,14 @@ pub(crate) fn leave_to_basic() {
 /// Prints text and values on the C64's screen, at the cursor, like `print!`
 /// on a PC. See [`screen`](crate::screen) for colours and positions.
 ///
+/// It takes the same `{}` as Rust's `print!`, and prints with [`screen::print`](crate::screen::print):
+/// in the colour of [`screen::set_text_color`](crate::screen::set_text_color), on to the next row at
+/// the end of one, scrolling at the bottom. Text without values goes there as it is. Values need Rust's
+/// formatting code, which makes the program several KB bigger; a program that has to be small prints
+/// numbers with [`screen::print_hex`](crate::screen::print_hex) or its own digits.
+///
+/// Panics if the processor can't see the screen (see [`screen`](crate::screen)).
+///
 /// ```ignore
 /// let score = 1200;
 /// print!("Score: {score}");
@@ -529,7 +640,8 @@ macro_rules! print {
     ($($arg:tt)*) => { $crate::screen::print_args(format_args!($($arg)*)) };
 }
 
-/// Like [`print!`], and starts a new row afterwards.
+/// Like [`print!`](macro@crate::print), and starts a new row afterwards. `println!()` alone only starts a new row:
+/// at the start of a row, that leaves an empty one.
 ///
 /// ```ignore
 /// println!("Hello");

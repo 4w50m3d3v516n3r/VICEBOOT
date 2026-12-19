@@ -17,7 +17,10 @@
 //! | delete a file, use a second drive | [`disk`] |
 //! | measure time | [`clock`] |
 //! | calculate with decimals, sine and cosine | [`Float`] |
+//! | read or write text in the C64's own character code | [`petscii`] |
 //! | call one of the KERNAL's own routines | [`raw`] |
+//! | hook your own code into the KERNAL | [`vectors`] |
+//! | know whether this is a PAL or an NTSC C64 | [`is_pal`], [`clock_hz`] |
 //!
 //! # The keyboard
 //!
@@ -44,9 +47,9 @@
 //!
 //! A program can switch the KERNAL off to get 8 KB more memory
 //! (`mem::prepare!(mem::Config::Io)`). Everything here works then, too: the KERNAL is
-//! switched in for the moment it is needed, and your interrupt handlers go on
-//! meanwhile. Only the clock stands still, because nobody calls the KERNAL's interrupt.
-//! Experts find more at [`with_kernal`].
+//! switched in for the moment it is needed (about 600 cycles each time), and your interrupt
+//! handlers go on meanwhile. Only the clock stands still, because nobody calls the KERNAL's
+//! interrupt: [`clock::wait`] panics then. Experts find more at [`with_kernal`].
 //!
 //! Don't call anything in this crate from an interrupt handler: the main program could be
 //! in the middle of the same routine.
@@ -77,6 +80,12 @@ unsafe extern "C" {
 
 /// The processor's registers before and after a ROM routine, for [`call`].
 ///
+/// The 6502 has three registers of 8 bits for numbers, A, X and Y, and a status register
+/// whose bits are flags: bit 0 is the carry, bit 1 "the result was zero", bit 7 "the result
+/// was negative". KERNAL routines take their arguments in A, X, Y and the carry, and give
+/// their results back the same way. The functions in [`raw`] do that for you; this struct is
+/// for [`call`].
+///
 /// ```ignore
 /// use c64::kernal::Registers;
 /// // The KERNAL's PLOT at $FFF0: with the carry flag (bit 0 of status) set it tells where its
@@ -96,13 +105,15 @@ pub struct Registers {
     pub x: u8,
     /// The Y register.
     pub y: u8,
-    /// The status register. Before the call only the carry (bit 0) counts.
+    /// The status register. Before the call only the carry (bit 0) counts; afterwards it
+    /// holds all eight flags as the routine left them. [`carry`](Self::carry) and
+    /// [`zero`](Self::zero) read the two that KERNAL routines answer with.
     pub status: u8,
 }
 
 impl Registers {
-    /// The carry flag. Most KERNAL routines that can fail set it then, with the number
-    /// of the error in `a`.
+    /// The carry flag, bit 0 of [`status`](Self::status). Most KERNAL routines that can fail
+    /// set it then, with the number of the error in `a` (see [`raw::Error`]).
     ///
     /// ```ignore
     /// let r = kernal::Registers { status: 1, ..Default::default() };
@@ -112,7 +123,8 @@ impl Registers {
         self.status & 1 != 0
     }
 
-    /// The zero flag.
+    /// The zero flag, bit 1 of [`status`](Self::status). [`raw::stop`] answers with it, for
+    /// example: set means RUN/STOP is pressed.
     ///
     /// ```ignore
     /// let r = kernal::Registers { status: 2, ..Default::default() };
@@ -126,7 +138,13 @@ impl Registers {
 /// Calls a ROM routine by its address. For all KERNAL routines that Commodore
 /// documented there are functions in [`raw`]; this one is for the others.
 ///
-/// The interrupt flag is afterwards as it was before.
+/// It loads A, X, Y and the carry from `r`, jumps to `address` as `JSR` does, and gives you
+/// all four registers as the routine left them. The interrupt flag is afterwards as it was
+/// before (many KERNAL routines allow interrupts at their end). If your program runs without
+/// the KERNAL, it is switched in for the call, as [`with_kernal`] does.
+///
+/// It costs 165 cycles more than the routine itself while the KERNAL is in, and about 600
+/// more when it has to be switched in (measured, ADR 0043).
 ///
 /// # Safety
 /// The routine must come back, leave the zero page from `$02` to `$8F` alone (BASIC's
@@ -194,14 +212,18 @@ const IRQ: u16 = 0x0314;
 const NMI: u16 = 0x0318;
 
 /// Runs `f` with the KERNAL switched in. Everything in this crate does that by itself:
-/// you need it for many calls in a row, because switching in and out takes about 600 clock
-/// cycles, or for calls in
-/// assembly code of your own.
+/// you need it for many calls in a row, because switching in and out each time takes about
+/// 600 cycles (611 measured), or for calls in assembly code of your own.
 ///
-/// If the KERNAL is there already, this just calls `f`. Otherwise `f` reads ROM from
-/// `$E000` on, not your memory there (writing still reaches your memory). Interrupts go on:
-/// your handlers run with the memory configuration your program chose, only 64
-/// clock cycles later than usual.
+/// If the KERNAL is there already, it calls `f` and nothing else (10 cycles, measured).
+/// Otherwise it changes the processor's port `$01` so that the ROM lies at `$E000`–`$FFFF`,
+/// and `f` reads ROM there, not your memory (writing still reaches your memory). Interrupts
+/// go on: the KERNAL's vectors at `$0314` and `$0318` lead to two small routines that switch
+/// back to your memory configuration and enter your handlers, only 64 cycles later than
+/// usual (measured). Afterwards your configuration and the two vectors are back as they
+/// were (unless `f` set the vectors itself, with [`raw::restor`] or [`vectors::set`]).
+///
+/// See [`call`] for a single routine of your own choice.
 ///
 /// ```ignore
 /// kernal::with_kernal(|| {
@@ -211,7 +233,8 @@ const NMI: u16 = 0x0318;
 /// });
 /// ```
 ///
-/// `f` must not use what you put into `mem::under_kernal!`.
+/// `f` must not use what you put into [`mem::under_kernal!`](c64_mem::under_kernal): the
+/// ROM covers it meanwhile.
 // Not inlined: in a function of `under_kernal!` the KERNAL would cover the call itself.
 #[inline(never)]
 pub fn with_kernal<R>(f: impl FnOnce() -> R) -> R {
@@ -276,7 +299,13 @@ fn leave(before: &Before) {
 }
 
 /// Is this a PAL C64 (Europe, 50 pictures per second) or an NTSC one (America, 60)?
-/// The KERNAL finds out when the C64 is switched on.
+/// The KERNAL finds out when the C64 is switched on, from the lines the VIC draws, and keeps
+/// the answer at `$02A6` (not 0: PAL). This reads that byte: it is fast, and right also while
+/// the KERNAL is switched off.
+///
+/// The two differ in more than speed: a PAL picture has 312 lines of 63 cycles, an NTSC one
+/// 263 lines of 65 (the oldest NTSC C64s: 262 of 64). Ask when timing must be right on both,
+/// or use [`clock_hz`].
 ///
 /// ```ignore
 /// let frames_per_second = if kernal::is_pal() { 50 } else { 60 };
@@ -285,8 +314,8 @@ pub fn is_pal() -> bool {
     read(0x02A6) != 0
 }
 
-/// Clock cycles per second of this C64: [`PAL_HZ`] or [`NTSC_HZ`]. For timers and tones
-/// that are right on both.
+/// Clock cycles per second of this C64: [`PAL_HZ`] (985,248) or [`NTSC_HZ`] (1,022,727),
+/// as [`is_pal`] says. For CIA timers and SID tones that are right on both.
 ///
 /// ```ignore
 /// let tone = sid::frequency(440, kernal::clock_hz()); // an A everywhere

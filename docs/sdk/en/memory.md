@@ -140,5 +140,5 @@ Picture::new(TITLE.unpack(room)).show();
 ```
 
 [small_sunset](../../../c64-rs/c64-crunch/examples/small_sunset.rs) does it: 763 bytes in the program instead of
-10,003. [`crunch`] has the details; the format is ZX0, which unpacks in 18 to 100 cycles a byte, measured. Data that stays on
+10,003. [`crunch`] has the details; the format is ZX0, which unpacks in 17 to 99 cycles a byte, measured. Data that stays on
 the disk until it is needed takes no room at all: [disks](disks.md).

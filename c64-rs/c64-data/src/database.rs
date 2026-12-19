@@ -63,6 +63,9 @@ use crate::{Error, Field, Id, Index, Table};
 /// For many records at once, get a cup of coffee: 100 take about five minutes.
 ///
 /// Only one database can be open at a time, otherwise the program stops. It can have 8 tables.
+///
+/// The `Database` itself takes no memory: everything it needs lies at fixed places of the crate, and in the
+/// [`Memory`] you give to [`open`](Database::open). It borrows that `Memory` until it is closed.
 pub struct Database<'a> {
     /// Everything has a fixed place in memory: see `pages`.
     memory: PhantomData<&'a mut ()>,
@@ -156,6 +159,17 @@ impl<'a> Database<'a> {
     ///     Err(e) => println!("It can't be opened: {e}"),
     /// }
     /// ```
+    ///
+    /// **How long it takes:** making a new database took 27 seconds with a 1541, opening it later 3 (see
+    /// [how long things take](Database#how-long-does-it-take)). If the power went while it was last used, opening
+    /// finishes the changes that the journal has, first.
+    ///
+    /// Errors: [`Error::NoDatabase`] if a file with this name is something else; [`Error::Disk`] with what the drive
+    /// says; [`Error::Damaged`] if the file contradicts itself.
+    ///
+    /// Panics if another `Database` is open: close it first, with [`close`](Database::close) or by letting it go.
+    ///
+    /// See also [`open_on`](Database::open_on) for several drives, and [`Memory`] for how much memory to give.
     pub fn open<const N: usize>(name: &str, memory: &'a mut Memory<N>) -> Result<Database<'a>, Error> {
         Database::open_on(&[disk::selected()], name, memory)
     }
@@ -176,6 +190,10 @@ impl<'a> Database<'a> {
     /// # shop.close()?;
     /// # Ok::<(), data::Error>(())
     /// ```
+    ///
+    /// Afterwards the drive that was [selected](disk::select) before is selected again.
+    ///
+    /// Panics if `drives` has none or more than four, or if another `Database` is open.
     pub fn open_on<const N: usize>(drives: &[u8], name: &str, memory: &'a mut Memory<N>) -> Result<Database<'a>, Error> {
         good(pages::open(drives, name, &memory.0))?;
         Ok(Database { memory: PhantomData })
@@ -183,7 +201,12 @@ impl<'a> Database<'a> {
 
     /// Adds a record, and gives its [`Id`]. The table is made when its first record comes.
     ///
-    /// [`Error::Exists`]: a field marked `#[unique]` has a value that another record has already.
+    /// [`Error::Exists`]: a field marked `#[unique]` has a value that another record has already. Then, as with every
+    /// other error, the record isn't there.
+    ///
+    /// It goes into the first free place of the table, and into each of its indexes. That took 0.7 seconds on average
+    /// with a 1541, and about 3 once the [`Memory`] was full (see [how long things take](Database#how-long-does-it-take)).
+    /// It is on the disk after the next [`save`](Database::save).
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, town: Text<16>, } }
@@ -201,6 +224,9 @@ impl<'a> Database<'a> {
     }
 
     /// The record with this [`Id`]. `None`: it has been removed.
+    ///
+    /// The `Id` says where the record is, so this needs no index: it reads the record's block, if that isn't in the
+    /// [`Memory`] already.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, town: Text<16>, } }
@@ -220,6 +246,9 @@ impl<'a> Database<'a> {
     /// Writes a record again after you have changed it. Indexes are only touched if their field has changed. `false`: there is
     /// no record with this [`Id`] any more.
     ///
+    /// [`Error::Exists`]: a field marked `#[unique]` now has a value that another record has; the record stays as it was.
+    /// The `Id` stays the same.
+    ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, town: Text<16>, } }
     /// # let mut memory = data::Memory::<12>::new();
@@ -237,7 +266,10 @@ impl<'a> Database<'a> {
         change(store::update, T::INFO, true)
     }
 
-    /// Removes a record. The next ones that are added get its room. `false`: it wasn't there any more.
+    /// Removes a record, and its entries in all indexes. The next ones that are added get its room, and perhaps its
+    /// [`Id`]. `false`: it wasn't there any more.
+    ///
+    /// The file on the disk doesn't get smaller: the room waits for new records.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
@@ -254,8 +286,13 @@ impl<'a> Database<'a> {
     }
 
     /// Finds the first record whose field has this value, with its [`Id`]. In texts, capital and small letters are the same.
+    /// `None`: there is none.
     ///
     /// For all that have it, see [`equal`](Database::equal); for "begins with ...", [`from`](Database::from).
+    ///
+    /// It goes through the index from its top block down to the entry, then reads the record ("How it works" at the
+    /// [beginning of the crate](crate)). That took 1.5 seconds with a 1541, and 0.03 when the blocks were still in the
+    /// [`Memory`] (see [how long things take](Database#how-long-does-it-take)).
     ///
     /// ```ignore
     /// # data::table! { struct Item in "items" { #[unique] number: u16, #[index] name: Text<20>, } }
@@ -271,7 +308,7 @@ impl<'a> Database<'a> {
         self.equal(index, key).next(self)
     }
 
-    /// All records, sorted by this field. Nothing is read yet: that does [`List::next`].
+    /// All records, sorted by this field. Nothing is read yet: that does [`List::next`], one record at a time.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, town: Text<16>, } }
@@ -288,6 +325,9 @@ impl<'a> Database<'a> {
     }
 
     /// All records from this value on, sorted by this field. [`List::previous`] gives those before it.
+    ///
+    /// The value doesn't have to exist: the list begins where it would be. For a text, a beginning is enough, and
+    /// capital and small letters are the same. Nothing is read yet.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
@@ -313,7 +353,8 @@ impl<'a> Database<'a> {
         list
     }
 
-    /// Only the records whose field has this value: all orders of one customer, for example.
+    /// Only the records whose field has this value: all orders of one customer, for example. The list ends after the
+    /// last one of them. Nothing is read yet.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, #[index] town: Text<16>, } }
@@ -331,7 +372,8 @@ impl<'a> Database<'a> {
         list
     }
 
-    /// How many records the table has.
+    /// How many records the table has; 0 for a table that has none yet. The number is kept in the database's catalogue,
+    /// so nothing is counted.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
@@ -347,7 +389,8 @@ impl<'a> Database<'a> {
     /// Writes all changes to the disk. After that, not even a power cut can take them away.
     ///
     /// It writes only a journal, mostly a single block. The changes get to their final place later, all together: that makes some changes slower,
-    /// and [`close`](Database::close).
+    /// and [`close`](Database::close). A `save` took 1.5 seconds with a 1541. Call it when a piece of work is done:
+    /// after a form, not after each field.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
@@ -383,7 +426,9 @@ impl<'a> Database<'a> {
     /// ```
     ///
     /// There is room for about ten records of 60 bytes. If it is too much, you get [`Error::TooMuch`], and nothing has changed.
-    /// `save` inside of the function does nothing.
+    /// `save` inside of the function does nothing, and `together` inside of it is the same as calling the function.
+    ///
+    /// It saves what came before it first, so it can take as long as a [`save`](Database::save).
     pub fn together<R>(&mut self, f: impl FnOnce(&mut Self) -> Result<R, Error>) -> Result<R, Error> {
         if pages::GROUPED.get() {
             return f(self);
@@ -401,8 +446,16 @@ impl<'a> Database<'a> {
         r
     }
 
-    /// Makes room for this many more records. You don't need it, but it has two advantages:
-    /// you know now that there is enough room on the disk, and adding goes on without the pauses in which the file grows.
+    /// Makes room for this many more records. You don't need it, but adding then goes on without the pauses in which the
+    /// file grows.
+    ///
+    /// It makes the file on the disk bigger: by the blocks for the records, and for their entries in the indexes. If
+    /// the disk has too little room for all of them, it takes half of that, or a quarter, and so on, as much as fits. So
+    /// `Ok` doesn't promise room for all the records. Only if not even one more block fits, you get [`Error::Disk`] with
+    /// [`disk::Error::DiskFull`].
+    ///
+    /// Panics if `records` is so large that the count of the blocks it needs goes beyond 65,535. That takes more than
+    /// 16,000 records, far more than four 1541 disks hold.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
@@ -427,6 +480,10 @@ impl<'a> Database<'a> {
     /// 2,"Babbage, Charles",London,0.00
     /// ```
     ///
+    /// Texts with a comma, a quotation mark or a space at either end get quotation marks, and a quotation mark inside
+    /// is doubled, as spreadsheets expect. [`Date`](crate::Date) is written as `1982-08-01`, `bool` as `yes` or `no`,
+    /// and [`Id`] as two numbers that mean nothing outside of this database. Gives the number of records written.
+    ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
     /// # let mut memory = data::Memory::<12>::new();
@@ -435,6 +492,10 @@ impl<'a> Database<'a> {
     /// println!("{lines} friends written");
     /// # Ok::<(), data::Error>(())
     /// ```
+    ///
+    /// The file is a sequential file (SEQ), made with [`File::create`]: if there is one with this name already, you get
+    /// [`Error::Disk`] with [`disk::Error::FileExists`]; [`disk::delete`] it first. See also
+    /// [`import`](Database::import), the way back.
     pub fn export<T: Table, F: Field>(&mut self, index: Index<T, F>, file: &str) -> Result<u16, Error> {
         export(T::INFO, T::COLUMNS, self.all(index).cursor, file)
     }
@@ -442,8 +503,13 @@ impl<'a> Database<'a> {
     /// Adds the records from a text file on the [selected](disk::select) drive, as [`export`](Database::export) writes it.
     /// A first line with the names of the fields is skipped. Gives the number of records.
     ///
-    /// [`Error::BadLine`]: this line has too few or too many values, or one that doesn't fit. [`Error::Exists`]: so
-    /// does a field marked `#[unique]`. The lines before it are in the table then.
+    /// [`Error::BadLine`]: this line has too few or too many values, or one that doesn't fit, or it has 255 characters
+    /// or more. [`Error::Exists`]: so does a field marked `#[unique]`. The lines before it are in the table then.
+    /// Empty lines are skipped. Each value is read with its type's [`Field::parse`]: a number like `12.50`, a day like
+    /// `1982-08-01`, `yes` or `no`.
+    ///
+    /// Each record is added as with [`add`](Database::add), so it takes as long: for 100, about five minutes with a
+    /// 1541.
     ///
     /// If the text file is on one of the database's own disks, it is read twice: a 1541 can't make the database bigger while
     /// another file is open, so the lines are counted first.
@@ -464,6 +530,9 @@ impl<'a> Database<'a> {
     }
 
     /// Saves everything and closes the files. If the variable just goes away, the same happens, but you don't hear about problems.
+    ///
+    /// It brings all changes from the journal to their final place on the disk first: after many changes that took 17
+    /// seconds with a 1541. Then another database can be opened, and the [`Memory`] is free again.
     ///
     /// ```ignore
     /// let mut memory = data::Memory::<12>::new();
@@ -554,6 +623,10 @@ fn read_lines(info: &Info, columns: &[Column], f: &mut File, only_count: bool) -
 ///
 /// It doesn't hold on to the database. So in the middle of a list you can look for something else, and change or remove records.
 ///
+/// **How it works:** a list keeps only its place in the index, the last entry it gave, in 45 bytes. Each step looks for
+/// the entry behind (or before) that one, and reads its record: so it finds its way even when records were added or
+/// removed meanwhile. A copy ([`Clone`]) goes on from the same place.
+///
 /// ```ignore
 /// # data::table! { struct Item in "items" { #[unique] number: u16, pieces: u16, } }
 /// # let mut memory = data::Memory::<12>::new();
@@ -589,7 +662,11 @@ struct Cursor {
 }
 
 impl<T: Table> List<T> {
-    /// The next record. `None`: that was the last one. [`previous`](List::previous) goes back to it then.
+    /// The next record, with its [`Id`]. `None`: that was the last one. [`previous`](List::previous) goes back to it then.
+    ///
+    /// A record whose blocks aren't in the [`Memory`] takes about a second to read with a 1541 (0.9 seconds for each
+    /// record in the measurement at [how long things take](Database#how-long-does-it-take)). Give it the same
+    /// `Database` that made the list.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
@@ -605,7 +682,9 @@ impl<T: Table> List<T> {
         self.go(database, true)
     }
 
-    /// The record before the one you got last. `None`: that was the first one. [`next`](List::next) gives it again then.
+    /// The record before the one you got last, with its [`Id`]. `None`: that was the first one. [`next`](List::next)
+    /// gives it again then. For a list from [`from`](Database::from), the first `previous` gives the last record before
+    /// the value.
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }

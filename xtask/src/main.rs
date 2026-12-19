@@ -2846,7 +2846,7 @@ fn cmd_quick(mut o: TestOpts) -> R<()> {
 const AREAS: &[(&str, &[&str], &[&str])] = &[
     ("c64", &["c64-rs/", "cargo-c64/", "xtask/src/mos.rs", "xtask/src/c64rs.rs", "xtask/src/c64examples.rs", "xtask/src/c64run.rs"], &["c64rs-"]),
     // The SDK's documentation site (ADR 0080).
-    ("docs", &["xtask/src/site/", "docs/sdk/"], &["c64rs-site", "c64rs-doc"]),
+    ("docs", &["xtask/src/site/", "docs/sdk/", "tools/site-check.js"], &["c64rs-site", "c64rs-doc"]),
     // The SDK in a release, installed on Linux and Windows (ADR 0078).
     ("sdk", &["c64-sdk-setup/", "xtask/src/sdkrelease.rs", "cargo-c64/src/new.rs", "cargo-c64/Cargo.toml"], &["release-sdk-"]),
     (

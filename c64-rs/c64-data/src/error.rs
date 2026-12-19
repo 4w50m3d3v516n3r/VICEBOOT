@@ -30,25 +30,32 @@ use c64_kernal::disk;
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// Something with a disk: the drive's number, and what it says.
+    /// Something with a disk: the drive's number, and what it says, for example
+    /// [`disk::Error::DiskFull`] or [`disk::Error::WriteProtected`]. Mostly people can fix it (put a disk in, take the
+    /// sticker off) and try again: the database is as it was before the change that failed.
     Disk(u8, disk::Error),
-    /// The disk in this drive doesn't belong to the others of the database.
+    /// The disk in this drive doesn't belong to the others of the database: it is missing, or a disk of another one.
+    /// Only for a database on several drives ([`Database::open_on`](crate::Database::open_on)).
     WrongDisk(u8),
-    /// The database was made with this number of drives, and opened with another one.
+    /// The database was made with this number of drives, and opened with another one. Open it with as many.
     Drives(u8),
-    /// There is a file with this name, but it is no database.
+    /// There is a file with this name, but it is no database: another program's file.
     NoDatabase,
-    /// The table on the disk was made with other fields: the `struct` has changed since then.
+    /// The table on the disk was made with other fields: the `struct` has changed since then. See "When you change it
+    /// later" in [`table!`](crate::table).
     OtherFields,
-    /// A database can have 8 tables.
+    /// A database can have 8 tables, and this would be the ninth.
     TooManyTables,
-    /// A field marked `#[unique]`: there is a record with this value already.
+    /// A field marked `#[unique]`: there is a record with this value already. Nothing was changed.
     Exists,
-    /// More changes than fit into the [`Memory`](crate::Memory) or the journal before they can be saved.
+    /// More changes than fit into the [`Memory`](crate::Memory) or the journal before they can be saved: in
+    /// [`together`](crate::Database::together), or with a small `Memory`. Take a bigger `Memory`, or do fewer changes
+    /// together. Nothing was changed.
     TooMuch,
     /// [`import`](crate::Database::import): this line of the text file doesn't fit the table. The first line is 1.
     BadLine(u16),
-    /// What is on the disk contradicts itself.
+    /// What is on the disk contradicts itself: a disk that has gone bad, or a file that another program has
+    /// changed. Use your copy of the disk.
     Damaged,
 }
 

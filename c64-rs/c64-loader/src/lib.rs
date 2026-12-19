@@ -15,10 +15,10 @@
 //! # Why another way to load
 //!
 //! The KERNAL's [`file::load`](c64_kernal::file::load) works with every drive, and that is its strength. But it moves
-//! 360 bytes per second, and it needs the C64 to answer the drive in fixed times: a long interrupt in the wrong
+//! 365 bytes per second, and it needs the C64 to answer the drive in fixed times: a long interrupt in the wrong
 //! moment, and the byte is lost. A demo, or a game that loads its next level while the music plays, needs more.
 //!
-//! The drive is a computer of its own (see [`c64_iec`]). [`Loader::install`] gives it a program: about 550 bytes that
+//! The drive is a computer of its own (see [`c64_iec`]). [`Loader::install`] gives it a program: 549 bytes that
 //! find a file in the directory, read its blocks, and send them over the cable in a way that waits for the C64, never
 //! the other way round. Interrupts on the C64 may come at any time and last as long as they like; the bytes just
 //! come a little later.
@@ -79,6 +79,12 @@ fn drive_program() -> &'static [u8] {
 
 /// The loader, installed in the selected drive. Dropping it gives the drive back to the DOS.
 ///
+/// While a `Loader` exists, the drive runs our program instead of its DOS, and the serial bus belongs to the loader:
+/// use only [`load`](Loader::load), not `file`, `disk` or `drive`, not even with another drive. Drop it first; that
+/// takes about a second (measured: 1.0 million cycles), until the DOS answers again.
+///
+/// The `Loader` itself is one byte, the drive's number: the program lies in the drive's own memory.
+///
 /// ```ignore
 /// # use c64::loader::Loader;
 /// let mut loader = Loader::install()?;
@@ -91,9 +97,15 @@ pub struct Loader {
 }
 
 impl Loader {
-    /// Installs the loader in the [selected](c64_kernal::disk::select) drive: about two seconds.
+    /// Installs the loader in the [selected](c64_kernal::disk::select) drive: 3.6 seconds (measured: 3.5 million
+    /// cycles on PAL, 3.6 million on NTSC).
+    ///
+    /// It finds out what the drive is ([`kind`](c64_iec::kind)), has it look at the disk again (`I`), writes the
+    /// program into the drive's memory at `$0500` (most of the time goes into this, through the KERNAL), starts it, and
+    /// waits until it answers. Install it once, then load as many files as you like.
     ///
     /// [`Error::WrongDrive`] if it isn't a 1541, 1570 or 1571; then [`file::load`](c64_kernal::file::load) is the way.
+    /// [`Error::NoDrive`] if there is no drive, or it doesn't answer the program.
     ///
     /// ```ignore
     /// # use c64::loader::Loader;
@@ -125,7 +137,13 @@ impl Loader {
     /// files of the type PRG, whose first two bytes, an address, are left out. `*` at the end of the name stands for
     /// the rest.
     ///
-    /// [`Error::TooBig`] if it doesn't fit; `buffer` holds its beginning then.
+    /// [`Error::TooBig`] if it doesn't fit; `buffer` holds its beginning then, and nothing behind it is touched.
+    /// [`Error::NotFound`] if there is no such file, and also for a file of another type than PRG (`file::load` reads
+    /// those). [`Error::BadName`] for a name that isn't allowed; the other errors of the drive as with `file::load`.
+    /// After an error the loader stays installed and can load the next file.
+    ///
+    /// It moves 790 bytes per second (PAL; 758 on NTSC), measured in VICE with a true 1541, while your interrupts go
+    /// on. Most of the time the drive is reading; your program only waits here until the whole file is in `buffer`.
     ///
     /// ```ignore
     /// # use c64::loader::Loader;
@@ -166,7 +184,8 @@ impl Loader {
         if too_big { Err(Error::TooBig) } else { Ok(got) }
     }
 
-    /// The number of the drive the loader is in.
+    /// The number of the drive the loader is in: the one that was [selected](c64_kernal::disk::select) at
+    /// [`install`](Loader::install).
     ///
     /// ```ignore
     /// # use c64::loader::Loader;
@@ -179,7 +198,8 @@ impl Loader {
     }
 }
 
-/// The drive starts again with the DOS; this waits until the DOS is ready, about a second.
+/// The drive starts again with the DOS; this waits until the DOS is ready, about a second (measured: 1.0 million
+/// cycles). Afterwards `file`, `disk` and `drive` work again.
 impl Drop for Loader {
     fn drop(&mut self) {
         // SAFETY: the drive waits for a command; a name of length 0 resets it. The reset pulls DATA within 50 µs, and

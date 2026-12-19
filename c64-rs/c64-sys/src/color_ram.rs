@@ -13,11 +13,14 @@
 //! themselves.
 //!
 //! 1024 cells of 4 bits at `$D800`–`$DBFF`, always there, whatever the VIC's bank;
-//! only visible while the chips are (see `c64-mem`).
+//! only visible while the chips are (see `c64-mem`). The upper 4 bits of a byte read
+//! from it are not memory: whatever is on the bus. [`read`] drops them.
+//!
+//! In the multicolour modes a cell holds more: see [`Mode`](crate::vic::Mode).
 
 use crate::vic::Color;
 
-/// The colour RAM's first address.
+/// The colour RAM's first address, `$D800`: cell 0, the top left corner.
 ///
 /// ```ignore
 /// // The colours of rows 1 to 24 move up by one row.
@@ -25,7 +28,8 @@ use crate::vic::Color;
 /// ```
 pub const BASE: u16 = 0xD800;
 
-/// The number of cells on the screen (40 × 25).
+/// The number of cells on the screen (40 × 25): 1,000. The colour RAM has 1,024; the last
+/// 24 are not shown.
 ///
 /// ```ignore
 /// for cell in 0..color_ram::CELLS {
@@ -35,7 +39,7 @@ pub const BASE: u16 = 0xD800;
 pub const CELLS: u16 = 1000;
 
 /// The colour of cell `offset` (0–1023; of higher numbers only the lower 10
-/// bits count).
+/// bits count). One read of `$D800 + offset`; the 4 bits that aren't memory are dropped.
 ///
 /// ```ignore
 /// let c = color_ram::read(0); // the colour of the top left character
@@ -47,7 +51,8 @@ pub fn read(offset: u16) -> Color {
 }
 
 /// Sets the colour of cell `offset` (0–1023; of higher numbers only the lower 10
-/// bits count).
+/// bits count). One write to `$D800 + offset`; the character there has the new colour
+/// from the next time the beam draws it.
 ///
 /// ```ignore
 /// color_ram::write(12 * 40 + 20, Color::Yellow); // the middle of the screen
@@ -59,6 +64,11 @@ pub fn write(offset: u16, c: Color) {
 }
 
 /// Sets the colour of all 1000 cells: the whole text changes colour.
+///
+/// It writes 1,000 bytes with the SDK's `memset` (`asm/memset.s`: 9 cycles a byte in whole
+/// pages, 11 in the rest), a little over 9,000 cycles: nearly half a PAL picture. Call it
+/// after `vic::wait_frames(1)`, and the beam is still in the border when the first rows
+/// are done.
 ///
 /// ```ignore
 /// color_ram::fill(Color::LightBlue);

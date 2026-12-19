@@ -19,21 +19,27 @@
 //! ```
 //!
 //! [`Raster::new`] makes an entry of the table, [`set_rasters`] starts it. Line 51 is
-//! the first of the screen, 250 the last; the border is above and below.
+//! the first of the screen, 250 the last ([`vic::FIRST_LINE`], [`vic::LAST_LINE`]); the
+//! border is above and below. The guide's page "Interrupts and the raster beam" tells the
+//! whole story, with pictures.
 //!
 //! # Many times per second
 //!
-//! - In every frame, 50 or 60 times per second: a table with one entry, for example in
-//!   line 251. That is the place for music and for moving things.
+//! - In every picture, 50 times per second (60 on NTSC): a table with one entry, for
+//!   example in line 251, below the screen. That is the place for music and for moving
+//!   things.
 //! - At any other speed: a [`Timer`] and [`set_cia1_handler`]. The example `stopwatch`
 //!   shows it.
+//! - For [`frames`], [`critical`] and the other functions there is nothing to set up:
+//!   [`install`] happens by itself.
 //!
 //! # Rules for handlers
 //!
 //! 1. **Write `extern "C" fn name()`.** The interrupt code is assembly and calls
 //!    functions the way C does.
-//! 2. **Be quick.** A frame has about 19,000 clock cycles, for everything. While a
-//!    handler runs, the main program stands still and other interrupts wait.
+//! 2. **Be quick.** A picture has 19,656 clock cycles on a PAL C64 (312 lines of 63),
+//!    17,095 on an NTSC one (263 of 65), for everything. While a handler runs, the main
+//!    program stands still and other interrupts wait.
 //! 3. **Share variables with [`zero_page!`](c64_mem::zero_page)** or
 //!    [`ZeroPage`]. If a shared value has more than one byte, the main program reads
 //!    and writes it inside [`critical`].
@@ -46,19 +52,22 @@
 //!
 //! # When exactly does a handler start?
 //!
-//! About 280 cycles after its line begins, 4 to 5 lines later, and not always after the
-//! same time: it varies by about a line. To change a colour exactly between two
-//! characters, or to open the border, use [`Raster::stable`]: its handler starts on the
-//! same clock cycle in every frame. The example `stable_split` shows the difference.
+//! 4 to 5 lines after its line begins (the entry code alone takes about 300 cycles before
+//! it calls the handler), and not always after the same time: it varies by about a line.
+//! To change a colour exactly between two characters, or to open the border, use
+//! [`Raster::stable`]: its handler starts on the same clock cycle in every picture. The
+//! example `stable_split` shows the difference.
 //!
 //! # For experts
 //!
 //! - Works with the KERNAL in (vector $0314; its 60 Hz interrupt goes on, so keyboard
-//!   and clock work) and without it (after `c64_mem::prepare!`, vector $FFFE).
+//!   and clock work) and without it (after [`c64_mem::prepare!`], vector $FFFE).
 //! - Handlers run with IRQs blocked, on their own 256-byte stack ([`irq_stack_used`]).
-//!   The entry code is assembly and saves what compiled Rust uses; cycle counts are in
-//!   `asm/entry.s`. It programs the next line before it calls the handler, so a slow
-//!   handler delays the next one but loses none.
+//!   The entry code is assembly and saves what compiled Rust uses (A, X, Y and 20 bytes
+//!   of the compiler's registers); cycle counts are in `asm/entry.s`. An interrupt costs
+//!   about 400 to 500 cycles even if its handler does nothing. The entry code programs the next
+//!   line before it calls the handler, so a slow handler delays the next one but loses
+//!   none.
 //! - No KERNAL calls in handlers.
 //! - NMIs: [`set_nmi_handler`].
 
@@ -106,8 +115,14 @@ unsafe extern "C" {
     static mut c64_nmi_missed: u8;
 }
 
-/// The smallest distance between two lines of a raster table: preparing the next
-/// interrupt takes up to 3 lines.
+/// The smallest distance between two lines of a raster table, 4 lines: when an entry's
+/// interrupt comes, up to 3 lines pass before the entry code has told the VIC the next
+/// entry's line: the processor finishes what it does, the KERNAL's 60 Hz interrupt may
+/// come first, and the entry code itself takes about 150 cycles to get there (166 with
+/// the KERNAL in; `asm/entry.s`). A line that close would already be over.
+///
+/// [`set_rasters`] panics if two entries are closer. A [`Raster::stable`] entry's
+/// interrupt comes 8 lines before its line: count from there.
 ///
 /// ```ignore
 /// extern "C" fn white() {
@@ -116,7 +131,8 @@ unsafe extern "C" {
 /// extern "C" fn black() {
 ///     vic::BORDER.write(Color::Black);
 /// }
-/// // The narrowest bar you can make with two entries.
+/// // The narrowest bar you can make with two entries. Its edges tremble by about
+/// // a line: Raster::stable makes them exact.
 /// static BAR: [Raster; 2] = [Raster::new(100, white), Raster::new(100 + irq::MIN_DISTANCE, black)];
 /// irq::set_rasters(&BAR);
 /// ```
@@ -127,6 +143,11 @@ pub const MIN_DISTANCE: u16 = 4;
 const STABLE_LEAD: u16 = 8;
 
 /// One entry of a raster table: a line of the picture and the function to call there.
+///
+/// Make entries with [`Raster::new`] (the handler starts 4 to 5 lines after the line) or
+/// [`Raster::stable`] (on the same clock cycle in every picture), put them into a `static`
+/// array, lines going up, and start it with [`set_rasters`]. Both are `const fn`: a line
+/// that doesn't exist is an error when you build the program. Each entry has 8 bytes.
 ///
 /// ```ignore
 /// extern "C" fn sky() {
@@ -185,18 +206,32 @@ unsafe impl Send for Raster {}
 const _: () = assert!(size_of::<Raster>() == 8, "asm/entry.s: the size of an entry");
 
 impl Raster {
-    /// An entry that calls `handler` when the VIC reaches `line`. The handler starts 4 to 5
-    /// lines later; for an exact start see [`Raster::stable`].
+    /// An entry that calls `handler` when the VIC reaches `line`: for a colour that
+    /// changes there, music, or moving things once per picture. For a change in the middle
+    /// of a line that must not tremble take [`Raster::stable`].
+    ///
+    /// How it works: the VIC compares the line it is drawing with a number in its
+    /// registers ($D012, and bit 7 of $D011 for lines from 256 on) and interrupts the
+    /// processor when they are equal. The handler starts 4 to 5 lines later, after the
+    /// entry code has saved the registers (`asm/entry.s`). That time varies by about a line
+    /// from picture to picture: the processor first finishes the instruction it is in, and
+    /// the VIC may be reading a *bad line*, where it stops the processor for about 40
+    /// cycles to fetch the next row of text.
     ///
     /// Lines: 51 is the first one of the screen, 250 the last. All of them: 0 to 311 on a PAL
     /// C64, 0 to 262 on an NTSC one. Stay below 262 for a program that runs on both: a line
     /// that doesn't exist never comes, and the entries after it don't either.
+    ///
+    /// Panics if `line` is 312 or more; in a `static`, as here, the program then doesn't
+    /// compile.
     ///
     /// ```ignore
     /// extern "C" fn move_everything() {}
     /// static TABLE: [Raster; 1] = [Raster::new(251, move_everything)];
     /// irq::set_rasters(&TABLE);
     /// ```
+    ///
+    /// See also [`MIN_DISTANCE`], the smallest step from one entry's line to the next.
     pub const fn new(line: u16, handler: extern "C" fn()) -> Raster {
         assert!(line < 312, "Raster::new: the C64 has raster lines 0 to 311 (NTSC: 262)");
         Raster { line: line as u8, flags: ((line >> 8) as u8) << 7, handler, arg: Arg { bytes: [0; 3] }, span: MIN_DISTANCE as u8 }
@@ -207,8 +242,16 @@ impl Raster {
     /// [`start_stable_timer`] once before [`set_rasters`].
     ///
     /// `line` is 8 to 256, or 264 to 311 on a PAL C64. It costs 8 lines of computing
-    /// time: that is how long the code waits for the right moment. The example
-    /// `stable_split` is a complete program.
+    /// time: its interrupt comes 8 lines before `line`, and the entry code waits for the
+    /// right moment. The example `stable_split` is a complete program.
+    ///
+    /// How it works: [`start_stable_timer`] has set up a timer of CIA 2 that counts the
+    /// cycles of each line in step with the raster beam. The entry code reads it and waits
+    /// the rest of the line, cycle by cycle (`asm/stable.s`).
+    ///
+    /// Panics if `line` is below 8, 257 to 263, or 312 and more; in a `static`, as here,
+    /// the program then doesn't compile. [`set_rasters`] panics if [`start_stable_timer`]
+    /// wasn't called.
     ///
     /// ```ignore
     /// extern "C" fn split() {
@@ -290,11 +333,14 @@ impl Raster {
         Raster::placed(line, lead, routine, Arg { list: List { at: list.as_ptr(), len } }, len)
     }
 
-    /// The line this entry is for.
+    /// The line this entry is for: the `line` given to [`Raster::new`] or
+    /// [`Raster::stable`]. (A stable entry's interrupt comes 8 lines earlier; this is still
+    /// the line where its handler starts.)
     ///
     /// ```ignore
     /// extern "C" fn music() {}
     /// assert_eq!(Raster::new(250, music).line(), 250);
+    /// assert_eq!(Raster::stable(100, music).line(), 100);
     /// ```
     pub const fn line(&self) -> u16 {
         self.compare() + (self.flags as u16 & 0x78) / LEAD as u16
@@ -378,12 +424,17 @@ extern "C" fn other() {
 /// byte that a handler uses, too.
 ///
 /// Without it the handler could come in between, and you get the first byte from before
-/// and the second from after its change. Values of one byte don't need it. Keep `f`
-/// short. (The same as [`c64_mem::without_irqs`]; NMIs still come.)
+/// and the second from after its change. Values of one byte don't need it.
+///
+/// It sets the processor's interrupt flag (`sei`) and afterwards puts it back as it was,
+/// so calls can be nested. Interrupts that come meanwhile aren't lost, they wait: keep
+/// `f` short, or a raster handler starts late and the picture shows it. NMIs
+/// ([`set_nmi_handler`]) still come. The same as [`c64_mem::without_irqs`].
 ///
 /// ```ignore
 /// zero_page! { static SCORE: u16 = 0; } // a handler adds points
 /// let score = irq::critical(|| SCORE.get());
+/// irq::critical(|| SCORE.set(0)); // a new game
 /// ```
 #[inline]
 pub fn critical<R>(f: impl FnOnce() -> R) -> R {
@@ -417,7 +468,10 @@ fn write16(a: u16, v: u16) {
 /// ```
 ///
 /// For experts: takes over the IRQ vector, $0314 while the KERNAL is in, $FFFE while
-/// it is out. With the KERNAL, its 60 Hz interrupt goes on (see [`set_kernal_tick`]).
+/// it is out, and remembers the old one for [`uninstall`]. Switches the VIC's interrupts
+/// off ($D01A) and fills the handlers' stack with a pattern for [`irq_stack_used`]. With
+/// the KERNAL, its 60 Hz interrupt goes on (see [`set_kernal_tick`]). In a program with
+/// `c64::main!`, [`uninstall`] runs by itself at the end.
 pub fn install() {
     critical(|| {
         if VECTOR.get() != 0 {
@@ -454,6 +508,11 @@ pub fn install() {
 ///
 /// In a program with `c64::main!` this happens by itself when the program ends.
 ///
+/// It switches off the VIC's interrupts and CIA 1's, except timer A, which belongs to
+/// the KERNAL; stops [`Timer::B2`] if [`start_stable_timer`] used it; takes the NMI
+/// handler away ([`set_nmi_handler`]); and puts the old IRQ vector back. A later
+/// [`set_rasters`] or `set_..._handler` installs everything again.
+///
 /// ```ignore
 /// irq::uninstall();
 /// ```
@@ -488,15 +547,30 @@ pub fn uninstall() {
 /// Starts a table of raster interrupts: from now on each entry's function is called in
 /// every frame, when the picture reaches its line. An empty table stops them.
 ///
-/// The lines must go up, with at least 4 from one to the next ([`MIN_DISTANCE`]).
-/// [`Raster::stable`] entries begin 8 lines before their line; that counts here. Panics
-/// if the table breaks these rules, or if it has stable entries and
+/// The rules, checked here:
+///
+/// - The lines go up, with at least 4 from one to the next ([`MIN_DISTANCE`]).
+///   [`Raster::stable`] entries begin 8 lines before their line; that counts here.
+/// - The table's first entry in the next picture must also be 4 lines after its last,
+///   counting the picture as 262 lines, the shortest there is (the first NTSC C64s):
+///   with the first entry at line 10, the last can be at line 268 at most.
+/// - 255 entries at most.
+///
+/// Panics if the table breaks one of them, or if it has stable entries and
 /// [`start_stable_timer`] wasn't called.
 ///
-/// You can change the table at any time, also from a handler.
+/// How it works: it tells the VIC the line of the first entry that is at least 4 lines
+/// below the beam now (or the table's first) and switches on its raster interrupt
+/// ($D012, $D01A). From then on the entry code (`asm/entry.s`) tells the VIC the next
+/// entry's line each time, before it calls the handler. Each entry costs about 500
+/// cycles of entry code around its handler: 492 counted in `asm/entry.s`, 16 more with
+/// the KERNAL in.
+///
+/// You can change the table at any time, also from a handler. The table must be
+/// `'static`: the entry code reads it in every picture.
 ///
 /// A handler that runs past the next line delays that line's handler, but
-/// none is lost unless a whole frame passes.
+/// none is lost unless a whole picture passes.
 ///
 /// ```ignore
 /// extern "C" fn music() {}
@@ -589,9 +663,9 @@ fn upper_border() {
 /// It measures this C64 and returns the clock cycles per raster line: 63 on a PAL C64,
 /// 65 on an NTSC one (64 on the very first NTSC C64s). So it works on all of them.
 ///
-/// Takes about 5 frames; interrupts wait and sprites are hidden meanwhile. From then on
-/// [`Timer::B2`] is in use. Panics if the measuring goes wrong, which happens when an
-/// [NMI handler](set_nmi_handler) is active: start that one later.
+/// Takes about 5 pictures; interrupts wait and sprites are hidden meanwhile. From then on
+/// [`Timer::B2`] is in use, until [`uninstall`]. Panics if the measuring goes wrong, which
+/// happens when an [NMI handler](set_nmi_handler) is active: start that one later.
 ///
 /// ```ignore
 /// let cycles = irq::start_stable_timer();
@@ -641,9 +715,10 @@ pub fn start_stable_timer() -> u8 {
     })
 }
 
-/// Changes the VIC's register [`CONTROL1`](vic::CONTROL1) (screen on or off, text or
-/// bitmap, vertical scrolling) while raster interrupts run. From the main program or
-/// from a handler.
+/// Changes the VIC's register [`CONTROL1`](vic::CONTROL1) at $D011 (screen on or off,
+/// text or bitmap, 24 or 25 rows, vertical scrolling) while raster interrupts run. From
+/// the main program or from a handler. `f` gets the register as it is and returns the new
+/// value, which is written at once.
 ///
 /// ```ignore
 /// use c64::vic::Control1;
@@ -654,7 +729,8 @@ pub fn start_stable_timer() -> u8 {
 /// Why not `vic::CONTROL1.modify`? One bit of this register is two things: when you read
 /// it, it belongs to the line being drawn now; when you write it, to the line of the next
 /// raster interrupt. Writing back what you read sends the interrupt to a wrong line now
-/// and then. [`vic::set_scroll_y`] has the same problem.
+/// and then. [`vic::set_scroll_y`] has the same problem. This function writes the bit of
+/// the raster table's next line instead, with IRQs blocked ([`critical`]).
 pub fn modify_control1(f: impl FnOnce(Control1) -> Control1) {
     critical(|| {
         // SAFETY: a byte the entry code writes; IRQs are blocked.
@@ -664,6 +740,12 @@ pub fn modify_control1(f: impl FnOnce(Control1) -> Control1) {
 }
 
 /// [`vic::set_mode`] for programs with raster interrupts, and for the functions they call.
+///
+/// The mode (text, bitmap, multicolour, extended background colours) lives in two VIC
+/// registers, $D011 and $D016. `vic::set_mode` reads and writes $D011 back, which can send
+/// the next raster interrupt to a wrong line; this one changes it through
+/// [`modify_control1`]. Both registers are written at once: called from a handler, the
+/// mode changes at that handler's line.
 ///
 /// Half picture, half text: the example `picture_and_text` is a complete program.
 ///
@@ -686,7 +768,8 @@ pub fn set_mode(mode: Mode) {
 
 /// Whether the KERNAL goes on reading the keyboard and counting its clock, 60 times per
 /// second. At first it does. Switched off, your program has a few percent more computing
-/// time, but the keyboard is dead.
+/// time (the KERNAL's part takes a thousand cycles and more each time), but the keyboard
+/// is dead and the KERNAL's clock (TI, the "jiffies" at $A0–$A2) stands still.
 ///
 /// No effect in a program without the KERNAL. (The KERNAL's part runs with interrupts
 /// allowed, so it doesn't delay raster interrupts.)
@@ -749,7 +832,13 @@ pub fn has_background() -> bool {
 
 /// The function to call when [`Timer::B1`] (or [`Timer::A1`]) has run down: for
 /// something that happens many times per second, at a speed you choose. `None` takes it
-/// away again.
+/// away again. It replaces the function set before; the timer itself is started with
+/// [`Timer::start`].
+///
+/// CIA 1, the chip at $DC00 that also reads keyboard and joysticks, has two timers that
+/// count clock cycles down; at 0 they interrupt the processor (an IRQ, like the raster
+/// interrupts), and this function is called. It runs with IRQs blocked, like every
+/// handler of this crate.
 ///
 /// ```ignore
 /// use c64::cia::CiaInterrupts;
@@ -774,6 +863,11 @@ pub fn set_cia1_handler(h: Option<extern "C" fn(CiaInterrupts)>) {
 
 /// The function to call when sprites touch each other or the picture, or when a light pen
 /// sees the beam. `which` says what you want to know; `None` takes the handler away.
+///
+/// The VIC notices it while it draws: a sprite's dot on another sprite's dot, or on a
+/// dot of the text or bitmap. Then it interrupts the processor, and the handler runs with
+/// IRQs blocked. The raster interrupt is the VIC's, too, but it stays with
+/// [`set_rasters`].
 ///
 /// ```ignore
 /// use c64::vic::Interrupts;
@@ -807,6 +901,11 @@ pub fn set_vic_handler(which: Interrupts, h: Option<extern "C" fn(Interrupts)>) 
 /// It can come at any moment, also in the middle of another handler and inside
 /// [`critical`]. That makes it exact, good for playing recorded sound, and difficult: share
 /// only values of one byte with it. If you don't need that, take [`set_cia1_handler`].
+/// Start the timers with [`Timer::start`] after this call: it switches CIA 2's interrupts
+/// off first.
+///
+/// Its cost: the entry code takes about 400 cycles around the handler, even if it does
+/// nothing (`asm/entry.s`).
 ///
 /// ```ignore
 /// use c64::cia::CiaInterrupts;
@@ -862,23 +961,35 @@ pub fn set_nmi_handler(h: Option<extern "C" fn(CiaInterrupts)>) {
 }
 
 /// How many NMIs were lost because the handler was still busy with the one before, since
-/// [`set_nmi_handler`]. If this isn't 0, the handler is too slow or the timer too fast.
-/// (After 255 it starts again at 0.)
+/// [`set_nmi_handler`]. If this isn't 0, the handler is too slow or the timer too fast:
+/// let the timer run slower ([`Timer::start`]), or make the handler shorter. (After 255 it
+/// starts again at 0.)
 ///
 /// ```ignore
-/// assert_eq!(irq::nmi_missed(), 0);
+/// use c64::cia::CiaInterrupts;
+/// use c64::irq::Timer;
+///
+/// extern "C" fn sample(_: CiaInterrupts) {}
+/// irq::set_nmi_handler(Some(sample));
+/// Timer::A2.start(2000, true);
+/// vic::wait_frames(50); // a second on PAL
+/// assert_eq!(irq::nmi_missed(), 0); // none lost meanwhile
 /// ```
 pub fn nmi_missed() -> u8 {
     // SAFETY: a byte the entry code writes.
     unsafe { core::ptr::addr_of!(c64_nmi_missed).read_volatile() }
 }
 
-/// Frames since the program began, counted by the raster interrupts: one each time the table of
-/// [`set_rasters`] begins its next round, 50 a second on PAL, 60 on NTSC. After 65,535 it starts at 0
-/// again, so compare with `wrapping_sub`. It stands still while no table runs. Unlike a loop that waits
-/// for a line, it misses no frame while the main program is busy: what a demo needs to change its
-/// parts in time (`c64::demo`). It is counted after the handler of the table's last entry, so it delays no entry; it costs every
-/// entry about 14 cycles after its handler.
+/// Pictures since the program began, counted by the raster interrupts: one each time the
+/// table of [`set_rasters`] begins its next round, 50 a second on PAL, 60 on NTSC. After 65,535 it
+/// starts at 0 again, so compare with `wrapping_sub`. It stands still while no table runs.
+///
+/// Unlike a loop that waits for a line ([`vic::wait_frames`]), it misses no picture while the main
+/// program is busy: what a demo needs to change its parts in time (`c64::demo`).
+///
+/// It is counted after the handler of the table's last entry, so it delays no entry. The cost, from
+/// the cycles counted in `asm/entry.s`: 17 cycles after each entry's handler, 8 more after the last.
+/// Reading it blocks no interrupt: if the counter changes between its two bytes, it reads again.
 ///
 /// ```ignore
 /// let start = irq::frames();
@@ -905,6 +1016,11 @@ const PAINT: u8 = 0xA5;
 /// comes close to 256, use smaller local variables in the handlers: what goes beyond
 /// destroys other variables.
 ///
+/// The IRQ handlers (raster, CIA 1, VIC) share a stack of their own, apart from the main
+/// program's. [`install`] fills it with a pattern, and this function counts the bytes
+/// that no longer have it (a loop over up to 256 bytes). The NMI handler has another
+/// stack, of 128 bytes, which isn't counted here.
+///
 /// ```ignore
 /// assert!(irq::irq_stack_used() < 200);
 /// ```
@@ -926,6 +1042,11 @@ pub use c64_sys::cpu::{NTSC_HZ, PAL_HZ};
 ///
 /// A timer counts clock cycles: about a million per second ([`PAL_HZ`], [`NTSC_HZ`]).
 /// `PAL_HZ / 100` cycles are a hundredth of a second.
+///
+/// Each of the C64's two CIA chips has two timers, A and B. Those of CIA 1 ($DC00) call
+/// the function of [`set_cia1_handler`] with an IRQ, an interrupt that waits while
+/// [`critical`] runs; those of CIA 2 ($DD00) call the one of [`set_nmi_handler`] with an
+/// NMI, which nothing holds back. [`Timer::start`] and [`Timer::stop`] work for all four.
 ///
 /// ```ignore
 /// use c64::cia::CiaInterrupts;
@@ -979,13 +1100,18 @@ impl Timer {
     /// Starts the timer. After `cycles` clock cycles (2 to 65536) it calls the handler:
     /// again and again with `repeat`, otherwise once.
     ///
-    /// 65536 cycles are 1/15 of a second; for something slower, count in the handler. Don't
-    /// go far below 1000: an interrupt costs about 450 cycles even if the handler does
-    /// nothing. Panics if `cycles` is out of range.
+    /// 65,536 cycles are about 1/15 of a second; for something slower, count in the
+    /// handler. Don't go far below 1,000: an interrupt costs about 400 cycles and more even
+    /// if the handler does nothing (`asm/entry.s`). Panics if `cycles` is out of range.
+    ///
+    /// It stops the timer, loads it with `cycles - 1` (the CIA counts down to 0 and starts
+    /// again one cycle later), switches its interrupt on and starts it. The timer counts the
+    /// processor's cycles, which run a little faster on NTSC: for the same speed on both,
+    /// count from [`PAL_HZ`] on a PAL C64 and from [`NTSC_HZ`] on an NTSC one.
     ///
     /// ```ignore
     /// use c64::irq::Timer;
-    /// Timer::B1.start(PAL_HZ / 200, true); // 200 times per second
+    /// Timer::B1.start(PAL_HZ / 200, true); // 200 times per second (on PAL)
     /// ```
     pub fn start(self, cycles: u32, repeat: bool) {
         assert!(cycles >= 2 && cycles <= 0x1_0000, "Timer::start: cycles must be 2 to 65536. For something slower, count in the handler");
@@ -1009,7 +1135,8 @@ impl Timer {
         }
     }
 
-    /// Stops the timer: the handler isn't called any more.
+    /// Stops the timer: the handler isn't called any more for it. Its interrupt is switched
+    /// off in the CIA, and it stops counting. [`start`](Timer::start) starts it again.
     ///
     /// ```ignore
     /// irq::Timer::B1.stop();

@@ -64,6 +64,8 @@
 //! | make sure that it is on the disk | [`save`](Database::save), [`together`](Database::together) |
 //! | exchange data with a PC | [`export`](Database::export), [`import`](Database::import) |
 //! | make it faster | [`Memory`], and [how long things take](Database#how-long-does-it-take) |
+//! | know what went wrong | [`Error`] |
+//! | show records in a window, with forms to change them | the crate `c64-ui`: `Desk::browse` and `Desk::form` |
 //!
 //! # How it works
 //!
@@ -85,6 +87,7 @@
 //!   characters needs a block for 7 to 10 of them. That is more than 1,500 records with one index on one disk.
 //! - **A block that is being written when the power goes is lost**: the drive needs some hundredths of a second for that. The journal and
 //!   the catalogue are safe even then, all others aren't. It is a very small risk: only while the drive moves changes to their final place.
+//! - **One database at a time**: opening a second one while the first is open panics. A database can have 8 tables.
 //! - Interrupts stop while the drive works: see "Good to know" in [`file`](c64_kernal::file).
 
 #![no_std]

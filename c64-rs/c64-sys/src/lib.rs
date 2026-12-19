@@ -13,6 +13,18 @@
 #![doc = include_str!("../examples/bouncing_ball.rs")]
 //! ```
 //!
+//! # What is where
+//!
+//! | Module | The chip or memory | For |
+//! |---|---|---|
+//! | [`vic`] | VIC-II, `$D000` | colours, sprites, scrolling, text or bitmap, the raster beam |
+//! | [`sid`] | SID, `$D400` | three voices, the filter, paddles |
+//! | [`color_ram`] | colour RAM, `$D800` | the colour of each character |
+//! | [`cia`] | CIA 1 `$DC00`, CIA 2 `$DD00` | timers, the time of day, keyboard and joystick lines, the VIC's bank |
+//! | [`cpu`] | the processor's port, `$00` and `$01` | which ROMs the processor sees; the clock speeds |
+//! | [`map`] | all of it | the addresses of the memory map |
+//! | [`reg`] | any register | the types the registers have: read, write, or both |
+//!
 //! # How registers look here
 //!
 //! The chips are controlled through **registers**: addresses that aren't memory

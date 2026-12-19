@@ -13,6 +13,10 @@ use c64_sys::vic::{self, Color, Control1, Mode};
 /// reach that far; then there is a message, and you choose another place with
 /// [`show_at`](Picture::show_at).
 ///
+/// Both lie in the VIC's bank 3, $C000 to $FFFF. The graphics chip sees only 16 KB at a time, so sprites for a
+/// picture must lie there too: between the colours and the chips there is room, from $C400 on.
+/// [`Shapes`](crate::Shapes) puts them under the chips by itself.
+///
 /// ```ignore
 /// // Sprites for a picture: 64 bytes each, between the colours and the dots.
 /// static STAR: [u8; 63] = [0xFF; 63];
@@ -36,13 +40,17 @@ pub const PLACE: VideoLayout = VideoLayout::bitmap(0xC000, 0xE000);
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
-    /// Koala Painter, multicolor, 10003 bytes. Most pictures are saved like this: `.koa`, `.kla`.
+    /// Koala Painter, multicolor, 10003 bytes. Most pictures are saved like this: `.koa`, `.kla`. After the load
+    /// address: 8,000 bytes of dots, 1,000 of the screen (two colours per field), 1,000 of the colour memory (the
+    /// third) and the background. Files of 10006 bytes are read as well.
     Koala,
-    /// Advanced Art Studio, multicolor, 10018 bytes: `.ocp`.
+    /// Advanced Art Studio, multicolor, 10018 bytes: `.ocp`. The same parts as Koala, in another order.
     AdvancedArtStudio,
-    /// Art Studio, hires, 9009 bytes: `.art`.
+    /// Art Studio, hires, 9009 bytes: `.art`. After the load address: 8,000 bytes of dots and 1,000 of the
+    /// screen, the two colours of each field. Files of 9002 and 9003 bytes are read as well.
     ArtStudio,
-    /// Doodle, hires, 9218 bytes: `.dd`.
+    /// Doodle, hires, 9218 bytes: `.dd`. The screen comes first, then the dots. Files of 9026, 9217 and 9346
+    /// bytes are read as well.
     Doodle,
 }
 
@@ -51,7 +59,7 @@ const SIZE_DOTS: u16 = 8000;
 const SIZE_SCREEN: u16 = 1000;
 
 impl Format {
-    /// Multicolor or hires.
+    /// Multicolor or hires: the [`Mode`] in which the VIC shows such a picture.
     ///
     /// ```ignore
     /// assert_eq!(gfx::Format::Koala.mode(), vic::Mode::MulticolorBitmap);
@@ -99,7 +107,10 @@ impl Format {
     }
 }
 
-/// A picture that is a part of your program.
+/// A picture that is a part of your program: the bytes of its file, and which [`Format`] they have.
+///
+/// The file stays inside the program, about 10 KB; [`show`](Self::show) copies it to where the VIC shows it. For
+/// many pictures, [`load`] brings them from the disk instead.
 ///
 /// ```text
 /// static TOWN: Picture = Picture::new(include_bytes!("town.koa"));
@@ -116,7 +127,9 @@ impl<'a> Picture<'a> {
     /// program is compiled; its name counts from the folder of the source file.
     ///
     /// In a `static` or a `const` the compiler checks it: a file that isn't a picture is an error
-    /// message, not a colourful mess on the screen. Anywhere else it panics.
+    /// message, not a colourful mess on the screen. The [`Format`] is recognized by the file's length.
+    ///
+    /// Panics (in a `static` or a `const`: doesn't compile) if the file has none of the lengths of the formats.
     ///
     /// ```ignore
     /// // An empty picture: 10003 bytes are a Koala. Yours come from `include_bytes!("town.koa")`.
@@ -132,7 +145,7 @@ impl<'a> Picture<'a> {
         }
     }
 
-    /// What kind of picture it is.
+    /// What kind of picture it is, recognized by [`new`](Self::new).
     ///
     /// ```ignore
     /// static EMPTY: gfx::Picture = gfx::Picture::new(&[0; 10003]);
@@ -144,11 +157,15 @@ impl<'a> Picture<'a> {
 
     /// Shows the picture. It stays until you show something else; [`show_text`] brings the text back.
     ///
-    /// What was on the screen before stays there while the new picture is copied, for a fifth of a second.
-    /// Then the screen is empty for a moment, and the picture is there. The colour of the border stays
-    /// as it was.
+    /// What was on the screen before stays there while the new picture is copied: 9,000 bytes of dots and
+    /// screen at 16 cycles each (see [`mem::ram_copy_in`](c64_mem::ram_copy_in)), about a seventh of a second.
+    /// Interrupts wait meanwhile, so music pauses for that time. Then the screen is empty for a moment, the colours go into
+    /// the colour memory, and the picture is there. The colour of the border stays as it was.
     ///
-    /// Panics if the program is so big that it is in the way (see [`PLACE`]).
+    /// The dots go to $E000 and the screen to $C000 ([`PLACE`]); a multicolor picture also sets the background
+    /// colour (`$D021`) and the colour memory at $D800.
+    ///
+    /// Panics if the program is so big that it is in the way (see [`PLACE`]), or if a `SidTune` lies there.
     ///
     /// ```ignore
     /// static TOWN: gfx::Picture = gfx::Picture::new(&[0x55; 10003]);
@@ -166,7 +183,9 @@ impl<'a> Picture<'a> {
     /// needs the memory at $C000 or $E000 itself, or that has two pictures ready and switches
     /// between them.
     ///
-    /// Panics if `place` is for text or the program is there.
+    /// If `place` is on the screen now, the screen goes dark while the picture is copied there.
+    ///
+    /// Panics if `place` is for text, or if the program or a `SidTune` is there.
     ///
     /// ```ignore
     /// static TOWN: gfx::Picture = gfx::Picture::new(&[0x55; 10003]);
@@ -204,9 +223,10 @@ impl<'a> Picture<'a> {
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LoadError {
-    /// Something is wrong with the drive, the disk or the name.
+    /// Something is wrong with the drive, the disk or the name: the [`file::Error`] says what.
     Disk(file::Error),
-    /// The file is there, but it is none of the [`Format`]s.
+    /// The file is there, but it is none of the [`Format`]s: its length is none of theirs. The screen hasn't
+    /// changed.
     NotAPicture,
 }
 
@@ -236,12 +256,15 @@ impl From<file::Error> for LoadError {
 
 /// Loads a picture from disk and shows it.
 ///
-/// A 1541 needs about half a minute for it. What is on the screen stays there meanwhile, so print something
-/// nice before. If there is an error, the screen doesn't change.
+/// It reads with the KERNAL's routines: a 1541 gives about 410 bytes per second, so a Koala picture of 10,003
+/// bytes takes about 25 seconds. What is on the screen stays there meanwhile, so print something nice before.
+/// If there is an error, the screen doesn't change. The [`Format`] is recognized by the file's length.
 ///
 /// Names and drives: see [`disk`](c64_kernal::disk). Besides the place for the picture ([`PLACE`]) it uses
 /// 1016 bytes of the memory under the chips, from $D800 on, while it loads. So [`Characters`](crate::Characters) of your
 /// own are gone afterwards, and there can't be more than 32 [`Shapes`](crate::Shapes).
+///
+/// Panics as [`load_at`] does.
 ///
 /// ```ignore
 /// println!("Loading...");
@@ -255,7 +278,10 @@ pub fn load(name: &str) -> Result<Format, LoadError> {
 
 /// Loads a picture from disk into another place of the memory and shows it, like
 /// [`show_at`](Picture::show_at). If that place is on the screen already, you see the picture
-/// come in.
+/// come in. Otherwise as [`load`].
+///
+/// Panics if `place` is for text, if the program or a `SidTune` is there, if its screen is at $D800 (that memory
+/// is needed while loading), or if there are more than 32 [`Shapes`](crate::Shapes).
 ///
 /// ```ignore
 /// // One picture is on the screen while the next one comes from the disk.
@@ -327,9 +353,11 @@ fn store(bytes: &[u8], at: u16, start: u16, len: u16, to: u16) {
     }
 }
 
-/// Back to text: text mode, and screen and characters as a program finds them at its start.
+/// Back to text: text mode, and screen and characters as a program finds them at its start (the screen at $0400,
+/// [`VideoLayout::START`]). It waits until the raster beam is below the screen, so the change isn't seen halfway.
 ///
-/// The colours of the picture are still in the text, so call `screen::clear()` as well.
+/// The colours of the picture are still in the colour memory, so call `screen::clear()` as well.
+/// [`Characters`](crate::Characters) of your own aren't shown any more.
 ///
 /// ```ignore
 /// gfx::show_text();

@@ -38,6 +38,12 @@ const SETTLE: [u8; 31] = [
 /// to get at the last entry, and write everything anew to change one. Here the drive goes to card 250 directly. The C64
 /// calls this a **relative file**, REL in the directory.
 ///
+/// The drive does the work: it knows in which block each card lies (from extra blocks of the file, the side sectors),
+/// and the command `P` moves to a card. Your program needs memory only for the card it reads or writes.
+///
+/// Measured on a 1541 in VICE, with cards of 37 bytes: reading a card at a random place takes about 0.8 seconds, the
+/// next card in order 0.13 to 0.16 seconds, writing one 0.9 to 1 second.
+///
 /// ```ignore
 /// // 30 bytes per card. Makes the file if there is none.
 /// let mut friends = drive::Records::open("friends", 30)?;
@@ -81,12 +87,16 @@ pub struct Records {
 }
 
 impl Records {
-    /// Opens the card index with this name, or makes a new one. `size`: the bytes on a card, 1 to 254, but not 42, 58 or 63:
-    /// as characters these are `*`, `:` and `?`, and a 1541 takes them for a part of the name.
+    /// Opens the card index with this name, or makes a new one, in the [selected](c64_kernal::disk::select) drive.
+    /// `size`: the bytes on a card, 1 to 254, but not 42, 58 or 63: as characters these are `*`, `:` and `?`, and a
+    /// 1541 takes them for a part of the name.
     ///
     /// [`Error::RecordSize`]: there is a file with this name, but its cards have another size.
     /// [`Error::WrongType`]: it isn't a card index.
     /// [`Error::TooManyFiles`]: something is open in this drive already.
+    /// [`Error::BadName`]: the name isn't allowed (no `*` here).
+    ///
+    /// Panics if `size` is 0, 255, 42, 58 or 63.
     ///
     /// ```ignore
     /// let mut stock = drive::Records::open("stock", 64)?;
@@ -111,10 +121,13 @@ impl Records {
         }
     }
 
-    /// Reads card `number` into `buffer`. `false`: nobody has written it yet; then the buffer has only zeros.
+    /// Reads card `number` into `buffer`. `false`: nobody has written it yet, or it is behind the last card of the
+    /// file; then the buffer has only zeros.
     ///
     /// What is missing at the end of a card is filled with zeros. If the buffer is smaller than the card, you get its
-    /// beginning.
+    /// beginning. An empty buffer reads nothing and gives `false`.
+    ///
+    /// Panics if `number` is 0 (and `buffer` isn't empty): the first card is number 1.
     ///
     /// ```ignore
     /// let mut scores = drive::Records::open("scores", 4)?;
@@ -148,7 +161,7 @@ impl Records {
 
     /// Writes card `number`. If it is the first with such a high number, the file grows.
     ///
-    /// `data` can be shorter than a card: the rest becomes zeros. Longer: the program stops.
+    /// `data` can be shorter than a card: the rest becomes zeros.
     ///
     /// The drive collects small cards until a block is full or you go to another one. If this card fills its block, `write`
     /// waits until the block really is on the disk, and has the drive repeat it if something went wrong.
@@ -157,6 +170,9 @@ impl Records {
     /// [`Error::DiskFull`]: there is no room for this number; everything else is as before.
     /// [`Error::TooManyFiles`]: the file has to grow for this number, and something else is open in this drive.
     /// [`Error::WriteProtected`], [`Error::ReadError`]: the drive has tried it several times.
+    ///
+    /// Panics if `data` is longer than a card ([`size`](Records::size)), or if `number` is 0: the first card is number
+    /// 1.
     ///
     /// ```ignore
     /// let mut scores = drive::Records::open("scores", 4)?;
@@ -209,7 +225,7 @@ impl Records {
         Ok(low)
     }
 
-    /// The bytes on a card.
+    /// The bytes on a card: the `size` given to [`open`](Records::open). Doesn't ask the drive.
     ///
     /// ```ignore
     /// let friends = drive::Records::open("friends", 30)?;
@@ -220,7 +236,8 @@ impl Records {
         self.size
     }
 
-    /// Closes the file and says whether everything is on the disk.
+    /// Closes the file and says whether everything is on the disk: the drive writes the cards it still has in its
+    /// memory now. Without `close`, the file is closed when the variable goes away, and an error is lost.
     ///
     /// ```ignore
     /// let mut friends = drive::Records::open("friends", 30)?;

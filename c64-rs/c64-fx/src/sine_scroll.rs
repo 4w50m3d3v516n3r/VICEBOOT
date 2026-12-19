@@ -54,9 +54,11 @@ struct Letter {
 /// dots the letter has (`lda (strip),y : ora #dot : sta (strip),y`, 13 cycles a dot): about 420 cycles
 /// for a capital of the C64's font, whatever the wave. Where all 8 dot columns of a character stand at
 /// one height it copies the character's 8 bytes instead, as the DYCP does. A picture of 40 letters
-/// takes 21,000 to 26,000 cycles (`fx_sine` measures them), more than the VIC needs for a picture, so
-/// the scroller draws into one of **two character sets** while the VIC shows the other, and
-/// [`flip`](SineScroller::flip) swaps them: 25 pictures a second, for any wave, on PAL and NTSC.
+/// takes 16,000 to 27,000 cycles for a smooth wave, 37,461 when every column jumps from top to bottom
+/// (measured: `fx_sine`): more than a picture has (19,656 cycles on PAL). So the scroller draws into
+/// one of **two character sets** while the VIC shows the other, and [`flip`](SineScroller::flip)
+/// swaps them: 25 pictures a second. The test `fx_sine` ran three smooth waves that way on PAL and
+/// both NTSC machines, without a late picture.
 ///
 /// What it needs:
 /// - two **character sets for the band**, where the VIC can show them (2048 bytes each, at a multiple
@@ -64,9 +66,17 @@ struct Letter {
 /// - a **font** in RAM that the processor can read, at a multiple of 256: 8 bytes for each screen code.
 ///   `mem::copy_char_rom` makes one.
 /// - a **wave**: 256 heights from 0 to [`lowest`](SineScroller::lowest); [`sine`](crate::sine) makes one.
-/// - a **work area** at a multiple of 256: 1,288 bytes of tables and the letters' code, 160 to 260
-///   bytes for each letter of the C64's font (all capitals, digits and signs of a scroll text: about
-///   9 KB). [`free`](SineScroller::free) tells what is left.
+/// - a **work area** at a multiple of 256: 1,288 bytes of tables, then the letters' code, 160 to 260
+///   bytes for each letter of the C64's font (the 26 capitals, space, full stop and comma: 5,411
+///   bytes, measured by `fx_sine`). [`free`](SineScroller::free) tells what is left.
+///
+/// Keep the work area and the sets away from where the stack can grow (down from `$D000`, or the
+/// program's `stack_top`): `new` checks the stack pointer of the moment only, and deeper calls later
+/// would write into the tables. The RAM under the KERNAL (`mem::claim_under_kernal`) is a good place
+/// for the work area.
+///
+/// The article *Sine scroller* in the guide explains the little programs, the measurements and the
+/// mistakes worth not repeating.
 ///
 /// ```ignore
 /// # use c64::prelude::*;
@@ -101,12 +111,14 @@ impl SineScroller {
     /// A band of `rows` rows (2 to 6), drawn into the two character sets `chars`, with the characters
     /// of the font at `font`, the heights of `wave`, and code for each screen code in `letters` (a
     /// scroll text itself will do: each letter gets its code once). Letters that aren't there leave
-    /// their column empty. Writes the tables and the code into `area`.
+    /// their column empty. Writes the tables and the code into `area`: about 20,000 cycles a letter
+    /// (29 letters: 640,000, a third of a second; measured: `fx_sine`). Do it once, at the start.
     ///
     /// Panics if `rows` isn't 2 to 6, if a character set doesn't begin at a multiple of `$800` or both
     /// are the same, if `font` or `area` doesn't begin at a multiple of 256, if a height of the wave is
     /// below the [`lowest`](SineScroller::lowest) place, `8 × rows − 8`, if the area is too small for
-    /// the letters, or if it would lie in the program (`mem::check_target`).
+    /// the letters, or if it would lie in the program or in the part of the stack in use now
+    /// (`mem::check_target`).
     ///
     /// ```ignore
     /// static WAVE: [u8; 256] = fx::sine(20, 20); // 0 to 40: 6 rows
@@ -163,7 +175,7 @@ impl SineScroller {
         self.state.stride - 8
     }
 
-    /// The bytes of the work area that are still free.
+    /// The bytes of the work area that are still free: after the tables and the letters' code.
     ///
     /// ```ignore
     /// # static WAVE: [u8; 256] = [0; 256];
@@ -171,11 +183,13 @@ impl SineScroller {
     /// println!("{} bytes free", scroller.free());
     /// ```
     pub const fn free(&self) -> u16 {
-        self.area.start + self.area.len - self.end
+        // In u32: an area that ends at $FFFF ends at $10000 (Region::end).
+        (self.area.end() - self.end as u32) as u16
     }
 
-    /// Another wave from now on, for example one with a different height (about 100,000 cycles: not in
-    /// every picture).
+    /// Another wave from now on, for example one with a different height: 56,596 cycles (measured:
+    /// `fx_sine`), not for every picture. To make a wave travel, change `phase` in
+    /// [`draw`](SineScroller::draw) instead.
     ///
     /// Panics if a height is below the [`lowest`](SineScroller::lowest) place.
     ///
@@ -234,7 +248,8 @@ impl SineScroller {
     /// the screen at `screen`. The colours of the band's places are yours (colour RAM). Show the
     /// set [`shown`](SineScroller::shown) returns.
     ///
-    /// Panics if a character set or the screen's rows would lie in the program (`mem::check_target`).
+    /// Panics if the band would end below row 24, or if a character set or the screen's rows would lie
+    /// in the program or its stack (`mem::check_target`).
     ///
     /// ```ignore
     /// # static WAVE: [u8; 256] = [0; 256];
@@ -270,6 +285,10 @@ impl SineScroller {
     ///
     /// For text that scrolls sideways with the fine scrolling (`vic::set_scroll_x(s)`, the text `s`
     /// dots to the right), the wave stands still on the screen with `phase = p + s`.
+    ///
+    /// 16,000 to 27,000 cycles for a smooth wave (see [`SineScroller`]); then [`flip`](SineScroller::flip)
+    /// below the band. Not from an interrupt while the main program draws: the routine writes into its
+    /// own code.
     ///
     /// ```ignore
     /// # static WAVE: [u8; 256] = [0; 256];

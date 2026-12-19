@@ -6,7 +6,10 @@ use c64_kernal::disk::{self, Error, message_of, send_bytes};
 
 use crate::memory::read_from;
 
-/// What a drive is, from [`kind`].
+/// What a drive is, from [`kind`]. Print it with `{}` for its name, such as "1541".
+///
+/// It matters for what a drive can do beyond files: [`run`](crate::run) needs a drive with a processor of its own,
+/// `c64::loader` one with the 1541's (a 1541, 1570 or 1571).
 ///
 /// ```ignore
 /// use c64::drive::Kind;
@@ -35,7 +38,7 @@ pub enum Kind {
     C1581,
     /// An SD2IEC or uIEC: files on a memory card. It has no processor for your programs ([`run`](crate::run)).
     Sd2Iec,
-    /// It answers, but with a ROM that I don't know, JiffyDOS for example.
+    /// It answers, but with a ROM that [`kind`] doesn't know, JiffyDOS for example.
     Other,
 }
 
@@ -60,7 +63,10 @@ impl fmt::Debug for Kind {
     }
 }
 
-/// The numbers of the drives that are there and switched on, from 8 to 11.
+/// The numbers of the drives that are there and switched on, from 8 to 11, smallest first.
+///
+/// It asks each number with [`disk::is_there`](c64_kernal::disk::is_there), when the loop gets to it. That also reads
+/// each drive's message, so a message that was waiting is gone afterwards.
 ///
 /// ```ignore
 /// for n in drive::all() {
@@ -76,6 +82,12 @@ pub fn all() -> impl Iterator<Item = u8> {
 ///
 /// It takes a quarter of a second and disturbs nothing: files stay open. (Many programs send `UI` to find out. That
 /// resets a 1541.)
+///
+/// How: first the command `X?`, which only an SD2IEC answers with its name (the others say "syntax error"). Then it
+/// reads four bytes of the drive's ROM with `M-R`, where Commodore's drives have their name: at `$E5C4` ("1541",
+/// "1570", "1571", or "V170" in a 1540) and at `$A6E7` ("1581"). [`Kind::Other`] if neither fits.
+///
+/// [`Error::NoDrive`](c64_kernal::disk::Error::NoDrive) if there is no drive with this number.
 ///
 /// ```ignore
 /// if drive::kind(9)? == drive::Kind::C1541 {

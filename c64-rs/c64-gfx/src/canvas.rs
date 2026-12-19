@@ -28,13 +28,21 @@ unsafe extern "C" {
 /// ([`mem::claim`](c64_mem::claim) begins right behind the program). A `SidTune` at $A000 needs another place, or this
 /// picture does.
 ///
+/// The dots lie under BASIC's ROM, which the program doesn't need: the VIC sees the memory below it. Both lie in the
+/// VIC's bank 2 ($8000 to $BFFF), the first picture ([`PLACE`]) in bank 3, so the VIC switches between the banks
+/// at each [`flip`](Canvas::flip). [`Actor`](crate::Actor)s need the screen in bank 3 and can't be used with it.
+///
 /// ```ignore
 /// let mut canvas = Canvas::hires(Color::White, Color::Black);
 /// canvas.double(gfx::SECOND_PLACE);
 /// ```
 pub const SECOND_PLACE: VideoLayout = VideoLayout::bitmap(0x8C00, 0xA000);
 
-/// What a [`Canvas`] draws with.
+/// What a [`Canvas`] draws with: [`set_pen`](Canvas::set_pen) chooses it, and a new canvas has [`Pen::Draw`].
+///
+/// Each dot is a bit in the picture's memory (in multicolor two bits). A pen says what happens to those bits:
+/// set, cleared, or turned around. It works the same for every way of drawing, dots, lines, rectangles, circles
+/// and text.
 ///
 /// ```ignore,picture
 /// let mut canvas = Canvas::hires(Color::White, Color::Blue);
@@ -85,8 +93,10 @@ pub enum Pen {
 /// 320 x 200 dots, a multicolor one 160 x 200, each twice as wide. Whatever lies outside of the picture just
 /// isn't drawn, so things can move in and out at the border.
 ///
-/// How fast is it? A line takes about 100 clock cycles for a dot, so one across the whole screen takes 1/30
-/// second. Filled shapes are faster: they draw up to 8 dots at once.
+/// How fast is it? These are the cycle counts of its assembly (`asm/draw.s`): a line takes 47 or 48 cycles for each
+/// dot, and 68 or 69 where the KERNAL lies over the dots, as at [`PLACE`]; a step to the side or into the next field
+/// of 8 x 8 dots costs a little more. Filled shapes are faster: their rows are drawn a byte at a time, 25 cycles
+/// for 8 dots (4 in multicolor). [`clear`](Self::clear) takes 41,000 cycles, about two pictures.
 ///
 /// For the main program, not for interrupt handlers. They go on while you draw: for a dot under the KERNAL
 /// they wait for less than 40 cycles, for a letter up to three lines of the picture. (For experts: an NMI in just that moment is acknowledged, but
@@ -101,9 +111,15 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    /// An empty hires picture, 320 x 200 dots, and shows it. You draw with the colour `draw` on `paper`.
+    /// An empty hires picture, 320 x 200 dots, and shows it. You draw with the colour `draw` on `paper`. For two
+    /// colours in every field of 8 x 8 dots; [`multicolor`](Self::multicolor) has four, with dots twice as wide.
     ///
-    /// It is at [`PLACE`], like the pictures: the dots under the KERNAL, where they cost you nothing.
+    /// It is at [`PLACE`], like the pictures: the dots under the KERNAL, where they cost you nothing, the colours at
+    /// $C000. The screen is dark for a moment while it clears the 8,000 bytes of the dots and gives all 1,000 fields
+    /// their colours; the border keeps its colour. Draw with the methods of [`Canvas`] from then on.
+    ///
+    /// Panics if your program, memory from [`mem::claim`](c64_mem::claim) or a `SidTune` is in the way (see
+    /// [`PLACE`]).
     ///
     /// ```ignore
     /// let mut canvas = Canvas::hires(Color::Yellow, Color::Black);
@@ -116,8 +132,8 @@ impl Canvas {
     /// Like [`hires`](Self::hires), in another place of the memory. Lines are faster where no ROM
     /// lies over the dots.
     ///
-    /// Panics if the place is for text, if the program is there, or if the dots are at $C000 (then half of them would
-    /// lie under the chips).
+    /// Panics if the place is for text, if the program, memory from [`mem::claim`](c64_mem::claim) or a `SidTune` is
+    /// there, or if the dots are at $C000 (then half of them would lie under the chips).
     ///
     /// ```ignore
     /// // For a program that ends below $5C00, 21 KB.
@@ -130,7 +146,12 @@ impl Canvas {
     }
 
     /// An empty multicolor picture, 160 x 200 dots, and shows it. It has a background and three colours to
-    /// draw with: [`Pen::Draw`], [`Pen::Draw2`] and [`Pen::Draw3`].
+    /// draw with: [`Pen::Draw`], [`Pen::Draw2`] and [`Pen::Draw3`]. Its dots are twice as wide as high.
+    ///
+    /// The background is the same for the whole picture (`$D021`). The first two colours are stored for each field
+    /// of 4 x 8 dots in the 1,000 bytes at $C000, the third in the colour memory at $D800:
+    /// [`set_colors`](Self::set_colors) and [`set_third_color`](Self::set_third_color) change them for some fields.
+    /// Otherwise as [`hires`](Self::hires), and it panics in the same cases.
     ///
     /// ```ignore
     /// let mut canvas = Canvas::multicolor(Color::Blue, [Color::Green, Color::Brown, Color::White]);
@@ -142,7 +163,8 @@ impl Canvas {
         Canvas::multicolor_at(PLACE, background, colors)
     }
 
-    /// Like [`multicolor`](Self::multicolor), in another place, see [`hires_at`](Self::hires_at).
+    /// Like [`multicolor`](Self::multicolor), in another place, see [`hires_at`](Self::hires_at). It panics in the
+    /// same cases as that.
     ///
     /// ```ignore
     /// const FAST: VideoLayout = VideoLayout::bitmap(0x5C00, 0x6000);
@@ -156,8 +178,11 @@ impl Canvas {
 
     /// Draw into the picture that is on the screen now: a score over a background, for example.
     ///
-    /// The dots you draw take the colours of the fields they are in. Panics if there is text on the screen instead of
-    /// a picture.
+    /// The dots you draw take the colours of the fields they are in. Hires or multicolor, and the place, are taken
+    /// from what the VIC shows now; nothing is cleared.
+    ///
+    /// Panics if there is text on the screen instead of a picture, and in the cases of
+    /// [`hires_at`](Self::hires_at), but not for claimed memory.
     ///
     /// ```ignore
     /// static TOWN: Picture = Picture::new(&[0; 9009]);
@@ -208,8 +233,8 @@ impl Canvas {
         200
     }
 
-    /// What you draw with from now on. Panics for [`Pen::Draw2`] and [`Pen::Draw3`] on a hires canvas, which has only
-    /// one colour to draw with.
+    /// What you draw with from now on, see [`Pen`]. Panics for [`Pen::Draw2`] and [`Pen::Draw3`] on a hires canvas,
+    /// which has only one colour to draw with.
     ///
     /// ```ignore
     /// let mut canvas = Canvas::hires(Color::White, Color::Black);
@@ -225,7 +250,12 @@ impl Canvas {
         self.pen = pen;
     }
 
-    /// Takes everything away that you have drawn. The colours of the fields stay.
+    /// Takes everything away that you have drawn: all 8,000 bytes of the dots become 0, paper or background. The
+    /// colours of the fields stay. With [`double`](Self::double) it clears the picture you draw on, not the one that
+    /// is on the screen.
+    ///
+    /// It takes 41,000 cycles, about two pictures (counted in `asm/draw.s`). To move something small, drawing it
+    /// again with [`Pen::Erase`] is faster.
     ///
     /// ```ignore
     /// let mut canvas = Canvas::hires(Color::White, Color::Black);
@@ -238,7 +268,7 @@ impl Canvas {
         unsafe { c64_gfx_clear((self.place.chars() >> 8) as u8, 0) }
     }
 
-    /// Draws one dot.
+    /// Draws one dot, with the [`Pen`]. A dot outside of the picture isn't drawn.
     ///
     /// ```ignore
     /// let mut canvas = Canvas::hires(Color::White, Color::Black);
@@ -255,7 +285,9 @@ impl Canvas {
     }
 
     /// What is at this dot? In hires 0 for paper and 1 for a drawn dot; in multicolor 0 for the background and
-    /// 1, 2 or 3 for the colours. 0 outside of the picture.
+    /// 1, 2 or 3 for the colours of [`Pen::Draw`], [`Pen::Draw2`] and [`Pen::Draw3`]. 0 outside of the picture.
+    ///
+    /// For a game that asks whether a shot hits a wall, or a flood fill.
     ///
     /// ```ignore
     /// let mut canvas = Canvas::hires(Color::White, Color::Black);
@@ -273,9 +305,10 @@ impl Canvas {
         unsafe { c64_gfx_get(x as u16, y as u8) }
     }
 
-    /// Draws a line from one dot to another, both included.
+    /// Draws a line from one dot to another, both included. Parts outside of the picture aren't drawn, and the
+    /// dots that are drawn are the same as if the whole line were there.
     ///
-    /// Panics if a place is more than 8000 dots away.
+    /// Panics if the line isn't completely on the picture and one of the four numbers is below -8,000 or above 8,000.
     ///
     /// ```ignore
     /// let mut canvas = Canvas::hires(Color::White, Color::Black);
@@ -361,7 +394,8 @@ impl Canvas {
         }
     }
 
-    /// Draws a filled rectangle: its left upper corner, its width and its height in dots.
+    /// Draws a filled rectangle: its left upper corner, its width and its height in dots. This is the fastest way to
+    /// fill an area: whole bytes take 25 cycles, so a row of 320 dots takes about 1,000.
     ///
     /// Nothing happens if the width or the height is 0 or less.
     ///
@@ -497,7 +531,10 @@ impl Canvas {
     /// there are to the right and down.
     ///
     /// The colours are: in hires the drawing and the paper, in multicolor [`Pen::Draw`] and [`Pen::Draw2`]. What is
-    /// drawn there already changes its colour too. With [`double`](Self::double), both pictures change.
+    /// drawn there already changes its colour too, at once. With [`double`](Self::double), both pictures change.
+    ///
+    /// A field's two colours are one byte of the 1,000 that lie next to the dots (the "screen"): the first colour in
+    /// its upper four bits, the second in the lower ones.
     ///
     /// Panics if the fields aren't all on the picture.
     ///
@@ -515,8 +552,13 @@ impl Canvas {
         });
     }
 
-    /// Multicolor only: gives some fields another third colour, the one of [`Pen::Draw3`]. See
-    /// [`set_colors`](Self::set_colors).
+    /// Multicolor only: gives some fields another third colour, the one of [`Pen::Draw3`]. The fields are counted
+    /// as in [`set_colors`](Self::set_colors). What is drawn there already changes its colour at once.
+    ///
+    /// The third colour lies in the colour memory at $D800, of which there is only one: with
+    /// [`double`](Self::double), both pictures change.
+    ///
+    /// Panics on a hires canvas, and if the fields aren't all on the picture.
     ///
     /// ```ignore
     /// let mut canvas = Canvas::multicolor(Color::Black, [Color::Red, Color::Green, Color::White]);
@@ -537,7 +579,8 @@ impl Canvas {
     /// Without it, people see how you clear the picture and draw it again, and things flicker. It takes 9 KB more
     /// of the memory; [`SECOND_PLACE`] is the usual place. The new picture is empty and has the same colours.
     ///
-    /// Panics if the program is there, if you claimed the memory, or if both places overlap.
+    /// Panics if the canvas has two pictures already, if both places overlap, and in the cases of
+    /// [`hires_at`](Self::hires_at) for `second`. [`Actor`](crate::Actor)s can't be used together with it.
     ///
     /// ```ignore
     /// let mut canvas = Canvas::hires(Color::White, Color::Black);
@@ -566,7 +609,8 @@ impl Canvas {
     /// Shows what you have drawn, and goes on with the other picture. That one still has what you drew
     /// the last time but one: begin with [`clear`](Self::clear), or take away only what has moved.
     ///
-    /// Waits for the end of the picture on the screen, so it also keeps the pace: 50 times per second at most, 60 on
+    /// Waits until the raster beam is below the last line of the screen, then tells the VIC where the other picture
+    /// is: so the change is never seen halfway. This waiting also keeps the pace: 50 times per second at most, 60 on
     /// an NTSC C64.
     ///
     /// Panics without [`double`](Self::double).

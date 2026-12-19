@@ -9,6 +9,9 @@ use crate::paint::{self, HEIGHT, Layer, TURNED};
 
 /// One line of a [`Menu`]: what it says, the key that does the same, and what [`Desk::choose`] gives you for it.
 ///
+/// The action `A` is any small `Copy` type of yours, mostly an `enum` with one value for each thing your program
+/// does. The menu shows the key's name at the right of the line (`F1`, `A`, `RETURN`), so people learn it.
+///
 /// ```ignore
 /// #[derive(Clone, Copy)]
 /// enum Action { New, End }
@@ -30,12 +33,20 @@ impl<A> Entry<A> {
     /// ```ignore
     /// let end = ui::Entry::new("End", Key::F(7), 0);
     /// ```
+    ///
+    /// It is a `const fn`: in menus that are constants, the key is translated into the KERNAL's code for it while
+    /// compiling. A key that has no such code ([`Key::F`] outside 1 to 8, a character that is on no key) never chooses the
+    /// entry: then it can only be chosen in its menu. Don't take RETURN, cursor down or `←`: those keys open the menus,
+    /// and an entry with one of them would take it away.
     pub const fn new(text: &'static str, key: Key, action: A) -> Entry<A> {
         Entry { text, key: code_of(key), action }
     }
 }
 
 /// A menu that drops down from the bar at the top: see [`Desk::choose`].
+///
+/// Its title stands in the bar, its [`Entry`]s in a box below it that opens with a key or a click. The titles of all
+/// menus stand side by side, from the left, in the order of the slice you give to `choose`.
 ///
 /// ```ignore
 /// #[derive(Clone, Copy)]
@@ -59,6 +70,11 @@ impl<A> Menu<A> {
     /// ```ignore
     /// const PROGRAM: ui::Menu<u8> = ui::Menu::new("Program", &[ui::Entry::new("End", Key::F(7), 0)]);
     /// ```
+    ///
+    /// **How many entries:** 16 fit on the screen. While a menu is open, what it covers is kept in 3 KB of memory:
+    /// (its columns + 1) × (11 lines for each entry + 4) bytes must stay within 3,072. Six entries always fit, sixteen
+    /// in a menu up to 16 columns wide (a column is 8 dots). Otherwise the program panics when the menu opens, and so it
+    /// does with more than 21 entries.
     pub const fn new(title: &'static str, entries: &'static [Entry<A>]) -> Menu<A> {
         Menu { title, entries }
     }
@@ -119,7 +135,11 @@ impl Desk {
     /// RETURN chooses, and RUN/STOP closes it. Or somebody presses the key of an entry at once.
     ///
     /// The pointer does it too, with a joystick in port 2 or a 1351 mouse in port 1: it appears as soon as somebody moves
-    /// it, and fire or the left button clicks. (It is made of the sprites 0 and 1.)
+    /// it, and fire or the left button clicks. (It is made of the sprites 0 and 1.) A click at a title opens its menu, a
+    /// click at an entry chooses it, a click anywhere else closes the menu.
+    ///
+    /// Only the menus run meanwhile: your program goes on when something is chosen. The open menu is drawn over the
+    /// window, and the window looks as before when it closes.
     ///
     /// ```ignore
     /// #[derive(Clone, Copy)]
@@ -141,7 +161,8 @@ impl Desk {
     /// }
     /// ```
     ///
-    /// Panics if there is no entry at all.
+    /// With no entry at all, nothing can be chosen, and it waits forever. Panics if an action has more than about 250
+    /// bytes; take a number or an `enum`. See [`Menu::new`] for how many entries a menu can have.
     pub fn choose<A: Copy>(&mut self, menus: &[Menu<A>]) -> A {
         use_menus(menus);
         bar();

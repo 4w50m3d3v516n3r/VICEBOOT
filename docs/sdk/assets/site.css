@@ -268,3 +268,79 @@ svg.dg {
 .with-picture > img.shot { width: 384px; max-width: 100%; height: auto; border-radius: 6px; image-rendering: pixelated; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
 /* Side by side only where the code keeps its lines. */
 @media (min-width: 1800px) { .with-picture { grid-template-columns: minmax(0, 1fr) auto; } }
+
+/* The pages to try things out (tools.js, ADR 0080). */
+.tool { margin: 18px 0 26px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.tool button, .tool select, .tool input[type="number"], .tool textarea {
+  font: inherit; font-size: 14px; color: var(--text); background: var(--bg-2); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 10px;
+}
+.tool button { cursor: pointer; }
+.tool button:hover { border-color: var(--accent-2); }
+.tool input[type="number"] { width: 5.5em; }
+.tool-row { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; margin: 12px 0; }
+.tool-col { display: flex; flex-direction: column; gap: 10px; min-width: 240px; flex: 1; }
+.tool-actions { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin: 6px 0 10px; }
+.tool-field { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; color: var(--muted); }
+.tool-hint { color: var(--muted); font-size: 14px; margin: 6px 0; }
+.tool-code { position: relative; margin-top: 12px; }
+.tool-code pre.code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 96px; }
+.tool-copy { position: absolute; top: 8px; right: 8px; }
+.tool-tabs { display: flex; gap: 6px; }
+.tool-tabs button.on, .tool-pen.on > button { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* Colours: a C64 screen, and the palette. */
+.tool-screen { width: 384px; max-width: 100%; aspect-ratio: 384 / 272; padding: 32px 32px; border-radius: 6px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+.tool-screen-inner { width: 100%; height: 100%; padding: 6px 8px; font: 13px/1.25 var(--mono); text-transform: uppercase; overflow: hidden; }
+.tool-palette { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.tool-swatch { position: relative; height: 54px; padding: 4px !important; text-align: left; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; }
+.tool-swatch span { font: 11px var(--mono); opacity: .85; display: block; }
+.tool-swatch b { font-size: 12px; font-weight: 600; }
+.tool-swatch.light { color: #000; text-shadow: none; }
+.tool-swatch.on { outline: 3px solid var(--accent-2); outline-offset: 2px; }
+
+/* The editors: a grid of dots, pens, bytes. */
+.tool-grid { display: grid; grid-template-columns: repeat(var(--cols), 1fr); gap: 1px; background: var(--line);
+  border: 1px solid var(--line); width: min(100%, 480px); user-select: none; touch-action: none; cursor: crosshair; }
+.tool-grid-character { width: min(100%, 320px); }
+.tool-dot { aspect-ratio: 1; }
+.tool-grid.wide .tool-dot { aspect-ratio: 2; }
+.tool-pens { display: flex; flex-direction: column; gap: 6px; }
+.tool-pen { display: flex; gap: 8px; align-items: center; }
+.tool-pen > button { display: inline-flex; gap: 8px; align-items: center; min-width: 210px; }
+.tool-pen i { display: inline-block; width: 16px; height: 16px; border-radius: 3px; border: 1px solid var(--line); }
+.tool-bytes { font-size: 13px; margin: 0; }
+.tool-bytes-box > summary { cursor: pointer; color: var(--muted, inherit); font-size: 14px; margin: 4px 0; }
+.tool-bytes-box[open] > summary { margin-bottom: 6px; }
+.tool-load { margin-top: 12px; display: grid; gap: 8px; }
+.tool-paste { width: 100%; font-family: var(--mono) !important; }
+
+/* Registers: one button for each bit. */
+.tool-bits { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin: 10px 0; }
+.tool-bit { display: flex !important; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px !important; min-height: 74px; }
+.tool-bit-n { font: 11px var(--mono); color: var(--muted); }
+.tool-bit-v { font: 700 20px var(--mono); }
+.tool-bit-name { font: 11px var(--mono); word-break: break-all; text-align: center; }
+.tool-bit.on { background: var(--accent) !important; color: #fff; }
+.tool-bit.on .tool-bit-n { color: #fff; }
+.tool-value { font: 600 18px var(--mono); margin: 8px 0; }
+
+/* Raster time: a line's cycles. */
+.tool-result p { margin: 6px 0; }
+.tool-sprites { display: inline-flex; gap: 6px; }
+.tool-sprites label { display: inline-flex; gap: 2px; align-items: center; font: 13px var(--mono); }
+.tool-cycles { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 1px; margin-top: 8px; }
+.tool-cycle { height: 30px; font: 10px var(--mono); color: #1c1a24; display: flex; align-items: flex-end; justify-content: center; }
+.tool-cycle.cpu { background: #bfe3b4; }
+.tool-cycle.sprite { background: #f7c98b; }
+.tool-cycle.bad { background: #f3a6a6; }
+
+/* The SID's envelope. */
+.tool-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 18px; }
+.tool-sliders input[type="range"] { flex: 1; accent-color: var(--accent-2); }
+.tool-sliders output { font: 13px var(--mono); min-width: 4.5em; text-align: right; }
+.tool-env { width: 100%; height: auto; margin-top: 10px; background: #fbfaf7; border-radius: 6px; }
+.tool-env-curve { fill: none; stroke: #6c5eb5; stroke-width: 3; stroke-linejoin: round; }
+.tool-env-gate { stroke: #352879; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.tool-env-axis { stroke: #8a8798; stroke-width: 1; }
+.tool-env-text { font: 12px var(--font); fill: #352879; }

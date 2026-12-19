@@ -34,6 +34,14 @@ fn largest(pairs: &[[u8; 2]]) -> [u8; 2] {
 /// 5 cycles a byte. For a picture without flicker, draw into one canvas while the VIC shows the other (the
 /// example `vectors`).
 ///
+/// Memory: the character set (2 KB, where the VIC can see it) and the screen's codes; the box that
+/// [`clear`](Lines::clear) wipes is kept in the crate's memory, one for each character set.
+/// [`Projection`](crate::Projection), [`Matrix`](crate::Matrix) and [`facing`](crate::facing) give the
+/// lines their places in 3D.
+///
+/// The article *Vectors* in the guide explains the unrolled Bresenham, the tables of squares, and the
+/// measurements.
+///
 /// ```ignore
 /// # use c64::prelude::*;
 /// let mut lines = fx::Lines::new(0x3000, 16, 15); // 128 × 120 dots, codes 0 to 239
@@ -55,7 +63,8 @@ impl Lines {
     /// 255 characters, so code 255 stays free. `new` clears the canvas and code 255, a blank character
     /// for the screen around the canvas.
     ///
-    /// Panics if a size is out of range, or if the canvas would overwrite the program.
+    /// Panics if a size is out of range, if `set` isn't at a multiple of $800 or lies at $1000 or
+    /// $9000, or if the set would overwrite the program or its stack.
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -152,7 +161,8 @@ impl Lines {
     }
 
     /// Zeros the whole canvas: all its pages, so also the codes after the canvas in its last page (up to
-    /// 31). 5.6 cycles a byte with 8 pages (11,520 cycles).
+    /// 31). 5.6 cycles a byte: 11,606 cycles for all 2 KB (measured: `fx_lines`). Use it once, or
+    /// when something else wrote into the set; between pictures [`clear`](Lines::clear) is cheaper.
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -167,7 +177,8 @@ impl Lines {
     }
 
     /// Draws the dots of a line from `(x1, y1)` to `(x2, y2)`, both ends included, into the canvas (ORed
-    /// into what is there). The same dots in both directions.
+    /// into what is there). The same dots in both directions. About 540 cycles a call besides the dots
+    /// (see [`Lines`]); for many lines, [`edges`](Lines::edges) pays that once.
     ///
     /// Panics if a point is off the canvas.
     ///

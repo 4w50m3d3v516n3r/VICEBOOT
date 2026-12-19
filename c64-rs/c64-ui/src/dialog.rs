@@ -21,9 +21,13 @@ const FIRST: u8 = LEFT + 2;
 const SECOND: u8 = LEFT + WIDTH - 2 - BUTTON;
 
 impl Desk {
-    /// Shows a box with a text until somebody presses RETURN (or RUN/STOP, or the space bar).
+    /// Shows a box with a text until somebody presses RETURN (or RUN/STOP, the space bar, `←`), or clicks at "OK".
     ///
-    /// Long texts get up to 5 lines, about 190 letters; the rest isn't shown. Afterwards everything looks as before.
+    /// Long texts get up to 5 lines, about 190 letters; the rest isn't shown. Lines are broken between words.
+    /// Afterwards everything looks as before: what the box covers is kept while it is open, and put back.
+    ///
+    /// The box is 26 columns wide, in the middle of the screen, and as high as the text needs. Use it for what people
+    /// must read before they go on; for a question, see [`confirm`](Desk::confirm).
     ///
     /// ```ignore
     /// let mut desk = ui::Desk::open("Inventory");
@@ -36,7 +40,11 @@ impl Desk {
     /// Asks a question with two buttons: `yes`, for which you give the text, and "Cancel". `true`: somebody has chosen `yes`.
     ///
     /// At first "Cancel" is chosen, so nobody deletes something by pressing RETURN once too often. The cursor keys go to
-    /// the other button, RETURN presses it, and RUN/STOP means "Cancel". Or somebody clicks at a button.
+    /// the other button, RETURN or the space bar presses the chosen one, and RUN/STOP or `←` mean "Cancel". Or somebody
+    /// clicks at a button.
+    ///
+    /// The box looks like that of [`message`](Desk::message), with the same room for text, and goes away the same way.
+    /// Keep `yes` short: a button is 9 columns wide.
     ///
     /// ```ignore
     /// let mut desk = ui::Desk::open("Inventory");

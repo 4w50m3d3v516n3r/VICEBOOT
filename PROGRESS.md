@@ -1116,15 +1116,59 @@ no pictures, English only. Phases (each ends with its tests passing):
     `docs/sdk/*/**.md`). `c64-rs/README.md` is a short entry point now. Fixed on the way: the envelope diagram
     named `sid::stop_note` (it is `end_note`). Until D7 the installer's `doc/` is still rustdoc's, although the
     README already calls it the documentation website.
-  - [ ] D4b Crate overviews and the 1,360 API entries, reviewed; more `picture` samples.
+  - [~] D4b Crate overviews and the 1,360 API entries, reviewed; more `picture` samples. Eight reviews in parallel,
+    one per group of crates, doc comments only (brief: what, when, how, cost only where measured or counted,
+    panics checked against the code, sample, see also). Found on the way:
+    - [x] `SineScroller::free` overflowed for a work area that ends at `$FFFF` (u16 sum); now `Region::end()`.
+    - [x] `SidTune::play_song(256)` stopped with an overflow (`256 as u8 - 1`); now `(song - 1) as u8`, test
+      `machine_sidtune` plays song 256 of a header with 256 songs.
+    - [x] The multiplexer's samples said "a stable interrupt"; it is a direct entry that waits for its cycle with
+      the stable timer (`asm/beam.s`), and `fx::multiplexer`'s docs say so now.
+    - [ ] c64-ui: a `choice` field holding 255 overflows when stepped forward (`form.rs` `now + 1`); lists of more
+      than 255 names are cut (`len() as u8`).
+    - [ ] c64-ui: a menu bigger than the 3 KB store stops with "too many boxes on each other", which is misleading;
+      more than 21 entries overflow in `paint::frame`.
+    - [ ] c64-data: `reserve` returns `Ok` after reserving only part of the room (`pages::grow` halves the request);
+      its `u16` sums overflow above about 16,000 records instead of giving `DiskFull`.
+    - [ ] c64-data: `import` counts lines in `u16`: a file of more than 65,535 lines stops with an overflow.
+    - [ ] c64-ui: `Desk::open` checks `under_kernal!` but not memory taken with `mem::claim_under_kernal` (not
+      verified).
+    - [ ] c64-irq `asm/entry.s:203-204`: the summary "14 cycles an entry, 6 to 11 more for the last, 12 after another
+      source" doesn't match the instructions' own counts (17, 8 more, 19); ADR 0074 repeats "about 14". Recount
+      against the disassembly and correct comment and ADR.
+    - [ ] c64-mem `heap.rs:105`: the message says a block needs 8 bytes (it needs 4 at a multiple of 4), and a block
+      from `$FFFD` stops with an overflow before the message.
+    - [ ] c64-irq `set_rasters`: a table with an entry near the top can't also use PAL lines 269 to 311 (it checks
+      `first + 262 >= last + span`, for NTSC). Documented as it is; decide whether PAL-only tables should get them.
+    - [ ] c64lib-common `asm/rle.s` `c64_rle_len`: the loop comment says 31 cycles a pair, its own counts add up to
+      30. Check against the disassembly.
+    - [ ] c64-kernal `Float`: `kernal_float` logs add 4,323 and multiply 6,517 cycles, ADR 0043 says 3,600 and
+      5,600. Find out whether it is a regression or another way of measuring; the docs give both for now.
+    - [ ] c64-kernal `Float::to_i32` stops for -2,147,483,648, which fits (`assert!(e < 0xA0)`).
+    - [ ] c64-kernal `keyboard::stop_pressed` without the KERNAL calls UDTIM, so each call moves the clock on a tick.
+    - [ ] c64-iec `Records::read` with record 0 stops only when the buffer isn't empty; make it consistent.
+    - [ ] c64 `screen::read_line`: Delete at column 0 after the text scrolled off the top (`at - 1`) overflows;
+      needs a buffer of about 1,000 bytes.
+    - [ ] c64-test `run_with_stack`: memory the tests take with `mem::claim` and write counts as stack (it looks
+      for the lowest byte that isn't `$A5`); documented, a fix would mark claimed memory.
+    - [ ] c64-irq `modify_control1`'s doc says `vic::set_scroll_y` "has the same problem"; it writes bit 7 of
+      `$D011` as 0 rather than as read. Word it exactly.
+    - [x] The guide said a handler starts "about 280 cycles" after its line; the entry code alone counts about 300.
+      It says "4 to 5 lines" now, as tested.
   - [x] D4c Effect articles (2026-12-19): their example at the top (moving where it moves, a captioned screen:
     a picture alone in its paragraph), their first lines link the API, the code, the example and the ADR; every
     code block in them compiles now (hidden `# ` lines declare what a fragment uses; the multiplexer's block
     also starts the stable timer, as the one in its rustdoc).
 - [ ] **D5 German.** Guide, explanations, articles, and all API entries (`docs/sdk/de/api/`, fingerprints of the
   English they translate; a missing or stale section fails `c64rs-site`).
-- [ ] **D6 Pages to try things out.** Colours, sprite editor, character editor, register explorer, raster time
-  calculator, SID envelope; cases `c64rs-site-js` (Node.js) and `c64rs-site-browser` (headless Chrome).
+- [x] **D6 Pages to try things out** (2026-12-19, ADR 0080 addendum 2). Colours (with a warning for pairs a
+  television blurs), sprite and character editor (hires and multicolour, mirror, invert, paste Rust code back in;
+  they start with the shapes of their pages' samples, which run as doc pictures), register explorer (all registers
+  of `c64-sys`, read from its sources by the build into `assets/c64data.js`; starts at `$D011`), raster time
+  calculator (bad lines, sprites, PAL and both NTSCs, one line cycle by cycle; starts on a bad line with three
+  sprites), SID envelope (reSID's rates and exponential steps). Cases `c64rs-site-js` (9 tests of the logic under
+  Node) and `c64rs-site-browser` (`tools/site-check.js`: 57 pages in light and dark, no exception, console error,
+  missing file or unbuilt tool, and 29 animations move; a still picture in an animation's place fails).
 - [ ] **D7 Shipping.** The installer's `doc/` becomes the site; `c64-rs/README.md` points to it; the release case
   checks it.
 

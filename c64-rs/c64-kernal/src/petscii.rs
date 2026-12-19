@@ -4,7 +4,9 @@
 //! Computers agreed on ASCII in the sixties; Commodore had its own idea. In **PETSCII**
 //! the small and the capital letters are swapped, and there are codes for colours and
 //! cursor movements. You meet it in files written by other C64 programs and in the KERNAL's
-//! routines. The rest of this SDK translates by itself.
+//! routines, such as [`raw::chrout`](crate::raw::chrout) and [`raw::getin`](crate::raw::getin).
+//! The rest of this SDK translates by itself: `println!`, [`File`](crate::file::File)'s
+//! `write!` and `read_line`, [`keyboard`](crate::keyboard).
 //!
 //! | Character | in Rust (ASCII) | in PETSCII |
 //! |---|---|---|
@@ -14,7 +16,13 @@
 //! | end of a line | `$0A` (`\n`) | `$0D` |
 //! | `£` `↑` `←` | not in ASCII; here `\` `^` `_` | `$5C` `$5E` `$5F` |
 
-/// The PETSCII code of an ASCII character. Characters the C64 doesn't have become `?`.
+/// The PETSCII code of an ASCII character, for the KERNAL's routines or a file other C64
+/// programs read. It is a few comparisons, no table, and works in a `const`, too.
+///
+/// Small letters become `$41`–`$5A`, capitals `$C1`–`$DA`, `\n` becomes RETURN (`$0D`).
+/// `\`, `^` and `_` become the C64's £, ↑ and ← (see the table [above](self)). Characters the
+/// C64 doesn't have (`` ` ``, `{`, `|`, `}`, `~`, control characters other than `\n`, and
+/// bytes from 128 on) become `?`.
 ///
 /// ```ignore
 /// use c64::kernal::petscii;
@@ -33,7 +41,12 @@ pub const fn from_ascii(c: u8) -> u8 {
 }
 
 /// The ASCII character of a PETSCII code, or `None` for colours, cursor movements and the
-/// graphic characters.
+/// graphic characters. Usable in a `const`.
+///
+/// Both kinds of RETURN (`$0D`, and `$8D` with SHIFT) become `\n`, the space typed with
+/// SHIFT (`$A0`) a space. Capitals have two codes in PETSCII, `$C1`–`$DA` and `$61`–`$7A`:
+/// both become `A` to `Z`. The C64's £, ↑ and ← (`$5C`, `$5E`, `$5F`) become `\`, `^` and
+/// `_`.
 ///
 /// ```ignore
 /// use c64::kernal::petscii;

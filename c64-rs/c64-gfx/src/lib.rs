@@ -58,6 +58,13 @@
 //!
 //! The dots go to $E000, under the KERNAL, and the colours of the fields to $C000 ([`PLACE`]). With
 //! [`Picture::show_at`] and [`load_at`] you choose another place.
+//!
+//! Everything this crate puts into memory lies in the VIC's bank 3, $C000 to $FFFF, mostly where the processor
+//! sees ROM or the chips and the VIC sees RAM: the shapes of sprites from $D000 on, your own characters from $D800
+//! on ([`TEXT_PLACE`]), the text screen or the picture's colours at $C000. So a program up to $C000 loses only the
+//! 1,000 bytes there. A second picture for [`Canvas::double`] goes to [`SECOND_PLACE`], in bank 2.
+//!
+//! Drawing is hand-written assembly with counted cycles; [`Canvas`] says what it costs.
 #![no_std]
 
 mod canvas;

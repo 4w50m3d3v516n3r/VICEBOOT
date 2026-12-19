@@ -42,7 +42,8 @@
 //!
 //! - It sounds the same on every C64: the SID of an American one (NTSC) runs 4 % faster, and the tones are
 //!   corrected for that. Tunes have the same speed, too.
-//! - You can call everything here from interrupt handlers as well.
+//! - You can call everything here from interrupt handlers as well, except [`SidTune::play`] and
+//!   [`SidTune::play_song`].
 //! - While a disk drive works, the KERNAL blocks interrupts again and again: tunes get slower and stumble. Many
 //!   games are silent while they load.
 //! - The sounds end with the program.
@@ -53,6 +54,15 @@
 //! allowed: raster interrupts stay on time. A voice that you drive with [`c64_sys::sid`] yourself can't be used here at
 //! the same time. A new note begins up to 1/60 second after its call; on a voice that still sounds 2/60 later, because
 //! the SID's envelope needs that time to begin reliably ("hard restart").
+//!
+//! The functions don't touch the SID themselves: they leave a wish in a small queue (eight places), and the player
+//! fulfils it in its next tick. Only the player writes to the voices, so nothing gets in each other's way.
+//!
+//! What the player costs, from the cycle counts in `asm/player.s`: with nothing to do, 232 cycles per tick with the
+//! interrupt around it (222 of them measured, 10 counted); with a tune of three parts, 560 on average. A
+//! [`SidTune`] needs what its own play routine needs, plus 82 cycles, and 280 more
+//! [`with_effects`](SidTune::with_effects). The player is switched on by the first function here that plays, stops
+//! or sets the volume.
 
 #![no_std]
 #![warn(missing_docs)]

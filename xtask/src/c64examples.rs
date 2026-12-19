@@ -14,6 +14,8 @@
 //!   without a description).
 //! - `c64rs-site`: the documentation site (ADR 0080, `xtask/src/site/`) builds, every link
 //!   and picture of it leads somewhere, nothing comes from outside.
+//! - `c64rs-site-js`: the logic of the site's interactive tools passes its tests under Node.
+//! - `c64rs-site-browser`: the pages with tools (and some others) load in headless Chrome without an error.
 //!
 //! `cargo xtask c64` builds examples for people: `.prg` files and the documentation.
 
@@ -687,7 +689,7 @@ fn all_snippets() -> R<(Vec<Snippet>, usize)> {
     let rs = root().join("c64-rs");
     let mut files = vec![rs.join("README.md")];
     // The guide and the effect articles (ADR 0080), in both languages.
-    for dir in ["docs/sdk/en", "docs/sdk/en/effects", "docs/sdk/de", "docs/sdk/de/effects"] {
+    for dir in ["docs/sdk/en", "docs/sdk/en/effects", "docs/sdk/en/tools", "docs/sdk/de", "docs/sdk/de/effects", "docs/sdk/de/tools"] {
         files.extend(std::fs::read_dir(root().join(dir)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")));
     }
     // c64-test has no examples of its own, but its documentation has.
@@ -951,9 +953,17 @@ fn animations() -> R<(BTreeMap<String, PathBuf>, Vec<String>)> {
     Ok((anims, failed))
 }
 
-fn check_site() -> Result<String, String> {
+/// The site, built once for `c64rs-site` and `c64rs-site-browser`.
+fn site_built() -> Result<(PathBuf, std::sync::Arc<crate::site::Report>), String> {
+    static BUILT: std::sync::Mutex<Option<Result<std::sync::Arc<crate::site::Report>, String>>> = std::sync::Mutex::new(None);
     let out = cache().join("c64rs-site");
-    let r = build_site(&out)?;
+    let mut built = BUILT.lock().unwrap_or_else(|e| e.into_inner());
+    let r = built.get_or_insert_with(|| build_site(&out).map(std::sync::Arc::new)).clone()?;
+    Ok((out, r))
+}
+
+fn check_site() -> Result<String, String> {
+    let (_, r) = site_built()?;
     let german = format!("German: {} of {} API entries ({} out of date)", r.german_entries, r.entries, r.german_stale);
     if !r.problems.is_empty() {
         let n = r.problems.len();
@@ -961,6 +971,81 @@ fn check_site() -> Result<String, String> {
         return Err(format!("{n} problems: {}", shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" | ")));
     }
     Ok(format!("{} pages in each language, {} pictures, every link leads somewhere; {german}", r.pages, r.pictures))
+}
+
+/// A program for the site's checks: Linux's own, or Windows' through WSL (then it gets Windows paths).
+fn host_program(linux: &[&str], windows: &str) -> Option<(PathBuf, bool)> {
+    for l in linux {
+        if let Ok(o) = Command::new("sh").args(["-c", &format!("command -v {l}")]).output()
+            && o.status.success()
+        {
+            return Some((PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()), false));
+        }
+    }
+    let w = PathBuf::from(windows);
+    w.exists().then_some((w, true))
+}
+
+/// A path as a program from Windows needs it (`wslpath -w`).
+fn windows_path(p: &Path) -> Result<String, String> {
+    let o = Command::new("wslpath").arg("-w").arg(p).output().map_err(|e| format!("wslpath: {e}"))?;
+    if !o.status.success() {
+        return Err(format!("wslpath {}: {}", p.display(), String::from_utf8_lossy(&o.stderr)));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+fn node() -> Result<(PathBuf, bool), String> {
+    host_program(&["node"], "/mnt/c/Program Files/nodejs/node.exe").ok_or_else(|| "no Node.js (node, or Windows' C:\\Program Files\\nodejs)".into())
+}
+
+/// Case `c64rs-site-js`: the logic of the site's tools (`docs/sdk/assets/tools.js`: sprite and character shapes,
+/// the raster time, the SID's envelope, register bits) passes its tests, `tools.test.js`, under Node.
+fn check_site_js() -> Result<String, String> {
+    let (node, _) = node()?;
+    let out = Command::new(&node).current_dir(root()).args(["--test", "docs/sdk/assets/tools.test.js"]).output().map_err(|e| format!("{}: {e}", node.display()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let count = |w: &str| text.lines().find_map(|l| l.strip_prefix(&format!("# {w} ")).and_then(|n| n.trim().parse::<u32>().ok()));
+    let (pass, fail) = (count("pass").unwrap_or(0), count("fail").unwrap_or(0));
+    if !out.status.success() || fail > 0 || pass == 0 {
+        let bad: Vec<&str> = text.lines().filter(|l| l.starts_with("not ok") || l.contains("Error")).take(8).collect();
+        return Err(format!("{pass} passed, {fail} failed: {} {}", bad.join(" | "), String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    Ok(format!("{pass} tests of the tools' logic pass"))
+}
+
+/// Case `c64rs-site-browser`: the site's pages with a tool, its front pages and some API pages load in headless
+/// Chrome without a script error, a console error or a file that didn't load, and every tool builds itself, in
+/// the light and the dark colours (`tools/site-check.js`).
+fn check_site_browser() -> Result<String, String> {
+    let (out, _) = site_built()?;
+    let (node, windows) = node()?;
+    let (chrome, chrome_windows) = host_program(&["chromium", "chromium-browser", "google-chrome"], "/mnt/c/Program Files/Google/Chrome/Application/chrome.exe")
+        .ok_or("no Chrome (chromium, or Windows' Google Chrome)")?;
+    if windows != chrome_windows {
+        return Err("Node and Chrome must both be Linux' or both Windows'".into());
+    }
+    let (script, site, chrome) = if windows {
+        (windows_path(&root().join("tools/site-check.js"))?, windows_path(&out)?, windows_path(&chrome)?)
+    } else {
+        (root().join("tools/site-check.js").display().to_string(), out.display().to_string(), chrome.display().to_string())
+    };
+    let mut lines = Vec::new();
+    for dark in [false, true] {
+        let mut c = Command::new(&node);
+        c.args([&script, &chrome, &site]);
+        if dark {
+            c.arg("--dark");
+        }
+        let o = c.output().map_err(|e| format!("{}: {e}", node.display()))?;
+        let text = String::from_utf8_lossy(&o.stdout).to_string();
+        if !o.status.success() {
+            let bad: Vec<&str> = text.lines().filter(|l| !l.starts_with("ok ")).take(12).collect();
+            return Err(format!("{}{} {}", if dark { "dark: " } else { "" }, bad.join(" | "), String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        lines.push(text.lines().last().unwrap_or("").to_string());
+    }
+    Ok(format!("{} (light), {} (dark)", lines[0], lines[1]))
 }
 
 pub(crate) fn build_docs() -> R<PathBuf> {
@@ -1142,7 +1227,7 @@ pub fn suite(results: &mut Results) {
         }
     };
     let timed = |name: &str, f: &dyn Fn() -> Result<String, String>| crate::timing::time(crate::timing::Phase::Host, name, f);
-    for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs), ("c64rs-doc-samples", check_samples), ("c64rs-doc-pictures", check_doc_pictures), ("c64rs-site", check_site)] {
+    for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs), ("c64rs-doc-samples", check_samples), ("c64rs-doc-pictures", check_doc_pictures), ("c64rs-site", check_site), ("c64rs-site-js", check_site_js), ("c64rs-site-browser", check_site_browser)] {
         if selected(name) {
             push(name.into(), timed(name, &f), None);
         }

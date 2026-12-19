@@ -9,6 +9,11 @@ use crate::{Area, Config, c64_mem_copy, with};
 /// chips or the KERNAL; only at $1000–$1FFF and $9000–$9FFF it sees the built-in
 /// character shapes.
 ///
+/// The VIC has its own view of the memory, wired into the C64: the configuration of `$01`
+/// ([`Config`]) doesn't change it. So a screen or a sprite can lie under the KERNAL, but
+/// not at $1000–$1FFF or $9000–$9FFF. A `const fn`: [`VideoLayout`] checks its addresses
+/// with it when the program is built.
+///
 /// ```ignore
 /// assert_eq!(mem::vic_sees(0x1000), mem::Area::CharRom);
 /// assert_eq!(mem::vic_sees(0xD000), mem::Area::Ram);
@@ -18,6 +23,11 @@ pub const fn vic_sees(addr: u16) -> Area {
 }
 
 /// Where the VIC finds the screen, the characters (or the bitmap) and the sprites.
+///
+/// The **screen memory** has a byte for each of the 1,000 characters on the screen; the
+/// **character set** has the dots of each character, 8 bytes per character; a **bitmap**
+/// has 8,000 bytes of dots instead. Make a layout with [`text`](VideoLayout::text) or
+/// [`bitmap`](VideoLayout::bitmap), switch to it with [`apply`](VideoLayout::apply).
 ///
 /// A program starts with [`VideoLayout::START`]: screen at $0400, the built-in
 /// characters. You need another one for characters of your own, for a bitmap picture,
@@ -67,7 +77,9 @@ impl VideoLayout {
     /// capitals), and again at $9000 and $9800.
     ///
     /// Panics if the VIC's rules don't allow it; in a `const` the program then doesn't
-    /// compile.
+    /// compile. The rules: the screen at a multiple of $400, the characters at a multiple
+    /// of $800, both in the same bank of 16 KB, and no screen at $1000–$1FFF or
+    /// $9000–$9FFF, where the VIC sees the built-in characters.
     ///
     /// ```ignore
     /// // Capitals and graphics, as at power-on.
@@ -84,7 +96,12 @@ impl VideoLayout {
     /// and the bitmap with the dots (8000 bytes).
     ///
     /// Panics if the VIC's rules don't allow it; in a `const` the program then doesn't
-    /// compile. This doesn't switch the bitmap on:
+    /// compile. The rules: the screen at a multiple of $400, the bitmap at a multiple of
+    /// $2000, both in the same bank of 16 KB, the screen not inside the bitmap, no bitmap
+    /// at $0000 or $8000 (the VIC sees the built-in characters in its middle), and no
+    /// screen at $1000–$1FFF or $9000–$9FFF.
+    ///
+    /// This doesn't switch the bitmap on:
     ///
     /// ```ignore
     /// const PICTURE: VideoLayout = VideoLayout::bitmap(0xC000, 0xE000);
@@ -100,7 +117,8 @@ impl VideoLayout {
         VideoLayout { screen, chars: bitmap }
     }
 
-    /// The layout the VIC uses now.
+    /// The layout the VIC uses now: read from the VIC's register $D018 and from CIA 2's
+    /// port at $DD00, which chooses the bank.
     ///
     /// ```ignore
     /// assert_eq!(VideoLayout::current(), VideoLayout::START);
@@ -117,6 +135,11 @@ impl VideoLayout {
     ///
     /// `println!` follows to the new screen; BASIC and the KERNAL still print at $0400.
     ///
+    /// It writes the VIC's register $D018 ([`pointers`](VideoLayout::pointers)) and the
+    /// bank into CIA 2's port at $DD00 ([`bank`](VideoLayout::bank)). The VIC reads from
+    /// the new places at once, also in the middle of a picture: call it after
+    /// `vic::wait_frames(1)` for a clean change.
+    ///
     /// ```ignore
     /// const GAME: VideoLayout = VideoLayout::text(0xE000, 0xE800);
     /// vic::wait_frames(1); // between two pictures: no flicker
@@ -127,7 +150,8 @@ impl VideoLayout {
         vic::set_bank(self.bank());
     }
 
-    /// The bank everything is in.
+    /// The bank everything is in: the 16 KB of memory the VIC sees, $0000, $4000, $8000 or
+    /// $C000.
     ///
     /// ```ignore
     /// assert_eq!(VideoLayout::START.bank(), vic::Bank::B0);
@@ -141,7 +165,8 @@ impl VideoLayout {
         }
     }
 
-    /// What belongs into the VIC's register $D018.
+    /// What belongs into the VIC's register $D018: the screen's and the characters' places,
+    /// counted from the start of the [`bank`](VideoLayout::bank).
     ///
     /// ```ignore
     /// assert_eq!(VideoLayout::START.pointers().screen(), 0x0400); // counted from the bank
@@ -150,7 +175,8 @@ impl VideoLayout {
         MemoryPointers::new(self.screen & 0x3FFF, self.chars & 0x3FFF)
     }
 
-    /// The screen's address.
+    /// The screen's address: 1,000 bytes, one for each character, and behind them, from
+    /// `screen + $3F8`, the eight sprite pointers.
     ///
     /// ```ignore
     /// assert_eq!(VideoLayout::START.screen(), 0x0400);
@@ -159,7 +185,8 @@ impl VideoLayout {
         self.screen
     }
 
-    /// The character set's (or bitmap's) address.
+    /// The character set's address (2,048 bytes, 8 for each of 256 characters), or the
+    /// bitmap's (8,000 bytes) for a layout of [`bitmap`](VideoLayout::bitmap).
     ///
     /// ```ignore
     /// assert_eq!(VideoLayout::START.chars(), 0x1800);
@@ -173,7 +200,9 @@ impl VideoLayout {
     /// [`set_sprite_data`](VideoLayout::set_sprite_data) use it; you need it only for
     /// animation tables.
     ///
-    /// Panics (in a `const`: doesn't compile) if the VIC's rules don't allow the address.
+    /// The number is `data`'s place in the bank divided by 64. Panics (in a `const`:
+    /// doesn't compile) if the VIC's rules don't allow the address: a multiple of 64, in
+    /// the screen's bank, not at $1000–$1FFF or $9000–$9FFF.
     ///
     /// ```ignore
     /// const BALL: u8 = VideoLayout::START.sprite_pointer(0x0340);
@@ -194,7 +223,10 @@ impl VideoLayout {
     /// and $03C0 (the tape buffer). Sprites with the same shape can share one, see
     /// [`set_sprite_data`](VideoLayout::set_sprite_data).
     ///
-    /// Panics if the VIC's rules don't allow the address or the program is there.
+    /// Panics if the VIC's rules don't allow the address
+    /// ([`sprite_pointer`](VideoLayout::sprite_pointer)) or the program is there. The 63
+    /// bytes are copied with [`ram_copy_in`](crate::ram_copy_in), so they can lie under
+    /// the KERNAL or the chips.
     ///
     /// ```ignore
     /// let mut arrow = [0u8; 63];
@@ -214,6 +246,15 @@ impl VideoLayout {
     /// several sprites with the same shape, or to switch between pictures of an
     /// animation.
     ///
+    /// It writes the sprite's pointer ([`sprite_pointer`](VideoLayout::sprite_pointer))
+    /// into the last bytes of the screen memory, at `screen + $3F8 + s`, where the VIC
+    /// looks for it in every line it draws. This layout must be the
+    /// one the VIC uses ([`apply`](VideoLayout::apply)), or the pointer lands on another
+    /// screen.
+    ///
+    /// Panics if the VIC's rules don't allow the address, or if the screen lies where the
+    /// program is.
+    ///
     /// ```ignore
     /// static SHAPE: [u8; 63] = [0xFF; 63];
     /// VideoLayout::START.load_sprite(Sprite::S0, 0x0340, &SHAPE);
@@ -225,7 +266,9 @@ impl VideoLayout {
     }
 }
 
-/// The C64's two built-in character sets.
+/// The C64's two built-in character sets, for [`copy_char_rom`]. Each value is the address
+/// where the processor finds that set in the character ROM ($D000 and $D800, with
+/// [`Config::Char`]); the VIC sees the same shapes at $1000 and $1800 (and $9000, $9800).
 ///
 /// ```ignore
 /// use c64::mem::CharSet;
@@ -248,8 +291,11 @@ pub enum CharSet {
 /// with screen code `n` begins at `dst + 8 * n`. The example `own_characters` is a
 /// complete program.
 ///
-/// Takes about two frames, and interrupts wait meanwhile. Panics if `dst` is above
-/// $F800, or if it would write over the program itself. (A set at $F800 covers the
+/// Takes about two pictures (2,048 bytes at 16 cycles each, and what the VIC takes of the
+/// processor's time; the test `mem_video` checks it), and interrupts wait
+/// meanwhile: it switches the character ROM in for the copy ([`with`]). Writes reach the
+/// RAM, also under the KERNAL. Panics if `dst` is above $F800, or if it would write over
+/// the program itself, its stack or the first 512 bytes. (A set at $F800 covers the
 /// interrupt vectors at $FFFA: not while the KERNAL is out.)
 ///
 /// ```ignore

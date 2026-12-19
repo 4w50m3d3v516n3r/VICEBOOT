@@ -12,7 +12,9 @@ const QUARTER: [i32; 65] = [
 /// `middle + amplitude × sin(a × 360° / 256)`, rounded. Made while compiling, from a table of a
 /// quarter wave in 16 bits: a `static` costs 256 bytes and no time.
 ///
-/// Panics (does not compile) if the wave leaves 0 to 255.
+/// Panics (in a `const`: doesn't compile) if the wave leaves 0 to 255: `middle` must be at least
+/// `amplitude`, and `middle + amplitude` at most 255. Best in a `static` or a `const`: called while
+/// the program runs, it may compute the 256 entries there, with 32-bit arithmetic.
 ///
 /// ```ignore
 /// # use c64::prelude::*;
@@ -48,7 +50,8 @@ pub const fn sine(middle: u8, amplitude: u8) -> [u8; 256] {
 /// assert_eq!(heights[4], 40);
 /// ```
 ///
-/// Panics if `out` has more than 255 places. 40 values take about 1,100 cycles (`asm/dycp.s`). Not
+/// Panics if `out` has more than 255 places. 40 values take 1,107 cycles, 25 to 26 a value (measured:
+/// `fx_dycp`; the same loop in Rust took 3,058). [`sample_add`] adds a second wave. Not
 /// from an interrupt while the main program samples: the routine writes into its own code.
 pub fn sample(table: &[u8; 256], angle: u8, step: u8, out: &mut [u8]) {
     assert!(out.len() < 256, "fx::sample: 255 values at most");
@@ -71,7 +74,8 @@ pub fn sample(table: &[u8; 256], angle: u8, step: u8, out: &mut [u8]) {
 /// assert_eq!(values[0], 64 + 127);
 /// ```
 ///
-/// Panics if `out` has more than 255 places. 32 cycles a value (`asm/dycp.s`). Not from an interrupt
+/// Panics if `out` has more than 255 places. 32 to 34 cycles a value (counted in `asm/dycp.s`); fill `out` with
+/// [`sample`] first. [`Plasma`](crate::Plasma) takes its tables this way. Not from an interrupt
 /// while the main program samples: the routine writes into its own code.
 pub fn sample_add(table: &[u8; 256], angle: u8, step: u8, out: &mut [u8]) {
     assert!(out.len() < 256, "fx::sample_add: 255 values at most");

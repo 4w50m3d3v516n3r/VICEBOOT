@@ -41,7 +41,7 @@ impl<T: Copy> ZeroPage<T> {
         ZeroPage(UnsafeCell::new(v))
     }
 
-    /// The value.
+    /// The value, read from memory every time (the compiler can't keep an old copy of it).
     ///
     /// ```ignore
     /// zero_page! { static COUNTER: u8 = 0; }
@@ -53,7 +53,8 @@ impl<T: Copy> ZeroPage<T> {
         unsafe { self.0.get().read_volatile() }
     }
 
-    /// Sets the value.
+    /// Sets the value: written to memory at once, so an interrupt handler that reads it
+    /// next sees it.
     ///
     /// ```ignore
     /// zero_page! { static COUNTER: u8 = 0; }
@@ -66,7 +67,8 @@ impl<T: Copy> ZeroPage<T> {
     }
 
     /// The variable's zero-page address, for assembly code (`lda (ptr),y`).
-    /// Panics if the variable isn't in the zero page.
+    /// Panics if the variable isn't in the zero page: one made with
+    /// [`ZeroPage::new`] alone lies in ordinary memory.
     ///
     /// ```ignore
     /// zero_page! { static COUNTER: u8 = 0; }
@@ -95,6 +97,9 @@ impl<T: Copy> ZeroPage<T> {
 /// FRAMES.set(FRAMES.get().wrapping_add(1));
 /// SCORE.set(SCORE.get() + 100);
 /// ```
+///
+/// Each variable is a [`ZeroPage`]: read it with [`get`](ZeroPage::get), change it with
+/// [`set`](ZeroPage::set). Its value is put there when the program starts.
 ///
 /// There is room for about 100 bytes: single numbers, no tables. If it is full, the
 /// program doesn't build: `section '.zp.data' will not fit in region 'zp': overflowed

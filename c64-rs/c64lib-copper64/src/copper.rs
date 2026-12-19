@@ -50,9 +50,10 @@
 //! - The lines go up, and from one entry to the next there are at least 8, one row of text; before a
 //!   [`bar`], [`background_bar`] or [`wave`] at least 10. After one of those count from its end. If
 //!   a list breaks the rule, the program doesn't compile, and the message says why.
-//! - **The processor is busy** from 8 lines before an entry (11 before a list for every line) until it
-//!   is done. Ten colours take about a third of the C64's time, a bar of 100 lines a little more;
-//!   on NTSC both take about 40 %.
+//! - **The processor is busy** from 8 lines before an entry (9 before [`mode`] and [`memory`], 11
+//!   before a list for every line) until it is done: it waits for the exact moment. Measured
+//!   (ADR 0048): ten colours take 31 % of the processor's time (NTSC 38 %), a bar of 100 lines
+//!   37 % (NTSC 43 %).
 //! - Sprites take time from the processor, too. One sprite on the lines of a [`wave`] does no harm; with
 //!   more of them, or with a bar, the left edge of some lines comes a little late. Keep sprites off
 //!   the lines of bars.
@@ -97,6 +98,12 @@ const fn entry(line: u16, lead: u8, routine: extern "C" fn(), bytes: [u8; 2]) ->
 
 /// A list of changes for every picture. Put it into a `static`, and [`start`](Copper::start) it.
 ///
+/// `N` is the number of entries, made by the functions of this module ([`border`], [`bar`],
+/// [`mode`] and the others) or [`Raster::new`] for a function of yours. Each entry takes 8 bytes;
+/// the colours of a [`bar`] or the values of a [`wave`] stay where they are and aren't copied.
+/// In a `static`, [`Copper::new`] checks the list when the program is built. While it runs,
+/// [`Copper::set`] replaces an entry, and [`Copper::stop`] ends it.
+///
 /// ```ignore
 /// static LIST: Copper<2> = Copper::new([
 ///     copper::border(51, Color::Red),
@@ -113,8 +120,14 @@ unsafe impl<const N: usize> Sync for Copper<N> {}
 
 impl<const N: usize> Copper<N> {
     /// A list with these entries, from the top of the picture to the bottom. `N` is their number.
+    /// It only checks and stores them; nothing changes on the screen before
+    /// [`start`](Copper::start).
     ///
-    /// Panics if two entries are too close together; in a `static` the program then doesn't compile.
+    /// Panics if the lines don't go up, or two entries are too close together (the rules are in
+    /// the [module's documentation](crate::copper)), if the last entry comes too close to the first
+    /// one of the next picture (counted with 262 lines, the shortest picture of any C64), or if there are
+    /// more than 255 entries. In a `static` the program then doesn't compile, and the message says
+    /// which rule it broke.
     ///
     /// ```ignore
     /// static FRAME: Copper<2> = Copper::new([
@@ -128,11 +141,19 @@ impl<const N: usize> Copper<N> {
         Copper { entries: UnsafeCell::new(entries) }
     }
 
-    /// From now on the C64 works through the list in every picture. It takes the place of the list
-    /// or the table (`irq::set_rasters`) that was running.
+    /// From now on the C64 works through the list in every picture, with raster interrupts: the
+    /// VIC interrupts the program a few lines before each entry, the entry waits for its exact
+    /// moment and makes its change, and then your program goes on. It takes the place of the list
+    /// or the table ([`irq::set_rasters`](c64_irq::set_rasters)) that was running. Call it once;
+    /// the list then runs by itself until [`stop`](Copper::stop), or until the program ends.
     ///
-    /// The first time it takes a tenth of a second, to measure this C64
-    /// (`irq::start_stable_timer`).
+    /// The first time it measures this C64 with
+    /// [`irq::start_stable_timer`](c64_irq::start_stable_timer): about 5 pictures, a tenth of a
+    /// second, with interrupts waiting and sprites hidden meanwhile. From then on CIA 2's timer B
+    /// belongs to the copper.
+    ///
+    /// Panics, the first time, if that measurement fails, which happens when an NMI handler
+    /// ([`irq::set_nmi_handler`](c64_irq::set_nmi_handler)) is active: start that one later.
     ///
     /// ```ignore
     /// static TITLE: Copper<1> = Copper::new([copper::background(100, Color::Red)]);
@@ -149,7 +170,12 @@ impl<const N: usize> Copper<N> {
         unsafe { c64_irq::start_table(self.entries.get().cast(), N as u8) }
     }
 
-    /// Switches the list off. What it changed last stays as it is.
+    /// Switches the list off, from now on: no more raster interrupts. What it changed last stays as
+    /// it is, so set the colours or the mode you want afterwards. Start it again with
+    /// [`start`](Copper::start).
+    ///
+    /// It ends whatever list or table runs, also when that isn't this one: it is
+    /// [`irq::set_rasters`](c64_irq::set_rasters) with an empty table.
     ///
     /// ```ignore
     /// static LIST: Copper<1> = Copper::new([copper::border(100, Color::Red)]);
@@ -161,13 +187,19 @@ impl<const N: usize> Copper<N> {
         c64_irq::set_rasters(&[]);
     }
 
-    /// Replaces the entry number `index`; the first one is 0. Also while the list runs.
+    /// Replaces the entry number `index`; the first one is 0. Also while the list runs: this is
+    /// how bars move and colours change from picture to picture. The new entry can be of another
+    /// kind and at another line, as long as the lines still go up in the list.
     ///
-    /// The best moment is when the beam is below the last line of the list, for example after
-    /// `vic::wait_line(251)`: then a picture never has half of the change.
+    /// The best moment is when the raster beam is below the last line of the list, for example
+    /// after [`vic::wait_line(251)`](c64_sys::vic::wait_line): then a picture never has half of
+    /// the change. [`nothing`] keeps a place free for an entry that comes later.
+///
+/// A new entry costs about 950 cycles, measured (ADR 0048): 280 to make it, 670 for `set`.
     ///
-    /// Panics if the new line is too close to the one before or after it, or if there is no such
-    /// entry.
+    /// Panics if there is no such entry, or if the new line is too close to the one before or
+    /// after it (the rules are in the [module's documentation](crate::copper)); then the list stays
+    /// as it was. The functions that make the entry panic, too, for their own reasons.
     ///
     /// ```ignore
     /// static LIST: Copper<2> = Copper::new([
@@ -188,7 +220,11 @@ impl<const N: usize> Copper<N> {
     }
 }
 
-/// From `line` on the border has this colour.
+/// From `line` on the border has this colour: the frame around the screen, VIC register
+/// [`vic::BORDER`](c64_sys::vic::BORDER) (`$D020`). The colour changes between two lines, so
+/// all of `line` has the new one.
+///
+/// Panics if `line` is below 16 or above 311; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// static LIST: Copper<2> = Copper::new([copper::border(51, Color::Green), copper::border(251, Color::Black)]);
@@ -198,7 +234,12 @@ pub const fn border(line: u16, color: Color) -> Raster {
     entry(line, LEAD, c64_copper_one, [0x20, color as u8])
 }
 
-/// From `line` on the background has this colour.
+/// From `line` on the background has this colour: VIC register
+/// [`vic::BACKGROUND0`](c64_sys::vic::BACKGROUND0) (`$D021`), behind the text and in the
+/// dots `00` of the multicolour modes. The border stays as it is; [`border_and_background`]
+/// changes both.
+///
+/// Panics if `line` is below 16 or above 311; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// // The first five rows are red.
@@ -212,8 +253,11 @@ pub const fn background(line: u16, color: Color) -> Raster {
     entry(line, LEAD, c64_copper_one, [0x21, color as u8])
 }
 
-/// From `line` on the second background colour is this one ([`vic::BACKGROUND1`](c64_sys::vic::BACKGROUND1)):
-/// in the multicolour modes the dots `01`.
+/// From `line` on the second background colour is this one
+/// ([`vic::BACKGROUND1`](c64_sys::vic::BACKGROUND1), `$D022`): in multicolour text the dots `01`
+/// (`+` in `shape::multicolor`), and the second background of the extended colour mode.
+///
+/// Panics if `line` is below 16 or above 311; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// static LIST: Copper<2> = Copper::new([copper::background1(51, Color::Red), copper::background1(150, Color::Blue)]);
@@ -223,7 +267,11 @@ pub const fn background1(line: u16, color: Color) -> Raster {
     entry(line, LEAD, c64_copper_one, [0x22, color as u8])
 }
 
-/// The same for the third one ([`vic::BACKGROUND2`](c64_sys::vic::BACKGROUND2)), the dots `10`.
+/// From `line` on the third background colour is this one
+/// ([`vic::BACKGROUND2`](c64_sys::vic::BACKGROUND2), `$D023`): in multicolour text the dots `10`
+/// (`o` in `shape::multicolor`), and the third background of the extended colour mode.
+///
+/// Panics if `line` is below 16 or above 311; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// static LIST: Copper<2> = Copper::new([copper::background2(51, Color::Red), copper::background2(150, Color::Blue)]);
@@ -233,8 +281,11 @@ pub const fn background2(line: u16, color: Color) -> Raster {
     entry(line, LEAD, c64_copper_one, [0x23, color as u8])
 }
 
-/// The same for the fourth one ([`vic::BACKGROUND3`](c64_sys::vic::BACKGROUND3)), for text on four
-/// different backgrounds.
+/// From `line` on the fourth background colour is this one
+/// ([`vic::BACKGROUND3`](c64_sys::vic::BACKGROUND3), `$D024`). Only the extended colour mode,
+/// text on four different backgrounds, uses it.
+///
+/// Panics if `line` is below 16 or above 311; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// static LIST: Copper<2> = Copper::new([copper::background3(51, Color::Red), copper::background3(150, Color::Blue)]);
@@ -244,7 +295,11 @@ pub const fn background3(line: u16, color: Color) -> Raster {
     entry(line, LEAD, c64_copper_one, [0x24, color as u8])
 }
 
-/// Both at once. With the same colour twice you get a stripe across the whole picture.
+/// From `line` on the border ([`border`], `$D020`) and the background ([`background`], `$D021`)
+/// have these colours, both in the same moment. With the same colour twice you get a stripe across
+/// the whole picture; for a stripe with a colour in every line, see [`bar`].
+///
+/// Panics if `line` is below 16 or above 311; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// static LIST: Copper<2> = Copper::new([
@@ -263,9 +318,18 @@ const fn as_bytes(colors: &'static [Color]) -> &'static [u8] {
 }
 
 /// A bar of many colours across the whole picture, border and background: one colour for each line,
-/// from `line` on, at most 240. Below it both have their old colours again.
+/// from `line` on, 1 to 240 of them. Below it both have the colours again that they had when the
+/// bar began. [`background_bar`] leaves the border alone.
 ///
-/// The processor can do nothing else meanwhile.
+/// The processor can do nothing else meanwhile: from 11 lines before the bar to its end it writes
+/// `$D020` and `$D021` in every line, also in the bad lines (the first line of each row of text),
+/// where the VIC takes most of the processor's time (`asm/copper.s`). Keep sprites off its lines:
+/// they take time, too, and some lines then change a little late. The colours are read from
+/// `colors` in every picture, where they are: give [`Copper::set`] a bar at another line, or with
+/// other colours, to make it move.
+///
+/// Panics if `colors` is empty or has more than 240 colours, if the bar would go past line 311,
+/// or if `line` is below 16; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// static GOLD: [Color; 7] = [
@@ -279,7 +343,12 @@ pub const fn bar(line: u16, colors: &'static [Color]) -> Raster {
     unsafe { Raster::direct_list(line, LIST_LEAD, c64_copper_bar, as_bytes(colors)) }
 }
 
-/// Like [`bar`], only for the background: the border stays as it is.
+/// Like [`bar`], only for the background (`$D021`): the border stays as it is, so the bar ends
+/// at the edges of the screen. Below it the background has the colour again that it had when the
+/// bar began. It keeps the processor busy like a [`bar`].
+///
+/// Panics if `colors` is empty or has more than 240 colours, if the bar would go past line 311,
+/// or if `line` is below 16; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// static RED: [Color; 5] = [Color::Red, Color::LightRed, Color::White, Color::LightRed, Color::Red];
@@ -292,9 +361,18 @@ pub const fn background_bar(line: u16, colors: &'static [Color]) -> Raster {
 }
 
 /// Pushes each line of the picture to the right by its own number of dots, 0 to 7, from `line` on:
-/// with a wave in `dots` the picture waves. Below it the scrolling is as before.
+/// one number of `dots` for each line, and with a wave in them the picture waves. Below it the
+/// scrolling is as it was when the wave began. Sprites don't move with it.
 ///
-/// Panics if a number is greater than 7. The example `waving_text` is a complete program.
+/// It writes the lowest three bits of `$D016`, the VIC's fine scrolling to the side, in every
+/// line, and keeps the processor busy like a [`bar`]. One sprite on its lines does no harm; with
+/// more, the left edge of some lines comes a little late. Let it move by giving [`Copper::set`]
+/// another slice, or the same one at another line. The example `waving_text` is a complete
+/// program.
+///
+/// Panics if a number is greater than 7, if `dots` is empty or has more than 240 numbers, if the
+/// wave would go past line 311, or if `line` is below 16; in a `static` the program then doesn't
+/// compile.
 ///
 /// ```ignore
 /// static WAVE: [u8; 16] = [0, 0, 1, 2, 4, 5, 6, 6, 6, 6, 5, 4, 2, 1, 0, 0];
@@ -311,9 +389,18 @@ pub const fn wave(line: u16, dots: &'static [u8]) -> Raster {
     unsafe { Raster::direct_list(line, LIST_LEAD, c64_copper_wave, dots) }
 }
 
-/// From `line` on the VIC shows text or single dots, in few or many colours, and takes them from
-/// `layout`. So a picture can stand above text, without an empty row in between if `line` is the
-/// first line of a row: 51, 59, 67 and so on.
+/// From `line` on the VIC shows another [`Mode`] (text or single dots, in few or many colours),
+/// and takes screen and characters or bitmap from `layout`. So a picture can stand above text,
+/// without an empty row in between if `line` is the first line of a row: 51, 59, 67 and so on.
+///
+/// It writes four registers in one go, in the last cycles of the line before `line` and the first
+/// ones of `line`, before the VIC draws its first dots: `$D018` (where screen and characters
+/// are), `$DD00` (which 16 KB the VIC sees; the other bits, those of the serial bus, stay as they
+/// are), and the mode's bits of `$D011` and `$D016`. The scrolling and the other bits of those two
+/// stay as they are. The processor is busy from 9 lines before. [`memory`] changes only where the
+/// VIC reads, not the mode.
+///
+/// Panics if `line` is below 16 or above 311; in a `static` the program then doesn't compile.
 ///
 /// The example `title_screen` is a complete program.
 ///
@@ -331,7 +418,14 @@ pub const fn mode(line: u16, mode: Mode, layout: VideoLayout) -> Raster {
 }
 
 /// From `line` on the VIC takes the screen and the characters from `layout`: two character sets in
-/// one picture, for example.
+/// one picture, for example, or a second screen for the lower part. The mode stays as it is;
+/// [`mode`] changes that, too.
+///
+/// It writes `$D018` (where screen and characters are) and `$DD00` (which 16 KB the VIC sees; the
+/// bits of the serial bus stay as they are) in the last cycles of the line before `line` and the
+/// first ones of `line`. The processor is busy from 9 lines before.
+///
+/// Panics if `line` is below 16 or above 311; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// // Small letters above, capitals and graphics below.
@@ -345,7 +439,13 @@ pub const fn memory(line: u16, layout: VideoLayout) -> Raster {
     entry(line, VIDEO_LEAD, c64_copper_memory, [pointers(layout), bank(layout) | 0x80])
 }
 
-/// [`memory`] and [`scroll_y`] in the same line: for a part of the picture that scrolls up and down.
+/// [`memory`] and [`scroll_y`] in the same line: for a part of the picture that scrolls up and
+/// down, and a part with another screen that stands still. Two entries would need 8 lines between
+/// them; this one changes both at once. `dots` is the vertical fine scrolling, 0 to 7; 3 is
+/// normal. [`scroll_y`] says what a change in the middle of the screen does to the rows.
+///
+/// Panics if `dots` is greater than 7, or if `line` is below 16 or above 311; in a `static` the
+/// program then doesn't compile.
 ///
 /// ```ignore
 /// const MAP: VideoLayout = VideoLayout::text(0x0400, 0x1800);
@@ -362,6 +462,15 @@ pub const fn memory_and_scroll_y(line: u16, layout: VideoLayout, dots: u8) -> Ra
 }
 
 /// From `line` on everything is `dots` further to the right, 0 to 7. Sprites stay where they are.
+/// For one row that scrolls on its own, as in a scrolling text under a picture that stands still.
+///
+/// It writes the lowest three bits of `$D016`, the VIC's fine scrolling to the side, between two
+/// lines; the other bits (38 or 40 columns, multicolour) stay as they are. To scroll further than
+/// 7 dots, move the characters by one place and start again at the other end. [`wave`] gives every
+/// line its own number.
+///
+/// Panics if `dots` is greater than 7, or if `line` is below 16 or above 311; in a `static` the
+/// program then doesn't compile.
 ///
 /// ```ignore
 /// // Rows 20 to 22 can scroll on their own.
@@ -379,9 +488,15 @@ pub const fn scroll_x(line: u16, dots: u8) -> Raster {
 
 /// From `line` on the picture is `dots` further down, 0 to 7. **3 is normal.**
 ///
-/// The VIC begins a row of text where the lowest three bits of the line are equal to `dots`. If you
-/// change that in the middle of the screen, the row before it gets longer or shorter. Between 247 and
-/// 300 nobody sees it: best set it there for the next picture.
+/// It writes the lowest three bits of `$D011`, the VIC's fine scrolling up and down; the other
+/// bits stay as they are. The VIC begins a row of text where the lowest three bits of the line are
+/// equal to `dots`. If you change that in the middle of the screen, the row before it gets longer
+/// or shorter. Between line 247 and the last one of the picture nobody sees it: best set it there
+/// for the next picture, as in the sample. [`memory_and_scroll_y`] changes the screen in the same
+/// moment.
+///
+/// Panics if `dots` is greater than 7, or if `line` is below 16 or above 311; in a `static` the
+/// program then doesn't compile.
 ///
 /// ```ignore
 /// static LIST: Copper<1> = Copper::new([copper::scroll_y(255, 3)]);
@@ -394,7 +509,11 @@ pub const fn scroll_y(line: u16, dots: u8) -> Raster {
     entry(line, LEAD, c64_copper_scroll_y, [dots, 0])
 }
 
-/// An entry that does nothing. It keeps a place in the list for one that comes later.
+/// An entry that does nothing. It keeps a place in the list for one that comes later, with
+/// [`Copper::set`]: a flash of colour, a bar that appears. It still follows the rules of the list
+/// (8 lines to the next entry), and costs the interrupt, but no waiting.
+///
+/// Panics if `line` is below 16 or above 311; in a `static` the program then doesn't compile.
 ///
 /// ```ignore
 /// static LIST: Copper<1> = Copper::new([copper::nothing(100)]);

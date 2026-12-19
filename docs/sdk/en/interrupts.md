@@ -86,7 +86,7 @@ with [`Copper::set`].
 
 ## Exact to the cycle
 
-A handler starts about 280 cycles after its line begins, and not always after the same time: it varies by about a
+A handler starts 4 to 5 lines after its line begins (the entry code alone takes about 300 cycles), and not always after the same time: it varies by about a
 line, because the processor first finishes the instruction it is in, and the VIC may be reading a
 [bad line](machine.md#a-lines-63-cycles). For a colour that changes exactly between two characters, or for opening
 the border, [`Raster::stable`] starts its handler on the same cycle in every picture. It needs

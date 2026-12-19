@@ -56,8 +56,8 @@
 //!
 //! # Five things to know about the C64
 //!
-//! - **Addresses.** The C64 has 64 KB of memory: 65536 places for one byte each,
-//!   numbered 0 to 65535. The numbers are usually written in hexadecimal, with a
+//! - **Addresses.** The C64 has 64 KB of memory: 65,536 places for one byte each,
+//!   numbered 0 to 65,535. The numbers are usually written in hexadecimal, with a
 //!   `$` in books about the C64 and with `0x` in Rust: `$D020` is `0xD020`.
 //! - **Registers.** Some addresses aren't memory but switches of a chip. Writing
 //!   a colour number to `$D020` changes the border's colour at once. In this SDK
@@ -119,7 +119,8 @@ pub use c64lib_text::tiles;
 ///   [`color_ram`], [`screen`], [`keyboard`], [`joystick`], [`file`](mod@file), [`disk`],
 ///   [`drive`] (directories and more from disk drives), [`data`] (databases), [`loader`] (fast loading while interrupts run), [`crunch`] (packed data), [`fx`] (demo effects), [`demo`] (parts of a demo, with [`Until`](demo::Until)), [`clock`], [`mem`], [`irq`], [`shape`] (draw characters as text), [`rle`] (packed
 ///   pictures), [`tiles`] (scrolling maps), [`copper`] (colours at chosen lines), [`gfx`] (pictures, drawing, sprites and characters),
-///   [`sound`] (tunes and sound effects that play by themselves), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
+///   [`sound`] (tunes and sound effects that play by themselves), [`ui`] (windows, menus and forms for business
+///   programs), and [`kernal`] with its [`raw`](crate::kernal::raw) routines;
 /// - the types you use all the time: [`Color`](vic::Color),
 ///   [`Sprite`](vic::Sprite), [`Voice`](sid::Voice),
 ///   [`VideoLayout`](mem::VideoLayout), [`Raster`](irq::Raster), [`Key`](keyboard::Key),
@@ -131,7 +132,18 @@ pub use c64lib_text::tiles;
 ///   [`Note`](sound::Note), [`Instrument`](sound::Instrument) with its [`Wave`](sound::Wave), [`Tune`](sound::Tune) and [`Part`](sound::Part), [`SidTune`](sound::SidTune);
 /// - the clock speeds [`PAL_HZ`](crate::sys::cpu::PAL_HZ) and
 ///   [`NTSC_HZ`](crate::sys::cpu::NTSC_HZ), for timers and tones;
-/// - the macros [`print!`], [`println!`] [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page).
+/// - the macros [`print!`], [`println!`], [`notes!`](sound::notes) and [`zero_page!`](mem::zero_page), and the
+///   function [`breakpoint`].
+///
+/// Everything else is one module name away: `vic::set_sprite_x`, `fx::Fli`. A name of your own that is the same as
+/// one of these wins; the prelude's is then still there with its whole path, `c64::vic::Color`.
+///
+/// ```ignore
+/// use c64::prelude::*; // at the top of the file
+///
+/// vic::BORDER.write(Color::Black);
+/// println!("{} bytes free", mem::free_low());
+/// ```
 pub mod prelude {
     pub use crate::{cia, clock, color_ram, copper, crunch, data, demo, disk, drive, file, fx, gfx, irq, joystick, kernal, keyboard, loader, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
     pub use crate::{breakpoint, print, println};
@@ -167,9 +179,17 @@ pub mod prelude {
 /// }
 /// ```
 ///
+/// Write it once, in the program's main file, outside of any function. The C64 loads the program, BASIC starts it
+/// with `RUN`, and the function you name here runs.
+///
 /// When the function returns, interrupts you set up with [`irq`] are switched
-/// off and BASIC comes back. A function that never returns (`loop { ... }`) is
-/// fine too: most games do that.
+/// off, the sprites too, and the VIC shows normal text again (40 columns, 25 rows, the screen at `$0400`); then
+/// BASIC comes back with `READY.` below your text. The colours stay as the program left them. A function that never
+/// returns (`loop { ... }`) is fine too: most games do that. The example `back_to_basic` shows a program that ends.
+///
+/// Before your function starts, it checks that the program and its `static` variables end below the stack's room
+/// ([`mem::stack_top`] minus [`mem::stack_reserve`]). If not, the program stops at once with the error screen ("the
+/// program is too big"). `cargo c64 build` tells you before, and shows what takes the space.
 ///
 /// # Memory for an FLI picture
 ///
@@ -184,14 +204,15 @@ pub mod prelude {
 /// ```
 ///
 /// The program then has 4 KB less ([`mem::stack_top`] says where the stack begins); `cargo c64 build`
-/// counts with it.
+/// counts with it. The top must be $C000 to $D000, at the start of a page of 256 bytes ($C000, $C100, ...): any
+/// other number doesn't compile.
 ///
 /// # A smaller stack, for a program that doesn't fit
 ///
 /// Below the stack's top, 1 KB stays free for the stack ([`mem::STACK_RESERVE`]). A program whose
 /// functions need less can say so, and has the rest for itself. `cargo c64 build` shows how deep the
 /// stack can get (`Stack: up to N bytes deep`), and with this setting it refuses a program that
-/// could go deeper:
+/// could go deeper. The number must be 256 to 4,096; any other doesn't compile:
 ///
 /// ```ignore
 /// # #![no_std]
@@ -216,6 +237,10 @@ pub mod prelude {
 /// you use an array index that is too high, when a calculation doesn't fit its
 /// type (`255u8 + 1`), or when you call `panic!("...")` yourself. The example
 /// `error_screen` shows it.
+///
+/// The error screen blocks the interrupts first, so that nothing changes the message any more, switches the I/O chips
+/// in if the program had switched them out, and shows normal text at `$0400`. Then the C64 stays there, in an endless
+/// loop, until it is reset.
 #[macro_export]
 macro_rules! main {
     // The stack's room, and a copy for `cargo c64 build` (its check and its report).
@@ -297,8 +322,12 @@ macro_rules! main {
 /// println!("{score}");
 /// ```
 ///
-/// Started in any other way, the program just goes on. That costs 12 clock cycles, and some
+/// Started in any other way, the program goes on. That costs 12 clock cycles, and some
 /// more where the compiler has to keep values safe from the call.
+///
+/// How it works: it calls a routine of one instruction, an `RTS` (`JSR` and `RTS`, 6 cycles each). `cargo c64 debug`
+/// stops the C64 when it reaches that routine. The compiler can't look inside it, so it can't leave the call out,
+/// and it writes every `static` into the memory before it.
 ///
 /// The compiler keeps many variables only in registers, or works them out in advance. To find
 /// one in the memory, make it a `static`, or print it.
@@ -312,6 +341,9 @@ pub fn breakpoint() {
 }
 
 /// The program between start-up and BASIC; called by [`main!`].
+///
+/// Panics before `start` if the program reaches into the stack's room: [`mem::program_end`] must be below
+/// [`mem::stack_top`] minus [`mem::stack_reserve`].
 #[doc(hidden)]
 pub fn run(start: fn()) {
     assert!(mem::program_end() < mem::stack_top() - mem::stack_reserve(), "the program is too big: it reaches into the stack's room (1 KB below its top, or c64::main!'s stack_reserve)");

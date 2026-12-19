@@ -28,14 +28,32 @@
 //!
 //! `include_bytes!` puts the file into the program when it is compiled, and [`Packed::new`] lets the compiler check it.
 //!
+//! | You want to | Use |
+//! |---|---|
+//! | carry packed data in the program | [`Packed::new`] in a `static` |
+//! | know how much room it needs | [`Packed::unpacked_len`] |
+//! | unpack it into an array or memory you claimed | [`Packed::unpack`] |
+//! | unpack it to a fixed address: the screen, a bitmap | [`Packed::unpack_to`] |
+//! | use packed data that the program loads while it runs | [`Packed::check`] first |
+//!
+//! The example `small_sunset` is a whole program: a Koala picture of 10,003 bytes that takes 763 in the program.
+//!
 //! # Good to know
 //!
-//! - Unpacking takes 18 to 100 cycles for each byte, measured: long repeats are fastest, text with its many short
-//!   repeats the slowest. A Koala picture of 10 KB comes out in a quarter of a second to a second.
-//! - Packing takes the PC a while for large files: it tries every way to say the data, and keeps the shortest.
-//!   `cargo c64 pack --quick` takes a second, and gives a little more.
+//! - Unpacking takes 17 to 99 cycles for each byte that comes out, measured with the screen switched off (test
+//!   `crunch_unpack`): long repeats are fastest, text with its many short repeats the slowest. A Koala picture of 10 KB
+//!   comes out in a fifth of a second to a second. With the screen on, the VIC takes some of the processor's cycles,
+//!   and it takes a little longer.
+//! - The 6502 code for unpacking has 396 bytes, that for checking 406.
+//!   Both work in the compiler's own registers in the zero page, and need no memory of their own.
+//! - Packing takes the PC a while for large files: it tries every way to say the data, and keeps the shortest (28
+//!   seconds for 48 KB). `cargo c64 pack --quick` looks for copies only 2,176 bytes back: 1.5 seconds, and 4 to 10 %
+//!   bigger.
 //! - Some data can't be packed: what is already packed, or noise. It then grows by a few bytes.
-//! - Interrupts go on while the C64 unpacks.
+//! - Interrupts go on while the C64 unpacks: the test unpacks to the screen with two raster interrupts running.
+//!
+//! The other way to pack is `c64::rle`: packed by the compiler, no tool needed, and faster to unpack (11 cycles a
+//! byte, and about 80 for each run), but only good for data with long rows of the same byte, such as screens and maps.
 //!
 //! # For experts
 //!
@@ -56,6 +74,12 @@ unsafe extern "C" {
 }
 
 /// Packed data, checked: made by `cargo c64 pack`.
+///
+/// A `Packed` is only a look at the packed bytes, wherever they are: in the program, or in memory that a file was
+/// loaded into. You get one in two ways, and both check the data, so that unpacking it can't write beyond the room
+/// it needs: [`new`](Self::new) for data in the program (the compiler checks it), [`check`](Self::check) for data
+/// that the program gets while it runs. Then [`unpacked_len`](Self::unpacked_len) says how much room it needs,
+/// and [`unpack`](Self::unpack) or [`unpack_to`](Self::unpack_to) fill it.
 ///
 /// ```ignore
 /// # static FILE: [u8; 20] = [0x17, 0x00, 0x68, 0x48, 0x45, 0x4C, 0xE4, 0x4F, 0x20, 0xF4, 0x93, 0x2C, 0x20, 0x43, 0x36, 0x34, 0x21, 0x55, 0x55, 0x80];
@@ -149,11 +173,19 @@ macro_rules! tri {
 
 impl<'a> Packed<'a> {
     /// Packed data from the bytes of a file that `cargo c64 pack` made. In a `static` or a `const` the compiler checks
-    /// it, and says what is wrong.
+    /// it, and says what is wrong: the program costs nothing for it.
     ///
     /// ```text
     /// static LEVEL: Packed = Packed::new(include_bytes!("level1.dat.packed"));
     /// ```
+    ///
+    /// It checks that the data doesn't end too early, that every copy in it reads only bytes already unpacked, and
+    /// that it unpacks to the length written in its first two bytes, exactly.
+    ///
+    /// Panics if the data isn't right, with the reason (in a `static` or a `const`: the program doesn't compile).
+    /// Called while the program runs, the check is Rust that reads the data bit by bit: 1,680 cycles for each packed
+    /// byte, and 2.8 KB of program, measured. For data that the program gets while it runs, use [`check`](Self::check):
+    /// 6502 code, and an `Err` instead of a stop.
     ///
     /// ```ignore
     /// # use c64::crunch::Packed;
@@ -169,8 +201,13 @@ impl<'a> Packed<'a> {
     }
 
     /// Checks packed data that the program has only when it runs, from a disk for example: `Err` with the reason if it
-    /// isn't right. It reads all of it, a little faster than unpacking it. (For a file in the program, use
-    /// [`new`](Self::new): there the compiler checks it, and the program has nothing to do.)
+    /// isn't right, a text for the screen. (For a file in the program, use [`new`](Self::new): there the compiler
+    /// checks it, and the program has nothing to do.)
+    ///
+    /// It checks the same as `new`, with 6502 code of its own (`asm/check.s`, 406 bytes), and writes nothing. It reads
+    /// all of the data: 1 to 121 cycles for each byte it would unpack to, measured (test `crunch_unpack`). That is much
+    /// faster than unpacking for long repeats (1 instead of 17) and noise (7 instead of 22), and a little slower for
+    /// text (121 instead of 99).
     ///
     /// ```ignore
     /// # use c64::crunch::Packed;
@@ -207,7 +244,9 @@ impl<'a> Packed<'a> {
         }
     }
 
-    /// How many bytes it unpacks to.
+    /// How many bytes it unpacks to: the room that [`unpack`](Self::unpack) and [`unpack_to`](Self::unpack_to) need.
+    /// It reads the first two bytes of the data, where `cargo c64 pack` writes the length (low byte first), so it
+    /// costs next to nothing, and in a `const` it is known when the program is compiled.
     ///
     /// ```ignore
     /// # static FILE: [u8; 20] = [0x17, 0x00, 0x68, 0x48, 0x45, 0x4C, 0xE4, 0x4F, 0x20, 0xF4, 0x93, 0x2C, 0x20, 0x43, 0x36, 0x34, 0x21, 0x55, 0x55, 0x80];
@@ -221,8 +260,14 @@ impl<'a> Packed<'a> {
         self.file[0] as usize | (self.file[1] as usize) << 8
     }
 
-    /// Unpacks into `to`, and gives the part of it that was filled. Stops the program if `to` is too short: it needs
-    /// [`unpacked_len`](Self::unpacked_len) bytes.
+    /// Unpacks into `to`, and gives the part of it that was filled: its first [`unpacked_len`](Self::unpacked_len)
+    /// bytes. The rest of `to` stays as it was.
+    ///
+    /// The 6502 code of this crate (`asm/unpack.s`, 396 bytes) does the work: 17 to 99 cycles for each byte that
+    /// comes out, measured with the screen off (see the overview of this crate). Interrupts go on meanwhile.
+    ///
+    /// Panics if `to` is shorter than [`unpacked_len`](Self::unpacked_len). Memory of that size comes from an array,
+    /// or from `c64::mem::claim` (the example `small_sunset` does that).
     ///
     /// ```ignore
     /// # static FILE: [u8; 20] = [0x17, 0x00, 0x68, 0x48, 0x45, 0x4C, 0xE4, 0x4F, 0x20, 0xF4, 0x93, 0x2C, 0x20, 0x43, 0x36, 0x34, 0x21, 0x55, 0x55, 0x80];
@@ -240,18 +285,23 @@ impl<'a> Packed<'a> {
         &mut to[..len]
     }
 
-    /// Unpacks to an address in memory: for the C64's own places, a bitmap at `$E000` for example, or the screen.
+    /// Unpacks to an address in memory: for the C64's own places, a bitmap at `$E000` for example, or the screen. The
+    /// same 6502 code as [`unpack`](Self::unpack), as fast, but nothing checks the room.
     ///
     /// # Safety
     ///
     /// The [`unpacked_len`](Self::unpacked_len) bytes from `to` on must be memory that nothing else needs at the
-    /// moment, and RAM: under ROM or I/O the C64 writes into the RAM, but reads the ROM, and copies would be wrong.
+    /// moment, and RAM that the processor sees, because a copy reads bytes that were unpacked before. Where a ROM is
+    /// switched in, the C64 writes into the RAM below it but reads the ROM, and copies would be wrong; where the I/O
+    /// chips are (`$D000`–`$DFFF`), it writes into their registers. To unpack below the KERNAL at `$E000`, switch it
+    /// out first (`c64::mem`).
     ///
     /// ```ignore
     /// # static FILE: [u8; 20] = [0x17, 0x00, 0x68, 0x48, 0x45, 0x4C, 0xE4, 0x4F, 0x20, 0xF4, 0x93, 0x2C, 0x20, 0x43, 0x36, 0x34, 0x21, 0x55, 0x55, 0x80];
     /// # use c64::crunch::Packed;
     /// static TEXT: Packed = Packed::new(&FILE);
-    /// // Into the text screen's first line (as screen codes these are other letters).
+    /// // Straight into the screen at $0400: its first 23 characters. ASCII's capitals, digits and signs have the same
+    /// // numbers as the screen codes of the character set with small letters.
     /// unsafe { TEXT.unpack_to(0x0400 as *mut u8) };
     /// ```
     pub unsafe fn unpack_to(&self, to: *mut u8) {

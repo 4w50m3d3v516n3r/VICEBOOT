@@ -37,9 +37,16 @@ const SIDES_LEAD: u8 = 12;
 /// ([`clean_gaps`](crate::clean_gaps)) or a black background the band is clean.
 ///
 /// `$D016` has 40 columns and no scrolling from line `line - 1` to the end of the band, then its old
-/// value again. It costs the main program's time from line `line - 13` to the end of the band.
-/// Pictures in which the interrupt came too late (another one held it up) show without the band:
-/// [`open_sides_late`] counts them.
+/// value again. It costs the main program's time from line `line - 13` to the end of the band: with
+/// a band of 160 lines on PAL, 138 of the picture's 312 lines are left. Pictures in which the
+/// interrupt came too late (another one held it up) show without the band: [`open_sides_late`]
+/// counts them. The same code runs on PAL and NTSC; it measures the length of a line.
+///
+/// Panics (in a `const`: doesn't compile) if `line` isn't 51 to 250, `lines` is 0, or the band goes
+/// past line 250.
+///
+/// The article *DYSP* in the guide explains the loop cycle by cycle, and how the sprites' cycles are
+/// measured away.
 ///
 /// ```ignore
 /// # use c64::prelude::*;

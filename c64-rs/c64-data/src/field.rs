@@ -9,10 +9,21 @@ use crate::store::{NUMBER, PAGE};
 /// Types that the fields of a [`table!`](crate::table) can have.
 ///
 /// There already are: `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `bool`, [`Text`], [`Date`], [`Money`] and other
-/// [`Fixed`] numbers, and [`Id`] for a link to another record.
+/// [`Fixed`] numbers, and [`Id`] for a link to another record. You only need this trait for a type of your own.
 ///
-/// For a type of your own, say how many bytes it has and how to write and read them. Bytes that are greater in the
-/// table should mean "comes later": then an index has the right order.
+/// **How a field is kept:** on the disk, a record is a row of bytes, and each field has its place in it, [`SIZE`]
+/// bytes long. [`store`] writes those bytes, [`load`] reads them back. An index compares them byte by byte, from the
+/// first one on, like words in a dictionary: so bytes that are greater should mean "comes later", and then a list sorted
+/// by this field has the right order. That is why the numbers here are written with the high byte first.
+///
+/// [`show`] and [`parse`] turn the value into text and back: for [`export`](crate::Database::export) and
+/// [`import`](crate::Database::import), and for the forms and lists of `c64-ui`, which show and read values with them.
+///
+/// [`SIZE`]: Field::SIZE
+/// [`store`]: Field::store
+/// [`load`]: Field::load
+/// [`show`]: Field::show
+/// [`parse`]: Field::parse
 ///
 /// ```ignore
 /// use core::fmt::{self, Write};
@@ -50,7 +61,8 @@ use crate::store::{NUMBER, PAGE};
 /// }
 /// ```
 pub trait Field: Sized {
-    /// The bytes it needs in a record.
+    /// The bytes it needs in a record. A whole record can have up to 240 bytes, and a field with `#[index]` or
+    /// `#[unique]` up to 40: [`table!`](crate::table) checks both while compiling.
     ///
     /// ```ignore
     /// use c64::data::Field;
@@ -64,9 +76,12 @@ pub trait Field: Sized {
     /// Capital and small letters are the same in an index.
     #[doc(hidden)]
     const FOLD: bool = false;
-    /// What you give to [`find`](crate::Database::find): mostly the type itself, for [`Text`] a `&str`.
+    /// What you give to [`find`](crate::Database::find), [`from`](crate::Database::from) and
+    /// [`equal`](crate::Database::equal) to search by this field: mostly the type itself, for [`Text`] a `&str`, so that
+    /// you can search for `"Ada"` without making a `Text` first.
     type Key<'a>;
-    /// Writes the bytes; `to` has the length `SIZE`.
+    /// Writes the bytes; `to` has the length [`SIZE`](Field::SIZE). Greater bytes, compared from the first one on, must
+    /// mean a value that comes later in a sorted list.
     ///
     /// ```ignore
     /// use c64::data::Field;
@@ -75,14 +90,16 @@ pub trait Field: Sized {
     /// assert!(b == [0x06, 0x05]); // the high byte first, so that greater numbers come later
     /// ```
     fn store(&self, to: &mut [u8]);
-    /// Makes the value from the bytes again.
+    /// Makes the value from the bytes again: the way back of [`store`](Field::store). `from` has the length
+    /// [`SIZE`](Field::SIZE).
     ///
     /// ```ignore
     /// use c64::data::Field;
     /// assert!(u16::load(&[0x06, 0x05]) == 1541);
     /// ```
     fn load(from: &[u8]) -> Self;
-    /// The same bytes as `store`, from a key.
+    /// The same bytes as [`store`](Field::store), from a [`Key`](Field::Key): what a search compares with the index.
+    /// For most types it calls `key.store(to)`.
     ///
     /// ```ignore
     /// use c64::data::Field;
@@ -92,14 +109,17 @@ pub trait Field: Sized {
     /// assert!(b == *b"Ada\0");
     /// ```
     fn store_key(key: Self::Key<'_>, to: &mut [u8]);
-    /// As text, for [`export`](crate::Database::export).
+    /// Writes the value as text: for [`export`](crate::Database::export), and for `c64-ui`'s forms and lists. What
+    /// [`parse`](Field::parse) reads should be what this writes.
     ///
     /// ```ignore
     /// use c64::data::Field;
     /// Money::new(59500).show(&mut screen::Screen).ok(); // 595.00
     /// ```
     fn show(&self, out: &mut dyn Write) -> fmt::Result;
-    /// From a text, for [`import`](crate::Database::import). `None`: it can't be read.
+    /// Reads a value from a text: for [`import`](crate::Database::import), and for what people type into a field of a
+    /// `c64-ui` form. `None`: it can't be read; `import` then says [`Error::BadLine`](crate::Error::BadLine), and a
+    /// form asks again.
     ///
     /// ```ignore
     /// use c64::data::Field;
@@ -342,20 +362,33 @@ fn until_zero(b: &[u8]) -> &[u8] {
 /// assert!(town == "London" && town.starts_with("Lon"));
 /// ```
 ///
-/// What is longer is cut off, and characters that ASCII doesn't have become `?`.
+/// It takes exactly `N` bytes, in memory and in the record, however long the text is: a text shorter than `N` has
+/// zeros behind it. So choose `N` for the longest text you expect, and not much more: four records of 60 bytes share a
+/// block of the disk. `N` can be 1 to 240.
+///
+/// What is longer is cut off, and characters that ASCII doesn't have become `?` (one `?` for each character).
 ///
 /// In an index, capital and small letters count as the same: `find(Customer::name, "ada")` finds `Ada`.
+///
+/// See also [`Text::new`], and [`Field`] for the other types a record can have.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Text<const N: usize>([u8; N]);
 
 impl<const N: usize> Text<N> {
     /// Makes one from a text. `"...".into()` does the same.
     ///
+    /// It copies the first `N` characters; what is longer is cut off, and each character that ASCII doesn't have
+    /// becomes a `?`.
+    ///
     /// ```ignore
     /// use c64::data::Text;
     /// let name = Text::<8>::new("Commodore"); // 9 letters
     /// assert!(name == "Commodor");
+    /// let town = Text::<8>::new("Zürich");
+    /// assert!(town == "Z?rich");
     /// ```
+    ///
+    /// With `N` 0 or above 240 the program doesn't compile.
     #[inline(always)]
     pub fn new(text: &str) -> Self {
         const { assert!(N >= 1 && N <= 240, "Text: it can have 1 to 240 characters") };
@@ -365,7 +398,8 @@ impl<const N: usize> Text<N> {
     }
 
 
-    /// The text.
+    /// The text, without the zeros behind it, as a `&str` that points into the `Text`: nothing is copied. Mostly you
+    /// don't need it, because a `Text` can be used as a `&str` already; take it where a function wants exactly a `&str`.
     ///
     /// ```ignore
     /// use c64::data::Text;
@@ -456,6 +490,13 @@ impl<const N: usize> Field for Text<N> {
 /// println!("The C64 was born on {birthday}"); // 1982-08-01
 /// assert!(birthday < Date::new(1985, 1, 1).unwrap());
 /// ```
+///
+/// Dates compare and sort as days do: the earlier one is smaller, and "no date" comes before all others. In a record it
+/// takes 4 bytes. It is printed, exported and typed into a form as `1982-08-01`, which also sorts right as text.
+///
+/// The C64 has no clock that knows the day, so your program asks for it or reads it from a file.
+///
+/// See also [`Date::new`].
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Date {
     year: u16,
@@ -464,7 +505,8 @@ pub struct Date {
 }
 
 impl Date {
-    /// `None`: there is no such day.
+    /// The day with this year (1 to 9999), month (1 to 12) and day of the month. `None`: there is no such day, for
+    /// example the 31st of April, or the 29th of February in a year that isn't a leap year.
     ///
     /// ```ignore
     /// use c64::data::Date;
@@ -482,7 +524,7 @@ impl Date {
         (year >= 1 && year <= 9999 && day >= 1 && day <= last).then_some(Date { year, month, day })
     }
 
-    /// The year; 0 if it is no date.
+    /// The year, 1 to 9999; 0 if it is no date (`Date::default()`).
     ///
     /// ```ignore
     /// let day = data::Date::new(1982, 8, 1).unwrap();
@@ -571,7 +613,7 @@ impl Field for Date {
     }
 }
 
-/// An amount of money: two digits behind the point, up to 21 million.
+/// An amount of money: two digits behind the point, from -21,474,836.48 to 21,474,836.47.
 ///
 /// The C64 calculates it as whole cents, so nothing is rounded: 0.10 + 0.20 is 0.30, which isn't true for
 /// numbers with a floating point.
@@ -581,6 +623,8 @@ impl Field for Date {
 /// let price = Money::new(1999); // 19.99
 /// println!("Three of them: {}", price * 3); // 59.97
 /// ```
+///
+/// It is a [`Fixed`] number with 2 digits: everything there is true for it, also when it panics.
 pub type Money = Fixed<2>;
 
 /// A number with `D` digits behind the point, for amounts, weights and prices: exact, and much quicker than
@@ -592,22 +636,40 @@ pub type Money = Fixed<2>;
 /// let both = weight + Fixed::new(500);
 /// println!("{both} kg"); // 1.750 kg
 /// ```
+///
+/// **How it works:** it keeps all digits as one whole number, an `i32`: 1.250 is 1250. So adding and subtracting are
+/// those of whole numbers, and only printing puts the point in. The range is that of an `i32`, -2,147,483,648 to
+/// 2,147,483,647 digits: for `Money` about 21 million either way. In a record it takes 4 bytes.
+///
+/// It can be added, subtracted, negated, and multiplied by an `i32` (a price times a number of pieces). For
+/// anything else, calculate with [`digits`](Fixed::digits) and make a new one with [`new`](Fixed::new).
+///
+/// `{}` prints at least one digit before the point and all `D` behind it (`0.05`); `{:8}` puts it right-aligned into 8
+/// places, as with all numbers.
+///
+/// Panics if a result goes beyond the range: a project made by `cargo c64 new` has Rust's checks for overflow
+/// switched on (`overflow-checks = true` in its `Cargo.toml`).
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Fixed<const D: usize>(i32);
 
 impl<const D: usize> Fixed<D> {
-    /// Makes one from its digits without the point: 1999 is 19.99.
+    /// Makes one from its digits without the point: 1999 is 19.99. It is a `const fn`, so prices can be constants.
     ///
     /// ```ignore
     /// use c64::data::Money;
     /// let debt = Money::new(-250); // -2.50
+    /// const SHIPPING: Money = Money::new(495); // 4.95
     /// ```
+    ///
+    /// For a text that somebody has typed, see [`parse`](Fixed::parse). With `D` 0 or above 9 the program doesn't
+    /// compile.
     pub const fn new(digits: i32) -> Self {
         const { assert!(D >= 1 && D <= 9, "Fixed: it can have 1 to 9 digits behind the point") };
         Fixed(digits)
     }
 
-    /// The digits without the point: 1999 for 19.99.
+    /// The digits without the point: 1999 for 19.99. The way back of [`new`](Fixed::new): for what the operators
+    /// don't do, such as dividing.
     ///
     /// ```ignore
     /// use c64::data::Money;
@@ -621,6 +683,9 @@ impl<const D: usize> Fixed<D> {
 
     /// Reads a number that somebody has typed: `12.34`, `12.3`, `12`, `-0.5`. `None`: it isn't one, has too many digits
     /// behind the point, or is too big.
+    ///
+    /// Missing digits behind the point count as zeros, so `"12.3"` is 12.30. A form of `c64-ui` reads a field of this
+    /// type with it, and [`import`](crate::Database::import) a value of a text file.
     ///
     /// ```ignore
     /// use c64::data::Money;
@@ -739,6 +804,14 @@ impl<const D: usize> Field for Fixed<D> {
 ///
 /// It stays the same as long as the record is there. After `remove`, a new record can get it: so don't keep the `Id` of
 /// something you have removed.
+///
+/// **How it works:** an `Id` is the record's place: the number of its block in the database's file, and its place in
+/// that block. That is why [`get`](crate::Database::get) goes straight to that block, without an index. In a record it takes 3 bytes.
+/// `{:?}` prints the two numbers, as `27/3`, for looking at it while you search for a mistake. The type `T` says which
+/// table it belongs to, so an `Id<Customer>` can't be given to a function that wants an `Id<Order>`.
+///
+/// In a text file of [`export`](crate::Database::export), an `Id` means nothing outside of this database: give the
+/// records a number or name of your own when they leave it.
 pub struct Id<T> {
     page: u16,
     number: u8,

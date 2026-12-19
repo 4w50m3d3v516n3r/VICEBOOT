@@ -298,6 +298,11 @@ real C64 yet.
 - **BASIC's SQR isn't exact**: SQR(9) isn't 3. Compare with what the same calculation gives without your code. *Tested*.
 - **A tune at `$A000` needs BASIC's ROM out while it plays**, whatever the program has switched in. *Tested*
   (`sound_sidtune_basic`).
+- **The envelope falls in six straight pieces, not along a curve**: going down, each step of the counter takes 1 rate
+  period above level 93, then 2 above 54, 4 above 26, 8 above 14, 16 above 6 and 30 below (reSID's `envelope.cc`, from
+  measurements on the chip). A data sheet's decay or release time is the whole way from 255 to 0. Attack 1, decay 1,
+  sustain 0 take 32,352 cycles: the sum of reSID's own periods. Its comment says "756*32" for the same; the steps add
+  up to 1,011 periods, not 756. Count it yourself. *Counted* (`docs/sdk/assets/tools.test.js`, ADR 0080 addendum 2).
 - **Logging takes time in which music goes on**: 56 values of `expect_sid_writes` take 26 frames. A comparison of "now" looked at
   the wrong moments and missed an error. Announce later moments. *Measured*.
 
@@ -611,7 +616,9 @@ real C64 yet.
   `letter.at - self.end` overflowed when a letter's code ran past `$FFFF`, so the user saw "attempt to subtract with
   overflow" instead of "the work area is too small". Compare addresses before subtracting (`a >= b && a - b <= free`), or
   use `wrapping_sub` and check the order. Every area that may reach `$FFFF` needs this. *Happened* (the ClockCycleIDE
-  session, 43 different letters; test `fx_sine_full_fail`, which also failed without the fix).
+  session, 43 different letters; test `fx_sine_full_fail`, which also failed without the fix). The same in
+  `SineScroller::free`: `area.start + area.len` is `$10000` for an area that ends at `$FFFF`, and `u16` stops there; it
+  uses `Region::end()` (a `u32`) now, as `Plasma::free` did. *Found* by reading (D4b review of the docs).
 - **A CIA timer read as 16 bits wraps at 65,536 cycles**: a measured 39,000 were 104,000. Chain timer A and B for anything longer
   than three pictures. *Happened* (S6b).
 - **llvm-mos assembles addressing modes the 6502 doesn't have**: `sty abs,x` became `$8B`, an illegal opcode, without a
@@ -900,6 +907,17 @@ real C64 yet.
   them: the manual's MOVCHK halves the difference, with the trembling bit 0 in it, and the pointer drifts. *Tested* with a
   played mouse (`ui_pointer`), not with a real one.
 
+## The documentation site in a browser
+
+- **WSL can run Windows' Node and Chrome**: `/mnt/c/Program Files/nodejs/node.exe` with a script path from `wslpath -w`,
+  and Chrome opens a page on WSL's disk as `file://wsl.localhost/<distribution>/...` (Node's `pathToFileURL` makes that
+  from the `\\wsl.localhost\...` path). Chrome holds its profile folder a moment after it is killed: wait for its exit
+  before deleting it. *Tested* (`c64rs-site-browser`, 57 pages).
+- **Headless Chrome plays an APNG in real time only**: `--virtual-time-budget` didn't advance it. Screenshots of the
+  picture through the DevTools protocol differ when it moves, but take them at uneven times: `fld`'s bouncing logo
+  was the same after exactly 1.5 s once, a whole number of bounces. Lazily loaded pictures must be scrolled to first.
+  *Happened* (the suite failed on it); *tested* (29 animations, three runs; a still picture in their place failed).
+
 ## VICE by remote control (binary monitor)
 
 - **Starting a program as `LOAD` and `RUN` do**: write it to RAM (bank 1), its end to $2D and $AE,
@@ -1060,7 +1078,8 @@ real C64 yet.
   step (`.small.o` and the linker's "overflowed by"), and keep only what helps.
 - **Rust that walks data bit by bit is very slow on the 6502.** The check of packed data (`c64-crunch`, a `const fn` with a
   reader struct, `Result`s and `match`es) took 1,680 cycles per packed byte and 2.8 KB; the same check in assembly
-  (`asm/check.s`) 7 to 120 cycles per unpacked byte and 406 bytes. A `const fn` that the compiler evaluates (`Packed::new`
+  (`asm/check.s`) 1.2 to 121 cycles per unpacked byte (`crunch_unpack`: long repeats 1.2, text 120.8, slower than
+  unpacking text, 98.5) and 406 bytes. A `const fn` that the compiler evaluates (`Packed::new`
   in a `static`) costs nothing in the program; the same function called at run time costs all that. *Measured*
   (`crunch_unpack`).
 - **Unpacking ZX0** (`c64-crunch/asm/unpack.s`, 396 bytes), cycles per unpacked byte: 18 for long runs, 22 for noise

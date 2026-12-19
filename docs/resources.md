@@ -24,6 +24,7 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | Limine boot protocol spec | https://github.com/limine-bootloader/limine-protocol (`PROTOCOL.md`; moved out of the main Limine repo) | 0BSD | Base revision 3–6 rules: HHDM coverage, RSDP virtual in rev ≥4, memmap guarantees, module/framebuffer structs (Phase 1) |
 | `png` crate 0.18 | https://github.com/image-rs/image-png | MIT OR Apache-2.0 | xtask: decode/encode screenshots (Phase 1) |
 | VICE C64 palette | `vice/data/C64/colodore.vpl` (VICE 3.10) | GPL-2.0-or-later (VICE data) | The 16 RGB values of the test pattern (`shared/testpattern`) |
+| reSID envelope numbers (the SDK site's SID envelope page and diagram) | `vice/src/resid/envelope.cc` (VICE 3.10, reSID by Dag Lem): the 16 rate periods and the exponential steps at levels 93, 54, 26, 14, 6 | GPL-2.0-or-later (VICE); only the measured facts are used, no code | `docs/sdk/assets/tools.js` (`L.RATE`, `L.downPeriods`), `xtask/src/site/diagrams.rs` (ADR 0080 addendum 2) |
 | Rufus | https://rufus.ie | GPL-3.0 (tool, not shipped) | USB stick procedure, `docs/usb-stick.md` |
 | balenaEtcher | https://etcher.balena.io | Apache-2.0 (tool, not shipped) | USB stick procedure, `docs/usb-stick.md` |
 | `x86_64` crate 0.15.5 | https://github.com/rust-osdev/x86_64 | MIT OR Apache-2.0 | GDT/TSS/IDT structures, page-table mapper, control registers (Phase 2) |
@@ -143,7 +144,7 @@ never copied: we write our own from understanding (SPEC §6).
 | What | Source | License | Use |
 |---|---|---|---|
 | Codebase64 wiki | https://codebase.c64.org/ (200; its own pages name it Codebase64, DokuWiki) | **none stated** for the code | Reading only |
-| VIC-II article, Christian Bauer | https://cebix.net/VIC-Article.txt (200, the author's own site; also https://ist.uwaterloo.ca/~schepers/MJK/ascii/VIC-Article.txt) | **none stated** | Reading only: timing, bad lines, borders, sprites, FLI, DMA delay (3.7.2, 3.14.3, 3.14.6) |
+| VIC-II article, Christian Bauer | https://cebix.net/VIC-Article.txt (200, the author's own site; also https://ist.uwaterloo.ca/~schepers/MJK/ascii/VIC-Article.txt) | **none stated** | Reading only: timing, bad lines, borders, sprites, FLI, DMA delay (3.7.2, 3.14.3, 3.14.6); the model of the SDK site's raster time calculator (`docs/sdk/assets/tools.js`) |
 | Safe VSP, Linus Åkesson (2013) | https://linusakesson.net/scene/safevsp/index.php (200, checked 2026-12-15) | **none stated** | Facts only: why VSP corrupts the bytes at `$xx07` ... `$xxFF`, and how demos protect them (`docs/effects/vsp.md`, ADR 0066) |
 | VSP Lab V1.1, lft (Linus Åkesson, 2013) | https://csdb.dk/release/?id=120810 (200, checked 2026-12-15) | **none stated** | Not used, not run; its page and users' comments read: errors differ per machine and power-on |
 | C=Hacking #6, "The Demo Corner: DYCP", Pasi 'Albert' Ojala (1991–92), on Codebase64 | https://codebase.c64.org/doku.php?id=magazines:chacking6 (200, checked 2026-12-15) | the magazine may be passed on whole and free for non-profit use; articles: ask their authors | Facts only: DYCP's band of characters per column (ADR 0067); no code taken |

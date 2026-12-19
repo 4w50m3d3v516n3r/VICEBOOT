@@ -31,6 +31,11 @@
 //! All drives hang on the same cable, and only one can talk at a time. Two drives give you twice the room, but
 //! not twice the speed.
 //!
+//! Most of what is here are the drive's own commands, sent over its channel 15 (the drive's manual lists them):
+//! `M-R` and `M-W` read and write its memory, `M-E` runs a program there, `U1` and `U2` read and write a block, `P`
+//! goes to a card of a card index. The functions here send them, read the drive's answer, and turn it into an
+//! [`Error`](c64_kernal::disk::Error).
+//!
 //! While the C64 listens to a drive, interrupts stop again and again: see "Good to know" in
 //! [`file`](c64_kernal::file).
 

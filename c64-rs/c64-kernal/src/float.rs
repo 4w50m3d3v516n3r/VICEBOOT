@@ -1,4 +1,4 @@
-//! Numbers with decimals, calculated by BASIC's ROM.
+//! Numbers with decimals, calculated by BASIC's ROM: [`Float`].
 
 use core::fmt;
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
@@ -15,7 +15,9 @@ unsafe extern "C" {
 /// root, sine, cosine and the rest.
 ///
 /// BASIC, in the C64's ROM, has all of this, written by Microsoft in the seventies. `Float`
-/// lets your program use it, so it costs hardly any memory.
+/// lets your program use it, so it costs hardly any memory. A `Float` is 5 bytes, in BASIC's
+/// own form: one byte for the exponent, four for the digits (binary ones: 32 bits, which
+/// gives the 9 decimal digits). Every whole number up to 4,294,967,295 fits exactly.
 ///
 /// ```ignore
 /// let radius = Float::from(2.5);
@@ -33,9 +35,12 @@ unsafe extern "C" {
 ///
 /// # How fast
 ///
-/// Slow: an addition takes about 3,700 clock cycles, a multiplication 5,600, a sine 30,000
-/// and a square root 54,000. That is 260 additions or 32 sines in a second. In a game,
-/// calculate a table once at the start, and use whole numbers afterwards.
+/// Slow: an addition takes 3,600 to 4,300 cycles, a multiplication 5,600 to 6,500, a division
+/// about 7,000, a sine about 30,000, a square root or a tangent about 54,000 (measured: ADR
+/// 0043, and the test program `kernal_float`, which logs them). On a PAL C64 that is about 230
+/// additions or 33 sines in a second. In a game, calculate a table once at the start, and use
+/// whole numbers afterwards. Comparing, [`abs`](Float::abs), negating and
+/// [`is_negative`](Float::is_negative) don't need BASIC, and are fast.
 ///
 /// Rust's own `f32` is much faster for `+ - * /` (530, 1,750 and 2,170 cycles for adding,
 /// multiplying, dividing), with 7 digits. But on the C64 it has no roots and sines, and it
@@ -53,14 +58,27 @@ unsafe extern "C" {
 /// ```
 ///
 /// Interrupts wait during each calculation, because BASIC needs the fastest part of the
-/// memory, where the variables of interrupt handlers are. Raster effects flicker meanwhile.
-/// (An NMI handler can't be stopped: it must not use [`zero_page!`](c64_mem::zero_page)
-/// variables while the main program calculates.)
+/// memory, the zero page, where the variables of interrupt handlers are. Raster effects
+/// flicker meanwhile. (An NMI handler can't be stopped: it must not use
+/// [`zero_page!`](c64_mem::zero_page) variables while the main program calculates.) While the
+/// KERNAL is switched off, it is switched in for each calculation, as in
+/// [`with_kernal`](crate::with_kernal).
 ///
 /// # When something can't be calculated
 ///
-/// Dividing by zero, the square root of a negative number and results above 10³⁸ stop the
-/// program with a message, as it happens with whole numbers.
+/// It panics, as it happens with whole numbers: the program stops with a message. These are
+/// the cases:
+///
+/// - a result above 1.7E38 (`Float::from(1e30) * 1e30`),
+/// - dividing by zero,
+/// - the square root of a negative number, the logarithm ([`ln`](Float::ln)) of zero or a
+///   negative number, a negative number to the power of a number with decimals
+///   ([`pow`](Float::pow)),
+/// - an NMI handler at `$A000` or above while BASIC's ROM covers that memory (each
+///   calculation, [`parse`](Float::parse) and printing check that): the program is too big
+///   for both.
+///
+/// Results below about 2.9E-39 become 0, without a panic.
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Float([u8; 5]);
@@ -125,7 +143,7 @@ const fn pack(negative: bool, exponent: u8, mantissa: u32) -> Float {
 }
 
 impl Float {
-    /// 0
+    /// 0. Results that are too small for a `Float` become this, too.
     ///
     /// ```ignore
     /// let mut sum = Float::ZERO;
@@ -135,7 +153,7 @@ impl Float {
     /// println!("{sum}");
     /// ```
     pub const ZERO: Float = Float([0; 5]);
-    /// 1
+    /// 1.
     ///
     /// ```ignore
     /// let third = Float::ONE / Float::from(3u8);
@@ -151,14 +169,19 @@ impl Float {
     /// ```
     pub const PI: Float = Float([0x82, 0x49, 0x0F, 0xDA, 0xA1]);
 
-    /// A `Float` for a constant, worked out by the compiler.
+    /// A `Float` for a constant, worked out by the compiler: in a `const` it costs nothing
+    /// while the program runs, and BASIC isn't asked. The `f64` is rounded to the 32 bits of
+    /// a `Float`; numbers too small for one become [`ZERO`](Float::ZERO).
+    ///
+    /// Outside a `const` it is plain arithmetic on whole numbers, done by your program.
+    /// `Float::from(2.5)` is the same.
     ///
     /// ```ignore
     /// const GRAVITY: Float = Float::new(9.81);
     /// ```
     ///
-    /// Panics if the number is too big; in a `const` that is an error when you build the
-    /// program.
+    /// Panics if the number is 1.7E38 or more (or less than -1.7E38), infinite or "not a
+    /// number"; in a `const`: doesn't compile.
     #[inline(always)]
     pub const fn new(value: f64) -> Float {
         let bits = value.to_bits();
@@ -176,6 +199,13 @@ impl Float {
     }
 
     /// Reads a number from text, such as `"3.5"`, `"-12"` or `"1E6"`. `None` if it isn't one.
+    ///
+    /// Allowed: spaces around it, a sign, digits with at most one point, and an exponent of
+    /// one or two digits behind `E` or `e`, with its own sign. `None` also for more than 30
+    /// characters, and for a number above 1.7E38. BASIC's own routine (FIN) reads the digits,
+    /// so the result is what BASIC would make of it.
+    ///
+    /// Panics only in the NMI case of [`Float`]'s "When something can't be calculated".
     ///
     /// ```ignore
     /// let mut buffer = [0; 12];
@@ -206,7 +236,9 @@ impl Float {
         basic(FIN, Float::ZERO, Float::ZERO).ok()
     }
 
-    /// The square root.
+    /// The square root, from BASIC's SQR: about 54,000 cycles.
+    ///
+    /// Panics if the number is negative.
     ///
     /// ```ignore
     /// println!("{}", Float::from(2).sqrt()); // 1.41421356
@@ -215,7 +247,14 @@ impl Float {
         calculate(SQR, self, Float::ZERO)
     }
 
-    /// This number to the power of `exponent`.
+    /// This number to the power of `exponent`, from BASIC's `↑`. `exponent` can be a `Float`
+    /// or any number that converts into one.
+    ///
+    /// BASIC works it out with a logarithm ([`ln`](Float::ln)) and [`exp`](Float::exp).
+    /// Anything to the power of 0 is 1, 0 to any other power is 0.
+    ///
+    /// Panics if this number is negative and `exponent` isn't a whole number, or if the result
+    /// is above 1.7E38.
     ///
     /// ```ignore
     /// let cube = Float::from(1.5).pow(3); // 3.375
@@ -224,7 +263,10 @@ impl Float {
         calculate(POWER, self, exponent.into())
     }
 
-    /// e (2.71828183) to the power of this number.
+    /// e (2.71828183) to the power of this number, from BASIC's EXP. The opposite of
+    /// [`ln`](Float::ln).
+    ///
+    /// Panics if the result is above 1.7E38: for numbers above about 88.
     ///
     /// ```ignore
     /// println!("{}", Float::ONE.exp());
@@ -233,7 +275,10 @@ impl Float {
         calculate(EXP, self, Float::ZERO)
     }
 
-    /// The natural logarithm (base e).
+    /// The natural logarithm (base e), from BASIC's LOG. The opposite of [`exp`](Float::exp).
+    /// For the logarithm to another base, divide: `x.ln() / Float::from(10).ln()`.
+    ///
+    /// Panics if the number is zero or negative.
     ///
     /// ```ignore
     /// // How many binary digits has a million?
@@ -243,7 +288,10 @@ impl Float {
         calculate(LOG, self, Float::ZERO)
     }
 
-    /// The sine of an angle in radians: a full turn is 2π.
+    /// The sine of an angle in radians: a full turn is 2π. From BASIC's SIN: about 30,000
+    /// cycles. For angles in degrees, multiply by `Float::PI / 180` first.
+    ///
+    /// For a sine wave in a game or demo, calculate a table with it once, at the start.
     ///
     /// ```ignore
     /// let degrees = 30;
@@ -253,7 +301,8 @@ impl Float {
         calculate(SIN, self, Float::ZERO)
     }
 
-    /// The cosine of an angle in radians.
+    /// The cosine of an angle in radians, from BASIC's COS: the sine of the angle plus π/2,
+    /// so it costs an addition more than [`sin`](Float::sin).
     ///
     /// ```ignore
     /// # let angle = Float::ZERO;
@@ -263,7 +312,11 @@ impl Float {
         calculate(COS, self, Float::ZERO)
     }
 
-    /// The tangent of an angle in radians.
+    /// The tangent of an angle in radians, from BASIC's TAN: the sine divided by the cosine,
+    /// about 54,000 cycles.
+    ///
+    /// Panics if the cosine comes out as 0, or the result is above 1.7E38. Both can happen only
+    /// very close to a quarter turn (π/2) and its odd multiples.
     ///
     /// ```ignore
     /// let slope = (Float::PI / 8).tan();
@@ -272,7 +325,8 @@ impl Float {
         calculate(TAN, self, Float::ZERO)
     }
 
-    /// The angle (in radians, from -π/2 to π/2) with this tangent.
+    /// The angle (in radians, from -π/2 to π/2) with this tangent, from BASIC's ATN: the
+    /// opposite of [`tan`](Float::tan). `Float::ONE.atan() * 4` is π.
     ///
     /// ```ignore
     /// println!("{}", Float::ONE.atan() * 4); // 3.14159265
@@ -281,7 +335,9 @@ impl Float {
         calculate(ATN, self, Float::ZERO)
     }
 
-    /// The next whole number below (or the number itself). BASIC's `INT`.
+    /// The next whole number below (or the number itself), still as a `Float`. BASIC's `INT`.
+    /// For negative numbers that is further from 0: -2.5 gives -3. [`to_i32`](Float::to_i32)
+    /// cuts the decimals off instead, and gives an `i32`.
     ///
     /// ```ignore
     /// assert_eq!(Float::from(-2.5).floor(), Float::from(-3));
@@ -290,7 +346,8 @@ impl Float {
         calculate(INT, self, Float::ZERO)
     }
 
-    /// The number without its sign.
+    /// The number without its sign. It clears one bit, without BASIC: fast, and in a `const`,
+    /// too.
     ///
     /// ```ignore
     /// assert_eq!(Float::from(-2.5).abs(), Float::from(2.5));
@@ -300,7 +357,7 @@ impl Float {
         Float([e, m & 0x7F, b, c, d])
     }
 
-    /// Below 0?
+    /// Below 0? It looks at one bit, without BASIC: fast, and in a `const`, too.
     ///
     /// ```ignore
     /// assert!(Float::from(-1).is_negative());
@@ -312,7 +369,10 @@ impl Float {
     /// The whole number without what is behind the point: 2.9 gives 2, -2.9 gives -2.
     /// Add 0.5 first to round a positive number.
     ///
-    /// Panics if it doesn't fit into an `i32` (about 2,000 million).
+    /// It shifts the bits of the `Float`, without BASIC: fast, and in a `const`, too.
+    ///
+    /// Panics if it doesn't fit: 2,147,483,648 or more, or -2,147,483,648 or less. In a
+    /// `const`: doesn't compile.
     ///
     /// ```ignore
     /// # let angle = Float::ZERO;
@@ -328,7 +388,9 @@ impl Float {
         if m & 0x80 != 0 { -n } else { n }
     }
 
-    /// As an `f32`, to calculate faster: about 7 digits instead of 9.
+    /// As an `f32`, to calculate faster: about 7 digits instead of 9, rounded. Without BASIC,
+    /// and in a `const`, too. Numbers below about 1.2E-38 become 0.0. `Float::from(x)` with an `f32`
+    /// goes back (`From<f32>`).
     ///
     /// ```ignore
     /// # let angle = Float::ONE;
@@ -405,7 +467,11 @@ impl From<u8> for Float {
     }
 }
 
-/// Panics if it is "infinite" or "not a number".
+/// Exactly the same number: a `Float` has more digits than an `f32`. Without BASIC, so it is
+/// fast. The tiniest `f32`s, below about 1.2E-38, become 0.
+///
+/// Panics if the `f32` is 1.7E38 or more (or -1.7E38 or less), infinite or "not a number":
+/// an `f32` goes up to 3.4E38, a `Float` only to 1.7E38.
 impl From<f32> for Float {
     fn from(value: f32) -> Float {
         let bits = value.to_bits();
@@ -476,7 +542,11 @@ impl Ord for Float {
 
 /// `{}`: as BASIC prints it, with up to 9 digits; from a thousand million on, and below 0.01,
 /// as `1.5E+20`. `{:.2}`: with two digits behind the point, rounded (if the number has
-/// 9 digits at most then).
+/// 9 digits at most then; otherwise as `{}`). Up to 9 digits behind the point. A width
+/// (`{:8}`) fills up with spaces in front.
+///
+/// Printing calls BASIC (FOUT), so it takes time, and panics in the NMI case of
+/// [`Float`]'s "When something can't be calculated".
 impl fmt::Display for Float {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut digits = [0u8; 20];

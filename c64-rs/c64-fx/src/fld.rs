@@ -19,9 +19,9 @@ const CRUNCH_LEAD: u8 = 8;
 /// memory: "Flexible Line Distance".
 ///
 /// The trick: the VIC begins a row where the lowest three bits of the line equal the vertical
-/// scrolling (`$D011`), and the entry changes the scrolling in every line of the gap, so that it never
-/// fits. A row that has begun before `line` is shown to its end; best let the gap begin with a row,
-/// at 51, 59, ... 243 (with the scrolling at 3). In the gap the VIC shows the background, and the
+/// scrolling (`$D011` bits 0 to 2, in lines 48 to 247), and the entry changes the scrolling in every
+/// line of the gap, so that it never fits. A row that has begun before `line` is shown to its end;
+/// best let the gap begin with a row, at 51, 59, ... 243 (with the scrolling at 3). In the gap the VIC shows the background, and the
 /// last byte of its memory (`$3FFF` in the first bank) as a pattern of black dots (a 0 there:
 /// [`clean_gaps`](crate::clean_gaps)); in bitmap mode black.
 ///
@@ -35,7 +35,14 @@ const CRUNCH_LEAD: u8 = 8;
 /// It costs the main program's time from line `line - 8` to the end of the gap. Unlike the other
 /// effects it needs no exact cycle: sprites may be anywhere, and the entry itself needs no
 /// [`irq::start_stable_timer`](c64_irq::start_stable_timer) (`copper::scroll_y` does, `Copper::start`
-/// starts it).
+/// starts it). The test `fx_fld` measured a gap of 150 lines from line 51: 483 per mille of an
+/// ordinary text screen's time left on PAL, 377 and 374 on the two NTSC machines.
+///
+/// Panics (in a `const`: doesn't compile) if `line` isn't 16 to 247 or `line + lines` is more than
+/// 248. A [`line_crunch`] can't come right after the gap, nor a gap right after a crunch: each
+/// entry's interrupt comes 8 lines before its line, while the one before still runs.
+///
+/// The article *FLD and line crunch* in the guide explains how the VIC begins a row, and both tricks.
 ///
 /// ```ignore
 /// # use c64::prelude::*;
@@ -75,9 +82,17 @@ pub const fn fld(line: u16, lines: u8) -> Raster {
 /// that.
 ///
 /// No sprites in the crunched lines and the line before them: they take the cycles the trick needs.
-/// It costs the main program's time from line `line - 8` to `line + rows`. Pictures in which the
-/// interrupt came too late (another one held it up) show without the crunch: [`line_crunch_late`]
-/// counts them.
+/// It costs the main program's time from line `line - 8` to `line + rows`. The write must land in
+/// one of 12 cycles at the beginning of each crunched line, so the entry waits with the timer and
+/// needs [`irq::start_stable_timer`](c64_irq::start_stable_timer) (`Copper::start` starts it); its loop
+/// takes exactly one line on PAL and on both NTSC machines, and the lines are the same on all three.
+/// Pictures in which the interrupt came too late (another one held it up) show without the crunch:
+/// [`line_crunch_late`] counts them.
+///
+/// Panics (in a `const`: doesn't compile) if `line` isn't 48 to 247, `rows` is 0, or `line + rows`
+/// is more than 248.
+///
+/// The article *FLD and line crunch* in the guide explains it, with the cycles measured one by one.
 ///
 /// ```ignore
 /// # use c64::prelude::*;

@@ -80,7 +80,9 @@ fn units(n: usize) -> Option<u16> {
 }
 
 impl Heap {
-    /// A heap without memory: every allocation fails until [`init`](Heap::init).
+    /// A heap without memory: every allocation fails until [`init`](Heap::init). A
+    /// `const fn`, for the `static` that `#[global_allocator]` needs; the heap itself is 4
+    /// bytes.
     ///
     /// ```ignore
     /// static HEAP: mem::Heap = mem::Heap::new(); // with #[global_allocator] above it
@@ -90,8 +92,12 @@ impl Heap {
         Heap { first: Cell::new(0), size: Cell::new(0) }
     }
 
-    /// Gives the heap its memory: once, before the first `Vec` or `Box`. Panics if it
-    /// has some already.
+    /// Gives the heap its memory: once, before the first `Vec` or `Box`. The block becomes
+    /// one big hole; a few bytes at its ends can be left out, because the heap works in
+    /// steps of 4 bytes from an address that is a multiple of 4.
+    ///
+    /// Panics if it has some already, or if the block is too small: it needs 4 bytes below
+    /// `$FFFC` that begin at a multiple of 4 (8 bytes below `$FFF8` are always enough).
     ///
     /// ```ignore
     /// static HEAP: mem::Heap = mem::Heap::new();
@@ -120,7 +126,8 @@ impl Heap {
         }
     }
 
-    /// Free bytes, in all holes.
+    /// Free bytes, in all holes together. A piece that big may still not fit:
+    /// [`largest`](Heap::largest) tells the biggest one. It walks through the list of holes.
     ///
     /// ```ignore
     /// static HEAP: mem::Heap = mem::Heap::new();
@@ -132,7 +139,9 @@ impl Heap {
         n
     }
 
-    /// Allocated bytes (rounded sizes).
+    /// Allocated bytes: the size of everything in use, each rounded up to a multiple of 4.
+    /// Back to 0 once every `Vec` and `Box` is gone. With [`free`](Heap::free) it adds up to
+    /// the size the heap got in [`init`](Heap::init).
     ///
     /// ```ignore
     /// static HEAP: mem::Heap = mem::Heap::new();
@@ -142,8 +151,9 @@ impl Heap {
         self.size.get() - self.free()
     }
 
-    /// The biggest piece you could get now. If it is much smaller than
-    /// [`free`](Heap::free), the heap has become many small holes.
+    /// The biggest piece you could get now, in bytes (with an alignment of more than 4, a
+    /// little less). If it is much smaller than [`free`](Heap::free), the heap has become
+    /// many small holes.
     ///
     /// ```ignore
     /// static HEAP: mem::Heap = mem::Heap::new();

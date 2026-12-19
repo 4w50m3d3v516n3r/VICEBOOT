@@ -33,7 +33,10 @@ const COLUMNS: usize = 40;
 /// again, so that no picture shows a half-drawn band. The example `dycp` does that on NTSC too, with a
 /// gentle wave (a few lines from picture to picture): the test `fx_dycp` checks its schedule on all
 /// three machines. Not for an interrupt while the main program draws: the routine writes into its own
-/// code.
+/// code. The `Dycp` itself is 50 bytes. Letters that bend with every column of dots:
+/// [`SineScroller`](crate::SineScroller).
+///
+/// The article *DYCP* in the guide explains it, and how the example learned its schedule.
 ///
 /// ```ignore
 /// # use c64::prelude::*;
@@ -65,7 +68,10 @@ impl Dycp {
     /// A band of `rows` rows (2 to 6) drawn into the character set at `chars`, with the characters of
     /// the font at `font`. The heights go from 0 to [`lowest`](Dycp::lowest), `8 × rows − 8` lines.
     ///
-    /// Panics if `rows` isn't 2 to 6, or if `font` doesn't begin at a multiple of 256.
+    /// `new` writes nothing: [`show`](Dycp::show) prepares the band.
+    ///
+    /// Panics (in a `const`: doesn't compile) if `rows` isn't 2 to 6, or if `font` doesn't begin at a
+    /// multiple of 256 or is 0.
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -100,7 +106,10 @@ impl Dycp {
     /// Clears the band's character set and writes its codes into rows `row` to `row + rows − 1` of
     /// the screen at `screen`: all characters stand at height 0, and they are empty.
     ///
-    /// Panics if the character set or the screen's rows would lie in the program (`mem::check_target`).
+    /// Call it once, before the first [`draw`](Dycp::draw), and again when the band moves to other rows.
+    ///
+    /// Panics if the band would end below row 24, or if the character set or the screen's rows would
+    /// lie in the program or its stack (`mem::check_target`).
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -127,7 +136,9 @@ impl Dycp {
     }
 
     /// Draws the 40 characters of `text` (screen codes) at their `heights` (lines below the band's
-    /// top, 0 to [`lowest`](Dycp::lowest)): each one where its height says, the old places cleared.
+    /// top, 0 to [`lowest`](Dycp::lowest); higher ones count as `lowest`): each one where its height
+    /// says, the old places cleared. 8,952 to 13,952 cycles (see [`Dycp`]): call it when the beam has
+    /// left the band. [`sample`](crate::sample) makes the heights from a wave.
     ///
     /// ```ignore
     /// # use c64::prelude::*;

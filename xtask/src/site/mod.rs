@@ -19,6 +19,7 @@ pub mod diagrams;
 pub mod highlight;
 pub mod layout;
 pub mod markdown;
+pub mod tools;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -249,6 +250,9 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
         let stem = e.file_stem().unwrap().to_string_lossy().into_owned();
         sources.pages.insert(e.strip_prefix(root()).unwrap().to_path_buf(), format!("@/effects/{stem}.html"));
     }
+    for t in tools::NAMES {
+        sources.pages.insert(PathBuf::from(format!("docs/sdk/en/tools/{t}.md")), format!("@/tools/{t}.html"));
+    }
     for (n, src) in &examples {
         sources.pages.insert(src.strip_prefix(root()).unwrap().to_path_buf(), format!("@/examples/{n}.html"));
     }
@@ -270,6 +274,11 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
             let stem = e.file_stem().unwrap().to_string_lossy().into_owned();
             let rel = e.strip_prefix(root()).unwrap().to_path_buf();
             pages.push(markdown_page(&sources, lang, &format!("effects/{stem}.html"), &rel, "effect", &mut problems)?);
+        }
+        // The pages to try things out.
+        for t in tools::NAMES {
+            let src = PathBuf::from(format!("docs/sdk/en/tools/{t}.md"));
+            pages.push(markdown_page(&sources, lang, &format!("tools/{t}.html"), &src, "tool", &mut problems)?);
         }
         // The examples.
         let mut cards = String::new();
@@ -340,9 +349,16 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
                 write(&out.join("pictures/doc").join(e.file_name()), &bytes)?;
             }
             for e in std::fs::read_dir(root().join("docs/sdk/assets")).map_err(|e| format!("docs/sdk/assets: {e}"))?.flatten() {
+                // The tests of the tools' logic stay behind (case c64rs-site-js).
+                if e.file_name().to_string_lossy().ends_with(".test.js") {
+                    continue;
+                }
                 let bytes = std::fs::read(e.path()).map_err(|x| x.to_string())?;
                 write(&out.join("assets").join(e.file_name()), &bytes)?;
             }
+            // The machine's data for the tools, from the SDK's sources.
+            let registers = tools::registers(&root().join("c64-rs/c64-sys/src"))?;
+            write(&out.join("assets/c64data.js"), tools::data_js(&registers).as_bytes())?;
             write(&out.join("index.html"), ENTRANCE.as_bytes())?;
             problems.extend(check::check(out));
             return Ok(Report { pages: count, entries: entries.len(), german_entries: texts_de.len(), german_stale, pictures, problems });
@@ -488,6 +504,11 @@ fn navigation(lang: Lang, pages: &[Page], api: &api::Api) -> String {
         }
     }
     n.push_str("</ul></div>\n");
+    n.push_str(&format!("<div class=\"nav-group\"><div class=\"nav-title\">{}</div><ul>", lang.t("tools")));
+    for p in pages.iter().filter(|p| p.kind == "tool") {
+        n.push_str(&format!("<li><a href=\"@/{}\">{}</a></li>", p.url, escape(&p.title)));
+    }
+    n.push_str("</ul></div>\n");
     n.push_str(&format!("<div class=\"nav-group\"><div class=\"nav-title\"><a href=\"@/examples/index.html\">{}</a></div></div>\n", lang.t("examples")));
     n.push_str(&format!("<details class=\"nav-group\"><summary class=\"nav-title\">{}</summary><ul>", lang.t("effects")));
     for p in pages.iter().filter(|p| p.kind == "effect") {
@@ -520,7 +541,7 @@ fn search_index(pages: &[Page]) -> String {
     }
     // The words of the guide's pages, so that the search finds text, not only names.
     let mut texts = Vec::new();
-    for p in pages.iter().filter(|p| matches!(p.kind.as_str(), "guide" | "effect" | "example")) {
+    for p in pages.iter().filter(|p| matches!(p.kind.as_str(), "guide" | "effect" | "example" | "tool")) {
         let words: String = p.text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         texts.push(serde_json::json!([p.url, words]));
     }

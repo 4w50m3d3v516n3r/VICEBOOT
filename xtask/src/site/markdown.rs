@@ -334,6 +334,12 @@ impl Renderer<'_, '_> {
             let alone = text.strip_prefix("![").and_then(|r| r.split_once("](")).filter(|(alt, rest)| {
                 rest.ends_with(')') && !rest.starts_with("diagram:") && !alt.is_empty() && !rest.contains(char::is_whitespace)
             });
+            if text.starts_with("![") && text.contains("](tool:") && text.ends_with(')') {
+                // A tool is a block of its own.
+                html.push_str(&self.inline(&text));
+                html.push('\n');
+                continue;
+            }
             if let Some((alt, _)) = alone {
                 let img = self.inline(&text);
                 let moving = if img.contains("/pictures/anim/") { " moving" } else { "" };
@@ -497,6 +503,13 @@ impl Renderer<'_, '_> {
             }
             return target.to_string();
         }
+        // A page to try things out (`tools.rs`, `assets/tools.js`).
+        if let Some(name) = target.strip_prefix("tool:") {
+            if !super::tools::NAMES.contains(&name) {
+                self.out.errors.push(format!("no such tool: `{name}` (there are: {})", super::tools::NAMES.join(", ")));
+            }
+            return target.to_string();
+        }
         match (self.cx.link)(target) {
             Some(u) => u,
             None => {
@@ -652,6 +665,10 @@ impl Renderer<'_, '_> {
             if let Some(name) = href.strip_prefix("diagram:") {
                 // The frame puts the drawing in, in the page's language (`layout::frame`).
                 return format!("<span class=\"dg-figure\" role=\"figure\"><!--diagram:{name}--><span class=\"dg-caption\">{}</span></span>", escape(&alt));
+            }
+            if let Some(name) = href.strip_prefix("tool:") {
+                // tools.js builds it; without scripts the caption says what would be there.
+                return format!("<div class=\"tool\" data-tool=\"{name}\" role=\"region\" aria-label=\"{0}\"><noscript>{0}</noscript></div>", escape(&alt));
             }
             // An animation or a picture: both are <img>; the page's script pauses animations on request.
             return format!("<img src=\"{}\" alt=\"{}\"{title} loading=\"lazy\">", escape(href), escape(&alt));
@@ -882,6 +899,14 @@ mod tests {
         // Beside text, or without a text of its own, it stays in its paragraph.
         let r = render("See ![x](a.png) here\n\n![](a.png)\n", &Context { link: &link, code: &code, shift: 0, id_prefix: "" });
         assert_eq!(r.html, "<p>See <img src=\"a.png\" alt=\"x\" loading=\"lazy\"> here</p>\n<p><img src=\"a.png\" alt=\"\" loading=\"lazy\"></p>\n");
+    }
+
+    #[test]
+    fn tools() {
+        let r = md("![The sprite editor](tool:sprite-editor)\n");
+        assert_eq!(r.html, "<div class=\"tool\" data-tool=\"sprite-editor\" role=\"region\" aria-label=\"The sprite editor\"><noscript>The sprite editor</noscript></div>\n");
+        assert!(r.errors.is_empty());
+        assert_eq!(md("![x](tool:nothing)\n").errors.len(), 1);
     }
 
     #[test]

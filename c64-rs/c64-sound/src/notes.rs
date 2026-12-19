@@ -9,7 +9,12 @@ const BEAT: u16 = 12;
 
 /// A tone, by its name: a letter, `#` or `b` if you like, and the octave from 0 (low) to 7 (high).
 ///
-/// `A4` is the tone of a tuning fork, `C4` the C in the middle of a piano.
+/// `A4` is the tone of a tuning fork, `C4` the C in the middle of a piano. Each octave begins with C, so `B3` is
+/// right below `C4`. There are 95 tones, from `C0` to `A#7`.
+///
+/// The SID doesn't know names: it plays a frequency, a 16-bit number in two registers of each voice. The player
+/// has a table with that number for each tone, one for PAL and one for NTSC, whose SID runs 4 % faster: so a
+/// note sounds the same on every C64. Notes can be compared: a higher tone is the larger one.
 ///
 /// ```ignore
 /// const C: Note = Note::new("C4");
@@ -26,9 +31,13 @@ pub struct Note(pub(crate) u8);
 pub(crate) const TONES: usize = 95;
 
 impl Note {
-    /// The tone with this name, from `C0` to `A#7`: the SID can't go higher.
+    /// The tone with this name, from `C0` to `A#7`: the SID can't go higher. Upper and lower case letters are
+    /// the same: `c4` is `C4`.
     ///
-    /// Panics (in a `const`: doesn't compile) if there is no such tone.
+    /// Write it into a `const`, and the compiler reads the name: then it costs nothing when the program runs, and a
+    /// wrong name is found at once.
+    ///
+    /// Panics (in a `const`: doesn't compile) if there is no such tone, or if there is more than the name.
     ///
     /// ```ignore
     /// const A: Note = Note::new("A4");
@@ -44,7 +53,7 @@ impl Note {
     /// The tone this many keys of a piano higher (black ones count, too), or lower with a negative number. 12 are
     /// an octave.
     ///
-    /// Panics below `C0` and above `A#7`.
+    /// Panics (in a `const`: doesn't compile) below `C0` and above `A#7`.
     ///
     /// ```ignore
     /// // A chord: three tones at the same time.
@@ -90,7 +99,8 @@ const fn read_note(s: &[u8], mut i: usize) -> (u8, usize) {
     (n as u8, i + 1)
 }
 
-/// One note or pause of a [`Part`]. You get them from [`notes!`](crate::notes!).
+/// One note or pause of a [`Part`], with its length: two bytes in the program. You get them from
+/// [`notes!`](crate::notes!), which reads them from a text; there is no other way to make one.
 ///
 /// ```ignore
 /// static THREE: &[sound::Step] = notes!("C4 E4 G4");
@@ -115,8 +125,8 @@ pub struct Step {
 /// static MELODY: Part = Part::new(Instrument::PIANO, notes!("E4 E4 F4 G4 | G4:3/2 F4:1/2 E4 | - G4:2"));
 /// ```
 ///
-/// The compiler reads the text. With a mistake in it the program doesn't compile, and in the
-/// program each note needs only two bytes.
+/// The compiler reads the text. With a mistake in it the program doesn't compile, and the message
+/// says what is wrong. In the program each note needs only two bytes, a [`Step`](crate::Step).
 #[macro_export]
 macro_rules! notes {
     ($text:expr) => {{
@@ -146,6 +156,8 @@ pub const fn count_notes(text: &str) -> usize {
 }
 
 /// For [`notes!`].
+///
+/// Panics (in a `const`: doesn't compile) if the text has a mistake, or if `N` is less than the number of notes.
 #[doc(hidden)]
 pub const fn parse_notes<const N: usize>(text: &str) -> [Step; N] {
     let s = text.as_bytes();
@@ -196,6 +208,9 @@ const fn read_number(s: &[u8], mut i: usize) -> (u16, usize) {
 
 /// The shape of a tone: what makes a flute sound different from a trumpet.
 ///
+/// Each voice of the SID makes one of four waves; its control register (`$D404` for voice 1) has a bit for each.
+/// [`Instrument::new`] takes one.
+///
 /// ```ignore
 /// let soft = Instrument::new(Wave::Triangle); // like a flute
 /// let sharp = Instrument::new(Wave::Sawtooth); // like a trumpet or a violin
@@ -204,17 +219,22 @@ const fn read_number(s: &[u8], mut i: usize) -> (u16, usize) {
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Wave {
-    /// Soft and round.
+    /// Soft and round: flutes, whistles, bells. Bit 4 (`$10`) of the control register.
     Triangle,
-    /// Bright and sharp.
+    /// Bright and sharp: brass, strings, a bass that cuts through. Bit 5 (`$20`).
     Sawtooth,
-    /// From hollow to thin, see [`Instrument::pulse_width`].
+    /// From hollow to thin, see [`Instrument::pulse_width`]: organs, clarinets, the typical C64 lead. Bit 6 (`$40`).
     Pulse,
-    /// No tone but a hiss. High notes hiss brightly, low ones rumble.
+    /// No tone but a hiss. High notes hiss brightly, low ones rumble: drums, wind, explosions. Bit 7 (`$80`).
     Noise,
 }
 
-/// What a note sounds like: a [`Wave`], and how its loudness changes.
+/// What a note sounds like: a [`Wave`], and how its loudness changes (its "envelope", see
+/// [`envelope`](Self::envelope)).
+///
+/// It is what the SID needs for a voice besides the tone: the wave, the pulse width and the four numbers of the
+/// envelope. The player writes them into the voice's registers when a note begins. An instrument is 5 bytes,
+/// made by the compiler in a `const`.
 ///
 /// Take one of the ready-made ones, or make your own:
 ///
@@ -235,11 +255,15 @@ pub struct Instrument {
 impl Instrument {
     /// Struck strings: loud at once, then it fades.
     ///
+    /// `Wave::Pulse`, pulse width 1,000, envelope 0, 9, 3, 8.
+    ///
     /// ```ignore
     /// sound::start_note(Voice::V1, Instrument::PIANO, Note::new("C4"));
     /// ```
     pub const PIANO: Instrument = Instrument::new(Wave::Pulse).pulse_width(1000).envelope(0, 9, 3, 8);
     /// As loud at the end as at the beginning.
+    ///
+    /// `Wave::Pulse`, envelope 2, 0, 15, 5.
     ///
     /// ```ignore
     /// sound::start_note(Voice::V1, Instrument::ORGAN, Note::new("C4"));
@@ -247,11 +271,15 @@ impl Instrument {
     pub const ORGAN: Instrument = Instrument::new(Wave::Pulse).envelope(2, 0, 15, 5);
     /// Soft, with a little breath at the beginning.
     ///
+    /// `Wave::Triangle`, envelope 4, 6, 12, 6.
+    ///
     /// ```ignore
     /// sound::start_note(Voice::V1, Instrument::FLUTE, Note::new("C5"));
     /// ```
     pub const FLUTE: Instrument = Instrument::new(Wave::Triangle).envelope(4, 6, 12, 6);
     /// Swells slowly: for long notes.
+    ///
+    /// `Wave::Sawtooth`, envelope 8, 8, 10, 9.
     ///
     /// ```ignore
     /// sound::start_note(Voice::V1, Instrument::STRINGS, Note::new("G3"));
@@ -259,11 +287,15 @@ impl Instrument {
     pub const STRINGS: Instrument = Instrument::new(Wave::Sawtooth).envelope(8, 8, 10, 9);
     /// Plucked and full: for the lowest part, octaves 1 and 2.
     ///
+    /// `Wave::Sawtooth`, envelope 0, 9, 5, 5.
+    ///
     /// ```ignore
     /// sound::start_note(Voice::V1, Instrument::BASS, Note::new("C2"));
     /// ```
     pub const BASS: Instrument = Instrument::new(Wave::Sawtooth).envelope(0, 9, 5, 5);
     /// A bell: it rings on for a long time.
+    ///
+    /// `Wave::Triangle`, envelope 0, 11, 0, 11.
     ///
     /// ```ignore
     /// sound::start_note(Voice::V1, Instrument::BELL, Note::new("C6"));
@@ -271,13 +303,15 @@ impl Instrument {
     pub const BELL: Instrument = Instrument::new(Wave::Triangle).envelope(0, 11, 0, 11);
     /// A short noise. Around `C4` it is a drum, around `A6` a cymbal.
     ///
+    /// `Wave::Noise`, envelope 0, 6, 0, 6.
+    ///
     /// ```ignore
     /// static DRUMS: Part = Part::new(Instrument::DRUM, notes!("C4 A6:1/2 A6:1/2 E5"));
     /// ```
     pub const DRUM: Instrument = Instrument::new(Wave::Noise).envelope(0, 6, 0, 6);
 
     /// An instrument with this wave. It begins at once, stays loud, and ends softly; [`envelope`](Self::envelope)
-    /// changes that.
+    /// changes that. (Its envelope is 0, 0, 15, 5, and a pulse wave has the width 2,048.)
     ///
     /// ```ignore
     /// const WHISTLE: Instrument = Instrument::new(Wave::Triangle);
@@ -292,12 +326,21 @@ impl Instrument {
         Instrument { control: control.bits(), attack_decay: 0, sustain_release: 0xF5, width: 2048 }
     }
 
-    /// How the loudness changes. Four numbers from 0 to 15:
+    /// How the loudness changes, the "envelope". Four numbers from 0 to 15:
     ///
     /// - `attack`: how long it takes to full loudness: 0 at once, 8 a tenth of a second, 15 eight seconds;
     /// - `decay`: how long it then falls: 0 at once, 9 three quarters of a second, 15 24 seconds;
     /// - `sustain`: down to this loudness, 0 (silent) to 15 (full). There it stays until the note ends;
-    /// - `release`: how long it then rings on, like `decay`, but four seconds at most.
+    /// - `release`: how long it then rings on, like `decay`, but four seconds at most: the player frees the voice
+    ///   after 255 sixtieths of a second.
+    ///
+    /// The SID's envelope generator does this by itself, in each voice; these numbers go into its registers
+    /// `$D405` and `$D406` (voice 1). The times, from the SID's data sheet:
+    ///
+    /// | Number | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 |
+    /// |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+    /// | attack | 2 ms | 8 ms | 16 ms | 24 ms | 38 ms | 56 ms | 68 ms | 80 ms | 100 ms | 250 ms | 500 ms | 800 ms | 1 s | 3 s | 5 s | 8 s |
+    /// | decay, release | 6 ms | 24 ms | 48 ms | 72 ms | 114 ms | 168 ms | 204 ms | 240 ms | 300 ms | 750 ms | 1.5 s | 2.4 s | 3 s | 9 s | 15 s | 24 s |
     ///
     /// Panics (in a `const`: doesn't compile) above 15.
     ///
@@ -315,6 +358,9 @@ impl Instrument {
     /// For [`Wave::Pulse`]: 2048 sounds full and hollow (this is what you get without it), and the farther
     /// away from it, the thinner, like a reed. The other waves don't change.
     ///
+    /// The pulse wave is high for `width` 4096ths of each wave and low for the rest: 2048 is a square wave. The
+    /// number goes into the voice's 12-bit pulse width registers (`$D402` and `$D403` for voice 1).
+    ///
     /// Panics (in a `const`: doesn't compile) if it isn't 1 to 4095.
     ///
     /// ```ignore
@@ -327,11 +373,12 @@ impl Instrument {
     }
 }
 
-/// A sound effect for [`play`](crate::play).
+/// A sound effect for [`play`](crate::play): one note, or two after each other, on an [`Instrument`], for a fixed
+/// time, and if you like with a tone that rises or falls.
 ///
-/// Ready-made ones are [`COIN`](Self::COIN), [`JUMP`](Self::JUMP), [`LASER`](Self::LASER),
-/// [`EXPLOSION`](Self::EXPLOSION), [`HIT`](Self::HIT), [`BEEP`](Self::BEEP) and [`WRONG`](Self::WRONG). Your own
-/// begins with [`new`](Self::new):
+/// The compiler makes it in a `const`; it is 11 bytes. Ready-made ones are [`COIN`](Self::COIN),
+/// [`JUMP`](Self::JUMP), [`LASER`](Self::LASER), [`EXPLOSION`](Self::EXPLOSION), [`HIT`](Self::HIT),
+/// [`BEEP`](Self::BEEP) and [`WRONG`](Self::WRONG). Your own begins with [`new`](Self::new):
 ///
 /// ```ignore
 /// // A falling tone, as if something fell down a well.
@@ -354,11 +401,15 @@ pub struct Effect {
 impl Effect {
     /// Two bright tones: something has been found.
     ///
+    /// `B5` for 5/60 of a second, then `E6` for 12/60, on a pulse wave.
+    ///
     /// ```ignore
     /// sound::play(Effect::COIN);
     /// ```
     pub const COIN: Effect = Effect::new(Instrument::new(Wave::Pulse).envelope(0, 9, 4, 8), Note::new("B5"), 5).then(Note::new("E6"), 12);
     /// A tone that rises quickly.
+    ///
+    /// From `C4`, rising by 350 in each 60th of a second, for 14/60.
     ///
     /// ```ignore
     /// sound::play(Effect::JUMP);
@@ -366,11 +417,15 @@ impl Effect {
     pub const JUMP: Effect = Effect::new(Instrument::new(Wave::Pulse).envelope(0, 0, 15, 4), Note::new("C4"), 14).slide(350);
     /// A bright tone that falls quickly.
     ///
+    /// From `G#7`, falling by 3,800 in each 60th of a second, for 14/60.
+    ///
     /// ```ignore
     /// sound::play(Effect::LASER);
     /// ```
     pub const LASER: Effect = Effect::new(Instrument::new(Wave::Sawtooth).envelope(0, 0, 15, 3), Note::new("G#7"), 14).slide(-3800);
     /// A crash that rolls away.
+    ///
+    /// Noise from `F5`, falling slowly, for 1 1/2 seconds, and it rings on.
     ///
     /// ```ignore
     /// sound::play(Effect::EXPLOSION);
@@ -378,11 +433,15 @@ impl Effect {
     pub const EXPLOSION: Effect = Effect::new(Instrument::new(Wave::Noise).envelope(0, 11, 0, 11), Note::new("F5"), 90).slide(-120);
     /// Short and dull: something hits something.
     ///
+    /// Noise from `A4`, falling, for 8/60 of a second.
+    ///
     /// ```ignore
     /// sound::play(Effect::HIT);
     /// ```
     pub const HIT: Effect = Effect::new(Instrument::new(Wave::Noise).envelope(0, 5, 0, 5), Note::new("A4"), 8).slide(-400);
     /// A short clear tone, for a menu or a key.
+    ///
+    /// `A5` on a triangle wave, for 6/60 of a second.
     ///
     /// ```ignore
     /// sound::play(Effect::BEEP);
@@ -390,13 +449,17 @@ impl Effect {
     pub const BEEP: Effect = Effect::new(Instrument::new(Wave::Triangle), Note::new("A5"), 6);
     /// Two low, rough tones: that was wrong.
     ///
+    /// `E3` for 10/60 of a second, then `C3` for 20/60, on a sawtooth wave.
+    ///
     /// ```ignore
     /// sound::play(Effect::WRONG);
     /// ```
     pub const WRONG: Effect = Effect::new(Instrument::new(Wave::Sawtooth).envelope(0, 0, 15, 4), Note::new("E3"), 10).then(Note::new("C3"), 20);
 
-    /// This note on this instrument, for so many 60ths of a second (1 to 255). Then it rings on, if the
-    /// instrument does.
+    /// This note on this instrument, for so many 60ths of a second (1 to 255; 60 is a second, on PAL and NTSC
+    /// alike). Then the note ends and rings on as long as the instrument's release says.
+    ///
+    /// [`then`](Self::then) adds a second note, [`slide`](Self::slide) lets the tone rise or fall.
     ///
     /// Panics (in a `const`: doesn't compile) with 0.
     ///
@@ -409,7 +472,9 @@ impl Effect {
         Effect { instrument, note: note.0, ticks, then_note: 0, then_ticks: 0, slide: 0 }
     }
 
-    /// Then a second note, for so many 60ths of a second (1 to 255).
+    /// Then a second note, for so many 60ths of a second (1 to 255), right after the first one and on the same
+    /// voice. After it the note ends and rings on, as in [`new`](Self::new). A [`slide`](Self::slide) goes on in
+    /// the second note, from its own tone.
     ///
     /// Panics (in a `const`: doesn't compile) with 0.
     ///
@@ -426,6 +491,10 @@ impl Effect {
 
     /// The tone rises while it sounds, or falls with a negative number. 60 times per second this is added to the
     /// SID's number for the tone: 100 is slow, 1000 fast. (`A4` has the number 7493 on PAL, `A5` twice as much.)
+    /// The tone stops at the highest and the lowest one the SID has.
+    ///
+    /// On an NTSC C64 the numbers for the same tone are about 4 % smaller (`A4` has 7218), so the same slide is a
+    /// little faster there.
     ///
     /// ```ignore
     /// const SIREN: Effect = Effect::new(Instrument::ORGAN, Note::new("A4"), 60).slide(120);
@@ -437,7 +506,10 @@ impl Effect {
     }
 }
 
-/// One voice of a [`Tune`]: an instrument and its notes.
+/// One voice of a [`Tune`]: an instrument and its notes, from [`notes!`](crate::notes!).
+///
+/// The first part of a tune plays on voice 1 of the SID, the second on voice 2, the third on voice 3. A part
+/// takes 11 bytes, and its notes two bytes each.
 ///
 /// ```ignore
 /// static TUNE: Tune = Tune::new(120, &[
@@ -458,7 +530,7 @@ pub struct Part {
 
 impl Part {
     /// These notes on this instrument. If other parts of the tune are longer, this one begins again: a
-    /// rhythm needs to be written down only once.
+    /// rhythm needs to be written down only once. The tune's length is that of its longest part.
     ///
     /// Panics (in a `static`: doesn't compile) without notes, and above 5461 beats.
     ///
@@ -479,7 +551,12 @@ impl Part {
     }
 }
 
-/// Music for [`play_tune`](crate::play_tune): one to three [`Part`]s that play together.
+/// Music for [`play_tune`](crate::play_tune): one to three [`Part`]s that play together, at a speed in beats per
+/// minute.
+///
+/// Everything is made by the compiler in a `static`; when the program runs, the player reads the notes from
+/// there, 60 times per second. A tune has the same speed on PAL and NTSC. Use a [`SidTune`](crate::SidTune) for
+/// music from a music program instead.
 ///
 /// ```ignore
 /// static TUNE: Tune = Tune::new(140, &[Part::new(Instrument::PIANO, notes!("C5 A4 F4 A4 | C5 A4 F4:2"))]);
@@ -527,7 +604,8 @@ impl Tune {
         Tune { speed: beats_per_minute * BEAT, length, once: false, count: parts.len() as u8, parts: parts.as_ptr() }
     }
 
-    /// The tune plays only once.
+    /// The tune plays only once, and then stops by itself: for a fanfare or a jingle. Afterwards
+    /// [`is_tune_playing`](crate::is_tune_playing) says `false`.
     ///
     /// ```ignore
     /// static FANFARE: Tune = Tune::new(160, &[Part::new(Instrument::ORGAN, notes!("G4:1/2 G4:1/2 G4:1/2 C5:2"))]).once();

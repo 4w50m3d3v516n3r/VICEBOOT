@@ -35,6 +35,15 @@
 //! Only for test programs: this crate has its own answer to errors, and so has
 //! `c64::main!`. Both together don't work.
 //!
+//! | You want to | Use |
+//! |---|---|
+//! | name the tests of a file | [`tests!`], or [`tests_small!`] when memory is short |
+//! | write into the output of `cargo c64 test` | [`log!`], [`Log`] |
+//! | check what the program wrote into the SID | [`expect_sid_writes`] |
+//! | check a file on the disk | [`expect_file`], [`expect_no_file`] |
+//! | wait a few pictures, without interrupts | [`wait_frames`] |
+//! | end the program early | [`exit`] |
+//!
 //! # How the result gets to the PC
 //!
 //! Through two devices that VICE can plug into the C64:
@@ -61,7 +70,10 @@ const NO_REGISTER: *mut u8 = 0xD41F as *mut u8;
 const SCREEN: *mut u8 = 0x0400 as *mut u8;
 
 /// One test: its name (for the log) and its function. A test fails by
-/// panicking (`assert!`, `assert_eq!`, `panic!`).
+/// panicking (`assert!`, `assert_eq!`, `panic!`), and passes by returning.
+///
+/// [`tests!`] and [`tests_small!`] make these for you, from the names of the functions. You need the type
+/// only to call [`run`] yourself.
 ///
 /// ```ignore
 /// use c64_test::Test;
@@ -83,7 +95,13 @@ pub struct Test {
 /// The running test: its number (from 1; 0 = none) and name.
 static mut CURRENT: (u8, &str) = (0, "");
 
-/// Ends the program: VICE exits with `code` (needs `-debugcart`).
+/// Ends the program: VICE exits with `code` (needs `-debugcart`). 0 means "all passed" to `cargo c64 test`, any
+/// other number that something failed.
+///
+/// It writes `code` to `$D7FF`, the register of VICE's debug cartridge. On a C64 without that cartridge the write
+/// changes nothing, and the program stays in an endless loop: with `cargo c64 test --target`, the runner stops the
+/// C64 in this function and reads the code there. [`run`] calls it after the last test, and so does a test that
+/// fails.
 ///
 /// ```ignore
 /// // Leave out the other tests.
@@ -101,6 +119,11 @@ pub fn exit(code: u8) -> ! {
 
 /// The log: bytes for `$D41F`, which VICE writes into its record of the SID.
 ///
+/// The SID's registers end at `$D41C`; at `$D41F` there is nothing, so a write there makes no sound and changes
+/// nothing, but VICE's record (`-sounddev dump`) has it, and the runner of `cargo c64 test` reads the bytes back out
+/// of it. [`log!`] writes here, too. `Log` is a [`core::fmt::Write`], for functions that want somewhere to write
+/// text to.
+///
 /// ```ignore
 /// use core::fmt::Write;
 /// // For functions that want to write somewhere: the memory's report goes to the log.
@@ -110,7 +133,8 @@ pub fn exit(code: u8) -> ! {
 pub struct Log;
 
 impl Log {
-    /// Writes a single byte.
+    /// Writes a single byte: one write to `$D41F`. The runner shows the bytes as text, so write ASCII and end a line
+    /// with `b'\n'`.
     ///
     /// ```ignore
     /// for b in b"fast, without format strings\n" {
@@ -122,8 +146,8 @@ impl Log {
         unsafe { write_volatile(NO_REGISTER, b) };
     }
 
-    /// Writes a number. `log!("{}", n)` does the same, but this one doesn't need Rust's formatting, which takes 9 KB: for
-    /// [`tests_small!`].
+    /// Writes a number in decimal digits, without spaces or zeros in front: 0 to 65,535. `log!("{}", n)` does the same,
+    /// but this one doesn't need Rust's formatting, which takes 9 KB: for [`tests_small!`].
     ///
     /// ```ignore
     /// c64_test::log!("bytes free: ");
@@ -160,7 +184,11 @@ impl Write for Log {
     }
 }
 
-/// Writes into the output of `cargo c64 test`, like `print!`: end a line with `\n`.
+/// Writes into the output of `cargo c64 test`, like `print!`: end a line with `\n`. Nothing appears on the C64's
+/// screen; the bytes go to [`Log`].
+///
+/// Fixed text without `{}` is written as it is. With values, Rust's formatting does the work, which makes the program
+/// about 9 KB bigger: in programs of [`tests_small!`], use fixed texts and [`Log::number`].
 ///
 /// ```ignore
 /// let speed = 3;
@@ -196,6 +224,9 @@ fn log_formatted(a: fmt::Arguments) {
 /// only way to see what reached them. Call it right before the writes.
 /// It takes its time, about 9 ms per value: if something plays in the background, it goes on meanwhile.
 ///
+/// It writes the expected list into the [`Log`] (a line `expect-sid: 24=15`); the runner then looks for these writes
+/// in the record. If they aren't there, the test program fails, even though the C64 said that every test passed.
+///
 /// ```ignore
 /// fn sets_the_volume() {
 ///     // $D400 + $18 = $D418 is the volume.
@@ -214,6 +245,12 @@ pub fn expect_sid_writes(writes: &[(u8, u8)]) {
 /// Asks the runner to check, after the program ended, that this file is on the disk in
 /// `drive` (8 in your projects; the SDK's own tests have more): name as it is on the disk (PETSCII),
 /// type byte ($81 SEQ, $82 PRG), contents.
+///
+/// The runner reads the disk image on the PC, after the program has ended: what the C64 believes about its own files
+/// doesn't count. The contents must be the same, byte for byte, and as long; a PRG file's begin with its two bytes
+/// of address. A difference fails the test program, even though the C64 said that every test passed. The list goes
+/// into the [`Log`] as hexadecimal digits: 2 bytes of log for each byte of contents. [`expect_no_file`] checks the
+/// opposite.
 ///
 /// ```ignore
 /// fn saves_the_score() {
@@ -234,7 +271,9 @@ pub fn expect_file(drive: u8, name: &str, kind: u8, data: impl Iterator<Item = u
     log!("\n");
 }
 
-/// The opposite: there must be no file with this name.
+/// The opposite of [`expect_file`]: after the program has ended, there must be no file with this name on the disk in
+/// `drive`. The name as it is on the disk (PETSCII: small letters have the codes of capitals). Checked by the runner on
+/// the PC, like `expect_file`.
 ///
 /// ```ignore
 /// fn deletes_the_score() {
@@ -261,8 +300,16 @@ fn hex(b: u8) {
 #[doc(hidden)]
 pub const SMALL: bool = cfg!(c64_small);
 
-/// Busy-waits `n` PAL frames, measured by the raster line passing 0
-/// (no dependency on interrupts or timers).
+/// Waits until the raster beam has begun a new picture `n` times: about `n` fiftieths of a second on PAL, sixtieths
+/// on NTSC.
+///
+/// It reads the raster line's highest bit (bit 7 of `$D011`, set from line 256 on) again and again, and counts each
+/// time the beam goes back from the bottom to line 0. So it needs no interrupts and no timers, and works where they
+/// are switched off or are what the test is about. The first wait ends at the next line 0, which can be close: the
+/// whole wait is between `n - 1` and `n` pictures. `wait_frames(0)` returns at once.
+///
+/// Use it in tests; in programs, `c64::vic::wait_frames` returns below the screen instead, where changes don't
+/// flicker.
 ///
 /// ```ignore
 /// fn the_clock_runs() {
@@ -333,6 +380,14 @@ const PAINT: u8 = 0xA5;
 /// Runs `tests` in order and ends the program: exit code 0 if all pass.
 /// `suite` names the program in the log.
 ///
+/// [`tests!`] calls it for you, with the program's name as `suite`. It writes `test <name> ... ok` into the [`Log`]
+/// for each test. The first test that panics ends the program: its message goes into the log and onto the screen,
+/// and [`exit`] gets the test's number, counted from 1.
+///
+/// Panics before the first test if fewer than 2,048 bytes are left between the end of the program and the stack's
+/// top: there wouldn't be room for the stack. The exit code is then 255, and the log says how many bytes there are.
+/// [`tests_small!`] makes the program 9 KB smaller.
+///
 /// ```ignore
 /// use c64_test::Test;
 /// fn adds() {
@@ -350,7 +405,10 @@ pub fn run(suite: &str, tests: &[Test]) -> ! {
 /// How to write a message with numbers in it. Only [`run`] sets it: so a program without `run` doesn't need the code for it.
 static mut FORMAT: Option<fn(&mut Both, &core::panic::PanicInfo) -> fmt::Result> = None;
 
-/// [`run`] for [`tests_small!`].
+/// [`run`] for [`tests_small!`]: the same, but a failing test's message is shown only if it has no numbers in it, so
+/// that the program doesn't need Rust's formatting.
+///
+/// Panics before the first test if fewer than 2,048 bytes are left for the stack, as `run` does (exit code 255).
 ///
 /// ```ignore
 /// use c64_test::Test;
@@ -367,6 +425,15 @@ pub fn run_small(suite: &str, tests: &[Test]) -> ! {
 
 /// [`run_small`] for a program that says how much stack it needs: [`tests_small!`] with `stack = n;`. Fewer than the usual
 /// 2,048 bytes are enough then, but the stack is measured: if it needed more, the program fails at its end.
+///
+/// Before the tests, it fills the free memory between the program's end and the stack with the byte `$A5`. After them
+/// it looks for the lowest byte that isn't `$A5` any more, and writes `stack used: N bytes (up to 32 more)` into the
+/// [`Log`]: the 32 bytes just below the stack's position at that moment are not filled, as this function itself
+/// needs them, so the number can be up to 32 bytes more than the tests used. Memory that the tests write between
+/// the program and the stack, such as what `c64::mem::claim` gave them, counts as stack too.
+///
+/// Panics (exit code 255) before the first test if fewer than `stack` bytes are left between the program's end and
+/// the stack's top, and after the last one if the tests needed more than `stack` bytes.
 ///
 /// ```ignore
 /// use c64_test::Test;
@@ -450,6 +517,10 @@ fn end(suite: &str, number: u8) -> ! {
 
 /// Defines the program's `main`: runs the listed test functions (`fn()`).
 ///
+/// Each name becomes a [`Test`], and the program's name (the file's, for a file in `tests/`) the suite's; then
+/// [`run`] runs them in order. The first that panics ends the program. Use it once per file, with every test of the
+/// file in it.
+///
 /// ```ignore
 /// #![no_std]
 /// #![no_main]
@@ -466,7 +537,8 @@ fn end(suite: &str, number: u8) -> ! {
 /// ```
 ///
 /// Tests of FLI pictures need all of $C000 to $DFFF: with `stack_top = 0xC000;` the stack begins below,
-/// as with `c64::main!(start, stack_top = 0xC000)` (the program needs the crate `c64`).
+/// as with `c64::main!(start, stack_top = 0xC000)` (the program needs the crate `c64`). The top must be $C000 to
+/// $D000, at the start of a page of 256 bytes; any other number doesn't compile.
 ///
 /// ```ignore
 /// # #![no_std]
@@ -509,7 +581,10 @@ macro_rules! tests {
 /// ```
 ///
 /// A program that needs even more of the memory says how much stack it needs: then fewer than the usual 2,048 bytes are
-/// enough. The stack is measured, and the program fails at its end if it needed more. The log tells how much it was.
+/// enough. The stack is measured, and the program fails at its end if it needed more. The log tells how much it was
+/// ([`run_with_stack`] says how it is measured).
+///
+/// `tests_small!(stack_top = 0xC000; ...)` moves the stack's top, as with [`tests!`].
 ///
 /// ```ignore
 /// fn adds() {

@@ -35,6 +35,7 @@ impl Lang {
             "on-this-page" => ("On this page", "Auf dieser Seite"),
             "guide" => ("Guide", "Anleitung"),
             "overview" => ("Overview", "Überblick"),
+            "tools" => ("Try it", "Ausprobieren"),
             "examples" => ("Examples", "Beispiele"),
             "effects" => ("Demo effects", "Demo-Effekte"),
             "api" => ("API reference", "API-Referenz"),
@@ -157,10 +158,11 @@ pub fn frame(p: &Framed) -> String {
 </div>
 <script src="@@/assets/search-{lang}.js"></script>
 <script src="@@/assets/site.js"></script>
-</body>
+{tools}</body>
 </html>
 "##,
         lang = p.lang.code(),
+        tools = if p.body.contains("data-tool=") { "<script src=\"@@/assets/c64data.js\"></script>\n<script src=\"@@/assets/tools.js\"></script>\n" } else { "" },
         other = other.code(),
         other_name = p.lang.t("other-lang"),
         title = escape(p.title),

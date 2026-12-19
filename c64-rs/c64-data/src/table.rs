@@ -45,6 +45,16 @@ pub(crate) const MAX_NAME: usize = 14;
 ///
 /// Which types a field can have: [`Field`]. A record can have up to 240 bytes; four of 60 share a block of the disk.
 ///
+/// # Checked while compiling
+///
+/// When a program uses the table with a [`Database`](crate::Database), the compiler checks it, and stops with a
+/// message that says what is wrong:
+///
+/// - the name behind `in` has 1 to 14 characters;
+/// - at least one field, and at most four, have `#[index]` or `#[unique]`;
+/// - each of those fields has at most 40 bytes;
+/// - the whole record has at most 240 bytes.
+///
 /// # When you change it later
 ///
 /// Then the table on the disk has other fields than your program, and you get
@@ -113,7 +123,9 @@ macro_rules! __table {
     };
 }
 
-/// What [`table!`](crate::table) makes of a `struct`. You need the name only for functions that work with any table:
+/// What [`table!`](crate::table) makes of a `struct`: how its fields become the bytes of a record and back, and its
+/// name on the disk. The macro writes all of it; don't implement it yourself. You need the name only for functions that
+/// work with any table:
 ///
 /// ```ignore
 /// use c64::data::Table;
@@ -136,7 +148,12 @@ pub trait Table: Sized {
 }
 
 /// An index of the table `T`, for a field of type `F`: the constants with a field's name that [`table!`](crate::table)
-/// makes.
+/// makes, `Item::name` for a field `name` with `#[index]` or `#[unique]`.
+///
+/// It is only a small number that says which of the table's indexes is meant; the index itself is on the disk. Give it
+/// to [`find`](crate::Database::find), [`all`](crate::Database::all), [`from`](crate::Database::from),
+/// [`equal`](crate::Database::equal) and [`export`](crate::Database::export). Its two types let the compiler check that
+/// the index belongs to the table you mean, and that a key has the field's type. It can be copied.
 ///
 /// ```ignore
 /// data::table! {

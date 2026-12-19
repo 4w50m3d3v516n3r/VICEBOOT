@@ -16,6 +16,9 @@ use crate::paint::{self, HEIGHT, TURNED};
 /// let mut name = Text::<20>::default();
 /// let first: ui::Field = ui::field("Name", &mut name);
 /// ```
+///
+/// It borrows the variable until the form is done; the form writes into it directly. The label stands to the left of
+/// the field's box, in 12 columns: a longer one is cut off.
 pub struct Field<'a> {
     label: &'a str,
     /// The variable, of the type that `how` is for.
@@ -105,11 +108,17 @@ const CHOICE: u8 = 255;
 ///
 /// | The variable | The field |
 /// |---|---|
-/// | `Text<N>` | text with up to N letters |
-/// | `u8` to `u32`, `i8` to `i32` | a whole number that fits into the type |
+/// | `Text<N>` | text with up to N letters, at most 80 |
+/// | `u8` to `u32`, `i8` to `i32` | a whole number that fits into the type: digits, and `-` for `i8` to `i32` |
 /// | `Money` and other `Fixed` | a number like 12.50 |
 /// | `Date` | a day, like 1982-08-01, or nothing |
-/// | `bool` | a box to tick |
+/// | `bool` | a box to tick, with the space bar or a click |
+/// | a type of your own ([`c64_data::Field`]) | digits, `-` and `.`, up to 12; read with its `parse` |
+///
+/// Keys that the field can't use are ignored: no letters in a number. The form shows the value with the type's
+/// [`show`](c64_data::Field::show), and reads what was typed with its [`parse`](c64_data::Field::parse) when people
+/// leave the field; if that gives `None`, a message says what is expected ("A number from 0 to 255, please.") and the
+/// cursor stays.
 ///
 /// ```ignore
 /// let (mut name, mut price, mut sold) = (Text::<20>::default(), Money::new(0), false);
@@ -132,6 +141,10 @@ fn made<'a>(label: &'a str, value: *mut (), how: &'static How) -> Field<'a> {
 /// A [`field`] that takes only some values: `allowed` looks at each new one, and if it says `false`, people read `message`
 /// and can correct it.
 ///
+/// `allowed` is asked when people leave a field they have typed into, and for every field when they press "OK": so a
+/// value that was wrong from the beginning (an empty name) is caught too, and "OK" brings the cursor to it. It is a
+/// `fn`, or a closure that uses nothing from around it.
+///
 /// ```ignore
 /// let (mut name, mut pieces) = (Text::<20>::default(), 0u16);
 /// let fields = [
@@ -153,7 +166,9 @@ fn with_check<'a>(mut f: Field<'a>, check: unsafe fn(*const ()) -> bool, message
 }
 
 /// One of several names. The variable is the number of the name, counted from 0. The space bar and the cursor keys to the left
-/// and right go through them, and so does a click.
+/// and right go through them, and so does a click. After the last name comes the first one again.
+///
+/// The box is 14 columns wide; a longer name is cut off. A number without a name shows `?`.
 ///
 /// ```ignore
 /// let mut state = 0;
@@ -305,6 +320,10 @@ impl Desk {
     ///
     /// Up to 8 fields fit. The form needs the whole window, so draw what you want to see in it afterwards.
     ///
+    /// The form draws the window with this title, a row for each field (label on the left, box on the right), a line
+    /// for messages, and the buttons. The cursor begins in the first field. It waits until people are done; meanwhile
+    /// only the form runs.
+    ///
     /// ```ignore
     /// data::table! {
     ///     struct Item in "items" {
@@ -330,6 +349,10 @@ impl Desk {
     ///
     /// After "Cancel", some of the variables can have new values already. So let people change a copy, as here, and use it
     /// only after `true`.
+    ///
+    /// Panics if `fields` is empty or has more than 8. For more, make two forms, one after the other.
+    ///
+    /// See also [`field`], [`checked`] and [`choice`] for the kinds of fields.
     pub fn form(&mut self, title: &str, fields: &mut [Field]) -> bool {
         assert!(!fields.is_empty() && fields.len() <= MOST, "ui: a form has room for 1 to 8 fields. Make two forms of it, one after the other");
         self.window(title);

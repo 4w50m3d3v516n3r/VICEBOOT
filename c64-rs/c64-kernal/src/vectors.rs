@@ -1,9 +1,13 @@
 //! The KERNAL's vectors: addresses in RAM through which it calls its own routines, so that
 //! programs can put theirs in between.
 //!
-//! This is how fast loaders, printer drivers and BASIC extensions hook into the C64. For
-//! interrupts you don't need it: the crate `c64-irq` does that, and saves the registers as
-//! Rust needs it.
+//! When a program calls CHROUT at `$FFD2`, the ROM doesn't run CHROUT directly: it jumps to
+//! the address stored at `$0326`–`$0327`. At switch-on, every such vector points to the
+//! KERNAL's own routine. Write another address there, and every call goes to your code
+//! first. This is how fast loaders, printer drivers and BASIC extensions hook into the C64.
+//!
+//! For interrupts you don't need it: the crate `c64-irq` does that, and saves the registers
+//! as Rust needs it.
 //!
 //! ```ignore
 //! use c64::kernal::vectors::{self, Vector};
@@ -12,7 +16,11 @@
 
 use c64_mem::without_irqs;
 
-/// One of the 16 addresses at `$0314`–`$0333`. The value is where it is.
+/// One of the 16 vectors at `$0314`–`$0333`, two bytes each, for [`get`] and [`set`]. The
+/// value of each variant is the vector's address (`Vector::Chrout as u16` is `$0326`).
+///
+/// [`raw::vector`](crate::raw::vector) and [`raw::set_vector`](crate::raw::set_vector) read
+/// and write all 16 at once, in this order.
 ///
 /// ```ignore
 /// use c64::kernal::vectors::{self, Vector};
@@ -79,7 +87,11 @@ pub enum Vector {
     Save = 0x0332,
 }
 
-/// The address a vector holds.
+/// The address a vector holds now: where the KERNAL goes for this routine. Below `$E000` it
+/// isn't the ROM's own routine any more, but some program's.
+///
+/// Interrupts wait for the moment it reads the two bytes, so an interrupt handler that
+/// changes the vector can't leave you half of the old address and half of the new one.
 ///
 /// ```ignore
 /// use c64::kernal::vectors::{self, Vector};
@@ -89,7 +101,11 @@ pub fn get(v: Vector) -> u16 {
     without_irqs(|| crate::read16(v as u16))
 }
 
-/// Sets a vector. [`raw::restor`](crate::raw::restor) puts all of them back.
+/// Sets a vector: from now on the KERNAL goes to `address` for this routine, also when
+/// BASIC or another program calls it. Interrupts wait while the two bytes are written, so
+/// no interrupt sees half of the new address. [`raw::restor`](crate::raw::restor) puts all of
+/// them back to the ROM's own routines; keep the old address ([`get`]) if your code should
+/// call it.
 ///
 /// # Safety
 /// `address` must be 6502 code that takes and returns the registers like the KERNAL's

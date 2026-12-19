@@ -149,3 +149,41 @@ the same. Through the DevTools protocol in real time (screenshots 1.5 s apart) `
 moved, and the pictures built from changed rectangles without stray dots. That check becomes part of
 `c64rs-site-browser` (D6); until then `apng`'s test reads a file back with the png crate's decoder, and all 33 files
 were checked by hand for their chunks' CRCs, their number of pictures and that every picture lies inside.
+
+## Addendum 2 (2026-12-19): the pages to try things out (D6), and the API review (D4b)
+
+**The tools are Markdown pages with a placeholder.** `docs/sdk/en/tools/<name>.md` is an ordinary page; a picture
+`![caption](tool:<name>)` alone in its paragraph becomes `<div class="tool" data-tool="<name>">` with the caption as
+its label and as the text without JavaScript. `xtask/src/site/tools.rs` knows the six names (`colors`,
+`sprite-editor`, `character-editor`, `registers`, `raster-time`, `sid-envelope`); an unknown one is a problem of the
+build. Only pages with a tool load the two scripts.
+
+**What the tools know comes from the SDK, not from a second copy.**
+- `assets/c64data.js` is written by the build: the palette, and every register that `c64-sys` declares
+  (`pub const NAME: RW<Type> = unsafe { X::at(0xADDR) }` and the CIAs' `const fn` registers), with its bits from the
+  `bitflags!` types and its first doc sentence. Four registers whose writing goes through a function are listed by
+  hand (`BY_HAND`: filter, volume, CIA interrupts, the processor port). A test fails if `DISPLAY_ON` or a CIA
+  register goes missing.
+- The rules in `assets/tools.js` are plain functions, exported under Node and tested there
+  (`assets/tools.test.js`, case `c64rs-site-js`): shapes to bytes and back, Rust code to rows and back, the raster
+  model (Bauer's: bad line cycles 12 to 54, the sprites' p-accesses), the envelope. The SID's envelope uses reSID's
+  rate periods and its exponential steps (VICE's `src/resid/envelope.cc`, the numbers only); the test holds it to
+  32,352 cycles for attack 1, decay 1, sustain 0, which is the sum of reSID's own table, not its comment's "756*32".
+- The sprite and character editors start with the shapes of their pages' samples; those samples run as doc
+  pictures, so the page shows what the shape looks like on a C64.
+
+**`c64rs-site-browser` uses Chrome through the DevTools protocol, from Node** (`tools/site-check.js`): every page
+with a tool, the front pages, the effect articles and some API pages, in light and dark colours. A page fails on an
+exception, a console error, a file that didn't load, a tool that didn't build, or an animation that doesn't move:
+pictures of it after 0.37, 0.9 and 1.81 s must not all equal the first (uneven times: the bouncing logo of `fld`
+looked the same 1.5 s later once, a whole number of bounces; a still PNG put in an animation's place failed, as
+it should). On this PC WSL has neither
+Node nor Chrome; the case takes Linux's if there are any, else Windows' through WSL, with `wslpath -w` paths
+(Chrome opens `file://wsl.localhost/...`). Without either the case fails and says so.
+
+**The review of the API entries (D4b)** went crate by crate, doc comments only, with these rules: what it is, when to
+use it, how it works where that matters, what it costs only where measured or counted (with the source), every
+panic checked against the code (a `const` that doesn't compile says so), a sample, and the way on. It found mistakes
+in the docs (a division by 128 that is 127; "about 100,000 cycles" where the test measures 56,596; "a stable interrupt"
+that is a direct one) and in the code; two were fixed at once (`SineScroller::free` and `SidTune::play_song(256)`
+overflowed), the others are listed in `PROGRESS.md`.

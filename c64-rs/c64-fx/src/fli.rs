@@ -43,7 +43,8 @@ pub enum FliKind {
 /// An ordinary picture has its colours for each square of 8 × 8 dots: two of them in hires, three and
 /// the background in multicolour. FLI makes the VIC read new colours in every line, so each strip of
 /// 8 × 1 (hires) or 4 × 1 dots (multicolour) has its own. The price: the interrupt takes lines 43 to 250,
-/// about two thirds of the processor's time on PAL and four fifths on NTSC, and there are two marks of the
+/// most of the processor's time (the main program keeps 296 per mille of an ordinary bitmap picture's
+/// time on PAL, 167 on NTSC: [`fli`]), and there are two marks of the
 /// trick in the picture:
 ///
 /// - the 24 dots at the left of lines 52 to 247 show light grey and some other colour, only the
@@ -52,6 +53,14 @@ pub enum FliKind {
 /// - lines 248 to 250 keep the colours of line 247: the VIC can't be made to read new ones there.
 ///
 /// No sprites in lines 50 to 250: they would take the cycles the trick needs.
+///
+/// Memory: the picture takes the whole bank 3 of the VIC, 8 screens at $C000 to $DFFF (the RAM under
+/// the chips) and the dots at $E000 (the RAM under the KERNAL). So the program's stack must begin
+/// below it, with `c64::main!(start, stack_top = 0xC000)`, and the file itself is copied from
+/// wherever it was loaded: [`show`](Fli::show). Two kinds of file, by their length: [`FliKind`].
+///
+/// The article *FLI and AFLI* in the guide explains the cycle that does it, the memory, and the
+/// marks.
 ///
 /// ```ignore
 /// // The program starts with c64::main!(start, stack_top = 0xC000).
@@ -77,7 +86,7 @@ impl<'a> Fli<'a> {
     /// The picture in this file, with its 2 bytes of address at the beginning. The length tells the kind:
     /// 17,474 bytes FLI Graph 2.2 (`.bml`), 16,386 AFLI-editor (`.afl`).
     ///
-    /// Panics if the file has another length.
+    /// Panics (in a `const`: doesn't compile) if the file has another length.
     ///
     /// ```ignore
     /// static PICTURE: fx::Fli = fx::Fli::new(&[0; 16386]);
@@ -98,7 +107,7 @@ impl<'a> Fli<'a> {
     /// (`c64::loader` loads them as a file of their own; `part` in `Cargo.toml` makes two
     /// files of one picture).
     ///
-    /// Panics if `head` has another length.
+    /// Panics (in a `const`: doesn't compile) if `head` has another length.
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -141,7 +150,8 @@ impl<'a> Fli<'a> {
     /// `fx_fli_irq`). It copies a page at a time, so interrupts wait at most 4,100 cycles and music goes on
     /// without a stumble. The program must begin the
     /// stack below the picture, with `c64::main!(start, stack_top = 0xC000)`; `show` panics if it doesn't,
-    /// or if the program is so big that it reaches $C000.
+    /// if the program is so big that it reaches $C000, or, for a picture of [`new`](Fli::new), whose dots
+    /// it copies to $E000, if the program keeps code or data there with `mem::under_kernal!`.
     ///
     /// ```ignore
     /// static PICTURE: fx::Fli = fx::Fli::new(&[0; 17474]);
@@ -185,8 +195,15 @@ fn in_pieces(to: u16, data: &[u8]) {
 /// The entry of the raster table that shows an [`Fli`] picture: from line 51 to 250, the whole picture. Its
 /// interrupt comes at line 43; the table's next entry can come from line 252 on.
 ///
+/// In each line of the picture the entry changes the vertical scrolling, the screen and the background (`$D011`,
+/// `$D018`, `$D021`) at their exact cycles, so that the VIC reads new colours there. It waits for its cycle with
+/// the timer: it needs [`irq::start_stable_timer`](c64_irq::start_stable_timer) (`Copper::start`
+/// starts it). The lines are the same on PAL and NTSC; the time left isn't. Measured with a counting
+/// loop (test `fx_fli`), the main program keeps 296 per mille of an ordinary bitmap picture's time on
+/// PAL, 167 on NTSC and 162 on old NTSC: enough for music and a loader.
+///
 /// Pictures in which the interrupt came too late (another one held it up) show without FLI:
-/// [`fli_late`] counts them.
+/// [`fli_late`] counts them. [`Fli::show`] puts the picture in place.
 ///
 /// ```ignore
 /// extern "C" fn play_music() { /* sound::... */ }

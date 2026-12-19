@@ -46,7 +46,15 @@ const ROOM: usize = 56;
 ///
 /// Sprites take cycles in the band's lines that it needs. Keep them out of the band and the two lines
 /// before it; one sprite in the band does no harm, except, on PAL, sprite 5, 6 or 7 in a bad line right
-/// before it (measured: `docs/sdk/en/effects/techtech.md`).
+/// before it (measured in the test `fx_techtech_band`).
+///
+/// The test `fx_techtech_band` ran bands at the top, at the bottom, of 120 lines, and beginning in a
+/// bad line, on PAL and both NTSC machines: no picture late.
+///
+/// Panics (in a `const`: doesn't compile) if `line` isn't 16 to 250, `lines` isn't 1 to
+/// [`TECH_TECH_LINES`], or the band goes past line 250.
+///
+/// The article *Tech-tech* in the guide explains the routine, 22 cycles a line, and its timing.
 ///
 /// ```ignore
 /// # use c64::prelude::*;
@@ -92,6 +100,11 @@ pub fn tech_tech_late() -> u8 {
 /// change of the vertical scrolling: `set` marks the bad lines where the entry saw them in the picture
 /// before, and the entry shows only what was marked for its own.
 ///
+/// Memory: the 1 to 8 character sets (2 KB each) and the screen, all in one bank of the VIC; the
+/// logo takes the first `8 × (1 + characters)` bytes of each set. Time: [`show`](TechTech::show) once,
+/// [`set`](TechTech::set) once a picture, and the entry from 13 lines before the band to its end. The
+/// article *Tech-tech* in the guide explains it.
+///
 /// ```ignore
 /// # use c64::prelude::*;
 /// # static FONT: [u8; 16] = [0; 16];
@@ -119,7 +132,12 @@ impl TechTech {
     /// $9000-$9FFF, where it sees its own characters.
     ///
     /// The screen may begin in a set's second half, if the logo leaves it free ([`show`](TechTech::show)
-    /// checks it): so 8 sets and the screen fit into the 16 KB of a bank.
+    /// checks it): so 8 sets and the screen fit into the 16 KB of a bank. More sets give more room to
+    /// move ([`reach`](TechTech::reach), 8 dots each) and take 2 KB each. `new` writes nothing yet.
+    ///
+    /// Panics if there are no sets or more than 8, if the screen isn't at a multiple of $400 or a set
+    /// at a multiple of $800, if one lies at $1000-$1FFF or $9000-$9FFF, if a set is in another bank
+    /// than the screen, or if two sets are the same.
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -166,6 +184,11 @@ impl TechTech {
     ///
     /// The colours are the colour RAM's: write it yourself. The fine scrolling of the band is added to
     /// `$D016` as it is now: switch 38 columns and multicolour on or off first.
+    ///
+    /// It writes the sets with `mem::ram_copy_in`, also under the chips and the KERNAL (interrupts
+    /// wait during each copy): 271,745 cycles for 8 sets of a logo of 4 rows of 24 (measured:
+    /// `fx_techtech`).
+    /// Call it once, not in every picture.
     ///
     /// Panics if the logo doesn't fit, a code of it isn't in `font`, the screen lies in the part of a
     /// set that the logo uses, or something would lie in the program.
@@ -261,7 +284,8 @@ impl TechTech {
     /// Waits until the band has begun with the places of the last call: once a picture. The entry
     /// [`tech_tech`] must run, or the second call waits forever: [`ready`](TechTech::ready) says
     /// whether it would wait. `places` has as many entries as the band has lines; with fewer, the lines
-    /// below keep places of earlier pictures.
+    /// below keep places of earlier pictures. Besides the wait, 1,907 cycles for 48 places and 4,269
+    /// for 120 (measured: `fx_techtech`).
     ///
     /// Panics if there are more than [`TECH_TECH_LINES`] places, or one is too far.
     ///

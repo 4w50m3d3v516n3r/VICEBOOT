@@ -45,11 +45,19 @@ const CODE: u16 = 0x240;
 /// `shifts[r] + columns` must not pass 256: beyond it the cells read the palette's page (and take a
 /// cycle more).
 ///
+/// Memory: the work area, [`needs`](Plasma::needs) bytes at a multiple of 256 (8,877 for a whole
+/// screen of codes, 12,877 through a palette), and the cells themselves. [`new`](Plasma::new) writes
+/// the code once: about 151,000 cycles for 40 × 25 cells, 195,000 with a palette (measured:
+/// `fx_plasma`).
+///
+/// The article *Plasma* in the guide explains the code without loops, the measurements, and why
+/// drawing from line 251 doesn't tear.
+///
 /// ```ignore
 /// # use c64::prelude::*;
 /// static WAVE: [u8; 256] = fx::sine(64, 63);
 /// let area = mem::Region { start: 0x4000, len: 0x2400 };
-/// let mut plasma = fx::Plasma::new(0x0400, 40, 25, None, area); // screen codes, 8,450 bytes of code
+/// let mut plasma = fx::Plasma::new(0x0400, 40, 25, None, area); // screen codes: 8,877 bytes of work area
 /// fx::sample(&WAVE, 0, 5, &mut plasma.xs()[..80]);
 /// fx::sample(&WAVE, 64, 9, plasma.ys());
 /// fx::sample(&WAVE, 0, 2, plasma.shifts());
@@ -63,7 +71,9 @@ pub struct Plasma {
 
 impl Plasma {
     /// The bytes of work area a plasma of `columns` × `rows` cells needs: 576 for the tables, 12 a row
-    /// and 8 a cell (12 with a palette) of code.
+    /// and 8 a cell (12 with a palette) of code. For the sizes of [`new`](Plasma::new), 40 × 25 at
+    /// most, that is 12,877 bytes at most; a size whose bytes would pass 65,535 panics (in a `const`:
+    /// doesn't compile).
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -84,7 +94,7 @@ impl Plasma {
     /// begin with zeros.
     ///
     /// Panics if a size is out of range, if the area doesn't begin at a multiple of 256 or is too
-    /// small, or if the area or the cells would overwrite the program.
+    /// small, or if the area or the cells would overwrite the program or its stack.
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -113,7 +123,9 @@ impl Plasma {
         plasma
     }
 
-    /// The values along a line: the cell in column `c` of row `r` reads `xs[c + shifts[r]]`.
+    /// The values along a line: the cell in column `c` of row `r` reads `xs[c + shifts[r]]`. Fill it
+    /// with [`sample`](crate::sample) as far as `columns` plus the largest shift; the next
+    /// [`draw`](Plasma::draw) reads it. It lies in the work area's first page.
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -126,7 +138,7 @@ impl Plasma {
         unsafe { &mut *((self.area.start + XS) as *mut [u8; 256]) }
     }
 
-    /// The value of each row, added to its cells.
+    /// The value of each row, added to its cells: `rows` places, in the work area.
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -167,7 +179,8 @@ impl Plasma {
     }
 
     /// Writes all cells: `cycle` is added to every value, so the colours run through the plasma
-    /// without new tables. 11 cycles a cell (17 with a palette), 18 a row.
+    /// without new tables. 11 cycles a cell (17 with a palette), 18 a row: 11,486 cycles for 40 × 25
+    /// cells (see [`Plasma`], also for why it should start at line 251, below the screen).
     ///
     /// Not from an interrupt while the main program draws (the routine writes its own jump).
     ///

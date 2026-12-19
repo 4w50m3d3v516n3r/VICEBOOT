@@ -29,13 +29,15 @@ const VSP_LEAD: u8 = 8;
 /// each page of the RAM the bytes at `$xx07`, `$xx0F`, ... `$xxFF` can take bits of each other. It
 /// depends on the machine, its VIC, its temperature, even on the power-on; on many machines it never
 /// happens. VICE shows it with `-VICIIvspbug`: on two of six emulated machines the corruption stopped
-/// our test picture's VSP after 6 and after 22 pictures. `docs/sdk/en/effects/vsp.md` explains it and how
-/// demos protect themselves: keep the bytes at those addresses equal in every page, or nothing of
-/// worth at them. Use it in a demo; not in a program whose data must survive.
+/// our test picture's VSP after 6 and after 22 pictures. The article *VSP* in the guide explains it
+/// and how demos protect themselves: keep the bytes at those addresses equal in every page, or nothing
+/// of worth at them. Use it in a demo; not in a program whose data must survive.
 ///
 /// No sprites in the lines of the entry. It costs the main program's time from line 40 to the
 /// VSP line. Pictures in which the interrupt came too late show without VSP: [`vsp_late`] counts
-/// them.
+/// them. The lines are the same on PAL and NTSC.
+///
+/// Panics (in a `const`: doesn't compile) if `chars` is 40 or more.
 ///
 /// ```ignore
 /// # use c64::prelude::*;

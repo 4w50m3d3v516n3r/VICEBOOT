@@ -9,6 +9,10 @@ use crate::sprites;
 ///
 /// The shapes of sprites lie between them, from $D000 on. Your program loses only the 1000 bytes of the screen.
 ///
+/// All of it is in the VIC's bank 3 ($C000 to $FFFF), which the graphics chip sees together. The characters lie
+/// under the chips, where the processor doesn't see them but the VIC does: 2 KB that a program can rarely use
+/// otherwise.
+///
 /// ```ignore
 /// let characters = Characters::start();
 /// assert_eq!(VideoLayout::current(), gfx::TEXT_PLACE);
@@ -16,6 +20,11 @@ use crate::sprites;
 pub const TEXT_PLACE: VideoLayout = VideoLayout::text(0xC000, 0xD800);
 
 /// Characters with shapes of your own: a heart, a wall, a new alphabet.
+///
+/// A character on the C64 is a picture of 8 x 8 dots, 8 bytes, one for each row; a bit that is 1 is a dot in
+/// the character's colour. The screen holds only the number of each character, its screen code, and the VIC
+/// looks up its shape in a set of 256. [`start`](Self::start) copies the C64's own set into memory, at
+/// [`TEXT_PLACE`], where your program can change it.
 ///
 /// ```ignore
 /// static HEART: [u8; 8] = shape::character([
@@ -43,8 +52,14 @@ pub struct Characters(());
 impl Characters {
     /// Gets the characters ready to be changed. At first they look as always, and the text on the screen stays.
     ///
+    /// The first time it moves the text to [`TEXT_PLACE`]: it copies the 2 KB of the character ROM and the 1,000
+    /// characters of the screen there, and shows them when the raster beam is below the screen. A second call
+    /// copies the character ROM again: all characters look as always again. Interrupts wait for about two
+    /// pictures while the ROM is copied (see [`mem::copy_char_rom`](c64_mem::copy_char_rom)).
+    ///
     /// Panics if there is a picture on the screen (call [`show_text`](crate::show_text) before), if the program is so
-    /// big that it reaches $C000, or if there are more than 32 [`Shapes`](crate::Shapes) in memory.
+    /// big that it reaches $C000, if [`mem::claim`](c64_mem::claim) has given the memory at $C000 away or a
+    /// `SidTune` lies there, or if there are more than 32 [`Shapes`](crate::Shapes) in memory.
     ///
     /// ```ignore
     /// let mut characters = Characters::start();
@@ -84,8 +99,11 @@ impl Characters {
         characters
     }
 
-    /// Gives a character another shape: 8 rows, one byte for each. `shape::character` makes them from a
-    /// picture in your source code.
+    /// Gives a character another shape: 8 rows, one byte for each, the top row first; the highest bit is the left
+    /// dot. `shape::character` makes them from a picture in your source code.
+    ///
+    /// `c` is the character as you write it in `println!`, and it changes everywhere on the screen at once. For
+    /// codes that no letter stands for, take [`set_codes`](Self::set_codes).
     ///
     /// Panics if `c` isn't a letter, a digit or a sign that the C64 has.
     ///
@@ -97,7 +115,10 @@ impl Characters {
         mem::ram_copy_in(address(c), shape);
     }
 
-    /// The shape a character has now: to change a part of it, or for an animation.
+    /// The shape a character has now: to change a part of it, or for an animation. 8 bytes, as for
+    /// [`set`](Self::set).
+    ///
+    /// Panics if `c` isn't a letter, a digit or a sign that the C64 has.
     ///
     /// ```ignore
     /// // A sea: this character runs to the right, wherever it is on the screen.
@@ -119,6 +140,9 @@ impl Characters {
     /// Gives several characters new shapes at once, from the screen code `first` on: 8 bytes for each. For the parts of
     /// larger pictures, like those of `shape::tile`; the codes from 128 on are good for them, where the
     /// letters are only there a second time, light on dark.
+    ///
+    /// Screen codes are the numbers the screen holds: 0 is `@`, 1 to 26 the small letters, 32 the space
+    /// (`screen::codes` gives the code of a character).
     ///
     /// Panics if the number of bytes isn't a multiple of 8, or after code 255.
     ///

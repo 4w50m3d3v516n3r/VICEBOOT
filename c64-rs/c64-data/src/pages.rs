@@ -96,6 +96,10 @@ const MOST: usize = 64;
 /// every table. If you change three or four fields with an index at once, take 16. With less, that can fail with
 /// [`Error::TooMuch`].
 ///
+/// It costs `N` × 256 bytes of your memory, and nothing else: the [`Database`](crate::Database) borrows it while it is
+/// open, and you can use it again after [`close`](crate::Database::close). A program with `c64-ui`'s desk can take
+/// the 1 KB of the text screen instead, which nobody sees then: `Desk::text_memory` gives a `Memory<4>` there.
+///
 /// ```ignore
 /// let mut memory = data::Memory::<12>::new();
 /// let mut shop = Database::open("shop", &mut memory)?;
@@ -105,12 +109,14 @@ const MOST: usize = 64;
 pub struct Memory<const N: usize>(pub(crate) [Block; N]);
 
 impl<const N: usize> Memory<N> {
-    /// Empty room, for 4 to 64 blocks.
+    /// Empty room, for 4 to 64 blocks. It is a `const fn`; `Memory::default()` does the same.
     ///
     /// ```ignore
     /// // For a program with much free memory: 8 KB.
     /// let memory = data::Memory::<32>::new();
     /// ```
+    ///
+    /// With `N` below 4 or above 64 the program doesn't compile.
     pub const fn new() -> Self {
         const { assert!(N >= 4 && N <= MOST, "data::Memory: take 4 to 64 blocks; 12 is a good beginning") };
         Memory([const { [const { Cell::new(0) }; 256] }; N])

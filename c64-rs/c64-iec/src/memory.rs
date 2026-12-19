@@ -2,7 +2,12 @@
 
 use c64_kernal::disk::{Error, Until, answers, bytes_in, selected, send_bytes, status_of};
 
-/// Reads from the drive's memory, RAM, ROM or chips.
+/// Reads from the drive's memory, RAM, ROM or chips, into `buffer`: as many bytes as it holds, from `address` on.
+/// It uses the [selected](c64_kernal::disk::select) drive.
+///
+/// It sends the drive's command `M-R` for each piece of up to 32 bytes (the drive counts only within a page of 256
+/// bytes, so a piece also ends there). [`Error::NoDrive`] if the drive isn't there, [`Error::ReadError`] if the
+/// bytes don't come.
 ///
 /// ```ignore
 /// // Byte 3 of its zero page in a 1541: the job for buffer 3.
@@ -46,7 +51,10 @@ fn read_part(device: u8, address: u16, part: &mut [u8]) -> Result<(), Error> {
 }
 
 /// Writes into the drive's memory. For programs that [`run`] there, or to change how the drive works. 256 bytes take
-/// almost a second.
+/// almost a second. It uses the [selected](c64_kernal::disk::select) drive.
+///
+/// It sends the drive's command `M-W` for each piece of up to 32 bytes, and asks for the drive's message after each.
+/// [`Error::NoDrive`] if the drive isn't there.
 ///
 /// ```ignore
 /// // For 1541s: look five times for a block that can't be read, and don't rattle.
@@ -73,10 +81,11 @@ pub fn write_memory(address: u16, data: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Lets the drive run the machine code at this address of its memory. It has to end with RTS, and the drive
-/// must be one with a 6502 (see [`kind`](crate::kind)).
+/// Lets the drive run the machine code at this address of its memory, with the command `M-E`. It has to end with
+/// RTS, and the drive must be one with a 6502 (see [`kind`](crate::kind)); put it there with [`write_memory`] first.
 ///
 /// The C64 waits until the program has ended, and then asks for the drive's message: a program can leave one.
+/// [`Error::NoDrive`] if the drive isn't there.
 ///
 /// ```ignore
 /// // A short one for the 1541: the LED on. (LDA $1C00, ORA #8, STA $1C00, RTS)

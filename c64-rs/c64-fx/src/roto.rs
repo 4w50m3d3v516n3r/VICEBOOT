@@ -48,6 +48,13 @@ static SINE: [u8; 256] = crate::sine(128, 127);
 /// more than a picture: draw into a screen that the VIC doesn't show, then show it (the example
 /// `rotozoomer` does, 25 pictures a second with 40 × 18 cells, 30 on NTSC).
 ///
+/// Memory: the work area, [`needs`](Rotozoomer::needs) bytes at a multiple of 256 (6,214 for a whole
+/// screen), and the cells themselves. [`new`](Rotozoomer::new) writes the code once: about 95,000
+/// cycles for 40 × 25 cells (measured: `fx_roto`). Two rotozoomers, each with its own screen and
+/// area, take turns for a picture without tearing.
+///
+/// The article *Rotozoomer* in the guide explains the two additions a cell, and the measurements.
+///
 /// ```ignore
 /// # use c64::prelude::*;
 /// let mut roto = fx::Rotozoomer::new(0x0400, 40, 25, mem::Region { start: 0x4000, len: 0x1900 });
@@ -64,8 +71,10 @@ pub struct Rotozoomer {
 }
 
 impl Rotozoomer {
-    /// The bytes of work area that `columns` × `rows` cells need: 608 for the tables, 23 a cell of a
-    /// row and 1 for each 6 rows, and 40 a row for the driver.
+    /// The bytes of work area that `columns` × `rows` cells need: 608 for the texture and the tables,
+    /// for each group of 6 rows 23 a column and 1 more, and 40 a row for the driver. For the sizes of
+    /// [`new`](Rotozoomer::new), 40 × 25 at most, that is 6,214 at most; a size whose bytes would pass
+    /// 65,535 panics (in a `const`: doesn't compile).
     ///
     /// ```ignore
     /// # use c64::prelude::*;
@@ -81,10 +90,10 @@ impl Rotozoomer {
     ///
     /// `area` is RAM that the processor sees, at a multiple of 256, at least
     /// [`needs`](Rotozoomer::needs) bytes long: the texture, tables and the code that `new` writes.
-    /// The texture begins with zeros.
+    /// The texture begins with zeros: fill it with [`texture`](Rotozoomer::texture).
     ///
     /// Panics if a size is out of range, if the area doesn't begin at a multiple of 256 or is too
-    /// small, or if the area or the cells would overwrite the program.
+    /// small, or if the area or the cells would overwrite the program or its stack.
     ///
     /// ```ignore
     /// # use c64::prelude::*;

@@ -72,6 +72,13 @@ fn songs_and_memory() {
     assert!(peek(0xA006) == 1 && sound::is_tune_playing() && calls() >= 1);
     TUNE.play_song(4);
     assert!(peek(0xA006) == 3);
+    // The last song there can be: 256, the tune gets 255 (it overflowed once: `256 as u8 - 1`).
+    static MANY: [u8; FILE.len()] = with([(0x0E, 1), (0x0F, 0)]);
+    static ALL_SONGS: SidTune = SidTune::new(&MANY);
+    assert!(ALL_SONGS.songs() == 256);
+    ALL_SONGS.play_song(256);
+    assert!(peek(0xA006) == 255);
+    TUNE.play_song(4);
     // BASIC's ROM is out of the way when it plays, and the memory is taken.
     assert!(peek(0xA009) & 1 == 0 && mem::free_low() < 0xA000 - mem::program_end() + 1);
     let from = mem::program_end();

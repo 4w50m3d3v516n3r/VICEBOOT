@@ -49,7 +49,7 @@ use core::ptr::{read_volatile, write_volatile};
 /// LIGHTS.write(Lights(0b0000_0101));
 /// ```
 pub trait Value: Copy {
-    /// The byte written to the register.
+    /// The byte for the register: [`RW::write`] and [`WO::write`] store exactly this.
     ///
     /// ```ignore
     /// use c64::sys::reg::Value;
@@ -92,7 +92,9 @@ macro_rules! flags_value {
     )*};
 }
 
-/// A read-write register.
+/// A read-write register: [`read`](RW::read), [`write`](RW::write), and [`modify`](RW::modify)
+/// for a part of it. Most of the VIC's and the CIAs' registers are of this type; what reading
+/// gives and what writing does is on each register's page (for some, they mean different things).
 ///
 /// ```ignore
 /// use c64::sys::reg::RW;
@@ -194,7 +196,10 @@ common!(WO);
 macro_rules! readable {
     ($r:ident) => {
         impl<T: Value> $r<T> {
-            /// Reads the register (one volatile read).
+            /// Reads the register: one load from its address. It is volatile: the compiler
+            /// keeps every read, in order, and never reads on its own. Some registers change
+            /// when read (the VIC's collision registers and the CIAs' interrupt registers clear
+            /// themselves); their pages say so.
             ///
             /// ```ignore
             /// let color = vic::BORDER.read();
@@ -213,7 +218,8 @@ readable!(RO);
 macro_rules! writable {
     ($r:ident) => {
         impl<T: Value> $r<T> {
-            /// Writes the register (one volatile write).
+            /// Writes the register: one store to its address. It is volatile: the compiler keeps
+            /// every write, in order, also two of the same value.
             ///
             /// ```ignore
             /// vic::BORDER.write(Color::Black);

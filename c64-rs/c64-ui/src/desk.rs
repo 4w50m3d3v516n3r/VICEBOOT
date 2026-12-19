@@ -32,10 +32,18 @@ static GIVEN: Shared<Cell<bool>> = Shared(Cell::new(false));
 /// desk.text(0, 8, "Floppy disks, box of ten");
 /// keyboard::wait_key();
 /// ```
+///
+/// You get one from [`Desk::open`], and everything that draws on the screen is a method of it: so nothing can draw
+/// before the desk is there. It has no data of its own, and nothing happens when it goes away: the picture stays.
+///
+/// The window is always at the same place: below the bar, 37 columns wide (a column is 8 dots), with a title bar and a
+/// shadow. [`window`](Desk::window) draws it empty, and [`text`](Desk::text), [`form`](Desk::form) and
+/// [`browse`](Desk::browse) fill it. Boxes ([`message`](Desk::message), [`confirm`](Desk::confirm)) and menus lie on
+/// top of it for a while.
 pub struct Desk(());
 
 impl Desk {
-    /// Switches from the text screen to the desk, with the program's name in the bar at the top.
+    /// Switches from the text screen to the desk, with the program's name at the right of the bar at the top.
     ///
     /// The picture lies under the KERNAL and under the I/O chips, where it costs your program no memory. So there is no
     /// room for another picture at `gfx::PLACE` meanwhile.
@@ -44,6 +52,18 @@ impl Desk {
     /// let mut desk = ui::Desk::open("My first desk");
     /// keyboard::wait_key();
     /// ```
+    ///
+    /// **What it does:** it waits until the raster beam is below the screen and switches the screen off, so that nobody
+    /// sees the picture being drawn. It sets the colours (black dots on white), draws a grey desk of dots and the bar
+    /// with the name, makes the border light grey, and switches the VIC to bitmap mode with the picture at `$E000` and
+    /// its colours at `$D000`. It prepares the two sprites of the pointer, hidden until somebody moves it, and switches
+    /// the screen on again. There is no window yet: [`window`](Desk::window) draws it.
+    ///
+    /// Opening it again draws a new, empty desk.
+    ///
+    /// Panics if a SID tune of `c64-sound` plays from `$E000` or above (export the tune for another address), or if part
+    /// of your program lies under the KERNAL ([`under_kernal!`](c64_mem::under_kernal)): the desk's picture belongs
+    /// there.
     pub fn open(name: &str) -> Desk {
         assert!(!mem::is_kept(0xD000, 0x2000), "ui::Desk: a SidTune lies where the desk belongs. Let the music program write the tune for another address");
         // Nothing of the program itself there (`under_kernal!`)?
@@ -75,6 +95,10 @@ impl Desk {
     ///
     /// There is only one: `None` the second time. Don't print with `println!` meanwhile, that writes into the text screen.
     ///
+    /// It is the memory from `$0400` to `$07FF`, emptied, as a [`Memory<4>`](c64_data::Memory). Four blocks make a
+    /// database slower than the 12 that [`Memory`](c64_data::Memory) suggests, because more must be read from the disk
+    /// again; changing several fields with an index at once can give [`Error::TooMuch`](c64_data::Error::TooMuch).
+    ///
     /// ```ignore
     /// let mut desk = ui::Desk::open("Inventory");
     /// let memory = desk.text_memory().expect("the first time");
@@ -94,19 +118,29 @@ impl Desk {
         }
     }
 
-    /// An empty window with this title.
+    /// An empty window with this title, centred in the striped title bar. What was in the window before disappears.
+    ///
+    /// The window is always the same: from column 1, line 22, 37 columns wide and 170 lines high, with a shadow to the
+    /// right and below. Inside it has room for 14 rows of text ([`text`](Desk::text)). A title too long for the bar is cut
+    /// off.
     ///
     /// ```ignore
     /// let mut desk = ui::Desk::open("Inventory");
     /// desk.window("Articles");
     /// ```
+    ///
+    /// [`form`](Desk::form) and [`browse`](Desk::browse) draw the window themselves, with their title.
     pub fn window(&mut self, title: &str) {
         paint::frame(LEFT, TOP, WIDE, HIGH);
         title_bar(LEFT, TOP, WIDE, title);
     }
 
     /// Text in the window: its row (0 to 13), and how many dots from the window's left border it begins. What else was
-    /// in this row disappears.
+    /// in this row disappears, so `text(row, 0, "")` empties a row.
+    ///
+    /// A row is 11 lines high, and has room for 280 dots: a letter that would go beyond is left out, with all behind it.
+    /// The letters have different widths, as in a book. The row is put together first and then written as whole
+    /// bytes, so the new text replaces the old one in one step. A row with 24 letters took about 50,000 cycles in the test `ui_paint`, a twentieth of a second.
     ///
     /// ```ignore
     /// let mut desk = ui::Desk::open("Inventory");

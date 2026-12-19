@@ -1,13 +1,14 @@
 //! Maps made of tiles: worlds much bigger than the screen, through which you can scroll smoothly
 //! in all directions.
 //!
-//! The screen of the C64 has 1000 characters. A world of 10 × 10 screens would need 100,000 of
+//! The screen of the C64 has 1,000 characters. A world of 10 × 10 screens would need 100,000 of
 //! them, more than the whole memory. So games build it from **tiles**: small pictures of 2 × 2
 //! characters (16 × 16 dots), like a piece of water, a wall or half a tree. The **map** only says
 //! which tile is where, one byte for each.
 //!
-//! You need three things: the [`Tiles`], a [`Map`], and a [`View`], which shows a part of the map
-//! on the screen and moves it.
+//! You need three things: the [`Tiles`] (what each tile looks like), a [`Map`] (which tile is
+//! where), and a [`View`], which shows a part of the map on the screen and moves it.
+//! [`map_from_text`] lets you draw the map as text, and `shape::tile` the characters of a tile.
 //!
 //! ```ignore
 //! // A tile is four characters and a colour. These are from the built-in character set.
@@ -60,11 +61,15 @@
 //! The VIC can move its picture by up to 7 dots. For more, all characters have to move by one
 //! place, and their colours with them. The characters move on a second screen, which nobody sees
 //! yet. But there is only one memory for colours, so they must move between two pictures, and
-//! 1000 bytes are too many for that. The way out is c64lib's: both halves of a tile have the same
+//! 1,000 bytes are too many for that. The way out is c64lib's: both halves of a tile have the same
 //! colour, so only every second place changes. [`View`] does that from the top to the bottom,
 //! always ahead of the raster beam. The characters for the next step it prepares while it waits
 //! for the beam, in the direction in which the map is moving. The whole story, with the cycles
 //! measured and a comparison with AGSP (`c64::fx::agsp`): `docs/sdk/en/effects/scrolling.md`.
+//!
+//! What it takes: two screens of 1,000 bytes and the characters they use, in the 16 KB that the
+//! VIC sees; the map, one byte per tile; 5 bytes for each kind of tile; and much of the
+//! processor's time while the map moves ([`View::scroll_to`] has the numbers).
 
 use c64_irq as irq;
 use c64_mem::{Area, VideoLayout, ZeroPage};
@@ -101,6 +106,11 @@ const ROWS: u8 = 25;
 
 /// A picture of 2 × 2 characters in one colour. A map is made of them.
 ///
+/// The four characters come from the character set the [`View`]'s screens use: the built-in
+/// ones, or characters of your own drawn with `shape::tile`. The colour is that of all four
+/// places in the colour RAM. One colour per tile is the price of fast scrolling (see the
+/// [module's documentation](crate::tiles)). Put the tiles of a map together in [`Tiles`].
+///
 /// ```ignore
 /// // The four corners of a frame, from the built-in characters: a window.
 /// const WINDOW: Tile = Tile::new([0x70, 0x6E, 0x6D, 0x7D], Color::Yellow);
@@ -112,7 +122,9 @@ pub struct Tile {
 }
 
 impl Tile {
-    /// The codes of the four characters: top left, top right, bottom left, bottom right.
+    /// A tile of these four characters, in this colour. `chars` are the codes of the characters
+    /// in the character set (screen codes, not PETSCII): top left, top right, bottom left, bottom
+    /// right. [`Tile::four`] is shorter for four characters that follow each other.
     ///
     /// ```ignore
     /// const DOOR: Tile = Tile::new(screen::codes("()[]", 0), Color::Brown);
@@ -121,10 +133,12 @@ impl Tile {
         Tile { chars, color }
     }
 
-    /// A tile whose four characters follow each other: `first` is top left. `shape::tile` draws
-    /// them in this order.
+    /// A tile whose four characters follow each other: `first` is top left, then top right, bottom
+    /// left and bottom right. `shape::tile` draws them in this order, so its 32 bytes copied to
+    /// character `first` of your set are this tile.
     ///
-    /// Panics if `first` is above 252 (in a `const`: the program doesn't compile).
+    /// Panics if `first` is above 252: there would be no room for the other three. In a `const`
+    /// or `static` the program then doesn't compile.
     ///
     /// ```ignore
     /// static TREE: [u8; 32] = shape::tile([
@@ -155,7 +169,12 @@ impl Tile {
     }
 }
 
-/// All the tiles of a map. The first one has the number 0.
+/// All the tiles of a map. The first one has the number 0; the map's bytes are these numbers.
+///
+/// It keeps the tiles sorted for the 6502: one table of 256 at most for each corner and one for
+/// the colours, so that the assembly finds a tile's character with its number as it is. That is
+/// 5 bytes for each tile. Make it in a `static` with [`Tiles::new`], and give it to
+/// [`View::new`].
 ///
 /// ```ignore
 /// static TILES: Tiles<2> = Tiles::new([
@@ -170,7 +189,10 @@ pub struct Tiles<const N: usize> {
 }
 
 impl<const N: usize> Tiles<N> {
-    /// Up to 256 tiles. Write it into a `static`: then it is done when the program is compiled.
+    /// The tiles of a map, 1 to 256 of them; tile 0 is the first. Write it into a `static`: then
+    /// it is done when the program is compiled, and costs nothing on the C64.
+    ///
+    /// `N` of 0 or more than 256 doesn't compile, wherever you call it.
     ///
     /// ```ignore
     /// static TILES: Tiles<1> = Tiles::new([Tile::four(128, Color::Red)]);
@@ -192,7 +214,9 @@ impl<const N: usize> Tiles<N> {
     }
 }
 
-/// Which tile is where: rows of numbers.
+/// Which tile is where: rows of numbers, one byte for each tile, as they are in your `static`.
+/// The numbers count in the [`Tiles`] of the [`View`]; [`map_from_text`] makes them from text. A
+/// `Map` only points at the rows and knows their size, so it is small and can be copied.
 ///
 /// ```ignore
 /// static CELLS: [[u8; 4]; 2] = [
@@ -211,9 +235,14 @@ pub struct Map {
 
 impl Map {
     /// A map from its rows: up to 255 rows of up to 255 tiles. [`map_from_text`] makes the rows
-    /// from text.
+    /// from text. The rows must stay as long as the program runs (`&'static`), so put them into a
+    /// `static`: the map is read from there while the view scrolls.
     ///
-    /// The screen shows 19 × 12 tiles. Where a map is smaller, its last tiles are repeated.
+    /// The screen shows 19 × 12 tiles. Where a map is smaller, the tiles at its right and lower
+    /// edge are repeated.
+    ///
+    /// A map without columns or rows, or with more than 255 of them, doesn't compile, wherever you
+    /// call it.
     ///
     /// ```ignore
     /// static CELLS: [[u8; 100]; 12] = [[0; 100]; 12]; // five screens wide, nothing in it yet
@@ -224,7 +253,7 @@ impl Map {
         Map { cells: cells.as_flattened(), columns: W as u8, rows: H as u8 }
     }
 
-    /// How many tiles the map is wide.
+    /// How many tiles the map is wide: `W` of [`Map::new`]. In dots that is 16 times as many.
     ///
     /// ```ignore
     /// static CELLS: [[u8; 100]; 12] = [[0; 100]; 12];
@@ -234,7 +263,7 @@ impl Map {
         self.columns
     }
 
-    /// How many tiles the map is high.
+    /// How many tiles the map is high: `H` of [`Map::new`]. In dots that is 16 times as many.
     ///
     /// ```ignore
     /// static CELLS: [[u8; 100]; 12] = [[0; 100]; 12];
@@ -244,8 +273,9 @@ impl Map {
         self.rows
     }
 
-    /// The number of the tile in this column and row. Outside of the map you get the nearest one
-    /// at its edge.
+    /// The number of the tile in this column and row, both counted in tiles from 0. Outside of the
+    /// map you get the nearest one at its edge, as the [`View`] shows it. For a place in dots,
+    /// see [`tile_at`](Map::tile_at).
     ///
     /// ```ignore
     /// static CELLS: [[u8; 3]; 2] = [[0, 1, 2], [3, 4, 5]];
@@ -257,8 +287,9 @@ impl Map {
         self.at(self.nearest(column as u16, row as u16))
     }
 
-    /// The tile at a place in dots, counted from the map's top left corner. This is how a figure
-    /// finds out what it stands on.
+    /// The tile at a place in dots, counted from the map's top left corner, in the same numbers as
+    /// [`View::position`] and [`View::sprite_pos`]. This is how a figure finds out what it stands
+    /// on, or whether a wall is in the way. Outside of the map you get the nearest tile at its edge.
     ///
     /// ```ignore
     /// const WALL: u8 = 2;
@@ -288,7 +319,11 @@ impl Map {
 /// the first one in `signs` for tile 0, the next one for tile 1, and so on.
 ///
 /// Write it into a `static`: then it is done when the program is compiled, and a mistake in the
-/// text is found there.
+/// text is found there. Each sign is one byte, so use ASCII signs. `W` and `H`, the size of the
+/// map, come from the type of the `static`.
+///
+/// Panics if `signs` has more than 256 signs, if a row doesn't have `W` signs, or if the text
+/// has a sign that isn't in `signs`. In a `static` or `const` the program then doesn't compile.
 ///
 /// ```ignore
 /// // . is tile 0 (grass), ~ is 1 (water), T is 2 (a tree)
@@ -327,7 +362,11 @@ pub const fn map_from_text<const W: usize, const H: usize>(signs: &str, rows: [&
 static FINE_X: ZeroPage<u8> = ZeroPage::new(0);
 
 /// For a [`View`] with a panel: the interrupt function that moves the map. It belongs to a raster
-/// line above the screen. See [`View::with_panel`].
+/// line above the screen, in a table for `irq::set_rasters`, together with [`show_panel`]. See
+/// [`View::with_panel`].
+///
+/// It writes `$D016`: the fine scrolling to the side that the view wants now, and 38 columns,
+/// so that the border hides the column where new characters appear.
 ///
 /// ```ignore
 /// static TABLE: [Raster; 2] = [Raster::new(20, tiles::show_map), Raster::new(206, tiles::show_panel)];
@@ -338,7 +377,10 @@ pub extern "C" fn show_map() {
 }
 
 /// For a [`View`] with a panel: the interrupt function that lets the panel stand still. It belongs
-/// to a raster line at the end of the map. See [`View::with_panel`].
+/// to a raster line at the end of the map, a few lines before the panel's first one, in a table
+/// for `irq::set_rasters` with [`show_map`]. See [`View::with_panel`].
+///
+/// It writes `$D016`: no fine scrolling and 40 columns, so the panel stands still and is whole.
 ///
 /// ```ignore
 /// const MAP_ROWS: u16 = 20;
@@ -353,7 +395,14 @@ pub extern "C" fn show_panel() {
 /// Shows a part of a [`Map`] and scrolls it.
 ///
 /// Places are counted in dots from the map's top left corner. The screen shows 304 × 192 of them:
-/// for smooth scrolling the VIC hides the column and the row where new characters appear.
+/// for smooth scrolling the VIC hides the column and the row where new characters appear (38
+/// columns and 24 rows instead of 40 and 25).
+///
+/// The view owns two screens and the colour RAM while it runs: [`View::new`] makes it,
+/// [`draw`](View::draw) shows the first picture, [`scroll_to`](View::scroll_to) moves it once per
+/// picture, and [`leave`](View::leave) gives the usual screen back. [`with_panel`](View::with_panel)
+/// keeps rows at the bottom for points and lives. How it works, and what it costs: the
+/// [module's documentation](crate::tiles).
 ///
 /// ```ignore
 /// static TILES: Tiles<2> = Tiles::new([Tile::new([b' '; 4], Color::Black), Tile::new([b'*'; 4], Color::White)]);
@@ -398,10 +447,14 @@ const PART_LINES: u16 = 120;
 const TOP: u16 = 8;
 
 impl<const N: usize> View<N> {
-    /// A view of `map` on two screens. Both must have the same characters; $C000 and $C400 are
-    /// good places, see [`VideoLayout`]. It shows nothing before [`draw`](View::draw).
+    /// A view of `map` on two screens: one is shown while the view prepares the other. Both must
+    /// use the same characters; `$C000` and `$C400` are good places, see [`VideoLayout`]. It shows
+    /// nothing before [`draw`](View::draw), and it looks at every byte of the map once, to check
+    /// it.
     ///
-    /// Panics if the map has a tile that is not in `tiles`, or if the screens don't fit together.
+    /// Panics if the map has a tile that is not in `tiles`, if the two screens use different
+    /// characters, if both are the same screen, or if one of them is at `$E000` (moving the map
+    /// reads up to 41 bytes before a screen, and before `$E000` are the chips; take `$E400`).
     ///
     /// ```ignore
     /// # static TILES: Tiles<1> = Tiles::new([Tile::new([b'.'; 4], Color::Green)]);
@@ -424,11 +477,16 @@ impl<const N: usize> View<N> {
     }
 
     /// Leaves the lowest `rows` rows of the screen (1–24) to you, for points and lives. They
-    /// stand still while the map above scrolls, and `println!` works there.
+    /// stand still while the map above scrolls, and `println!` works there. Call it right after
+    /// [`View::new`], before [`draw`](View::draw).
     ///
     /// The map then scrolls smoothly to the left and right only; up and down it goes in steps of
-    /// 8 dots. And it needs two raster interrupts, [`show_map`] and [`show_panel`]. The example
-    /// `side_scroller` is a complete program.
+    /// 8 dots, and [`position`](View::position) rounds `y` down to them. The screen keeps all 25
+    /// rows. And it needs two raster interrupts, [`show_map`] and [`show_panel`]: the fine scrolling
+    /// to the side must change where the map ends. The example `side_scroller` is a complete
+    /// program.
+    ///
+    /// Panics if `rows` is 0 or more than 24.
     ///
     /// ```ignore
     /// # static TILES: Tiles<1> = Tiles::new([Tile::new([b'.'; 4], Color::Green)]);
@@ -454,7 +512,10 @@ impl<const N: usize> View<N> {
         self
     }
 
-    /// The place in the top left corner of what we see, in dots.
+    /// The place in the top left corner of what we see, in dots from the map's corner: where
+    /// [`draw`](View::draw) or [`scroll_to`](View::scroll_to) put it. That is the place you asked
+    /// for, or the nearest one where the map still fills the screen; with a panel `y` is a
+    /// multiple of 8.
     ///
     /// ```ignore
     /// # static TILES: Tiles<1> = Tiles::new([Tile::new([b'.'; 4], Color::Green)]);
@@ -470,7 +531,11 @@ impl<const N: usize> View<N> {
 
     /// Where a sprite must be to stand at this place of the map, for `vic::set_sprite_pos`; `None`
     /// if nothing of it would be on the screen. `x` and `y` are the sprite's top left corner, in
-    /// dots.
+    /// dots of the map, as for [`Map::tile_at`].
+    ///
+    /// Sprites don't scroll with the screen: call it again after every
+    /// [`scroll_to`](View::scroll_to), and move the sprite. A sprite that is only partly on the
+    /// screen is shown partly: the VIC's border covers the rest. It only calculates.
     ///
     /// ```ignore
     /// # static TILES: Tiles<1> = Tiles::new([Tile::new([b'.'; 4], Color::Green)]);
@@ -517,7 +582,16 @@ impl<const N: usize> View<N> {
     }
 
     /// Draws everything, with `x` and `y` (in dots) in the top left corner; not further than the
-    /// map goes. This is for the beginning and for jumps: the screen is dark while it draws.
+    /// map goes. This is for the beginning and for jumps: the screen is dark while it draws (the
+    /// VIC's display is switched off in `$D011`), then the view shows the screen it drew and sets
+    /// the fine scrolling. It writes the characters and colours of every row of the map (all 1,000
+    /// without a panel), and the view forgets what it had prepared. [`scroll_to`](View::scroll_to)
+    /// calls it, too, for a jump of more than 8 dots.
+    ///
+    /// Panics if one of the screens would write over the program, its stack, what it keeps under
+    /// the KERNAL or the first 512 bytes of memory, or if a screen is at `$D000` or above while the
+    /// processor sees the KERNAL ROM at `$E000` instead of the RAM there
+    /// (`mem::prepare!(mem::Config::Io)` takes the ROM away).
     ///
     /// ```ignore
     /// # static TILES: Tiles<1> = Tiles::new([Tile::new([b'.'; 4], Color::Green)]);
@@ -555,12 +629,26 @@ impl<const N: usize> View<N> {
 
     /// Moves the view to this place (in dots, not further than the map goes) in the next picture.
     /// Call it once per picture: it waits until the raster beam has left the map, so a loop with
-    /// it runs 50 times per second (60 on an NTSC C64).
+    /// it runs 50 times per second (60 on an NTSC C64). Call [`draw`](View::draw) once before
+    /// the first `scroll_to`.
     ///
     /// Up to 8 dots in each direction it scrolls. Further away it draws everything anew, like
-    /// [`draw`](View::draw).
+    /// [`draw`](View::draw), and panics where that one does.
     ///
-    /// Moving 1000 characters and their colours is hard work for a C64. This is how fast it can go
+    /// Within the same 8 dots only the VIC's fine scrolling changes. At the 8th dot the view
+    /// swaps the screens (`$D018`) and moves the colours, row by row from the top, ahead of the
+    /// raster beam. While it waits for the beam, it moves the characters onto the hidden screen,
+    /// in four parts, for the place where the movement leads. Measured in x64sc with the screen
+    /// off (ADR 0047; a PAL picture has 19,656 cycles):
+    ///
+    /// | | cycles |
+    /// |---|---|
+    /// | 1,000 characters to the other screen, spread over the pictures before the step | 11,248 |
+    /// | colours to the side, without the new column | 6,491 |
+    /// | colours up or down | 8,970 |
+    /// | colours diagonally | 13,704 |
+    ///
+    /// Moving 1,000 characters and their colours is hard work for a C64. This is how fast it can go
     /// with a new place in every picture (measured by the test `machine_tiles`):
     ///
     /// | | PAL | NTSC |
@@ -661,8 +749,13 @@ impl<const N: usize> View<N> {
         self.was_in_map |= !self.beam_is_away() || (dx != 0 && dy != 0 && self.rows > 16);
     }
 
-    /// Back to the screen that every program starts with: 40 × 25 characters at $0400, nothing
-    /// scrolled.
+    /// Back to the screen that every program starts with: 40 × 25 characters at `$0400` with the
+    /// characters of [`VideoLayout::START`], nothing scrolled. The view is gone afterwards. The
+    /// colour RAM keeps the map's colours, and the screen at `$0400` what was there before:
+    /// clear it.
+    ///
+    /// The raster interrupts of a panel ([`show_map`], [`show_panel`]) keep running: switch them
+    /// off first with `irq::set_rasters(&[])`, or the upper part keeps 38 columns.
     ///
     /// ```ignore
     /// # static TILES: Tiles<1> = Tiles::new([Tile::new([b'.'; 4], Color::Green)]);

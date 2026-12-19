@@ -22,6 +22,9 @@ use crate::{Kind, kind};
 /// [`allocate`](Self::allocate) first, or use a disk of your own.
 ///
 /// While it is open, it needs one of the drive's few buffers: two files or a [`Records`](crate::Records) fit beside it.
+///
+/// It works with the drive's commands for single blocks: `U1` reads a block into the drive's buffer, `U2` writes it,
+/// `B-A` and `B-F` take and give back a block in the disk's list of free blocks (the BAM, on the directory's track).
 #[derive(Debug)]
 pub struct Sectors {
     file: File,
@@ -65,7 +68,11 @@ impl Command {
 }
 
 impl Sectors {
-    /// Gets ready to work with the blocks of the disk in the drive.
+    /// Gets ready to work with the blocks of the disk in the [selected](c64_kernal::disk::select) drive: it opens a
+    /// buffer in the drive (the file `#`), and finds out with [`kind`](crate::kind) which track has the directory (18,
+    /// on a 1581 40), a quarter of a second.
+    ///
+    /// [`Error::TooManyFiles`] if the drive has no buffer left, [`Error::NoDrive`] if it isn't there.
     ///
     /// ```ignore
     /// let mut sectors = drive::Sectors::open()?;
@@ -77,7 +84,8 @@ impl Sectors {
         Ok(Sectors { file, directory })
     }
 
-    /// Reads a block, in about a second. [`Error::NoSuchBlock`]: the disk has no such track or sector.
+    /// Reads a block, in about a second: the drive reads it into its buffer, then sends the 256 bytes.
+    /// [`Error::NoSuchBlock`]: the disk has no such track or sector. [`Error::ReadError`]: the block can't be read.
     ///
     /// ```ignore
     /// let mut sectors = drive::Sectors::open()?;
@@ -96,7 +104,11 @@ impl Sectors {
         }
     }
 
-    /// Writes a block, whatever was there.
+    /// Writes a block, whatever was there: the 256 bytes go into the drive's buffer, then the drive writes it to the
+    /// disk. It doesn't mark the block as used: [`allocate`](Self::allocate) does.
+    ///
+    /// [`Error::NoSuchBlock`]: the disk has no such track or sector. [`Error::WriteProtected`]: the disk is
+    /// write-protected.
     ///
     /// ```ignore
     /// let mut sectors = drive::Sectors::open()?;
@@ -158,7 +170,9 @@ impl Sectors {
         self.result()
     }
 
-    /// Ends the work. Only then, the list of free blocks is on the disk.
+    /// Ends the work. Only then, the list of free blocks is on the disk, with the changes of
+    /// [`allocate`](Self::allocate) and [`free`](Self::free). Without `close`, it is closed when the variable goes away,
+    /// and an error is lost.
     ///
     /// ```ignore
     /// let mut sectors = drive::Sectors::open()?;

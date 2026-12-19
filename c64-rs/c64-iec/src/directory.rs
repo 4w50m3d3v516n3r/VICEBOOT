@@ -6,7 +6,11 @@ use c64_kernal::disk::{Error, check_name};
 use c64_kernal::file::File;
 use c64_kernal::petscii;
 
-/// The list of the files on a disk, one after the other.
+/// The list of the files on a disk, one after the other: what `LOAD"$",8` shows in BASIC, as data for your program.
+///
+/// The drive sends the directory as if it were a BASIC program, a line for each file; `Directory` reads it a line at
+/// a time with [`next`](Directory::next), 32 bytes at a time, so it needs the same small piece of your memory for any
+/// number of files. It is an open file in the drive meanwhile: one of the three a 1541 has room for.
 ///
 /// ```ignore
 /// let mut directory = drive::Directory::open()?;
@@ -30,7 +34,7 @@ pub struct Directory {
     over: bool,
 }
 
-/// One file in a [`Directory`].
+/// One file in a [`Directory`], from [`Directory::next`]: what its line in the directory says.
 ///
 /// ```ignore
 /// let mut directory = drive::Directory::open()?;
@@ -45,11 +49,11 @@ pub struct Directory {
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Entry {
-    /// What it is called.
+    /// What it is called. [`Name::as_str`] gives it to [`File::open`](c64_kernal::file::File::open) and the others.
     pub name: Name,
     /// What kind of file it is.
     pub kind: FileKind,
-    /// Its size in blocks of 254 bytes.
+    /// Its size in blocks of 254 bytes, as the directory says.
     pub blocks: u16,
     /// `false`: it has a `*` in the directory, because it is open or was never closed. See
     /// [`Error::Unfinished`](c64_kernal::disk::Error::Unfinished).
@@ -59,7 +63,7 @@ pub struct Entry {
 }
 
 /// The kind of a file in a [`Directory`]. It is only a name for what is inside; `Rel` is the one that the drive treats
-/// differently.
+/// differently. Print it with `{}` for the three letters the directory shows, such as `PRG`.
 ///
 /// ```ignore
 /// use c64::drive::FileKind;
@@ -79,7 +83,7 @@ pub enum FileKind {
     Prg,
     /// `SEQ`: texts and data, from [`File::create`](c64_kernal::file::File::create).
     Seq,
-    /// `REL`: records of the same size.
+    /// `REL`: records of the same size, a card index ([`Records`](crate::Records)).
     Rel,
     /// `USR`: whatever its program wants.
     Usr,
@@ -109,8 +113,10 @@ impl fmt::Debug for FileKind {
     }
 }
 
-/// The name of a file or a disk, up to 16 characters. Print it, or give [`as_str`](Self::as_str) to a function. `{:16}` fills
-/// it up with spaces, for columns.
+/// The name of a file or a disk, up to 16 characters, from a [`Directory`]. Print it, or give
+/// [`as_str`](Self::as_str) to a function. `{:16}` fills it up with spaces, for columns.
+///
+/// It is kept in the `Name` itself, 17 bytes, so an [`Entry`] can live on after the directory is closed.
 ///
 /// ```ignore
 /// let mut directory = drive::Directory::matching("level*")?;
@@ -173,7 +179,11 @@ impl fmt::Debug for Name {
 }
 
 impl Directory {
-    /// The whole directory of the disk in the drive.
+    /// The whole directory of the disk in the [selected](c64_kernal::disk::select) drive. It opens it and reads its first
+    /// line, the disk's [`title`](Directory::title); [`next`](Directory::next) gives the files.
+    ///
+    /// [`Error::NoDrive`] if the drive isn't there; others as for [`File::open`](c64_kernal::file::File::open), and
+    /// [`Error::ReadError`] if there is no directory to read.
     ///
     /// ```ignore
     /// let mut directory = drive::Directory::open()?;
@@ -189,7 +199,10 @@ impl Directory {
     }
 
     /// Only the files whose name begins like this: `"level*"`. The drive chooses, so this is faster than the whole
-    /// list.
+    /// list. Without `*`, only the file with exactly this name.
+    ///
+    /// [`Error::BadName`] for a name that isn't allowed (`?` is one of them); other errors as for
+    /// [`open`](Directory::open).
     ///
     /// ```ignore
     /// let mut levels = drive::Directory::matching("level*")?;
@@ -218,7 +231,10 @@ impl Directory {
         Ok(d)
     }
 
-    /// The next file, `None` at the end.
+    /// The next file, `None` at the end, and also after that. The files come in the order of the directory on the disk.
+    ///
+    /// Each call reads the next line from the drive, over the serial bus: interrupts stop again and again meanwhile (see
+    /// "Good to know" in [`file`](c64_kernal::file)). [`Error::ReadError`] if the disk or the cable fails.
     ///
     /// ```ignore
     /// let mut directory = drive::Directory::open()?;
@@ -238,7 +254,7 @@ impl Directory {
         Ok(e)
     }
 
-    /// The disk's name.
+    /// The disk's name, as its directory's first line shows it, without the spaces at its end.
     ///
     /// ```ignore
     /// println!("This is \"{}\"", drive::Directory::open()?.title());

@@ -9,6 +9,18 @@
 //! drive they were loaded from, and that is what happens here until you [`select`] another
 //! one.
 //!
+//! | You want to | Use |
+//! |---|---|
+//! | use another drive | [`select`], [`selected`], [`is_there`] |
+//! | delete or rename a file | [`delete`], [`rename`] |
+//! | know how much room is left | [`free_blocks`] |
+//! | send the drive a command of its own | [`command`] |
+//! | read the drive's message after using [`raw`] | [`status`], [`message`] |
+//!
+//! Each of them talks to the drive over the serial bus, and that takes time, most of all a
+//! look into the directory ([`free_blocks`], [`delete`]). Interrupts stop again and again
+//! meanwhile, as for files: see "Good to know" in [`file`](crate::file).
+//!
 //! ```ignore
 //! disk::select(9);
 //! disk::delete("old level")?;
@@ -35,9 +47,12 @@ unsafe extern "C" {
     fn c64_kernal_in(device: u8, second: u8, to: *mut u8, most: u8, until: u8) -> u16;
 }
 
-/// Why something with a file or a disk didn't work.
+/// Why something with a file or a disk didn't work: the error of everything in
+/// [`file`](crate::file) and here, of the crate `c64-iec` (`c64::drive`) and of
+/// `c64::loader`.
 ///
-/// Print it with `{}` to tell the player, for example `println!("{e}")`.
+/// Print it with `{}` to tell the player, for example `println!("{e}")`: each has a short
+/// sentence. `{:?}` and `unwrap()` show the same sentence.
 ///
 /// ```ignore
 /// use c64::disk::Error;
@@ -64,11 +79,13 @@ unsafe extern "C" {
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// No drive with this number, or it is switched off.
+    /// No drive with this number, or it is switched off. Also when the drive stopped
+    /// answering in the middle (a cable pulled out).
     NoDrive,
-    /// No disk in the drive, or one that isn't formatted.
+    /// No disk in the drive, or one that isn't formatted (the drive's error 74).
     NoDisk,
-    /// There is no file with this name.
+    /// There is no file with this name (the drive's error 62). Also from
+    /// [`delete`] for a file that is open.
     NotFound,
     /// There is a file with this name already. [`file::replace`](crate::file::replace)
     /// overwrites it.
@@ -79,17 +96,21 @@ pub enum Error {
     /// middle: the directory shows it with a `*`. Deleting such a file could destroy others!
     /// `disk::command("v")` ("validate") repairs the disk and removes it.
     Unfinished,
-    /// The write-protect notch of the disk is covered.
+    /// The write-protect notch of the disk is covered (the drive's error 26).
     WriteProtected,
-    /// Appending to a file that isn't a text file (SEQ).
+    /// The file has another type than this needs: appending to a file that isn't a text file
+    /// (SEQ), or a card index (`drive::Records`) with the name of another file.
     WrongType,
-    /// More files are open than the drive can handle: a 1541 has room for three.
+    /// More files are open than the drive can handle: a 1541 has room for three. Or more
+    /// than the KERNAL's 10 are open in all drives together.
     TooManyFiles,
-    /// A file name that is empty, too long, or has a character with a special meaning.
+    /// A file name that is empty, longer than 16 characters, or has a character with a
+    /// special meaning (see "File names" in the [module](self)).
     BadName,
-    /// The file is bigger than the memory for it.
+    /// The file is bigger than the memory for it, from [`file::load`](crate::file::load).
     TooBig,
-    /// The disk is damaged, or the cable.
+    /// The drive couldn't read a block (the drive's errors 20 to 29, except 26), or the bytes
+    /// didn't come over the cable. The disk can be damaged, or the cable.
     ReadError,
     /// A card index whose cards have another size (`drive::Records`).
     RecordSize,
@@ -97,7 +118,8 @@ pub enum Error {
     NoSuchBlock,
     /// The drive is of another kind than this needs: `c64::loader` runs its own program in a 1541, 1570 or 1571.
     WrongDrive,
-    /// Any other message of the drive: its number, as in the drive's manual.
+    /// Any other message of the drive: its number, as in the drive's manual. 31, for example,
+    /// is a [`command`] the drive doesn't know.
     Drive(u8),
 }
 
@@ -162,15 +184,23 @@ static DRIVE: ZeroPage<u8> = ZeroPage::new(0);
 /// Chooses the drive for everything that follows: 8 to 11 (hard disks and other devices: up
 /// to 30). Files that are open stay with their drive.
 ///
+/// It only notes the number: whether the drive is there, you learn from the next thing you do
+/// with it ([`Error::NoDrive`]), or ask [`is_there`] first. Until the first `select`, the
+/// drive is the one your program was loaded from ([`selected`]).
+///
+/// Panics if `device` is below 8 or above 30.
+///
 /// ```ignore
 /// disk::select(9);
+/// println!("Saving on drive {}", disk::selected());
 /// ```
 pub fn select(device: u8) {
     assert!(device >= 8 && device <= 30, "disk::select: drives have the numbers 8 to 30");
     DRIVE.set(device);
 }
 
-/// The number of the drive that is used now.
+/// The number of the drive that is used now: the one of the last [`select`], or else the one
+/// your program was loaded from (the KERNAL notes it at `$BA`), or else 8.
 ///
 /// ```ignore
 /// println!("Please put the disk into drive {}", disk::selected());
@@ -184,7 +214,15 @@ pub fn selected() -> u8 {
     DRIVE.get()
 }
 
-/// Is there a drive with this number, and is it switched on?
+/// Is there a drive with this number, and is it switched on? It doesn't change the
+/// selected drive ([`selected`]).
+///
+/// The KERNAL alone can't tell when there are several drives on the bus. This sends the drive
+/// a "listen" and looks whether the drive holds the DATA line of the bus 2 milliseconds later:
+/// only the drive meant does. Then it reads the drive's message, so a message that was waiting
+/// is gone afterwards ([`status`]).
+///
+/// Panics if `device` is below 8 or above 30, as [`select`].
 ///
 /// ```ignore
 /// if disk::is_there(9) {
@@ -202,6 +240,10 @@ pub fn is_there(device: u8) -> bool {
 /// What the drive has to say about the last operation. The functions of this SDK ask by
 /// themselves: you need it after using [`raw`].
 ///
+/// It asks the selected drive for its message on channel 15, as [`message`] does, and turns
+/// its number into an [`Error`]: `Ok` for 0 to 19 and 73 (the message after switching on).
+/// Asking makes the drive forget it, and its light stops blinking.
+///
 /// ```ignore
 /// if let Err(e) = disk::status() {
 ///     println!("{e}");
@@ -213,6 +255,10 @@ pub fn status() -> Result<(), Error> {
 
 /// As [`status`], as the drive's own words, such as `00, OK,00,00`: number, text, track and
 /// sector. Asking makes the drive forget it.
+///
+/// The text goes into `buffer`, in capitals, without the RETURN at its end; what has no room
+/// is left out (40 bytes are enough for every message of a 1541). [`Error::NoDrive`] if the
+/// drive isn't there.
 ///
 /// ```ignore
 /// let mut buffer = [0; 40];
@@ -328,8 +374,17 @@ pub fn check_name(name: &str, for_reading: bool) -> Result<(), Error> {
     if name.is_empty() || name.len() > 16 || name.bytes().any(special) { Err(Error::BadName) } else { Ok(()) }
 }
 
-/// Sends the drive a command in its own language, and says whether it worked. The
-/// drive's manual lists them.
+/// Sends the drive a command in its own language, and says whether it worked: the drive's
+/// answer as an [`Error`]. The drive's manual lists them; a few that are useful:
+///
+/// | Command | What the drive does |
+/// |---|---|
+/// | `"i"` | initialize: looks at the disk again (its ID and list of free blocks), after a disk was changed |
+/// | `"v"` | validate: makes the list of free blocks anew, removes unfinished files |
+/// | `"n:name,id"` | formats the disk: everything on it is lost |
+///
+/// Letters can be small or capital: both become what the drive expects. The command goes over
+/// channel 15 without opening it, so open files stay open.
 ///
 /// Panics if the command is longer than 40 characters: more doesn't fit into the drive's
 /// memory for it.
@@ -400,6 +455,9 @@ pub fn bytes_in(device: u8, second: u8, to: &mut [u8], until: Until) -> (u8, u8)
 /// How much room is left on the disk, in blocks of 254 bytes. An empty disk of a 1541 has
 /// 664.
 ///
+/// It reads the last line of the disk's directory, "BLOCKS FREE.", and has the drive leave out
+/// the files. [`Error::ReadError`] if the directory can't be read.
+///
 /// ```ignore
 /// println!("{} KB free", disk::free_blocks()? / 4);
 /// # Ok::<(), disk::Error>(())
@@ -451,8 +509,12 @@ pub(crate) fn look_up(name: &str) -> Result<Entry, Error> {
     if lines < 2 { Err(Error::ReadError) } else { Ok(e) }
 }
 
-/// Deletes a file. Close it first if it is open: the drive doesn't delete open files, and you
-/// get [`Error::NotFound`].
+/// Deletes a file, and gives its blocks back. Close it first if it is open: the drive doesn't
+/// delete open files, and you get [`Error::NotFound`].
+///
+/// It looks into the directory first: a file that was never finished (a `*` in the directory)
+/// gives [`Error::Unfinished`] and stays, because deleting it could damage other files. A
+/// name with `*` or `?` is [`Error::BadName`]: this deletes one file, never many.
 ///
 /// ```ignore
 /// match disk::delete("high score") {
@@ -479,7 +541,11 @@ pub(crate) fn scratch(name: &str) -> Result<(), Error> {
     if send(&["s:", name])? == 0 { Err(Error::NotFound) } else { Ok(()) }
 }
 
-/// Gives a file a new name.
+/// Gives a file a new name. Its contents and its place on the disk stay.
+///
+/// [`Error::NotFound`] if there is no file `old`, [`Error::FileExists`] if there is one called
+/// `new` already, [`Error::BadName`] for a name that isn't allowed (see "File names" in the
+/// [module](self)).
 ///
 /// ```ignore
 /// disk::rename("level", "level old")?;

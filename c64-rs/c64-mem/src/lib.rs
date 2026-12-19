@@ -1,6 +1,8 @@
 //! Memory on the C64: how much there is, how to get more, and where the picture's
 //! data goes.
 //!
+//! The guide's page "Memory" tells the whole story; this page is the reference.
+//!
 //! # How much memory do I have?
 //!
 //! Your program, its variables and its stack share 50 KB, `$0801` to `$CFFF`. For a
@@ -106,6 +108,11 @@ mod zp;
 /// the program. Usually $D000; a program started with `c64::main!(start, stack_top = 0xC000)` keeps
 /// $C000–$CFFF for itself (for an FLI picture, which needs all of $C000–$DFFF).
 ///
+/// (The processor's own stack, $0100–$01FF, has 256 bytes for return addresses and saved registers;
+/// compiled Rust keeps its local variables on this second, "soft" stack.) The first byte used is the one below
+/// this address. [`free_low`], [`free_ram`] and [`report`] count up to here; [`stack_reserve`] bytes
+/// below it stay free for the stack.
+///
 /// ```ignore
 /// println!("the stack from ${:04X} down", mem::stack_top());
 /// ```
@@ -157,7 +164,10 @@ unsafe extern "C" {
     static __heap_start: u8;
 }
 
-/// What the processor sees in one of the areas that can be switched.
+/// What the processor sees in one of the areas that can be switched: `$A000`–`$BFFF`,
+/// `$D000`–`$DFFF` and `$E000`–`$FFFF`. Under every ROM and under the chips there is RAM as
+/// well; which of the two the processor reads depends on the [`Config`]. The answer of
+/// [`Config::a000`], [`Config::d000`] and [`Config::e000`].
 ///
 /// ```ignore
 /// use c64::mem::Area;
@@ -177,15 +187,15 @@ unsafe extern "C" {
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Area {
-    /// Memory.
+    /// Memory: RAM that the program can read and write.
     Ram,
-    /// The BASIC interpreter.
+    /// The BASIC interpreter, 8 KB of ROM at `$A000`.
     BasicRom,
-    /// The KERNAL, the C64's built-in operating system.
+    /// The KERNAL, the C64's built-in operating system, 8 KB of ROM at `$E000`.
     KernalRom,
-    /// The chips' registers: VIC, SID, CIAs, and the colour RAM.
+    /// The chips' registers at `$D000`–`$DFFF`: VIC, SID, the two CIAs, and the colour RAM.
     Io,
-    /// The shapes of the built-in characters.
+    /// The shapes of the built-in characters, 4 KB of ROM at `$D000`.
     CharRom,
 }
 
@@ -198,6 +208,9 @@ pub enum Area {
 /// Writing always reaches the RAM, also under a ROM; only the chips catch writes
 /// where they are visible. (The values are bits 0–2 of address `$01`: LORAM, HIRAM,
 /// CHAREN.)
+///
+/// Ask with [`current`]; switch for one function call with [`with`], for the whole
+/// program with [`prepare!`](macro@prepare).
 ///
 /// ```ignore
 /// use c64::mem::Config;
@@ -324,7 +337,8 @@ impl Config {
     }
 }
 
-/// What the processor sees now.
+/// What the processor sees now: bits 0–2 of the processor's port at `$01`, as a
+/// [`Config`].
 ///
 /// ```ignore
 /// assert_eq!(mem::current(), mem::Config::IoKernal); // when a program starts
@@ -372,7 +386,11 @@ fn install_ram_vectors() {
 }
 
 /// The first address after your program and its `static` variables. From here to
-/// the stack, memory is free.
+/// the stack, memory is free: [`claim`] gives it out from here upwards, [`free_low`] tells
+/// how much is left.
+///
+/// The linker knows it when it builds the program (llvm-mos calls it `__heap_start`); no
+/// counting happens while the program runs.
 ///
 /// ```ignore
 /// println!("The program ends at ${:04X}", mem::program_end());
@@ -410,6 +428,9 @@ fn check_basic(c: Config) {
 /// out, they go to a handler that acknowledges CIA 2 and returns. If the KERNAL was
 /// out before, the vectors at $FFFA–$FFFF stay as they are (a handler of the
 /// program's own must then cope with I/O switched out).
+///
+/// See also [`ram_read`], [`ram_write`], [`ram_copy_in`] and [`ram_copy_out`], which use
+/// it for you.
 // Not inlined: in a function of `under_kernal!` this would hide itself. The work before and after `f` is in two
 // functions of its own, not in each copy of this one (one per `f`): 104 bytes less in the acceptance shop (Rust 1.100).
 #[inline(never)]
@@ -449,6 +470,9 @@ fn leave(p: u8, before: Config) {
 /// Needed when the main program and an interrupt handler share a value of more
 /// than one byte: the processor reads it in two steps, and the handler could change
 /// it in between. Put the value into a [`zero_page!`] variable.
+///
+/// Interrupts that come meanwhile wait and aren't lost; keep `f` short. The crate
+/// `c64-irq` has the same function as `irq::critical`.
 ///
 /// ```ignore
 /// zero_page! {
@@ -502,9 +526,10 @@ pub fn prepare(c: Config) {
     unsafe { c64_mem_irq_restore(p) };
 }
 
-/// Undoes [`prepare()`]: the KERNAL and its interrupt are back, and BASIC works
-/// again. After [`prepare!`](macro@prepare) this happens by itself when the program
-/// ends.
+/// Undoes [`prepare()`]: switches back to the configuration from before it, and if that
+/// one has the KERNAL, switches the KERNAL's 60 Hz interrupt (CIA 1's timer A) on again.
+/// After [`prepare!`](macro@prepare) this happens by itself when the program ends.
+/// Without a [`prepare()`] before, it does nothing.
 ///
 /// ```ignore
 /// mem::finish();
@@ -546,7 +571,11 @@ pub fn finish() {
 /// ```
 ///
 /// When the program ends, the KERNAL comes back by itself. Without this line a
-/// program runs in [`Config::IoKernal`].
+/// program runs in [`Config::IoKernal`]. [`Config::Io`] is the usual choice: what you give
+/// up and what you get is on the crate's page, "8 KB more: without the KERNAL".
+///
+/// With a configuration that shows BASIC, a program that reaches `$A000` panics before
+/// `start` begins: BASIC's ROM would cover it ([`prepare()`]).
 ///
 /// For experts: it runs [`prepare()`] before `main` (llvm-mos `.init_array`) and
 /// [`finish`] after it (`.fini_array`).
@@ -577,7 +606,9 @@ macro_rules! prepare {
     };
 }
 
-/// A part of the memory: where it starts and how long it is.
+/// A part of the memory: where it starts and how long it is. [`Block::region`] tells
+/// where a claimed block is; [`RAM_UNDER_BASIC`], [`RAM_UNDER_IO`] and
+/// [`RAM_UNDER_KERNAL`] are regions, too.
 ///
 /// ```ignore
 /// let mine = mem::claim(256).region();
@@ -624,7 +655,8 @@ pub fn check_target(start: u16, len: u16) {
 }
 
 impl Region {
-    /// The first address after the region.
+    /// The first address after the region, as a `u32`: a region that ends with the last
+    /// address, $FFFF, gives $10000, which a `u16` can't hold.
     ///
     /// ```ignore
     /// assert_eq!(mem::RAM_UNDER_BASIC.end(), 0xC000);
@@ -667,6 +699,10 @@ pub const RAM_UNDER_KERNAL: Region = Region { start: 0xE000, len: 0x1FFA };
 
 /// Reads one byte of memory, also where a ROM or the chips hide it.
 ///
+/// Where the processor sees RAM at `addr` anyway, it is an ordinary read. Where a ROM or
+/// the chips are in the way, it switches to [`Config::AllRam`] for that one read
+/// ([`with`]: interrupts wait for that moment). For many bytes take [`ram_copy_out`].
+///
 /// ```ignore
 /// let b = mem::ram_read(0xE000); // the RAM under the KERNAL, not the KERNAL
 /// ```
@@ -685,8 +721,13 @@ pub fn ram_read(addr: u16) -> u8 {
 
 /// Writes one byte of memory, also under a ROM or the chips.
 ///
-/// Panics if the address belongs to the program itself, its stack, or the first
-/// 512 bytes of memory (the processor's and the compiler's own).
+/// A write under a ROM reaches the RAM anyway. Only at `$D000`–`$DFFF` with the chips
+/// visible does it switch to [`Config::AllRam`] for that one write ([`with`]), so the byte
+/// goes into the RAM, not into a register. For many bytes take [`ram_copy_in`].
+///
+/// Panics if the address belongs to the program itself (also what
+/// [`under_kernal!`](macro@crate::under_kernal) put there), its stack, or the first 512
+/// bytes of memory (the processor's and the compiler's own).
 ///
 /// ```ignore
 /// mem::ram_write(0xD000, 0x42); // the RAM under the VIC, not the VIC
@@ -701,8 +742,10 @@ pub fn ram_write(addr: u16, v: u8) {
 /// Copies memory from address `src` into `dst`, also from under a ROM or the
 /// chips.
 ///
-/// Fast (assembly, 16 cycles per byte), but interrupts wait meanwhile: 1 KB takes
-/// most of a frame. Panics if it would run past the last address, $FFFF.
+/// It switches to [`Config::AllRam`] while it copies ([`with`]): what it reads is always
+/// the RAM, also at `$A000`, `$D000` and `$E000`. Fast (assembly, 16 cycles per byte, 19
+/// in a last part of less than 256 bytes), but interrupts wait meanwhile: 1 KB takes
+/// most of a picture. Panics if it would run past the last address, $FFFF.
 ///
 /// ```ignore
 /// let mut buf = [0u8; 100];
@@ -717,8 +760,10 @@ pub fn ram_copy_out(src: u16, dst: &mut [u8]) {
 /// Copies `src` into memory at address `dst`, also under a ROM or the chips: for a
 /// picture or a character set that has to be at a certain address.
 ///
-/// Fast (assembly, 16 cycles per byte), but interrupts wait meanwhile: 1 KB takes
-/// most of a frame.
+/// It switches to [`Config::AllRam`] while it copies ([`with`]): what it writes always
+/// goes into the RAM, also at `$D000`–`$DFFF`, where it doesn't reach the chips. Fast
+/// (assembly, 16 cycles per byte, 19 in a last part of less than 256 bytes), but
+/// interrupts wait meanwhile: 1 KB takes most of a picture.
 ///
 /// Panics if it would run past the last address, $FFFF, or write over the program
 /// itself, its stack or the first 512 bytes of memory.
@@ -773,6 +818,12 @@ pub fn free_ram(c: Config) -> u16 {
 
 /// Prints the memory map of this program in configuration `c`: what is where, and
 /// what is free. `w` is where to print, usually `screen::Screen` of the crate `c64`.
+/// An error comes only from `w`.
+///
+/// A line for each part: the program, the free memory up to the stack, what the chips
+/// or a ROM cover, the RAM under the KERNAL (and what [`under_kernal!`] put there), and
+/// the total of [`free_ram`]. It doesn't show what [`claim`] has given out: ask
+/// [`free_low`] for that.
 ///
 /// ```ignore
 /// mem::report(mem::current(), &mut screen::Screen).unwrap();

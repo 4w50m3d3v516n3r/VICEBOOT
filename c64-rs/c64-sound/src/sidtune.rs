@@ -45,6 +45,9 @@ enum Speed {
 /// keeps counting while the program loads or is busy, so nothing comes late or never. After 65,535 (about
 /// 22 minutes) it starts at 0 again.
 ///
+/// Only a `SidTune` counts here, not a [`Tune`](crate::Tune). When the music stops, the clock stands still. It is two
+/// bytes that the player counts up; reading them doesn't block interrupts, and costs only a few cycles.
+///
 /// ```ignore
 /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];
 /// static MUSIC: SidTune = SidTune::from_prg(&FILE); // FILE has the bytes of a file
@@ -79,7 +82,17 @@ pub fn music_time() -> u16 {
 /// ```
 ///
 /// [`stop_tune`](crate::stop_tune), [`is_tune_playing`](crate::is_tune_playing) and [`stop`](crate::stop) work as with a
-/// [`Tune`](crate::Tune).
+/// [`Tune`](crate::Tune). [`music_time`] counts its steps.
+///
+/// # How it plays
+///
+/// A `.sid` file has a header (where the code belongs, which routine starts a song, which one plays it, how
+/// often), and the machine code of the tune with its own player. [`play`](Self::play) copies the code to its
+/// address, calls the routine that starts the song, and from then on the player of this crate calls the tune's
+/// play routine, usually 50 times per second, from CIA 1's timer A, as the tune expects it: a PAL tune plays at
+/// its speed on NTSC, too. The tune writes into the SID's registers itself. Your program goes on meanwhile.
+///
+/// Each call takes the time that the tune's own play routine needs, plus 82 cycles of this crate's player.
 ///
 /// # The address
 ///
@@ -119,6 +132,12 @@ impl SidTune {
     /// In a `static` or a `const` the compiler checks the file. Some tunes can't play beside a program, and then it says
     /// why: those that need the whole C64 for themselves (`RSID` files and those without a play routine), and
     /// those for two or three SIDs.
+    ///
+    /// The file stays where the compiler put it, inside your program; [`play`](Self::play) copies its code to the
+    /// address it is made for. So a tune takes its size twice while it plays.
+    ///
+    /// Panics (in a `static` or a `const`: doesn't compile) if the file isn't a `.sid` file in the `PSID` form, versions
+    /// 1 to 4, or if it is one of those tunes; the message says which. Elsewhere the panic comes when the program runs.
     ///
     /// ```text
     /// static MUSIC: SidTune = SidTune::new(include_bytes!("music.sid"));
@@ -206,7 +225,11 @@ impl SidTune {
     /// saves 124 bytes. GoatTracker and SID-Wizard put the routine that starts a song at the beginning, and the one that
     /// plays it 3 bytes later; that is what this function expects. The tune plays at 50 calls per second.
     ///
-    /// It can't know how many songs there are, so [`play_song`](Self::play_song) believes you.
+    /// It can't know how many songs there are, so [`play_song`](Self::play_song) believes you. It has no
+    /// [`title`](Self::title), [`author`](Self::author) or [`released`](Self::released) either.
+    ///
+    /// Panics (in a `static` or a `const`: doesn't compile) if the file has fewer than 6 bytes, or if its address is
+    /// above `$FFFC`.
     ///
     /// ```text
     /// static MUSIC: SidTune = SidTune::from_prg(include_bytes!("music.prg"));
@@ -252,19 +275,29 @@ impl SidTune {
     /// For experts: in its machine code, all `sta`, `stx` and `sty` with an address from `$D400` to `$D418` are
     /// changed to write into a buffer, and the player copies that to the SID. This works for the usual players. It
     /// doesn't for those that write to a register twice in one call and need both, or that calculate the SID's address.
+    /// Copying the buffer costs 280 cycles in each call (counted in `asm/player.s`).
+    ///
+    /// [`play`](Self::play) panics if it finds no such instruction in the tune.
     pub const fn with_effects(mut self) -> SidTune {
         self.effects = true;
         self
     }
 
-    /// Plays the tune: the song that its author wants to be heard first.
+    /// Plays the tune: the song that its author wants to be heard first. Another tune that plays stops; the program
+    /// goes on at once, and the music plays beside it.
+    ///
+    /// It copies the tune's code to its address, calls the routine that starts the song (with interrupts blocked),
+    /// and sets CIA 1's timer A to the tune's speed. From then on the memory there belongs to the tune until the
+    /// program ends: [`mem::claim`] doesn't give it away, and pictures can't be put there.
     ///
     /// Not for interrupt handlers. Raster interrupts come late for a moment, while the tune prepares itself.
     ///
     /// # Panics
     ///
-    /// If something else is at the tune's address (your program, memory from [`mem::claim`], a picture), or if it uses the
-    /// zero page below `$90`, which belongs to your program. The message says what to do.
+    /// If something else is at the tune's address (your program, memory from [`mem::claim`], a picture), if a part of
+    /// the tune would lie at the chips' addresses (`$D000` to `$DFFF`) or past `$FFF9`, or if it uses the zero page
+    /// below `$90`, which belongs to your program. A tune [`with_effects`](Self::with_effects) panics if no write to the
+    /// SID is found in its code. The message says what to do.
     ///
     /// ```ignore
     /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];
@@ -277,9 +310,11 @@ impl SidTune {
         self.play_song(self.first);
     }
 
-    /// Plays one of the tune's songs: 1 is the first. Games often have several in one file.
+    /// Plays one of the tune's songs: 1 is the first, [`songs`](Self::songs) the last. Games often have several in
+    /// one file: a title tune, the music of each level, a jingle for "game over". Otherwise as [`play`](Self::play).
     ///
-    /// Panics if there is no such song, and as [`play`](Self::play) does.
+    /// Panics if there is no such song (0, or more than [`songs`](Self::songs)), and as
+    /// [`play`](Self::play) does.
     ///
     /// ```ignore
     /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];
@@ -313,7 +348,8 @@ impl SidTune {
             let found = unsafe { c64_sound_redirect(from, from.add(self.data.len() - 2)) };
             assert!(found > 0, "SidTune::with_effects: I can't find where this tune writes to the SID. It can only play without effects");
         }
-        let changed = mem::without_irqs(|| self.begin(song as u8 - 1));
+        // Songs 1 to 256 are 0 to 255 for the tune's start (in A).
+        let changed = mem::without_irqs(|| self.begin((song - 1) as u8));
         assert!(
             changed == 0,
             "SidTune: this tune uses ${:02X} in the zero page, which belongs to your program. Let the music program write it with another zero page address, $FB for example",
@@ -377,7 +413,8 @@ impl SidTune {
         }
     }
 
-    /// How many songs there are, at least 1. (A tune [`from_prg`](Self::from_prg) says 256, as it can't know.)
+    /// How many songs there are, at least 1, as the file's header says. (A tune [`from_prg`](Self::from_prg) says
+    /// 256, as it can't know.) The numbers for [`play_song`](Self::play_song) go from 1 to this.
     ///
     /// ```ignore
     /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];
@@ -388,7 +425,8 @@ impl SidTune {
         self.songs
     }
 
-    /// The address it is made for.
+    /// The address it is made for: where [`play`](Self::play) copies its machine code. Your program must end
+    /// below it, and no picture may be there (see "The address" above).
     ///
     /// ```ignore
     /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];
@@ -399,8 +437,9 @@ impl SidTune {
         self.address
     }
 
-    /// What it is called, for [`println!`](https://doc.rust-lang.org/std/macro.println.html) and friends. Empty
-    /// for a tune [`from_prg`](Self::from_prg).
+    /// What it is called, for [`println!`](https://doc.rust-lang.org/std/macro.println.html) and friends: the 32
+    /// bytes of the file's header for the title, up to the first zero byte. Empty for a tune
+    /// [`from_prg`](Self::from_prg).
     ///
     /// ```ignore
     /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];
@@ -411,7 +450,8 @@ impl SidTune {
         self.text(0x16)
     }
 
-    /// Who made it.
+    /// Who made it: the 32 bytes of the header for the author, as with [`title`](Self::title). Empty for a tune
+    /// [`from_prg`](Self::from_prg).
     ///
     /// ```ignore
     /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];
@@ -422,7 +462,8 @@ impl SidTune {
         self.text(0x36)
     }
 
-    /// When and where it came out.
+    /// When and by whom it came out, usually a year and a name: the 32 bytes of the header for that, as with
+    /// [`title`](Self::title). Empty for a tune [`from_prg`](Self::from_prg).
     ///
     /// ```ignore
     /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];
@@ -438,7 +479,11 @@ impl SidTune {
     }
 }
 
-/// A text from a `.sid` file: [`SidTune::title`], [`SidTune::author`] and [`SidTune::released`]. Print it.
+/// A text from a `.sid` file: [`SidTune::title`], [`SidTune::author`] and [`SidTune::released`]. Print it with
+/// `println!`, or give it to anything else that takes [`Display`](core::fmt::Display).
+///
+/// It borrows the bytes of the file, so it costs no memory. They are read as the characters of a PC
+/// (Windows-1252), up to the first zero byte.
 ///
 /// ```ignore
 /// # static FILE: [u8; 6] = [0x00, 0xA0, 0x60, 0, 0, 0x60];

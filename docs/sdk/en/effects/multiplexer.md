@@ -23,7 +23,7 @@ for n in 0..32 {
     sprites.set_shape(n, ball, 0);
     sprites.move_to(n, x[n as usize], y[n as usize]);
 }
-irq::start_stable_timer(); // the multiplexer's interrupt is a stable one
+irq::start_stable_timer(); // the multiplexer's entry waits for its cycle with the stable timer
 irq::set_rasters(&TABLE);
 loop {
     // move them ...

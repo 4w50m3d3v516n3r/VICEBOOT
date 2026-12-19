@@ -61,7 +61,8 @@
 //! And if a row begins in the middle of a line, the VIC reads fewer characters in it: [`vsp`] lets
 //! the screen begin further on, sideways, and [`agsp`] at any of its 1024 characters, with a crunch,
 //! a gap and VSP together: scrolling in every direction without copying the screen. **On some C64s
-//! VSP corrupts memory** (`docs/sdk/en/effects/vsp.md`): a risk for demos, not for data that must survive.
+//! VSP corrupts memory** (the article *VSP* in the guide explains it): a risk for demos, not for data
+//! that must survive.
 //!
 //! ```ignore
 //! # use c64::prelude::*;
@@ -173,15 +174,20 @@
 //! vic::set_sprite_pos(Sprite::S0, 344, 120); // in the right border
 //! ```
 //!
-//! Each effect is an entry of a raster table ([`c64_irq::Raster`]); its 6502 code waits for its
-//! clock cycle by itself. How each one works, with the cycles counted: `docs/sdk/en/effects/` in the
-//! repository.
+//! The effects on the beam are entries of a raster table ([`c64_irq::Raster`]); their 6502 code waits
+//! for its clock cycle by itself. The drawing effects ([`Dycp`], [`SineScroller`], [`Plasma`],
+//! [`Rotozoomer`], [`Lines`]) need no interrupt: the main program calls them. How each one works,
+//! with the cycles counted and what it costs: the articles under *Demo effects* in the guide, one for
+//! each effect.
 //!
 //! # Good to know
 //!
-//! - Call [`irq::start_stable_timer`](c64_irq::start_stable_timer) once before the table starts: the
-//!   effects measure their time with it.
+//! - Call [`irq::start_stable_timer`](c64_irq::start_stable_timer) once before the table starts
+//!   (`Copper::start` does it): the entries that need an exact cycle measure their time with it. Each
+//!   entry's page says whether it needs it.
 //! - An effect works on the lines it names: the next entry of the table can come after them.
+//! - The entries are `const fn`s. In a `static` table a wrong argument doesn't compile; built while
+//!   the program runs (for `Copper::set`), the same mistake panics.
 //! - Effects run in PAL and NTSC machines; where their lines differ, the function says so.
 
 #![no_std]
@@ -255,8 +261,9 @@ const BORDERS_LINE: u16 = 249;
 /// The lines before it in which the interrupt comes (`asm/borders.s`, LEAD).
 const BORDERS_LEAD: u8 = 8;
 
-/// The most lines with open side borders: from line 251 to line 47 of the next picture, where the
-/// next row of text can begin (PAL; NTSC machines stop after 59, also at line 47).
+/// The most lines with open side borders for [`open_borders`]: from line 251 to line 47 of the next
+/// picture, where the next row of text can begin (PAL; NTSC machines stop after 59, also at line 47:
+/// their pictures have only 262 or 263 lines).
 ///
 /// ```ignore
 /// // Sprites in the whole border below and above the text.
@@ -285,9 +292,19 @@ const NTSC_SIDE_LINES: u8 = 59;
 /// line; the table's next entry must come after them. A sprite's Y has 8 bits: on a PAL machine a
 /// sprite with Y 10 is drawn at line 11, above the text, and again at line 267, below it.
 ///
-/// The text screen stays as it is; only its last two lines lose their scrolling to the side
-/// (`$D016` has 40 columns and no scrolling from line 249 to the end of the side borders, then its
-/// old value again).
+/// The text screen stays as it is. With side borders its last two lines lose their scrolling to the
+/// side (`$D016` has 40 columns and no scrolling from line 249 to the end of the side borders, then
+/// its old value again). From line 252 on the screen has 25 rows (`$D011` bit 3), whatever it had
+/// before: the trick switches to 24 rows in line 249 and back.
+///
+/// It waits for its cycle with the timer, so it needs
+/// [`irq::start_stable_timer`](c64_irq::start_stable_timer) (`Copper::start` starts it). In a picture
+/// in which its interrupt came too late (another interrupt held it up) the border stays closed; no
+/// counter tells it.
+///
+/// Panics (in a `const`: doesn't compile) if `side_lines` is 1 or more than [`MOST_SIDE_LINES`].
+///
+/// The article *Opening the borders* in the guide explains the trick, with its cycles counted.
 ///
 /// ```ignore
 /// // Only the upper and lower border.

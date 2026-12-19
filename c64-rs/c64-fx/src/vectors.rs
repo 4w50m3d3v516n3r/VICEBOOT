@@ -19,8 +19,10 @@ struct Job {
     middle: [u8; 2],
 }
 
-/// `a × b`, exactly, in about 60 cycles: Rust's own multiplication of two `i16` takes the 6502 several
-/// hundred. With tables of squares (2 KB): a × b = f(a + b) − f(a − b), f(x) = x² / 4.
+/// `a × b`, exactly: 61 to 69 cycles in assembly (counted), 108 with the call from Rust (measured:
+/// `fx_vectors`). Rust's own `*` for `u16` is a 32-bit multiplication with its overflow check, 590
+/// cycles (ADR 0045). With tables of squares (2 KB): a × b = f(a + b) − f(a − b), f(x) = x² / 4. The
+/// article *Vectors* in the guide explains the trick.
 ///
 /// ```ignore
 /// # use c64::prelude::*;
@@ -35,7 +37,9 @@ pub fn mul(a: i8, b: i8) -> i16 {
 static SINE: [u8; 256] = crate::sine(128, 127);
 
 /// A turn in 3D: 3 rows of 3 entries, 127 standing for 1. A point p turns into
-/// `(row 0 · p, row 1 · p, row 2 · p) / 128`.
+/// `(row 0 · p, row 1 · p, row 2 · p) / 127`, each product within 1 ([`Projection::project`] does
+/// that). The entries are public: `m.0[3 × row + column]`. [`turn`](Matrix::turn) makes one from
+/// three angles.
 ///
 /// ```ignore
 /// # use c64::prelude::*;
@@ -108,6 +112,9 @@ pub fn facing(points: &[[u8; 2]], faces: &[[u8; 3]]) -> u16 {
 /// `middle + x × distance / (distance + z)`. Made at compile time (a `const fn`): a table of 256 bytes.
 ///
 /// [`project`](Projection::project) turns and projects a list of points: about 280 cycles a point.
+///
+/// The table is the `Projection`'s 256 bytes (and 2 for the middle): a `static` costs no time. The
+/// article *Vectors* in the guide explains the arithmetic and its measured accuracy.
 ///
 /// ```ignore
 /// # use c64::prelude::*;

@@ -3,8 +3,12 @@
 //! [`clock`](crate::clock)) don't do, and for those who know the KERNAL from assembly or from
 //! a book.
 //!
-//! The 39 routines are called through a table at the end of the ROM. Commodore kept these
-//! addresses the same from the VIC-20 to the C128, while the code behind them changed.
+//! The 39 routines are called through a table at the end of the ROM (`$FF81`–`$FFF3`): three
+//! bytes each, a `JMP` to the real code (some of them through a [vector](crate::vectors),
+//! so that programs can hook in). Commodore kept these addresses the same from the
+//! VIC-20 to the C128, while the code behind them changed. Each function here loads the
+//! registers, calls the address and gives back the result, through [`call`]:
+//! [`readst`], one of the shortest, takes 151 cycles in all (measured, ADR 0043).
 //!
 //! ```ignore
 //! // The classic: print with the KERNAL. It has its own cursor and colour, and it
@@ -63,6 +67,10 @@ unsafe extern "C" {
 /// Why a KERNAL routine failed: the number from its accumulator. 0 means that
 /// somebody pressed RUN/STOP.
 ///
+/// Print it with `{}` for a sentence; `.0` is the number, as in the KERNAL's manual. These
+/// errors are the KERNAL's own; what went wrong in a disk drive, the drive tells
+/// ([`disk::status`](crate::disk::status)).
+///
 /// ```ignore
 /// if let Err(e) = raw::chkin(5) {
 ///     println!("KERNAL error {}: {e}", e.0);
@@ -117,7 +125,12 @@ const fn word(low: u8, high: u8) -> u16 {
 }
 
 /// CINT, `$FF81`: sets up the screen as after switching on (capitals, light blue on blue,
-/// screen at `$0400`) and empties it. Also finds out whether this is a PAL or an NTSC C64.
+/// screen at `$0400`) and empties it. Also finds out whether this is a PAL or an NTSC C64
+/// (for [`is_pal`](crate::is_pal)).
+///
+/// All 47 registers of the VIC are written anew: sprites, raster interrupts or another
+/// screen your program had set up are gone. Input and output are the keyboard and the
+/// screen again.
 ///
 /// ```ignore
 /// raw::cint();
@@ -177,8 +190,9 @@ pub unsafe fn ramtas() {
     crate::with_kernal(|| unsafe { c64_kernal_ramtas() });
 }
 
-/// RESTOR, `$FF8A`: puts the KERNAL's own addresses back into the
-/// [vectors](crate::vectors).
+/// RESTOR, `$FF8A`: puts the KERNAL's own addresses back into all 16
+/// [vectors](crate::vectors) at `$0314`–`$0333`, as after switching on. Whatever a fast
+/// loader or your own code had hooked in there is gone.
 ///
 /// ```ignore
 /// raw::restor();
@@ -187,10 +201,13 @@ pub fn restor() {
     jump(0xFF8A, 0, 0, 0, false);
 }
 
-/// VECTOR, `$FF8D`, with the carry set: copies the 16 [vectors](crate::vectors) out.
+/// VECTOR, `$FF8D`, with the carry set: copies the 16 [vectors](crate::vectors) out, in the
+/// order of [`Vector`](crate::vectors::Vector). Keep them to put them back later with
+/// [`set_vector`]; [`vectors::get`](crate::vectors::get) reads a single one.
 ///
 /// ```ignore
 /// let before = raw::vector();
+/// println!("CHROUT goes to ${:04X}", before[9]);
 /// ```
 pub fn vector() -> [u16; 16] {
     let mut t = [0u16; 16];
@@ -200,7 +217,8 @@ pub fn vector() -> [u16; 16] {
     unsafe { core::ptr::read_volatile(&t) }
 }
 
-/// VECTOR, `$FF8D`, with the carry clear: sets all 16 [vectors](crate::vectors).
+/// VECTOR, `$FF8D`, with the carry clear: sets all 16 [vectors](crate::vectors), in the
+/// order of [`Vector`](crate::vectors::Vector), with interrupts blocked meanwhile.
 ///
 /// # Safety
 /// Each address must be code that does what the KERNAL expects there.
@@ -241,7 +259,11 @@ pub fn second(address: u8) {
     jump(0xFF93, address, 0, 0, false);
 }
 
-/// TKSA, `$FF96`: sends a secondary address after [`talk`]. `$60` + channel.
+/// TKSA, `$FF96`: sends a secondary address after [`talk`]: `$60` + the channel the device
+/// should send from. Then [`acptr`] receives the bytes.
+///
+/// With several drives on the bus it waits forever for one that isn't there:
+/// [`disk::is_there`](crate::disk::is_there) asks safely.
 ///
 /// ```ignore
 /// raw::talk(8);
@@ -264,7 +286,8 @@ pub fn memtop() -> u16 {
     word(r.x, r.y)
 }
 
-/// MEMTOP, `$FF99`, with the carry clear: sets that address.
+/// MEMTOP, `$FF99`, with the carry clear: sets that address. Needed before opening RS-232
+/// (device 2), which puts its two buffers of 256 bytes below it.
 ///
 /// ```ignore
 /// // 512 bytes for RS-232:
@@ -275,7 +298,8 @@ pub fn set_memtop(address: u16) {
     jump(0xFF99, 0, address as u8, (address >> 8) as u8, false);
 }
 
-/// MEMBOT, `$FF9C`: where the memory for BASIC programs begins.
+/// MEMBOT, `$FF9C`: where the memory for BASIC programs begins: `$0800` after switching on.
+/// Like [`memtop`], it means nothing for your program.
 ///
 /// ```ignore
 /// assert_eq!(raw::membot(), 0x0800);
@@ -285,7 +309,7 @@ pub fn membot() -> u16 {
     word(r.x, r.y)
 }
 
-/// MEMBOT, `$FF9C`, with the carry clear: sets that address.
+/// MEMBOT, `$FF9C`, with the carry clear: sets that address. Only BASIC uses it.
 ///
 /// ```ignore
 /// raw::set_membot(0x0800);
@@ -295,7 +319,10 @@ pub fn set_membot(address: u16) {
 }
 
 /// SCNKEY, `$FF9F`: looks at the keyboard and puts a newly pressed key into the keyboard
-/// buffer, for [`getin`]. The KERNAL's interrupt does it 60 times per second.
+/// buffer, for [`getin`]. The KERNAL's interrupt does it 60 times per second; call it
+/// yourself only while that interrupt doesn't run (without the KERNAL, or with interrupts
+/// blocked). [`keyboard::key`](crate::keyboard::key) does that by itself. Interrupts wait
+/// while it runs.
 ///
 /// ```ignore
 /// raw::scnkey();
@@ -314,7 +341,8 @@ pub fn settmo(value: u8) {
 }
 
 /// ACPTR, `$FFA5`: receives one byte from the serial bus, after [`talk`] and [`tksa`]. Was it
-/// the last one? Ask [`readst`].
+/// the last one? Ask [`readst`] (bit 6). Interrupts wait while the byte comes; the drive
+/// decides how long that takes.
 ///
 /// ```ignore
 /// let byte = raw::acptr();
@@ -335,7 +363,8 @@ pub fn ciout(byte: u8) {
     jump(0xFFA8, byte, 0, 0, false);
 }
 
-/// UNTLK, `$FFAB`: ends [`talk`].
+/// UNTLK, `$FFAB`: ends [`talk`]: all devices on the serial bus stop sending, and the bus
+/// is free.
 ///
 /// ```ignore
 /// raw::untlk();
@@ -344,7 +373,8 @@ pub fn untlk() {
     jump(0xFFAB, 0, 0, 0, false);
 }
 
-/// UNLSN, `$FFAE`: ends [`listen`].
+/// UNLSN, `$FFAE`: ends [`listen`], after sending the byte [`ciout`] still holds back:
+/// all devices on the serial bus stop listening, and the bus is free.
 ///
 /// ```ignore
 /// raw::unlsn();
@@ -354,7 +384,8 @@ pub fn unlsn() {
 }
 
 /// LISTEN, `$FFB1`: tells the device (4 to 30) on the serial bus that data for it
-/// follows.
+/// follows. Then [`second`] says for which channel, [`ciout`] sends the bytes, and
+/// [`unlsn`] ends it. Errors show in [`readst`].
 ///
 /// ```ignore
 /// raw::listen(4); // a printer
@@ -365,10 +396,21 @@ pub fn listen(device: u8) {
     jump(0xFFB1, device, 0, 0, false);
 }
 
-/// TALK, `$FFB4`: tells the device (4 to 30) on the serial bus to send.
+/// TALK, `$FFB4`: tells the device (4 to 30) on the serial bus to send. Then [`tksa`] says
+/// from which channel, [`acptr`] receives the bytes, and [`untlk`] ends it.
 ///
 /// ```ignore
+/// // The drive's message, such as "00, OK,00,00", up to its RETURN.
 /// raw::talk(8);
+/// raw::tksa(0x6F); // channel 15
+/// for _ in 0..40 {
+///     let c = raw::acptr();
+///     if c == 0x0D {
+///         break;
+///     }
+///     raw::chrout(c);
+/// }
+/// raw::untlk();
 /// ```
 pub fn talk(device: u8) {
     jump(0xFFB4, device, 0, 0, false);
@@ -421,7 +463,12 @@ pub fn setnam(name: &[u8]) {
     jump(0xFFBD, name.len() as u8, at as u8, (at >> 8) as u8, false);
 }
 
-/// OPEN, `$FFC0`: opens the file chosen with [`setlfs`] and [`setnam`].
+/// OPEN, `$FFC0`: opens the file chosen with [`setlfs`] and [`setnam`]. The KERNAL has room
+/// for 10 open files.
+///
+/// Errors: 1 if 10 are open already, 2 if this file number is, 5 if the device doesn't
+/// answer, 6 for file number 0. Whether a file on a disk exists, it doesn't know: ask
+/// [`disk::status`](crate::disk::status) afterwards.
 ///
 /// ```ignore
 /// raw::setlfs(4, 4, 0);
@@ -432,7 +479,8 @@ pub fn open() -> Result<(), Error> {
     result(jump(0xFFC0, 0, 0, 0, false)).map(|_| ())
 }
 
-/// CLOSE, `$FFC3`: closes a file. Fine, too, if it isn't open.
+/// CLOSE, `$FFC3`: closes a file, and tells the device. Fine, too, if it isn't open. A file
+/// on a disk is complete only after this.
 ///
 /// ```ignore
 /// raw::close(4).unwrap();
@@ -441,7 +489,9 @@ pub fn close(file: u8) -> Result<(), Error> {
     result(jump(0xFFC3, file, 0, 0, false)).map(|_| ())
 }
 
-/// CHKIN, `$FFC6`: from now on [`chrin`] and [`getin`] read from this open file.
+/// CHKIN, `$FFC6`: from now on [`chrin`] and [`getin`] read from this open file, until
+/// [`clrchn`]. Errors: 3 if the file isn't open, 5 if its device doesn't answer, 6 if it
+/// isn't for reading.
 ///
 /// ```ignore
 /// raw::chkin(2).unwrap();
@@ -450,7 +500,9 @@ pub fn chkin(file: u8) -> Result<(), Error> {
     result(jump(0xFFC6, 0, file, 0, false)).map(|_| ())
 }
 
-/// CHKOUT, `$FFC9`: from now on [`chrout`] writes to this open file.
+/// CHKOUT, `$FFC9`: from now on [`chrout`] writes to this open file, until [`clrchn`].
+/// Errors: 3 if the file isn't open, 5 if its device doesn't answer, 7 if it isn't for
+/// writing (the keyboard, for example).
 ///
 /// ```ignore
 /// raw::chkout(4).unwrap();
@@ -459,8 +511,9 @@ pub fn chkout(file: u8) -> Result<(), Error> {
     result(jump(0xFFC9, 0, file, 0, false)).map(|_| ())
 }
 
-/// CLRCHN, `$FFCC`: input is the keyboard again, output the screen. Open files stay
-/// open.
+/// CLRCHN, `$FFCC`: input is the keyboard again, output the screen, after [`chkin`] or
+/// [`chkout`]. Open files stay open; a device on the serial bus is told to stop talking or
+/// listening.
 ///
 /// ```ignore
 /// raw::clrchn();
@@ -525,7 +578,12 @@ pub unsafe fn load(verify: bool, address: u16) -> Result<u16, Error> {
 }
 
 /// SAVE, `$FFD8`: saves memory from `start` up to the byte before `end` into the file chosen
-/// with [`setlfs`] and [`setnam`]. What lies under a ROM isn't saved, but the ROM.
+/// with [`setlfs`] and [`setnam`]. The file begins with `start`, two bytes, as every PRG file
+/// does. What lies under a ROM isn't saved, but the ROM.
+///
+/// It uses the zero-page bytes `$FB`–`$FC` for a moment and puts them back. An error of the
+/// drive, such as "disk full", comes from [`disk::status`](crate::disk::status), not from
+/// here. [`file::save`](crate::file::save) is the safe way: it looks for room first.
 ///
 /// ```ignore
 /// raw::setlfs(1, 8, 1);
@@ -543,7 +601,8 @@ pub fn save(start: u16, end: u16) -> Result<(), Error> {
     result(r).map(|_| ())
 }
 
-/// SETTIM, `$FFDB`: sets the KERNAL's clock, in 60ths of a second.
+/// SETTIM, `$FFDB`: sets the KERNAL's clock, in 60ths of a second (the lowest 24 bits of
+/// `ticks`). [`clock::ticks`](crate::clock::ticks) reads it.
 ///
 /// ```ignore
 /// raw::settim(0);
@@ -553,7 +612,7 @@ pub fn settim(ticks: u32) {
 }
 
 /// RDTIM, `$FFDE`: the KERNAL's clock, in 60ths of a second since the C64 was switched on.
-/// Starts at 0 again after 24 hours.
+/// Starts at 0 again after 24 hours. [`clock`](crate::clock) has the friendlier functions.
 ///
 /// ```ignore
 /// let seconds = raw::rdtim() / 60;
@@ -564,7 +623,8 @@ pub fn rdtim() -> u32 {
 }
 
 /// STOP, `$FFE1`: is RUN/STOP pressed? If so, the KERNAL also does [`clrchn`] and forgets the
-/// keys typed so far.
+/// keys typed so far. It looks at what the KERNAL's interrupt saw last ([`udtim`]).
+/// [`keyboard::stop_pressed`](crate::keyboard::stop_pressed) asks without these side effects.
 ///
 /// ```ignore
 /// if raw::stop() {
@@ -576,7 +636,8 @@ pub fn stop() -> bool {
 }
 
 /// GETIN, `$FFE4`: the next byte of the input, without waiting. From the keyboard: the next
-/// key typed (PETSCII), or 0.
+/// key typed (PETSCII), or 0. After [`chkin`] of a file: its next byte, as [`chrin`].
+/// [`keyboard::key`](crate::keyboard::key) gives keys with names.
 ///
 /// ```ignore
 /// let key = raw::getin();
@@ -596,7 +657,8 @@ pub fn clall() {
 }
 
 /// UDTIM, `$FFEA`: moves the KERNAL's clock on by a 60th of a second and looks at the
-/// RUN/STOP key. The KERNAL's interrupt does it.
+/// RUN/STOP key. The KERNAL's interrupt does it 60 times per second; call it yourself only
+/// while that interrupt doesn't run. Interrupts wait while it runs.
 ///
 /// ```ignore
 /// raw::udtim();
@@ -615,8 +677,8 @@ pub fn screen() -> (u8, u8) {
     (r.x, r.y)
 }
 
-/// PLOT, `$FFF0`, with the carry set: column and row of the KERNAL's cursor (not the one of
-/// `println!`).
+/// PLOT, `$FFF0`, with the carry set: column (0 to 39) and row (0 to 24) of the KERNAL's
+/// cursor, where [`chrout`] writes next (not the one of `println!`).
 ///
 /// ```ignore
 /// let (column, row) = raw::plot();
@@ -651,6 +713,7 @@ pub fn iobase() -> u16 {
 }
 
 /// The KERNAL's version: 3 in nearly every C64 (0 in the second, `$AA` in the very first).
+/// It is the byte at `$FF80` in the ROM; the KERNAL is switched in to read it if needed.
 ///
 /// ```ignore
 /// println!("KERNAL version {}", raw::revision());

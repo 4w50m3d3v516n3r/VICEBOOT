@@ -39,8 +39,10 @@
 //! # Good to know
 //!
 //! - **It takes time.** A C64 with a 1541 reads about 400 bytes per second, and opening a
-//!   file takes a second or two. Print "Loading" first. (Faster ways come later, in
-//!   `c64-loader`.)
+//!   file takes a second or two. Print "Loading" first. Measured in VICE with a true 1541:
+//!   [`load`] 365 bytes per second (PAL; NTSC 351), 1,000 bytes saved in 6.1 seconds.
+//!   `c64::loader` (the crate `c64-loader`) loads 790 bytes per second from a 1541, and lets
+//!   interrupts go on.
 //! - **Interrupts stop** while the KERNAL waits for the drive, for up to one and a half seconds
 //!   at a time, and about half of them don't happen at all. Music stumbles, lines of colour
 //!   disappear, and [`clock`](crate::clock) loses time. Load while nothing else has to happen,
@@ -54,7 +56,8 @@
 //! - **At least two bytes.** A 1541 writes a RETURN into a file you leave empty, and gives a
 //!   file with a single byte back as four (a mistake in its ROM). [`save`] always writes two
 //!   bytes more, so it isn't affected.
-//! - Names, drives and errors: see [`disk`].
+//! - Names, drives and errors: see [`disk`]. Every function here uses the
+//!   [selected](crate::disk::select) drive, at first the one your program came from.
 
 use core::fmt;
 
@@ -64,13 +67,16 @@ pub use crate::disk::Error;
 use crate::disk::{self, check_name, name_byte, status_of};
 use crate::{petscii, raw, read, with_kernal_here};
 
-/// An open file.
+/// An open file, to read or write a piece at a time. [`File::open`] reads,
+/// [`File::create`] writes a new one, [`File::append`] writes on at the end. For a whole
+/// file at once, [`load`] and [`save`] are shorter.
 ///
 /// Close a file you have written to with [`close`](File::close): only then do you know
 /// that everything is on the disk. Otherwise it is closed when the variable goes away, and
 /// you don't hear about problems.
 ///
-/// Up to three files can be open on a 1541 at the same time.
+/// Up to three files can be open on a 1541 at the same time; a fourth gives
+/// [`Error::TooManyFiles`]. The drive keeps the file's data in its own memory, not yours.
 ///
 /// ```ignore
 /// // Write two lines, then read them again.
@@ -176,10 +182,21 @@ impl File {
         Ok(file)
     }
 
-    /// Opens a file for reading.
+    /// Opens a file for reading, of the type PRG or SEQ. Read it with
+    /// [`read`](File::read) or [`read_line`](File::read_line). A PRG file begins with two bytes
+    /// for its address; `read` gives you those, too ([`load`] leaves them out).
+    ///
+    /// `*` at the end of the name stands for the rest: `"level*"` opens the first file whose
+    /// name begins with "level".
+    ///
+    /// The drive looks for the file now, and says whether it is there: [`Error::NotFound`].
+    /// Other errors: [`Error::BadName`], [`Error::TooManyFiles`], [`Error::NoDrive`],
+    /// [`Error::NoDisk`].
     ///
     /// ```ignore
     /// let mut f = File::open("story")?;
+    /// let mut first = [0; 16];
+    /// let n = f.read(&mut first)?;
     /// # Ok::<(), file::Error>(())
     /// ```
     pub fn open(name: &str) -> Result<File, Error> {
@@ -189,6 +206,11 @@ impl File {
 
     /// Makes a new file for writing (type SEQ, the C64's type for texts and data). If there
     /// is one with this name: [`Error::FileExists`]; [`disk::delete`] it first.
+    ///
+    /// Write with [`write`](File::write) or `write!`, and end with [`close`](File::close).
+    /// Until then the directory shows the file with a `*`: unfinished. Other errors:
+    /// [`Error::BadName`] (no `*` here), [`Error::WriteProtected`], [`Error::TooManyFiles`],
+    /// [`Error::NoDrive`].
     ///
     /// ```ignore
     /// let mut f = File::create("story")?;
@@ -201,7 +223,11 @@ impl File {
         Self::start(name, b",S,W")
     }
 
-    /// Opens a file made with [`create`](File::create) to write more at its end.
+    /// Opens a file made with [`create`](File::create) to write more at its end. What was
+    /// there stays.
+    ///
+    /// [`Error::NotFound`] if there is no such file, [`Error::WrongType`] if it isn't a SEQ
+    /// file (one from [`save`], for example).
     ///
     /// ```ignore
     /// let mut f = File::append("story")?;
@@ -215,7 +241,12 @@ impl File {
     }
 
     /// Reads the next bytes into `buffer` and gives their number: as many as fit, fewer at
-    /// the end of the file, 0 after it.
+    /// the end of the file, 0 after it. The bytes come as they are on the disk, without
+    /// translation ([`read_line`](File::read_line) translates).
+    ///
+    /// Each byte comes from the drive over the serial bus, about 400 per second; interrupts
+    /// stop again and again meanwhile (see the [module](self)). [`Error::ReadError`] if the
+    /// disk can't be read, [`Error::NoDrive`] if the drive stops answering.
     ///
     /// ```ignore
     /// let mut f = File::open("story")?;
@@ -277,8 +308,12 @@ impl File {
     /// Reads the next line of a text, without the RETURN at its end. `None` after the last
     /// one.
     ///
-    /// It is translated from the C64's character codes; characters that Rust's ASCII doesn't
-    /// have (colours, graphics) become `?`. A line longer than `buffer` comes in pieces.
+    /// It is translated from the C64's character codes ([`petscii::to_ascii`]); characters
+    /// that Rust's ASCII doesn't have (colours, graphics) become `?`. A line longer than
+    /// `buffer` comes in pieces. An empty line is `Some("")`.
+    ///
+    /// The text is in `buffer`: the `&str` lives as long as it. Errors as for
+    /// [`read`](File::read).
     ///
     /// ```ignore
     /// let mut f = File::open("story")?;
@@ -303,11 +338,14 @@ impl File {
         Ok(Some(unsafe { core::str::from_utf8_unchecked(buffer.get(..n).unwrap_or(&[])) }))
     }
 
-    /// Writes bytes as they are. For texts use `write!(file, ...)`.
+    /// Writes bytes as they are, without translation. For texts use `write!(file, ...)`, which
+    /// translates them into the C64's character codes. `data` can lie anywhere, also in memory
+    /// under the KERNAL.
     ///
     /// After [`Error::DiskFull`] the rest is missing and the file can't be finished
     /// ([`Error::Unfinished`]). If it could be too big, look at
-    /// [`disk::free_blocks`] first, as [`save`] does.
+    /// [`disk::free_blocks`] first, as [`save`] does. After an error every further `write`
+    /// gives the same error, and so does [`close`](File::close).
     ///
     /// ```ignore
     /// let mut f = File::create("numbers")?;
@@ -359,7 +397,11 @@ impl File {
         r
     }
 
-    /// Closes the file and says whether everything went well since it was opened.
+    /// Closes the file and says whether everything went well since it was opened: an error
+    /// of an earlier [`write`](File::write), or what the drive says after closing. Only now
+    /// is a written file complete on the disk.
+    ///
+    /// Without `close`, the file is closed when the variable goes away, and an error is lost.
     ///
     /// ```ignore
     /// let mut f = File::create("story")?;
@@ -382,7 +424,9 @@ impl Drop for File {
     }
 }
 
-/// `write!` and `writeln!`: text, translated into the C64's character codes.
+/// `write!` and `writeln!`: text, translated into the C64's character codes
+/// ([`petscii::from_ascii`]): `\n` becomes RETURN, a character that isn't ASCII one `?`.
+/// An error of the drive shows as `fmt::Error`; [`close`](File::close) tells which.
 impl fmt::Write for File {
     fn write_str(&mut self, s: &str) -> fmt::Result {
         for part in s.as_bytes().chunks(32) {
@@ -405,7 +449,10 @@ impl fmt::Write for File {
 /// it and you get [`Error::FileExists`]: [`replace`] overwrites.
 ///
 /// The file has the type PRG, like programs and nearly all data files on C64 disks: it begins
-/// with two bytes for the address the data was at.
+/// with two bytes for the address the data was at. [`load`] leaves them out again.
+///
+/// It looks into the directory first, then writes: 1,000 bytes took 6.1 seconds in VICE with
+/// a true 1541. Each block of the disk holds 254 bytes.
 ///
 /// ```ignore
 /// let level = [1, 2, 3, 4];
@@ -413,7 +460,9 @@ impl fmt::Write for File {
 /// # Ok::<(), file::Error>(())
 /// ```
 ///
-/// If there isn't enough room, you get [`Error::DiskFull`] before anything is written.
+/// If there isn't enough room, you get [`Error::DiskFull`] before anything is written. Other
+/// errors: [`Error::BadName`] (no `*` here), [`Error::WriteProtected`], [`Error::NoDisk`],
+/// [`Error::NoDrive`].
 pub fn save(name: &str, data: &[u8]) -> Result<(), Error> {
     check_name(name, false)?;
     let e = disk::look_up(name)?;
@@ -441,7 +490,11 @@ fn write_new(name: &str, data: &[u8]) -> Result<(), Error> {
 }
 
 /// Saves `data` into a file. An older file with this name is deleted first, if the new one
-/// fits: otherwise you get [`Error::DiskFull`] and the old one stays.
+/// fits: otherwise you get [`Error::DiskFull`] and the old one stays. The file is of the type
+/// PRG, as with [`save`].
+///
+/// If the old file was never finished (a `*` in the directory), you get
+/// [`Error::Unfinished`] and nothing changes: deleting it could damage other files.
 ///
 /// ```ignore
 /// file::replace("high score", &[99])?;
@@ -466,9 +519,16 @@ pub fn replace(name: &str, data: &[u8]) -> Result<(), Error> {
 }
 
 /// Loads a file into `buffer` and gives the number of bytes. For files made by [`save`] and
-/// all others of the type PRG: the first two bytes, an address, are left out.
+/// all others of the type PRG: the first two bytes, an address, are left out. The file goes
+/// into `buffer` wherever that is, not to its address.
 ///
 /// [`Error::TooBig`] if it doesn't fit; `buffer` holds its beginning then.
+/// [`Error::NotFound`] if there is no such file; `*` at the end of the name stands for the
+/// rest.
+///
+/// It reads 365 bytes per second (measured in VICE with a true 1541, PAL; NTSC 351), and
+/// interrupts stop again and again meanwhile. `c64::loader` is more than twice as fast, and
+/// lets them go on.
 ///
 /// ```ignore
 /// let level = mem::claim(2000).into_slice(0);

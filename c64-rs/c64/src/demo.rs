@@ -71,6 +71,9 @@
 //!
 //! [`irq::frames`] counts the frames while a raster table runs, whatever the main
 //! program does: for animations that keep their speed.
+//!
+//! The example `little_demo` is a whole demo of three parts: colour bars while a picture
+//! loads, the picture, which fades to black, and the end, all on the beat of a tune.
 
 use c64_irq::{self as irq, Raster};
 use c64_loader::Loader;
@@ -99,8 +102,12 @@ use c64_sys::vic::{self, Color, Control1};
 /// ```
 pub trait Part {
     /// Loads and makes what the part needs, while the part before it still shows: files with the
-    /// `loader` (if [`run`] got one), pictures to unpack, tables. Don't touch the VIC's registers: they
-    /// belong to the part on the screen. Nor memory that part uses.
+    /// `loader` (if [`run`] got one; `None` otherwise), pictures to unpack, tables. Don't touch the
+    /// VIC's registers: they belong to the part on the screen. Nor memory that part uses.
+    ///
+    /// The first part's `prepare` runs before anything shows. While a `prepare` runs, the part on
+    /// the screen goes on only in its interrupts: its [`run`](Part::run) isn't called, and its end
+    /// isn't looked at until `prepare` returns. The default does nothing.
     ///
     /// ```ignore
     /// # struct Picture {
@@ -137,7 +144,8 @@ pub trait Part {
     fn start(&mut self);
 
     /// True if the part does its work in [`run`](Part::run), in the main program: then the next part
-    /// loads only after this one has faded, not while it shows.
+    /// loads only after this one has faded, not while it shows, and `run` goes on being called during
+    /// the fade. The default is `false`.
     ///
     /// ```ignore
     /// # struct Cube;
@@ -152,8 +160,12 @@ pub trait Part {
         false
     }
 
-    /// Called again and again while the part shows, and during its fade. True: the part is over,
-    /// whatever its [`Until`] says.
+    /// Called again and again while the part shows, as fast as the main program goes: wait for the
+    /// next picture in it if it should go at a steady speed. True: the part is over, whatever its
+    /// [`Until`] says.
+    ///
+    /// During the fade it is called only if [`runs`](Part::runs) says `true`, and what it returns
+    /// then doesn't count. The default does nothing and returns `false`.
     ///
     /// ```ignore
     /// # struct Cube {
@@ -176,7 +188,8 @@ pub trait Part {
     }
 
     /// Called again and again when the part's time is up, until it returns true: the part has gone.
-    /// Usually it sets something that its interrupts look at, and tells when they are done.
+    /// Usually it sets something that its interrupts look at, and tells when they are done. The
+    /// default returns `true` at once: no fade.
     ///
     /// ```ignore
     /// # struct Logo;
@@ -199,6 +212,7 @@ pub trait Part {
 
     /// The end of the part, after its fade and before the next part starts: gives back an NMI or a
     /// timer that it took. Its raster table goes on until the next part's [`start`](Part::start).
+    /// The default does nothing.
     ///
     /// ```ignore
     /// # struct Logo;
@@ -227,9 +241,13 @@ pub trait Part {
 pub enum Until {
     /// When somebody presses space (or fire on joystick 1: it is the same wire). A key that was
     /// already down when the part started counts only after it was let go.
+    ///
+    /// It reads the keyboard's wires itself, through CIA 1, each time it looks: not the KERNAL's
+    /// buffer, so it works with the KERNAL switched off, and a press doesn't wait there for later.
     Space,
     /// After so many frames from the part's start, as [`irq::frames`] counts
-    /// them: 50 a second on PAL, 60 on NTSC. Only while a raster table runs.
+    /// them: 50 a second on PAL, 60 on NTSC. Only while a raster table runs: without one the count
+    /// stands still, and the part waits for ever. The time of loading the next part counts too.
     ///
     /// ```ignore
     /// # struct Show;
@@ -242,6 +260,23 @@ pub enum Until {
     Frames(u16),
     /// When the music's clock, [`sound::music_time`](crate::sound::music_time), has reached this
     /// moment. Most tunes have 50 moments a second, on PAL and NTSC alike.
+    ///
+    /// The moment counts from the tune's [`play`](crate::sound::SidTune::play), not from the part's
+    /// start: a demo's script gives each part the moment of its end, as the beat of the music says.
+    /// A part that starts after its moment ends at once. If no tune plays, the clock stands still,
+    /// and the part waits for ever.
+    ///
+    /// ```ignore
+    /// # struct Show;
+    /// # impl demo::Part for Show {
+    /// #     fn start(&mut self) {}
+    /// # }
+    /// # let (mut logo, mut picture) = (Show, Show);
+    /// let script = [
+    ///     demo::Step::new(&mut logo, Until::Music(400)),     // to 8 seconds of a 50 Hz tune
+    ///     demo::Step::new(&mut picture, Until::Music(1200)), // to 24 seconds
+    /// ];
+    /// ```
     Music(u16),
     /// When the part's [`run`](Part::run) returns true. For a part without `run`: never. The last part
     /// of a demo that shows for ever.
@@ -274,7 +309,7 @@ pub struct Step<'a> {
 }
 
 impl<'a> Step<'a> {
-    /// The entry for `part`, which shows until `until`.
+    /// The entry for `part`, which shows until `until`. Nothing happens yet: [`run`] plays the list.
     ///
     /// ```ignore
     /// # struct Show;
@@ -291,6 +326,14 @@ impl<'a> Step<'a> {
 
 /// Plays the parts one after the other (see the [module](self) for the order of the steps) and returns
 /// after the last one has stopped. `loader` goes to each part's [`prepare`](Part::prepare).
+///
+/// For each part, in this order: its [`start`](Part::start), with interrupts blocked; the next part's
+/// `prepare` (at once, or after the fade for a part that [`runs`](Part::runs)); its [`run`](Part::run)
+/// again and again until its [`Until`] has come or `run` says it is over; its [`fade`](Part::fade)
+/// until it is done; its [`stop`](Part::stop). The first part's `prepare` comes before all that.
+///
+/// With [`Until::Done`] for a part without `run`, it never returns: the end of a demo that shows for
+/// ever. An empty list returns at once.
 ///
 /// ```ignore
 /// # struct Show;
@@ -369,7 +412,10 @@ fn space_down() -> bool {
 
 /// The colour one step darker, for fading to black: at most 4 steps from any colour, by the brightness
 /// that the VIC gives each colour, with a hue near the colour's own where there is one (white goes over
-/// the greys, yellow over orange and brown, cyan over the blues).
+/// the greys, yellow over orange and brown, cyan over the blues). Black stays black.
+///
+/// The C64 has only 16 colours, so a fade goes in these few steps. Use it in a part's [`fade`](Part::fade).
+/// A `const fn`: in a `const`, the compiler works it out.
 ///
 /// ```ignore
 /// let mut c = Color::White;
@@ -398,9 +444,13 @@ pub const fn darker(color: Color) -> Color {
 }
 
 /// A part that shows nothing: the screen switched off (no character rows, so all of the time is free for
-/// `prepare`), the border in its colour. Between two parts that need the same memory, or to load a long
-/// time. It runs a raster table of its own, so [`Until::Frames`] counts. The next part switches the
-/// screen on again in its [`start`](Part::start).
+/// `prepare`), the whole picture in the border's colour. Between two parts that need the same memory, or
+/// to load a long time. It runs a raster table of its own, with one entry at line 251, so
+/// [`Until::Frames`] counts. The next part switches the screen on again in its [`start`](Part::start).
+///
+/// Its `start` clears the `DISPLAY_ON` bit of `$D011` (with [`irq::modify_control1`]) and writes the
+/// colour to `$D020`. Without the screen the VIC reads no characters, so it doesn't stop the processor
+/// for about 40 cycles on every eighth line (the "bad lines").
 ///
 /// ```ignore
 /// let mut pause = demo::Blank::new(Color::Black);
@@ -411,7 +461,8 @@ pub struct Blank {
 }
 
 impl Blank {
-    /// Black screen and border in `border`.
+    /// A blank part whose whole picture has the colour `border`. With the screen switched off, the VIC shows
+    /// the border's colour everywhere.
     ///
     /// ```ignore
     /// let mut blank = demo::Blank::new(Color::Black);
