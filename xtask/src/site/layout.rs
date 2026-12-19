@@ -76,6 +76,32 @@ pub fn up(url: &str) -> String {
 }
 
 /// The page in its frame.
+/// The drawings for the places Markdown marked with `<!--diagram:name-->`.
+fn diagrams(body: &str, lang: Lang) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = rest.find("<!--diagram") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + "<!--diagram".len()..];
+        let end = after.find("-->").unwrap_or(after.len());
+        let what = &after[..end];
+        // Markdown and the API pages only mark names that exist.
+        if let Some(name) = what.strip_prefix(':') {
+            // In Markdown, which writes the caption.
+            out.push_str(&super::diagrams::named(name, lang).unwrap_or_default());
+        } else if let Some(name) = what.strip_prefix("-figure:") {
+            out.push_str(&format!(
+                "<span class=\"dg-figure\" role=\"figure\">{}<span class=\"dg-caption\">{}</span></span>",
+                super::diagrams::named(name, lang).unwrap_or_default(),
+                escape(super::diagrams::caption(name, lang))
+            ));
+        }
+        rest = after.get(end + 3..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn frame(p: &Framed) -> String {
     let lang_root = up(p.url);
     let site_root = format!("{lang_root}../");
@@ -143,7 +169,7 @@ pub fn frame(p: &Framed) -> String {
         menu = p.lang.t("menu"),
         footer = p.lang.t("footer"),
         kind = p.kind,
-        body = p.body,
+        body = diagrams(p.body, p.lang),
     );
     // `@@/` first: it begins with `@/`.
     html.replace("@@/", &site_root).replace("@/", &lang_root)

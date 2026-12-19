@@ -422,6 +422,7 @@ impl Api {
         let _ = title;
         let (text, _) = self.text_for(k, m, texts);
         body.push_str(&format!("<div class=\"docblock\">{}</div>\n", self.render_docs(k, m, text, 1, "", &mut page)));
+        body.push_str(&figures(&page.title));
         // The children, by kind.
         let mut groups: BTreeMap<usize, (&str, Vec<(&Value, &str)>)> = BTreeMap::new();
         let order = [("use", "Re-exports"), ("module", "Modules"), ("macro", "Macros"), ("struct", "Structs"), ("enum", "Enums"), ("trait", "Traits"), ("function", "Functions"), ("constant", "Constants"), ("static", "Statics"), ("type_alias", "Type aliases")];
@@ -536,8 +537,10 @@ impl Api {
         let inner = &t["inner"][kk];
         let mut body = format!("<h1 class=\"item-title\"><span class=\"kind\">{}</span> {}::<span class=\"t\">{}</span>{}</h1>\n", kind_word(kk), crumbs(path), escape(n), source_link(t));
         body.push_str(&format!("<pre class=\"code decl\"><code>{}</code></pre>\n", self.type_decl(k, t)));
+        body.push_str(&flags_diagram(t, n));
         let (text, _) = self.text_for(k, t, texts);
         body.push_str(&format!("<div class=\"docblock\">{}</div>\n", self.render_docs(k, t, text, 1, "", &mut page)));
+        body.push_str(&figures(&page.title));
         // Fields.
         let fields: Vec<Value> = ids(&inner["kind"]["plain"]["fields"]);
         let fields: Vec<&Value> = fields.iter().filter_map(|f| k.item(f)).filter(|f| !hidden(f)).collect();
@@ -1081,6 +1084,33 @@ fn source_link(i: &Value) -> String {
 fn item_where(k: &Krate, i: &Value) -> String {
     let (f, l) = span(i);
     format!("{} {} ({f}:{l})", k.name, name(i))
+}
+
+/// The diagrams of a page (`diagrams::ON_API_PAGES`); the frame draws them in the page's language.
+fn figures(path: &str) -> String {
+    let Some((_, names)) = super::diagrams::ON_API_PAGES.iter().find(|(p, _)| *p == path) else {
+        return String::new();
+    };
+    let inner: String = names.iter().map(|n| format!("<!--diagram-figure:{n}-->")).collect();
+    format!("<div class=\"figures\">{inner}</div>\n")
+}
+
+/// For a set of flags (`bitflags!`): which bits its flags are.
+fn flags_diagram(t: &Value, n: &str) -> String {
+    let (f, l) = span(t);
+    let root = crate::util::root();
+    let Some(text) = [root.join("c64-rs"), root.clone()].iter().find_map(|d| std::fs::read_to_string(d.join(f)).ok()) else {
+        return String::new();
+    };
+    // Only what bitflags! makes: the line of the type, or the lines just before it, say so.
+    let before: Vec<&str> = text.lines().take(l).collect();
+    if !before.iter().rev().take(40).any(|x| x.trim_start().starts_with("bitflags!")) {
+        return String::new();
+    }
+    match super::diagrams::flags_from_source(&text, l, n) {
+        Some((w, flags)) if !flags.is_empty() => format!("<div class=\"dg-bits\">{}</div>\n", super::diagrams::flags_svg(w, &flags)),
+        _ => String::new(),
+    }
 }
 
 /// A line of a file of the workspace or of the repository.

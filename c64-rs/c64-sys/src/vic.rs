@@ -17,7 +17,7 @@
 //! Moving one means writing its position, nothing has to be erased or redrawn.
 //! Four steps show one (the example `bouncing_ball` is a complete program):
 //!
-//! ```ignore
+//! ```ignore,picture
 //! static BALL: [u8; 63] = [0xFF; 63];                             // 1. its dots
 //! VideoLayout::START.load_sprite(Sprite::S0, 0x0340, &BALL);      //    ... where the VIC finds them
 //! vic::set_sprite_color(Sprite::S0, Color::Yellow);               // 2. its colour

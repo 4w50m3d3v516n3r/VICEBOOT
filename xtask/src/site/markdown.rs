@@ -443,6 +443,8 @@ impl Renderer<'_, '_> {
             Some(w) if rustdoc.contains(w) => "rust",
             Some(w) => w,
         };
+        // A picture of what it draws (`cargo xtask c64 --doc-pictures`); the site check finds a missing one.
+        let picture = (lang == "rust" && words.contains(&"picture")).then(|| super::picture_key(&code.lines().collect::<Vec<_>>()));
         let code = if lang == "rust" {
             // rustdoc's hidden lines: `# line` and a lone `#`; `##` keeps one `#`.
             code.lines()
@@ -465,10 +467,21 @@ impl Renderer<'_, '_> {
                 escape(&code)
             }
         };
-        format!("<pre class=\"code\" data-lang=\"{lang}\"><code>{inner}</code></pre>\n")
+        let pre = format!("<pre class=\"code\" data-lang=\"{lang}\"><code>{inner}</code></pre>\n");
+        match picture {
+            Some(key) => format!("<div class=\"with-picture\">\n{pre}<img class=\"shot\" src=\"@@/pictures/doc/{key}.png\" alt=\"\" width=\"384\" height=\"272\" loading=\"lazy\">\n</div>\n"),
+            None => pre,
+        }
     }
 
     fn link_to(&mut self, target: &str) -> String {
+        // A diagram the site draws (`diagrams.rs`), in the page's language.
+        if let Some(name) = target.strip_prefix("diagram:") {
+            if !super::diagrams::NAMES.contains(&name) {
+                self.out.errors.push(format!("no such diagram: `{name}` (there are: {})", super::diagrams::NAMES.join(", ")));
+            }
+            return target.to_string();
+        }
         match (self.cx.link)(target) {
             Some(u) => u,
             None => {
@@ -621,6 +634,10 @@ impl Renderer<'_, '_> {
         let title = title.map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default();
         if img {
             let alt = strip_tags(&self.inline_inner(text));
+            if let Some(name) = href.strip_prefix("diagram:") {
+                // The frame puts the drawing in, in the page's language (`layout::frame`).
+                return format!("<span class=\"dg-figure\" role=\"figure\"><!--diagram:{name}--><span class=\"dg-caption\">{}</span></span>", escape(&alt));
+            }
             // An animation or a picture: both are <img>; the page's script pauses animations on request.
             return format!("<img src=\"{}\" alt=\"{}\"{title} loading=\"lazy\">", escape(href), escape(&alt));
         }
@@ -839,5 +856,14 @@ mod tests {
     fn blockquote_and_rule() {
         let r = md("> **Note:** this\n> too\n\n---\n");
         assert_eq!(r.html, "<blockquote>\n<p><strong>Note:</strong> this\ntoo</p>\n</blockquote>\n<hr>\n");
+    }
+
+    #[test]
+    fn diagrams() {
+        let r = md("![The *colours*](diagram:palette)\n");
+        assert_eq!(r.html, "<p><span class=\"dg-figure\" role=\"figure\"><!--diagram:palette--><span class=\"dg-caption\">The colours</span></span></p>\n");
+        assert!(r.errors.is_empty());
+        let r = md("![x](diagram:nothing)\n");
+        assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
     }
 }

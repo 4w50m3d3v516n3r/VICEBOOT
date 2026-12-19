@@ -35,7 +35,10 @@
   const here = document.querySelector('nav.side a[aria-current="page"]');
   if (here) {
     for (let d = here.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
-    here.scrollIntoView({ block: "center" });
+    // Only the navigation scrolls: scrollIntoView would move the page as well.
+    const side = here.closest("nav.side");
+    const a = here.getBoundingClientRect(), s = side.getBoundingClientRect();
+    side.scrollTop += a.top - s.top - (side.clientHeight - a.height) / 2;
   }
 
   // Copy buttons on code (not on declarations).

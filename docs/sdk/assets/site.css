@@ -224,3 +224,47 @@ ul.cards { columns: 2; }
   header.top, nav.side, aside.toc, .copy { display: none; }
   .layout { display: block; }
 }
+
+/* Diagrams (xtask/src/site/diagrams.rs): SVG in the page, so they take the theme's colours. */
+.figures { display: grid; gap: 28px; margin: 28px 0; }
+/* Paper in both themes: the drawings' pale blocks need dark text. */
+.dg-figure, .dg-bits {
+  display: block; margin: 24px 0; padding: 18px; border-radius: var(--radius);
+  background: #fbfaf7; border: 1px solid var(--line); color: #1c1a24;
+}
+.dg-caption { display: block; margin-top: 10px; color: #5d5a6b; font-size: .92em; text-align: center; }
+svg.dg {
+  display: block; width: 100%; height: auto; max-width: 100%; font-family: var(--font);
+  --text: #1c1a24; --muted: #5d5a6b; --line: #cfc9bb; --bg-2: #efece4; --accent: #352879; --accent-2: #6c5eb5;
+}
+.dg text { fill: var(--text); font-size: 14px; }
+.dg .dg-head { font-weight: 700; font-size: 15px; }
+.dg .dg-small { font-size: 12px; }
+.dg .dg-tiny { font-size: 9.5px; }
+.dg .dg-big { font-size: 22px; font-weight: 700; }
+.dg .dg-mono { font-family: var(--mono); }
+.dg .dg-muted { fill: var(--muted); }
+.dg .dg-onblue { fill: #ffffff; }
+.dg .dg-ink { fill: #1c1a24; }
+.dg .dg-block { stroke: var(--line); stroke-width: 1; }
+.dg .dg-swatch { stroke: var(--line); stroke-width: 1.5; }
+.dg .dg-cell { stroke: none; }
+.dg .dg-grid { stroke: rgb(255 255 255 / .28); stroke-width: 1; }
+.dg .dg-mark { stroke: #ffffff; stroke-width: 2; }
+.dg .dg-sprite { fill: rgb(184 199 111 / .35); stroke: #b8c76f; stroke-width: 2; stroke-dasharray: 5 3; }
+.dg .dg-arrow { stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.dg .dg-bad { stroke: #e05d5d; stroke-width: 2; }
+.dg .dg-strong { stroke: var(--text); stroke-width: 1.5; }
+.dg .dg-curve { fill: none; stroke: var(--accent-2); stroke-width: 3; stroke-linejoin: round; }
+.dg .dg-gate { stroke: var(--accent); stroke-width: 6; stroke-linecap: round; }
+.dg .dg-unused { fill: var(--bg-2); stroke: var(--line); }
+.dg-bits { margin: 16px 0 8px; padding: 12px 18px; }
+.dg-bits svg.dg { max-width: 760px; }
+.dg g:hover rect { filter: brightness(1.08); }
+
+/* A code block next to the picture it draws (marked `picture`, ADR 0080). */
+.with-picture { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; margin: 16px 0; }
+.with-picture > pre.code { margin: 0; }
+.with-picture > img.shot { width: 384px; max-width: 100%; height: auto; border-radius: 6px; image-rendering: pixelated; box-shadow: 0 2px 10px rgb(0 0 0 / .25); }
+/* Side by side only where the code keeps its lines. */
+@media (min-width: 1800px) { .with-picture { grid-template-columns: minmax(0, 1fr) auto; } }

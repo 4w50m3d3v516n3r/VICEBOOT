@@ -1079,8 +1079,25 @@ no pictures, English only. Phases (each ends with its tests passing):
       (`site::api::Api::placed`): 1,077 entries now, one more than before (`rle::pack!`).
   - Links to methods of other crates go through their type's page (`paths` doesn't list methods).
   - Looked at in headless Chrome, light and dark: the crate pages, `vic`, the examples' gallery, `Multiplexer`.
-- [ ] **D2 Diagrams and screenshots.** SVG generated from the SDK's data (memory maps, register bits, raster
+- [x] **D2 Diagrams and screenshots.** SVG generated from the SDK's data (memory maps, register bits, raster
   timing) plus hand-drawn ones; doc samples marked as pictures are built, run and pictured; stored and compared.
+  - [x] Diagrams (2026-12-19, `xtask/src/site/diagrams.rs`): drawn by code as SVG in the page, in English and
+    German, on paper in both themes. Nine named ones (palette, memory map, screen, picture, raster line, VIC
+    banks, character, sprite, SID envelope): `![caption](diagram:<name>)` in the site's Markdown, and on the API
+    pages listed in `diagrams::ON_API_PAGES` (not in the Rust sources: rustdoc and IDEs would show broken
+    pictures). Every set of flags gets its bits, read from its `bitflags!` block (11 pages). Their facts come
+    from the SDK's docs and `docs/c64-notes.md`: the memory map is what a program finds (`Config::IoKernal`,
+    50 KB from $0801 to $CFFF, the stack from $D000 down). The site check fails for a name that doesn't
+    exist or a page in `ON_API_PAGES` that doesn't. Looked at in headless Chrome, both languages.
+  - [x] Pictures of doc samples (2026-12-19): a code block marked `ignore,picture` (rustdoc accepts the word
+    without a warning, tried) is built as a program that stays on its picture (`loop {}` after it), run in
+    x64sc, stored as `c64-rs/doc-pictures/<key>.png` (key: a fingerprint of its lines, so a changed sample
+    fails until its picture is taken again) and shown next to its code. `cargo xtask c64 --doc-pictures`,
+    case `c64rs-doc-pictures`. Four marked so far (vic's sprite, the multiplexer, two canvas pens); D4 marks
+    more. The first run found a wrong sample: `fx::Multiplexer`'s called `set_rasters` without
+    `start_stable_timer` and stopped at once on the C64 (fixed; notes, "Testing on the C64"). With its
+    rows 30 lines apart it showed 23 of 24 balls, the measured limit (rows of 8 need 41 lines): now 40 apart
+    and `assert_eq!(sprites.show(), 24)`.
 - [ ] **D3 Animations.** APNG recorded from x64sc picture by picture (how: addendum); the effects and the examples
   that move.
 - [ ] **D4 The English text.** Guide rewritten (first program, the machine explained, tutorials), every crate's

@@ -14,6 +14,7 @@
 
 pub mod api;
 pub mod check;
+pub mod diagrams;
 pub mod highlight;
 pub mod layout;
 pub mod markdown;
@@ -116,6 +117,20 @@ fn source_url(repo: &Path) -> String {
 }
 
 /// FNV-1a, 64 bits: the fingerprint of an English text that a German one translates.
+/// The key of a code block's picture (`c64-rs/doc-pictures/<key>.png`), from its lines as written,
+/// rustdoc's hidden lines (`# `) with them; spaces at the ends and empty lines don't count.
+pub fn picture_key(lines: &[&str]) -> String {
+    let text: Vec<&str> = lines
+        .iter()
+        .map(|l| {
+            let t = l.trim();
+            t.strip_prefix("# ").map(str::trim).unwrap_or(if t == "#" { "" } else { t })
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    fingerprint(&text.join("\n"))[..12].to_string()
+}
+
 pub fn fingerprint(s: &str) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in s.trim().bytes() {
@@ -233,7 +248,15 @@ pub fn build(json: &Path, out: &Path) -> R<Report> {
         pages.push(plain_page(lang, "examples/index.html", lang.t("examples"), "examples", &format!("<h1>{}</h1>\n<div class=\"gallery\">\n{cards}</div>\n", lang.t("examples"))));
         // The API.
         let texts = if lang == Lang::De { texts_de.clone() } else { api::Texts::new() };
-        for p in api.pages(&texts) {
+        let api_pages = api.pages(&texts);
+        if lang == Lang::En {
+            for (path, _) in diagrams::ON_API_PAGES {
+                if !api_pages.iter().any(|p| p.title == *path) {
+                    problems.push(format!("diagrams::ON_API_PAGES: no API page {path}"));
+                }
+            }
+        }
+        for p in api_pages {
             problems.extend(p.errors.iter().map(|e| format!("{}: {e}", p.url)));
             let translated = lang == Lang::En || texts.contains_key(&p.title);
             let records = p
@@ -272,6 +295,12 @@ pub fn build(json: &Path, out: &Path) -> R<Report> {
             for (from, to) in sources.pictures.borrow().iter() {
                 let bytes = std::fs::read(root().join(from)).map_err(|e| format!("{}: {e}", from.display()))?;
                 write(&out.join(to), &bytes)?;
+            }
+            // The pictures of code blocks marked `picture` (`cargo xtask c64 --doc-pictures`); the check
+            // finds a block whose picture is missing.
+            for e in std::fs::read_dir(root().join("c64-rs/doc-pictures")).into_iter().flatten().flatten() {
+                let bytes = std::fs::read(e.path()).map_err(|x| x.to_string())?;
+                write(&out.join("pictures/doc").join(e.file_name()), &bytes)?;
             }
             for e in std::fs::read_dir(root().join("docs/sdk/assets")).map_err(|e| format!("docs/sdk/assets: {e}"))?.flatten() {
                 let bytes = std::fs::read(e.path()).map_err(|x| x.to_string())?;

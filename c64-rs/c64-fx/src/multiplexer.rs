@@ -62,18 +62,19 @@ pub const fn multiplexer(end: u16) -> Raster {
 /// interrupt: it sorts the sprites by their height, gives the upper 8 to the VIC's 8 sprites, and each further one to
 /// the VIC's sprite that has just finished the one 8 places above it.
 ///
-/// ```ignore
+/// ```ignore,picture
 /// static BALL: [[u8; 63]; 1] = [[0xFF; 63]];
 /// let ball = Shapes::load(&BALL);
 /// let mut sprites = fx::Multiplexer::new();
 /// static TABLE: [Raster; 1] = [fx::multiplexer(256)];
+/// irq::start_stable_timer(); // the multiplexer's interrupt is a stable one
 /// irq::set_rasters(&TABLE);
 /// for n in 0..24 {
 ///     sprites.set_shape(n, ball, 0);
 ///     sprites.set_color(n, Color::Yellow);
-///     sprites.move_to(n, 40 * (n as i16 % 6), 30 * (n as i16 / 6));
+///     sprites.move_to(n, 40 * (n as i16 % 6), 40 * (n as i16 / 6)); // rows 40 lines apart: all fit
 /// }
-/// sprites.show();
+/// assert_eq!(sprites.show(), 24); // rows 30 lines apart would show 23: what it leaves out is below
 /// ```
 ///
 /// Places count as for an [`Actor`](c64_gfx::Actor): `x` from the left edge of the screen, `y` from its upper edge.

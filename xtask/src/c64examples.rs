@@ -514,6 +514,8 @@ fn check_template(name: &str) -> Result<String, String> {
 #[derive(Debug, PartialEq)]
 struct Snippet {
     file: String,
+    /// Marked `picture` (```` ```ignore,picture ````): the site shows what it draws (ADR 0080, D2).
+    picture: bool,
     /// Line of its first line of code.
     line: usize,
     code: Vec<String>,
@@ -537,9 +539,14 @@ fn snippets(file: &str, text: &str) -> Vec<Snippet> {
             t.strip_prefix(' ').unwrap_or(t)
         };
         match &mut open {
-            None if line.trim() == if markdown { "```rust" } else { "```ignore" } => open = Some(Snippet { file: file.into(), line: i + 2, code: Vec::new() }),
-            None => {}
-            Some(_) if line.trim() == "```" => v.extend(open.take().filter(|s| !s.code.is_empty())),
+            None => {
+                let Some(info) = line.trim().strip_prefix("```") else { continue };
+                let words: Vec<&str> = info.split(',').map(str::trim).collect();
+                if words[0] == if markdown { "rust" } else { "ignore" } {
+                    open = Some(Snippet { file: file.into(), line: i + 2, picture: words.contains(&"picture"), code: Vec::new() });
+                }
+            }
+                Some(_) if line.trim() == "```" => v.extend(open.take().filter(|s| !s.code.is_empty())),
             // rustdoc doesn't show lines that begin with "# ".
             Some(s) => s.code.push(line.trim().strip_prefix("# ").unwrap_or(line).to_string()),
         }
@@ -603,7 +610,8 @@ fn snippet_sources(all: &[Snippet]) -> Vec<Generated> {
     files
 }
 
-fn check_snippets() -> Result<String, String> {
+/// Every code block of the documentation, and the number of files they are in.
+fn all_snippets() -> R<(Vec<Snippet>, usize)> {
     let rs = root().join("c64-rs");
     let mut files = vec![rs.join("README.md")];
     // c64-test has no examples of its own, but its documentation has.
@@ -616,8 +624,12 @@ fn check_snippets() -> Result<String, String> {
         let text = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
         all.extend(snippets(&f.strip_prefix(&rs).unwrap_or(f).display().to_string(), &text));
     }
-    let sources = snippet_sources(&all);
-    let dir = cache().join("c64rs-snippets");
+    Ok((all, files.len()))
+}
+
+/// A crate in `dir` with `sources`, which uses every crate of the SDK.
+fn snippet_crate(dir: &Path, sources: &[Generated]) -> R<()> {
+    let rs = root().join("c64-rs");
     let _ = std::fs::remove_dir_all(dir.join("src"));
     mkdirs(&dir.join("src/bin"))?;
     let dep = |n: &str| format!("{n} = {{ path = {:?} }}\n", rs.join(n));
@@ -646,10 +658,19 @@ fn check_snippets() -> Result<String, String> {
     );
     let put = |p: PathBuf, s: &str| std::fs::write(&p, s).map_err(|e| format!("{}: {e}", p.display()));
     put(dir.join("Cargo.toml"), &manifest)?;
-    for g in &sources {
+    for g in sources {
         put(dir.join(&g.file), &g.src)?;
     }
     std::fs::copy(rs.join("Cargo.lock"), dir.join("Cargo.lock")).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn check_snippets() -> Result<String, String> {
+    let rs = root().join("c64-rs");
+    let (all, files) = all_snippets()?;
+    let sources = snippet_sources(&all);
+    let dir = cache().join("c64rs-snippets");
+    snippet_crate(&dir, &sources)?;
     let tc = crate::mos::ensure()?;
     // In c64-rs, for its .cargo/config.toml.
     let out = tc
@@ -661,11 +682,113 @@ fn check_snippets() -> Result<String, String> {
         .output()
         .map_err(|e| e.to_string())?;
     if out.status.success() {
-        return Ok(format!("{} code blocks of {} files compile, {} of them whole programs", all.len(), files.len(), sources.len() - 1));
+        return Ok(format!("{} code blocks of {} files compile, {} of them whole programs", all.len(), files, sources.len() - 1));
     }
     let log = String::from_utf8_lossy(&out.stderr);
     let errors = snippet_errors(&log, &sources);
     Err(if errors.is_empty() { log.lines().rev().take(8).collect::<Vec<_>>().join(" / ") } else { format!("{} errors: {}", errors.len(), errors.join(" | ")) })
+}
+
+/// Where the pictures of the code blocks marked `picture` are kept: `<key>.png` (`site::picture_key`).
+fn doc_pictures_dir() -> PathBuf {
+    root().join("c64-rs/doc-pictures")
+}
+
+/// The code blocks marked `picture`, each as a program of its own that stays on its picture:
+/// (key, source). A block that is a whole program already stays as it is.
+fn picture_programs(all: &[Snippet]) -> Vec<(String, Generated)> {
+    let mut v: Vec<(String, Generated)> = Vec::new();
+    for s in all.iter().filter(|s| s.picture) {
+        let key = crate::site::picture_key(&s.code.iter().map(String::as_str).collect::<Vec<_>>());
+        if v.iter().any(|(k, _)| *k == key) {
+            continue;
+        }
+        let mut g = Generated::new(format!("src/bin/picture_{key}.rs"));
+        if s.code.iter().any(|l| l.starts_with("c64::main!")) {
+            g.code(s);
+        } else {
+            for l in ["#![no_std]", "#![no_main]", "#![allow(warnings)]", "use c64::prelude::*;", "c64::main!(start);", "fn start() {"] {
+                g.push(l, None);
+            }
+            // With `?`: as a closure that gives a Result.
+            let ok = s.code.last().and_then(|l| l.strip_prefix("Ok::<")).and_then(|l| l.strip_suffix(">(())"));
+            if let Some(t) = ok {
+                g.push(&format!("let _ = (|| -> Result<{t}> {{"), None);
+            }
+            g.code(s);
+            if ok.is_some() {
+                g.push("})();", None);
+            }
+            // It stays on its picture: when `start` returns, the C64 goes back to BASIC.
+            g.push("loop {}", None);
+            g.push("}", None);
+        }
+        v.push((key, g));
+    }
+    v
+}
+
+/// Builds the programs of the code blocks marked `picture`: (key, program, place in the docs).
+fn build_doc_pictures() -> R<Vec<(String, PathBuf, String)>> {
+    let (all, _) = all_snippets()?;
+    let progs = picture_programs(&all);
+    let place = |key: &str| all.iter().find(|s| s.picture && crate::site::picture_key(&s.code.iter().map(String::as_str).collect::<Vec<_>>()) == key).map(|s| format!("{}:{}", s.file, s.line)).unwrap_or_default();
+    let mut sources: Vec<Generated> = progs.iter().map(|(_, g)| Generated { file: g.file.clone(), src: g.src.clone(), places: g.places.clone() }).collect();
+    let mut lib = Generated::new("src/lib.rs".into());
+    lib.push("#![no_std]", None);
+    sources.push(lib);
+    let dir = cache().join("c64rs-doc-pictures");
+    snippet_crate(&dir, &sources)?;
+    let out = crate::mos::ensure()?
+        .cargo()
+        .current_dir(root().join("c64-rs"))
+        .env("CARGO_TARGET_DIR", target_dir())
+        .args(["build", "--release", "--bins", "--message-format", "short", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let log = String::from_utf8_lossy(&out.stderr);
+        let errors = snippet_errors(&log, &sources);
+        return Err(if errors.is_empty() { log.lines().rev().take(8).collect::<Vec<_>>().join(" / ") } else { errors.join(" | ") });
+    }
+    let bin = target_dir().join("mos-unknown-none/release");
+    Ok(progs.into_iter().map(|(k, _)| (k.clone(), bin.join(format!("picture_{k}")), place(&k))).collect())
+}
+
+fn show_doc_picture(key: &str, prg: &Path) -> R<Shown> {
+    Ok(run_file(&format!("docpic-{key}"), prg, CYCLES, &["-speed".to_string(), "1000".to_string()])?.0)
+}
+
+/// Case `c64rs-doc-pictures`: every code block marked `picture` draws what its stored picture shows,
+/// and every stored picture belongs to one.
+fn check_doc_pictures() -> Result<String, String> {
+    let progs = build_doc_pictures()?;
+    let mut errors = Vec::new();
+    let dir = doc_pictures_dir();
+    for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        if !progs.iter().any(|(k, ..)| format!("{k}.png") == name) {
+            errors.push(format!("{name}: no code block has this picture any more; delete it"));
+        }
+    }
+    let done = crate::c64rs::side_by_side(&progs, |_| 1.0, |(key, prg, place)| -> Result<(), String> {
+        let s = show_doc_picture(key, prg).map_err(|e| format!("{place}: {e}"))?;
+        let actual = cache().join("c64rs-runs").join(format!("docpic-{key}.png"));
+        write_png(&actual, s.width, s.height, &s.rgb)?;
+        let hint = || format!(" ({place}; see {}. If it is right: cargo xtask c64 --doc-pictures)", actual.display());
+        let stored = dir.join(format!("{key}.png"));
+        if !stored.exists() {
+            return Err(format!("no picture {}{}", stored.strip_prefix(root()).unwrap_or(&stored).display(), hint()));
+        }
+        compare(&Image::load_png(&stored)?, s.width, s.height, &s.rgb).map(|_| ()).map_err(|e| e + &hint())
+    });
+    errors.extend(done.into_iter().filter_map(|(r, _)| r.err()));
+    if errors.is_empty() {
+        Ok(format!("{} code blocks show what their pictures show", progs.len()))
+    } else {
+        Err(errors.join(" | "))
+    }
 }
 
 /// Cargo's short errors with the place in the documentation: `src/lib.rs:12:5: error: …`.
@@ -893,7 +1016,7 @@ pub fn suite(results: &mut Results) {
         }
     };
     let timed = |name: &str, f: &dyn Fn() -> Result<String, String>| crate::timing::time(crate::timing::Phase::Host, name, f);
-    for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs), ("c64rs-doc-samples", check_samples), ("c64rs-site", check_site)] {
+    for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs), ("c64rs-doc-samples", check_samples), ("c64rs-doc-pictures", check_doc_pictures), ("c64rs-site", check_site)] {
         if selected(name) {
             push(name.into(), timed(name, &f), None);
         }
@@ -945,8 +1068,26 @@ pub fn suite(results: &mut Results) {
 pub fn cmd(args: &[&str]) -> R<()> {
     let all = examples()?;
     let (flags, names): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
-    if let Some(f) = flags.iter().find(|f| !["--pictures", "--templates", "--test-pictures", "--doc", "--site"].contains(*f)) {
-        return Err(format!("c64: unknown option {f} (--pictures, --templates, --test-pictures, --doc, --site)"));
+    if let Some(f) = flags.iter().find(|f| !["--pictures", "--templates", "--test-pictures", "--doc-pictures", "--doc", "--site"].contains(*f)) {
+        return Err(format!("c64: unknown option {f} (--pictures, --templates, --test-pictures, --doc-pictures, --doc, --site)"));
+    }
+    if flags.contains(&"--doc-pictures") {
+        let dir = doc_pictures_dir();
+        mkdirs(&dir)?;
+        let progs = build_doc_pictures()?;
+        for f in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if !progs.iter().any(|(k, ..)| std::ffi::OsString::from(format!("{k}.png")) == f.file_name()) {
+                std::fs::remove_file(f.path()).map_err(|e| e.to_string())?;
+                println!("deleted {}", f.path().display());
+            }
+        }
+        for (key, prg, place) in &progs {
+            let s = show_doc_picture(key, prg)?;
+            let to = dir.join(format!("{key}.png"));
+            write_png(&to, s.width, s.height, &s.rgb)?;
+            println!("picture {} ({place})", to.strip_prefix(root()).unwrap_or(&to).display());
+        }
+        return Ok(());
     }
     if let Some(n) = names.iter().find(|n| !all.iter().any(|(a, _)| a == *n)) {
         return Err(format!("no example {n}; there are: {}", all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")));
@@ -1076,8 +1217,12 @@ mod tests {
     fn finds_code_blocks() {
         let src = "/// Text.\n///\n/// ```ignore\n/// a();\n/// # hidden();\n///     b();\n/// ```\npub fn f() {}\n\
                    //! ```ignore\n#![doc = include_str!(\"x.rs\")]\n//! ```\n/// ```text\n/// no\n/// ```\n";
-        assert_eq!(snippets("a.rs", src), [Snippet { file: "a.rs".into(), line: 4, code: vec!["a();".into(), "hidden();".into(), "    b();".into()] }]);
-        assert_eq!(snippets("a.md", "```sh\nls\n```\n```rust\nx\n```\n"), [Snippet { file: "a.md".into(), line: 5, code: vec!["x".into()] }]);
+        assert_eq!(snippets("a.rs", src), [Snippet { file: "a.rs".into(), line: 4, picture: false, code: vec!["a();".into(), "hidden();".into(), "    b();".into()] }]);
+        assert_eq!(snippets("a.md", "```sh\nls\n```\n```rust\nx\n```\n"), [Snippet { file: "a.md".into(), line: 5, picture: false, code: vec!["x".into()] }]);
+        let s = snippets("a.rs", "/// ```ignore,picture\n/// # use x;\n/// a();\n/// ```\n");
+        assert!(s[0].picture);
+        // The site finds the picture by the same key from the block's text.
+        assert_eq!(crate::site::picture_key(&s[0].code.iter().map(String::as_str).collect::<Vec<_>>()), crate::site::picture_key(&["# use x;", "a();"]));
     }
 
     #[test]

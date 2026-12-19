@@ -36,7 +36,7 @@ pub const SECOND_PLACE: VideoLayout = VideoLayout::bitmap(0x8C00, 0xA000);
 
 /// What a [`Canvas`] draws with.
 ///
-/// ```ignore
+/// ```ignore,picture
 /// let mut canvas = Canvas::hires(Color::White, Color::Blue);
 /// canvas.fill_rect(100, 50, 120, 100);
 /// canvas.set_pen(Pen::Erase);
@@ -45,7 +45,7 @@ pub const SECOND_PLACE: VideoLayout = VideoLayout::bitmap(0x8C00, 0xA000);
 ///
 /// A multicolor canvas has three colours:
 ///
-/// ```ignore
+/// ```ignore,picture
 /// let mut canvas = Canvas::multicolor(Color::Black, [Color::Red, Color::Yellow, Color::Green]);
 /// // A traffic light; Draw is the first colour, red.
 /// for (i, pen) in [Pen::Draw, Pen::Draw2, Pen::Draw3].into_iter().enumerate() {

@@ -939,7 +939,11 @@ real C64 yet.
   Lesson: a hang that comes with another layout can be the program overwriting itself; look at what is at the place
   that is jumped to. *Happened* (now the noise, exactly 1,000 bytes, with an `assert!` on its length).
 - **The samples in the documentation are compiled, not run**: one used `~`, which the C64 doesn't have, and only the example program
-  with the same mistake showed it. Run a new sample once. *Happened* (S6c).
+  with the same mistake showed it. Run a new sample once. *Happened* (S6c). And again: `fx::Multiplexer`'s
+  sample called `irq::set_rasters` without `irq::start_stable_timer()` first. It compiled, and on the C64 it stopped
+  at once with `set_rasters`' message, since `fx::multiplexer` is a stable entry. Found when the site's pictures of
+  samples ran it (ADR 0080, D2; mark a sample `ignore,picture` and `c64rs-doc-pictures` runs it). A search of all
+  samples with `set_rasters` found no other one: those without the call use only `Raster::new`. *Happened*.
 - **Count interrupts against a clock, not against each other**: a lost raster interrupt makes a table wait for a whole
   picture, so a multiple of its length is missing and "divisible by six" still holds. With a CIA timer as the clock, the test
   found that half of them were gone without `sei`. *Happened* (`gfx_canvas_irq`).
