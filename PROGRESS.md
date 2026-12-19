@@ -965,20 +965,21 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   examples. Quick suite 4th run: 365 passed, 0 failed. **Full suite (2026-12-18): 504 passed, 1 failed**:
   `ktest-vice-uefi`, the fast clock 5.85 ms from the precise one (limit 5; the open item below, 6.01/6.43 ms before;
   no kernel or VICE change here). Committed.
-- [!] **`cargo xtask test qemu --small --only c64rs-` with 1.100: 326 passed, 23 failed** (2026-12-18). Not a wrong
-  result among them: timing limits and pictures of things that move. Baseline with 1.87 (the commit before, built the
-  same way by hand, run in our x64sc): `fx_lines` (PAL, NTSC: its `time` test), `fx_wander` (both NTSC: a round longer
-  than a picture) and `irq_stable` (old NTSC: entry 0 one line late once) **failed with 1.87 as well**, never noticed:
-  this run had not been made since ADR 0057 (202/203), and these programs are newer. **New with 1.100**:
-  `irq_stable_ram` (old NTSC, the same as `irq_stable`), `machine_tiles` (20 pictures for 16 steps: `scroll_to`'s
-  promise, made for normal builds) and `sys_div` (`speed`: 808 cycles for 65535/1, limit 800; 1.87: 749; every 16-bit
-  case about 60 cycles more, so the code around the call, not the division). The pictures: `fx_sides`, `fx_sides_end`
-  (rows 0 to 2 one line higher, all three machines) and the examples `dysp`, `no_borders`, `plasma`, `roll`,
-  `stopwatch`, `swarm`, `tech_tech`, `vectors` (another moment). Next: decide how this run treats limits of time
-  (ADR 0057 says only pictures may differ), look at `fx_sides` under `--small`, and make it pass again. The 1.87 install stays in
-  `~/.cache/viceboot/mos/{rust,llvm-mos}`. On 2026-12-16 23:14 someone ran `cargo fmt` over cargo-c64, xtask and
-  shared (rustfmt defaults, not our style); undone after checking it was only formatting (backup in the session's
-  scratchpad).
+- [x] **The `--small` run passes again** (2026-12-19, ADR 0057 addendum 1). With 1.100 it had 23 (mos.2) and 24 (mos.4)
+  failures, 3 of them already with 1.87; it had not been made since ADR 0057. Two were **real errors**, shown only by
+  the other layout of the code: `fx_sides`/`fx_sides_end` wrote a 0 to `$3FFF` without looking, and with `--small` their
+  interrupt handler lay there (`BRK`, `READY.`); new `fx::clean_gaps()` writes only where nobody is (test
+  `fx_clean_gaps`; also used by the example `dysp`). And `kernal_disk` hung in the KERNAL's `LOAD` of a missing file, 1
+  in 48 seeds: a race of KERNAL and DOS, a bad line hides the drive's 60-cycle answer (traced; docs/c64-notes.md);
+  `raw::load` warns, the test switches the screen off around it. The rest: promises of speed (`c64_test::SMALL`, only
+  in this run: `sys_div`, `fx_lines`' fixed cost, `fx_wander`'s schedule not checked; a stable entry may be exactly a
+  line late) and pictures of things that move (`OTHER_MOMENT`: same size and border, the main colours still there, at
+  most half different; unit test). Result on mos.4: all test programs, 54 of 54 examples, the `demo` template and the
+  docs cases pass. Also found: the docs' target folders (`c64rs-doc`, `c64rs-docjson`) held a `c64-mem` from before
+  `stack_reserve`, which cargo didn't build again (cause not found; `cargo clean -p c64-mem` there cured it).
+  The 1.87 install stays in `~/.cache/viceboot/mos/{rust,llvm-mos}`. On 2026-12-16 23:14 someone ran `cargo fmt` over
+  cargo-c64, xtask and shared (rustfmt defaults, not our style); undone after checking it was only formatting (backup in
+  the session's scratchpad).
 - [x] **Release v1.100.1-mos.4** (2026-12-18, ADR 0076 addendum 1): one more LLVM patch (values before a loop no
   longer pinned to A/X/Y). Pinned in `toolchain.rs` (SHA-256 as in the release's `.sha256` files = GitHub's digests),
   installed in WSL. First quick suite: 355/365; the 10: `fx_afli` (a bug of ours: `fli.s`'s `beq` crossed a page,

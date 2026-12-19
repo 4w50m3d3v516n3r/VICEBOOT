@@ -33,8 +33,8 @@ const SIDES_LEAD: u8 = 12;
 /// the entry does nothing. The line after the band shows the background too, and the rows go on after
 /// it, every 8 lines: as with [`fld`](crate::fld), **the vertical scrolling stays changed**, put it
 /// back with `copper::scroll_y(258, 3)` in the same table. In text mode the VIC shows the last byte of
-/// its memory (`$3FFF` in the first bank) in the band as a pattern of black dots; with a 0 there the
-/// band is clean.
+/// its memory (`$3FFF` in the first bank) in the band as a pattern of black dots; with a 0 there
+/// ([`clean_gaps`](crate::clean_gaps)) or a black background the band is clean.
 ///
 /// `$D016` has 40 columns and no scrolling from line `line - 1` to the end of the band, then its old
 /// value again. It costs the main program's time from line `line - 13` to the end of the band.

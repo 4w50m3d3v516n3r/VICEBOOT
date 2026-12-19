@@ -255,6 +255,12 @@ fn hex(b: u8) {
     }
 }
 
+/// `true` in the SDK's own run of all its programs built with `--small` (`cargo xtask test qemu --small`, ADR 0057,
+/// addendum 1). That run shows that the shrinking keeps every result. Promises of speed are made for normal builds:
+/// there, tests log what they measured and check only what still has to hold.
+#[doc(hidden)]
+pub const SMALL: bool = cfg!(c64_small);
+
 /// Busy-waits `n` PAL frames, measured by the raster line passing 0
 /// (no dependency on interrupts or timers).
 ///

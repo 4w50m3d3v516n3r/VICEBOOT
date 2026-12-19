@@ -62,8 +62,9 @@ fn start() {
     println!();
     println!(" eight sprites through the side borders"); // 39 characters: no line runs over
     print!("    a band of 160 lines without text");
-    // The last byte of the VIC's memory, which it shows in the band: nothing.
-    unsafe { core::ptr::write_volatile(0x3FFF as *mut u8, 0) };
+    // The last byte of the VIC's memory, which it shows in the band: a 0 if it is free. Otherwise its dots are black
+    // on black.
+    fx::clean_gaps();
     let shapes = Shapes::load(&BALL);
     for (s, color) in Sprite::ALL.into_iter().zip(COLORS) {
         let mut ball = Actor::new(s, shapes, color);

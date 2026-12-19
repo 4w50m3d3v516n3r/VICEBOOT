@@ -110,8 +110,15 @@ fn the_kernals_own_functions() {
     expect_file(8, "RAW", PRG, at.to_le_bytes().into_iter().chain(b[..10].iter().copied()));
     raw::setnam(b"GONE");
     raw::setlfs(1, 8, 0);
+    // For a file that isn't there, the drive's answer is a pulse of about 60 cycles, and the KERNAL waits for it without
+    // end. A bad line can hide it (docs/c64-notes.md): it hung here once in 48 runs. Without a picture there are none; one
+    // picture after switching it off, the VIC has noticed.
+    vic::CONTROL1.modify(|c| c - vic::Control1::DISPLAY_ON);
+    vic::wait_frames(1);
     // SAFETY: there is no such file.
-    assert!(unsafe { raw::load(false, at) } == Err(raw::Error(4)));
+    let gone = unsafe { raw::load(false, at) };
+    vic::CONTROL1.modify(|c| c | vic::Control1::DISPLAY_ON);
+    assert!(gone == Err(raw::Error(4)));
     assert!(disk::status() == Err(disk::Error::NotFound));
 }
 

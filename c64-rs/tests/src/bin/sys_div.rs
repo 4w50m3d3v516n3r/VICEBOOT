@@ -193,7 +193,8 @@ fn speed() {
         log!("{} / {}: {} cycles\n", n, d, c);
         most[1] = most[1].max(c);
     }
-    assert!(most[0] < 800 && most[1] < 4500, "too slow");
+    // With `--small`, the code around the call is slower (`c64_test::SMALL`).
+    assert!((most[0] < 800 && most[1] < 4500) || c64_test::SMALL, "too slow");
 }
 
 c64_test::tests!(known_results, edges_8, edges_16, edges_32, many_values, memcpy_lengths, speed);

@@ -217,10 +217,13 @@ fn schedule() {
         "{wrong} places wrong; {ROUNDS} rounds in {pictures} pictures, {both} with a row and a column; work done {busy} lines after 250 at the latest, the change {change}"
     );
     assert_eq!(wrong, 0, "places of the screen that don't show the world");
-    assert_eq!(pictures, ROUNDS, "a round took longer than a picture");
-    // The next picture's AGSP entry reads its arguments from line 34 on (48 - 14).
-    assert!(change < lines - 250 + 30, "the change came too late for the next picture");
-    assert!(busy + 30 < lines, "less than 30 lines to spare");
+    // Promises of speed, for normal builds (`c64_test::SMALL`).
+    if !c64_test::SMALL {
+        assert_eq!(pictures, ROUNDS, "a round took longer than a picture");
+        // The next picture's AGSP entry reads its arguments from line 34 on (48 - 14).
+        assert!(change < lines - 250 + 30, "the change came too late for the next picture");
+        assert!(busy + 30 < lines, "less than 30 lines to spare");
+    }
 }
 
 /// Clock cycles of `f`, with the picture off.

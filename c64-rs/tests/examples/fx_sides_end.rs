@@ -30,8 +30,8 @@ fn start() {
         print!("Row {row:2} #################################");
     }
     print!("Row 24 ################################"); // 39: no scrolling
-    // The last byte of the VIC's memory: shown in the band.
-    unsafe { core::ptr::write_volatile(0x3FFF as *mut u8, 0) };
+    // The last byte of the VIC's memory, shown in the band: a 0 if it is free. Otherwise its dots are black on black.
+    fx::clean_gaps();
     let shapes = Shapes::load(&BAR);
     for (i, s) in Sprite::ALL.into_iter().enumerate() {
         let _ = Actor::new(s, shapes, Color::ALL[i + 1]);

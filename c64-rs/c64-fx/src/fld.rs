@@ -22,8 +22,8 @@ const CRUNCH_LEAD: u8 = 8;
 /// scrolling (`$D011`), and the entry changes the scrolling in every line of the gap, so that it never
 /// fits. A row that has begun before `line` is shown to its end; best let the gap begin with a row,
 /// at 51, 59, ... 243 (with the scrolling at 3). In the gap the VIC shows the background, and the
-/// last byte of its memory (`$3FFF` in the first bank) as a pattern of black dots; in bitmap mode
-/// black.
+/// last byte of its memory (`$3FFF` in the first bank) as a pattern of black dots (a 0 there:
+/// [`clean_gaps`](crate::clean_gaps)); in bitmap mode black.
 ///
 /// `line` is 16 to 247, `line + lines` at most 248 (no row begins after 247), and `lines` may be 0:
 /// then the entry does nothing, for a gap that changes from picture to picture (see below).

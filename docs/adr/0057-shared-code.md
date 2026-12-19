@@ -55,3 +55,28 @@ That run has also found two errors in `c64-iec` that had nothing to do with it: 
 - **Everything in assembly by hand**: smaller still, but only for what we write, not for other people's programs. For the
   biggest parts it remains an option.
 - **As the default**: no. While you write a program, its texts of errors and its speed are worth more.
+
+## Addendum 1 (2026-12-19): what the `--small` run checks
+
+The run of all programs built with `--small` had not been made for months, and failed in 23 to 24 cases (Rust 1.87 already
+in 3). None was a wrong result of the shrinking; but two were real errors that only the other layout of the code showed:
+
+- `fx_sides` wrote a 0 to `$3FFF` (the byte the VIC shows in opened borders) without looking. With `--small` its
+  interrupt handler lay there, and the program ended in a `BRK`. Now `fx::clean_gaps` writes it only where nobody uses it.
+- `kernal_disk` hung once in 48 runs in the KERNAL's `LOAD` of a file that isn't there: a race of KERNAL and DOS
+  (docs/c64-notes.md). The test now does what `raw::load`'s documentation advises.
+
+The decision, so that the run means something again:
+
+- **It checks results, not speed.** Promises of speed are made for normal builds. Test programs see `c64_test::SMALL`
+  (xtask adds `--cfg c64_small` to this run alone), log what they measure as always, and check only what still has to
+  hold: `sys_div` and the fixed cost of `fx_lines` are not checked; `fx_wander` checks its picture, not its schedule; a
+  stable raster entry may be exactly one line late, as `late_means_a_later_line` promises, but never off by a cycle.
+  Every test still runs: a failing speed check would have stopped the tests behind it.
+- **Pictures of things that move** (`OTHER_MOMENT` in xtask: examples and the `demo` template) may show another moment:
+  the same size, the same colours, at most half the pixels different. An error screen has other colours. Before, it was a
+  fifth, which a plasma exceeds with any other moment.
+- Pictures of things that stand still are compared exactly, as before.
+
+Alternatives: own pictures for the `--small` run (twice the pictures to look at, for no new information); leaving the
+speed checks in and accepting their failures by name (the tests behind them would no longer run).

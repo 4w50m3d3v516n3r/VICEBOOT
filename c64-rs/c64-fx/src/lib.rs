@@ -222,6 +222,34 @@ unsafe extern "C" {
     safe fn c64_fx_open_borders();
 }
 
+/// Writes a 0 into the last byte of the VIC's memory, if it is free: then the opened borders
+/// ([`open_borders`]), the band of [`open_sides`] and the gaps of [`fld`] show only the background and the
+/// sprites, not a pattern of black dots.
+///
+/// In those places the VIC has nothing to read, and shows the last byte of its bank: `$3FFF` in the
+/// first one, `$7FFF`, `$BFFF` in the next ones. `$3FFF` lies in the middle of many programs, and a
+/// program that just writes there destroys itself as soon as it gets that big. So this function looks
+/// first. `false`: the byte belongs to the program, its variables, its stack or memory it got with
+/// `mem::claim`, or it is `$FFFF`, the processor's interrupt vector: nothing is written, the dots stay. Call it
+/// after choosing the bank (`VideoLayout::apply`); memory claimed later may change the byte again.
+///
+/// ```ignore
+/// # use c64::prelude::*;
+/// if !fx::clean_gaps() {
+///     vic::BACKGROUND0.write(Color::Black); // the dots are black: on black, nobody sees them
+/// }
+/// ```
+pub fn clean_gaps() -> bool {
+    let last = c64_sys::vic::bank().base() + 0x3FFF;
+    let stack = c64_mem::stack_top() - c64_mem::stack_reserve()..c64_mem::stack_top();
+    if last >= 0xE000 || last < c64_mem::program_end() || stack.contains(&last) || c64_mem::is_claimed(last, 1) {
+        return false;
+    }
+    // SAFETY: nobody uses the byte: checked above.
+    unsafe { core::ptr::write_volatile(last as *mut u8, 0) };
+    true
+}
+
 /// The line of [`open_borders`]: its work begins at the end of line 248.
 const BORDERS_LINE: u16 = 249;
 /// The lines before it in which the interrupt comes (`asm/borders.s`, LEAD).
@@ -245,8 +273,8 @@ const NTSC_SIDE_LINES: u8 = 59;
 /// the picture, and above the screen to line 50. Opened, the border is gone from line 251 to line
 /// 50 of the next picture: what you see there are sprites, and between them the colour of the
 /// background. In text mode the VIC also shows the last byte of its memory there (`$3FFF` in the
-/// first bank) as a pattern of black dots; with a 0 there, or a black background, the area is
-/// clean. In bitmap mode it is black.
+/// first bank) as a pattern of black dots; with a 0 there ([`clean_gaps`]), or a black background, the
+/// area is clean. In bitmap mode it is black.
 ///
 /// With side borders the area also reaches to the left and right edge of the picture. A sprite
 /// with X 0 is in the left border, with X 344 in the right one (the screen is X 24 to 343). They

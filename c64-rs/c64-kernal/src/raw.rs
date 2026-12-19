@@ -512,6 +512,11 @@ pub fn chrout(byte: u8) {
 /// let end = unsafe { raw::load(false, 0x9000) }.unwrap();
 /// ```
 ///
+/// A file that isn't there can make it wait forever, now and then (once in 48 runs of a test): the drive answers with a
+/// short pulse, and the KERNAL doesn't see it if the VIC holds the processor just then (docs/c64-notes.md). With the
+/// screen switched off since the last picture (`vic::Control1::DISPLAY_ON`, then `vic::wait_frames(1)`) that can't
+/// happen. [`file::load`](crate::file::load) asks the drive first and never waits that way.
+///
 /// # Safety
 /// The KERNAL writes whatever is in the file, however long it is, over anything in its way.
 /// [`file::load`](crate::file::load) is the safe way.

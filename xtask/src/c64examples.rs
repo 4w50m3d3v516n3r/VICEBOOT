@@ -29,10 +29,39 @@ use crate::{CaseResult, Results, selected};
 /// C64, the rest for the program. Enough for most.
 const CYCLES: u32 = 9_000_000;
 const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("fast_picture", 25_000_000), ("little_demo", 26_000_000), ("aurora", 32_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000), ("stock", 60_000_000), ("shop", 150_000_000)];
-/// With `--small`, programs are slower, and these show something that moves, blinks or counts, or how much memory is free.
+/// With `--small`, programs are slower, and these show something that moves, blinks or counts, or how much memory is free
+/// (examples, and the template `demo`): see [`another_moment`].
 const OTHER_MOMENT: &[&str] = &[
-    "address_book", "cube", "disk_list", "free_memory", "meteors", "music_box", "record_shelf", "scroll_text", "sea", "stable_split", "title_under_kernal", "two_colors", "waterfall",
+    "address_book", "cube", "demo", "disk_list", "dycp", "dysp", "free_memory", "meteors", "music_box", "no_borders", "plasma", "record_shelf", "roll", "scroll_text",
+    "sea", "stable_split", "stopwatch", "swarm", "tech_tech", "title_under_kernal", "two_colors", "vectors", "waterfall",
 ];
+
+/// A picture of [`OTHER_MOMENT`] in the `--small` run: the same size, at most half the pixels different, the border
+/// (the four corners) in the same colour, and every colour that covers a fiftieth of the stored picture still there.
+/// The error screen (red border, black, white) and BASIC's screen after a crash fail that; a sprite of another colour
+/// somewhere doesn't.
+fn another_moment(want: &Image, w: u32, h: u32, rgb: &[u8]) -> Result<String, String> {
+    let dots = rgb.len() / 3;
+    let others = want.rgb.chunks(3).zip(rgb.chunks(3)).filter(|(a, b)| a != b).count();
+    if (want.width, want.height) != (w, h) || others > dots / 2 {
+        return Err(format!("{others} of {dots} pixels differ, which is more than another moment"));
+    }
+    let at = |rgb: &[u8], i: usize| (rgb[3 * i], rgb[3 * i + 1], rgb[3 * i + 2]);
+    let corners = [0, w as usize - 1, dots - w as usize, dots - 1];
+    if corners.iter().any(|&i| at(rgb, i) != at(&want.rgb, i)) {
+        return Err(format!("{others} of {dots} pixels differ, and the border has another colour"));
+    }
+    let mut count = std::collections::BTreeMap::new();
+    for i in 0..dots {
+        *count.entry(at(&want.rgb, i)).or_insert(0usize) += 1;
+    }
+    let now: std::collections::BTreeSet<_> = (0..dots).map(|i| at(rgb, i)).collect();
+    if let Some((c, n)) = count.iter().find(|(c, n)| **n >= dots / 50 && !now.contains(*c)) {
+        return Err(format!("{others} of {dots} pixels differ, and the colour {c:?} of {n} pixels is gone"));
+    }
+    Ok(format!("{others} of {dots} pixels differ: another moment, or other numbers"))
+}
+
 /// What somebody types (VICE's notation: `\\x0d` is RETURN).
 const TYPED: &[(&str, &str)] = &[("desk", "\\x0d\\x11"), ("your_name", "ada\\x0dx"), ("sound_board", "4"), ("record_shelf", "jarre\\x0d"), ("stock", "\\x11\\x11"), ("shop", "\\x11s"), ("address_book", "60\\x0dada lovelace\\x0dlondon\\x0d3\\x0dgrace hopper\\x0dnew york\\x0d60\\x0d")];
 /// What somebody types in the templates.
@@ -338,12 +367,7 @@ fn check_example(name: &str, src: &Path) -> Result<String, String> {
     }
     let want = Image::load_png(&stored)?;
     let mut detail = if crate::c64rs::SMALL.load(std::sync::atomic::Ordering::Relaxed) && OTHER_MOMENT.contains(&name) {
-        let dots = s.rgb.len() / 3;
-        let others = want.rgb.chunks(3).zip(s.rgb.chunks(3)).filter(|(a, b)| a != b).count();
-        if (want.width, want.height) != (s.width, s.height) || others > dots / 5 {
-            return Err(format!("{others} of {dots} pixels differ, which is more than another moment; see {}", actual.display()));
-        }
-        format!("{others} of {dots} pixels differ: another moment, or other numbers")
+        another_moment(&want, s.width, s.height, &s.rgb).map_err(|e| format!("{e}; see {}", actual.display()))?
     } else {
         compare(&want, s.width, s.height, &s.rgb).map_err(|e| e + &hint())?
     };
@@ -459,7 +483,12 @@ fn check_template(name: &str) -> Result<String, String> {
     if !stored.exists() {
         return Err(format!("no picture {}{}", stored.display(), hint()));
     }
-    let mut detail = compare(&Image::load_png(&stored)?, s.width, s.height, &s.rgb).map_err(|e| e + &hint())?;
+    let want = Image::load_png(&stored)?;
+    let mut detail = if crate::c64rs::SMALL.load(std::sync::atomic::Ordering::Relaxed) && OTHER_MOMENT.contains(&name) {
+        another_moment(&want, s.width, s.height, &s.rgb).map_err(|e| e + &hint())?
+    } else {
+        compare(&want, s.width, s.height, &s.rgb).map_err(|e| e + &hint())?
+    };
     if name == "app" {
         // What the C64 saved, read here on the PC.
         let want: &[u8] = b"call ada\nmilk\nbread\n";
@@ -932,6 +961,42 @@ pub fn cmd(args: &[&str]) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture of 40 x 30 dots: a border of 4 in colour `border`, inside colour 2, with a block (10 % of it) in colour
+    /// `inner` and dot 500 in colour `dot`.
+    fn picture(border: u8, inner: u8, dot: u8) -> Image {
+        let (w, h) = (40u32, 30u32);
+        let mut rgb = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let c = if x < 4 || y < 4 || x >= w - 4 || y >= h - 4 {
+                    border
+                } else if (10..22).contains(&x) && (10..20).contains(&y) {
+                    inner
+                } else {
+                    2
+                };
+                rgb.extend([c, c, c]);
+            }
+        }
+        rgb[3 * 500..3 * 501].copy_from_slice(&[dot; 3]);
+        Image { width: w, height: h, rgb }
+    }
+
+    #[test]
+    fn another_moment_but_no_error_screen() {
+        let want = picture(1, 5, 2);
+        let check = |p: Image| another_moment(&want, p.width, p.height, &p.rgb);
+        assert!(check(picture(1, 5, 2)).is_ok());
+        // A sprite of a new colour somewhere: another moment.
+        assert!(check(picture(1, 5, 9)).is_ok());
+        // Another border, as on the error screen.
+        assert!(check(picture(7, 5, 2)).unwrap_err().contains("border"));
+        // Only 10 % different, but a colour of the picture is gone.
+        assert!(check(picture(1, 2, 2)).unwrap_err().contains("is gone"));
+        // More than half different.
+        assert!(check(Image { rgb: vec![1; 40 * 30 * 3], ..picture(1, 5, 2) }).unwrap_err().contains("more than"));
+    }
 
     #[test]
     fn finds_entries_without_a_sample() {

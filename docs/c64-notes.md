@@ -133,7 +133,11 @@ real C64 yet.
   lines). Write the test that the control can fail. *Tested* (`fx_crunch` with both controls).
 - **The VIC's idle byte sits at the end of its bank**: `$3FFF` in bank 0 lies inside most test programs (they end
   above `$4000`); the picture test switched to bank 2 (screen `$8400`, ROM characters at `$9000`, idle byte `$BFFF`).
-  *Seen* (`fx_fld` stopped on its own assertion first).
+  *Seen* (`fx_fld` stopped on its own assertion first). **And knowing it wasn't enough**: `fx_sides`, `fx_sides_end` and
+  the example `dysp` still wrote a 0 there "for a clean band". Their normal builds survived by luck; built with `--small`,
+  `fx_sides`'s interrupt handler lay across `$3FFF` and ran into the `BRK` (`READY.` instead of the picture). *Happened*
+  (2026-12-19, traced: `$3FFD LDA ($24),Y`, then `$3FFF BRK`). The cure: `fx::clean_gaps()`, which writes only where
+  neither program, stack nor claimed memory is (`fx_clean_gaps`), or a black background, on which the dots are black.
 - **VSP (DMA delay): a write that makes the line a bad line in our cycle 14 + k begins the screen at 39 − k**; cycle 53
   gives 0 (display state, nothing read), 54 and later nothing. After the write the processor always goes on in cycle 54.
   *Tested* on all three machines, all 25 rows character by character, also across the wrap after 1023 (`fx_vsp`, ADR 0066).
@@ -342,6 +346,20 @@ real C64 yet.
 - **An NMI during a transfer hangs the C64.** The drive sends bits without a handshake; some get
   lost while the handler runs. *Tested* (a handler every 5,003 cycles: never came back).
 - **CIA 1 timer B and `$DC0D` belong to the bus routines**: a timer B of yours stops. *Tested*.
+- **`LOAD` of a file that isn't there can hang the C64 for good.** After `TALK` and the secondary address, the KERNAL's
+  `TKSA` waits for the drive to pull the clock line (`$EDD6`, no time limit). A 1541 without such a channel pulls it only
+  for about 60 cycles (`atns20`: `clklow`, `talk` finds no channel, `jmp ilerr` lets go of everything). The KERNAL looks
+  every 27 cycles, two reads 4 cycles apart that must agree. If a bad line holds the processor (43 cycles) in that moment,
+  its next two reads straddle the end of the pulse, and it waits forever. *Seen* in VICE (`kernal_disk`, `--small` build,
+  seed 1; trace: the polls 27 cycles apart, once 70, then the drive's `ilerr`), 1 of 48 seeds. Bad lines are real, so a
+  real C64 should do the same; not checked on one.
+  - Ours: `File::open` and `file::load` ask the command channel after `OPEN` and never `TALK` to a channel that isn't
+    there. `raw::load` (the KERNAL's own) warns; with the screen off since the last picture there are no bad lines
+    (`kernal_disk` does that for its missing file). `CHKIN` of a file whose `OPEN` failed should be the same case (*read*
+    in the ROM, not tried).
+  - How: VICE's remote monitor on a hanging run (`-remotemonitor`, then `r`, `chis`, `dev 8:`, `r`), then `trace exec` of
+    `$EDBE`, `$EDD3`, `$EEA9`, `$EDDB` and the drive's `$E8F1`-`$E8FA`, with `-limitcycles` just past the hang. The drive's
+    times in a trace are only approximate (it runs in batches); the C64's are exact.
 - **Is a drive there?** With several drives, all of them acknowledge what is sent under ATN, so
   `$90` says nothing, and TKSA waits forever for an absent one. After LISTEN + SECOND, wait 2 ms
   and read `$DD00` bit 7: low = the addressed drive is there. *Tested* (`kernal_disk_errors`).

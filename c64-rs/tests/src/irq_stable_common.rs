@@ -136,7 +136,10 @@ fn same_cycle_every_frame() {
             // Control: ordinary entries do move.
             assert!(spread[i] >= 4, "entry {}: the test sees no jitter", i);
         } else {
-            assert_eq!(spread[i], 0, "entry {} is not stable", i);
+            // With `--small` the handlers before it can take longer than there is time: then it comes a line later, on
+            // the same cycle (`late_means_a_later_line`).
+            let late = c64_test::SMALL && spread[i] == cycles;
+            assert!(spread[i] == 0 || late, "entry {} is not stable: {}", i, spread[i]);
             // The handler's first instruction starts 3 cycles before the
             // line, so a few instructions later the beam is in it. Entry 4
             // comes right after a bad line: one line later, on the same cycle.

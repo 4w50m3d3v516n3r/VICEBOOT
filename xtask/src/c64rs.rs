@@ -154,6 +154,9 @@ pub fn cargo_build(what: &[&str]) -> R<()> {
     c.current_dir(root().join("c64-rs")).env("CARGO_TARGET_DIR", target_dir()).args(["build", "--release"]).args(what);
     if SMALL.load(Relaxed) {
         cargo_c64::shrink::use_for(&mut c, &crate::c64examples::tool()?);
+        // `c64_test::SMALL`: the test programs keep their promises of speed for normal builds (ADR 0057, addendum 1).
+        // Added to the list in c64-rs/.cargo/config.toml, not instead of it.
+        c.args(["--config", r#"target.mos-unknown-none.rustflags=["--cfg", "c64_small"]"#]);
     }
     run(&mut c)
 }
