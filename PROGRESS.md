@@ -1116,7 +1116,8 @@ no pictures, English only. Phases (each ends with its tests passing):
     `docs/sdk/*/**.md`). `c64-rs/README.md` is a short entry point now. Fixed on the way: the envelope diagram
     named `sid::stop_note` (it is `end_note`). Until D7 the installer's `doc/` is still rustdoc's, although the
     README already calls it the documentation website.
-  - [~] D4b Crate overviews and the 1,360 API entries, reviewed; more `picture` samples. Eight reviews in parallel,
+  - [x] D4b Crate overviews and the 1,360 API entries, reviewed (2026-12-19, 323ed6e; 14 `picture` samples in all,
+    more can come with D5). Eight reviews in parallel,
     one per group of crates, doc comments only (brief: what, when, how, cost only where measured or counted,
     panics checked against the code, sample, see also). Found on the way:
     - [x] `SineScroller::free` overflowed for a work area that ends at `$FFFF` (u16 sum); now `Region::end()`.
