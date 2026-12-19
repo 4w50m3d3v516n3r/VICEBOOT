@@ -35,8 +35,8 @@ unsafe extern "C" {
 ///
 /// # How fast
 ///
-/// Slow: an addition takes 3,600 to 4,300 cycles, a multiplication 5,600 to 6,500, a division
-/// about 7,000, a sine about 30,000, a square root or a tangent about 54,000 (measured: ADR
+/// Slow: an addition takes about 3,600 cycles, a multiplication 5,700, a division 6,500 (more when an interrupt comes
+/// meanwhile), a sine about 30,000, a square root or a tangent about 54,000 (measured: ADR
 /// 0043, and the test program `kernal_float`, which logs them). On a PAL C64 that is about 230
 /// additions or 33 sines in a second. In a game, calculate a table once at the start, and use
 /// whole numbers afterwards. Comparing, [`abs`](Float::abs), negating and

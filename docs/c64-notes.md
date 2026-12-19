@@ -624,6 +624,10 @@ real C64 yet.
   import of 70,000 lines, `reserve(65535)` (three sums, one of them found only by the test of the other two),
   `Float::to_i32` refusing `i32::MIN`, Delete at the corner of a scrolled line (`at - 1`). Test the edge itself (255,
   256, 65,535, the first and last place), not a value near it. *Happened* (D4b, each with a test now).
+- **A time measured with a CIA timer includes the interrupts that came meanwhile**: `Float` addition logged 3,605 to
+  4,348 cycles with VICE seeds 1 to 4, multiplication 5,714 to 6,542; a reader took the difference for a regression.
+  Give the least of several runs (`C64RS_SEED`) as the cost, or block interrupts while measuring. *Measured*
+  (`kernal_float`).
 - **A CIA timer read as 16 bits wraps at 65,536 cycles**: a measured 39,000 were 104,000. Chain timer A and B for anything longer
   than three pictures. *Happened* (S6b).
 - **llvm-mos assembles addressing modes the 6502 doesn't have**: `sty abs,x` became `$8B`, an illegal opcode, without a

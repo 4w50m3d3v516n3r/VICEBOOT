@@ -1147,8 +1147,9 @@ no pictures, English only. Phases (each ends with its tests passing):
       `first + 262 >= last + span`, for NTSC). Documented as it is; decide whether PAL-only tables should get them.
     - [x] c64lib-common `asm/rle.s` `c64_rle_len`: 30 cycles a pair, 31 when `lda (zp),y` crosses a page (the
       comment said 31).
-    - [ ] c64-kernal `Float`: `kernal_float` logs add 4,323 and multiply 6,517 cycles, ADR 0043 says 3,600 and
-      5,600. Find out whether it is a regression or another way of measuring; the docs give both for now.
+    - [x] c64-kernal `Float`: `kernal_float` logged add 4,323 and multiply 6,517 cycles, ADR 0043 says 3,600 and
+      5,600. No regression: with seeds 1 to 4 addition took 3,605 to 4,348 and multiplication 5,714 to 6,542; the
+      timer counts the interrupts that come during the call. The ADR's numbers are runs without one.
     - [x] c64-kernal `Float::to_i32` stopped for -2,147,483,648, which fits; gives `i32::MIN` now (`kernal_float`).
     - [x] c64-kernal `keyboard::stop_pressed` without the KERNAL moved the clock a tick with each call (UDTIM); it
       puts the clock back now (`kernal_ram`: 100 questions, at most 2 ticks).
