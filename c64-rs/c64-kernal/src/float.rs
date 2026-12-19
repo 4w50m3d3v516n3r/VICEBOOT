@@ -371,7 +371,7 @@ impl Float {
     ///
     /// It shifts the bits of the `Float`, without BASIC: fast, and in a `const`, too.
     ///
-    /// Panics if it doesn't fit: 2,147,483,648 or more, or -2,147,483,648 or less. In a
+    /// Panics if it doesn't fit: 2,147,483,648 or more, or -2,147,483,649 or less. In a
     /// `const`: doesn't compile.
     ///
     /// ```ignore
@@ -383,7 +383,11 @@ impl Float {
         if e <= 0x80 {
             return 0;
         }
-        assert!(e < 0xA0, "Float::to_i32: the number is too big for an i32");
+        // At $A0 all 32 bits are whole: only -2,147,483,648 (the bits $80000000, negative) fits.
+        assert!(e < 0xA0 || e == 0xA0 && m == 0x80 && b == 0 && c == 0 && d == 0, "Float::to_i32: the number is too big for an i32");
+        if e == 0xA0 {
+            return i32::MIN;
+        }
         let n = (u32::from_be_bytes([m | 0x80, b, c, d]) >> (0xA0 - e)) as i32;
         if m & 0x80 != 0 { -n } else { n }
     }

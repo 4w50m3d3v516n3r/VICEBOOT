@@ -201,7 +201,8 @@ c64_irq_raster:
 .Lreturn:
         RESTORE_RC              ; 140
 ; After the table's last entry a frame is over (irq::frames). Counted here, after the handler, so that it delays
-; no entry: 14 cycles for an entry, 6 to 11 more for the last; 12 after another source.
+; no entry: 17 cycles for an entry, 8 more for the last (16 once in 256); 19 after another source (6 of
+; them in .Lslow). Checked against the disassembly: absolute addresses, the branches in their page.
         lda     not_raster      ; 4
         bne     .Lother         ; 2
         lda     c64_irq_left    ; 4

@@ -1125,35 +1125,41 @@ no pictures, English only. Phases (each ends with its tests passing):
       `machine_sidtune` plays song 256 of a header with 256 songs.
     - [x] The multiplexer's samples said "a stable interrupt"; it is a direct entry that waits for its cycle with
       the stable timer (`asm/beam.s`), and `fx::multiplexer`'s docs say so now.
-    - [ ] c64-ui: a `choice` field holding 255 overflows when stepped forward (`form.rs` `now + 1`); lists of more
-      than 255 names are cut (`len() as u8`).
-    - [ ] c64-ui: a menu bigger than the 3 KB store stops with "too many boxes on each other", which is misleading;
-      more than 21 entries overflow in `paint::frame`.
-    - [ ] c64-data: `reserve` returns `Ok` after reserving only part of the room (`pages::grow` halves the request);
-      its `u16` sums overflow above about 16,000 records instead of giving `DiskFull`.
-    - [ ] c64-data: `import` counts lines in `u16`: a file of more than 65,535 lines stops with an overflow.
-    - [ ] c64-ui: `Desk::open` checks `under_kernal!` but not memory taken with `mem::claim_under_kernal` (not
-      verified).
-    - [ ] c64-irq `asm/entry.s:203-204`: the summary "14 cycles an entry, 6 to 11 more for the last, 12 after another
-      source" doesn't match the instructions' own counts (17, 8 more, 19); ADR 0074 repeats "about 14". Recount
-      against the disassembly and correct comment and ADR.
-    - [ ] c64-mem `heap.rs:105`: the message says a block needs 8 bytes (it needs 4 at a multiple of 4), and a block
-      from `$FFFD` stops with an overflow before the message.
+    - [x] c64-ui: a `choice` field holding 255 overflowed when stepped forward (`form.rs` `now + 1`); lists of 256
+      names were cut (`len() as u8`). Counted in u16 now, more than 256 names panic (`choice`); `ui_form_rules`.
+    - [x] c64-ui: a menu bigger than the 3 KB store stopped with "too many boxes on each other", more than 21 entries
+      overflowed. A menu checks itself where it opens (at most 16 entries; what it covers within 3,072 bytes) and says
+      so; a menu that is never opened may have more (its keys). `ui_menu_many_fail`, `ui_menu_wide_fail`.
+    - [x] c64-data: `reserve` takes as much as fits (`pages::grow` halves the request): intended, documented. Its
+      `u16` sums overflowed for large counts, and a wish beyond a file's 16,382 blocks failed at once; saturating
+      now, and clamped to the file. Host test `reserve_any_number` (it found a third overflow, `records / last + 1`).
+    - [x] c64-data: `import` counted lines in `u16`: 70,000 lines stopped with an overflow (host test, which fails
+      without the fix). Saturating; a bad line after 65,535 is reported as 65,535.
+    - [x] c64-ui: `Desk::open` checked `under_kernal!` but not memory taken with `mem::claim_under_kernal`; it
+      refuses that now (`mem::is_kernal_ram_claimed`, hidden). `ui_desk_claimed_fail`.
+    - [x] c64-irq `asm/entry.s`: the summary said 14 cycles an entry; the instructions add up to 17, 8 more for the
+      last, 19 after another source. Checked in the disassembly (absolute addresses, branches in their page); comment
+      and ADR 0074 corrected.
+    - [x] c64-mem `Heap::init`: the message asked for 8 bytes (4 at a multiple of 4 are enough), and a block from
+      `$FFFD` stopped with an overflow before it. Rounded in u32; only the message changes (such a block is too
+      small either way).
     - [ ] c64-irq `set_rasters`: a table with an entry near the top can't also use PAL lines 269 to 311 (it checks
       `first + 262 >= last + span`, for NTSC). Documented as it is; decide whether PAL-only tables should get them.
-    - [ ] c64lib-common `asm/rle.s` `c64_rle_len`: the loop comment says 31 cycles a pair, its own counts add up to
-      30. Check against the disassembly.
+    - [x] c64lib-common `asm/rle.s` `c64_rle_len`: 30 cycles a pair, 31 when `lda (zp),y` crosses a page (the
+      comment said 31).
     - [ ] c64-kernal `Float`: `kernal_float` logs add 4,323 and multiply 6,517 cycles, ADR 0043 says 3,600 and
       5,600. Find out whether it is a regression or another way of measuring; the docs give both for now.
-    - [ ] c64-kernal `Float::to_i32` stops for -2,147,483,648, which fits (`assert!(e < 0xA0)`).
-    - [ ] c64-kernal `keyboard::stop_pressed` without the KERNAL calls UDTIM, so each call moves the clock on a tick.
-    - [ ] c64-iec `Records::read` with record 0 stops only when the buffer isn't empty; make it consistent.
-    - [ ] c64 `screen::read_line`: Delete at column 0 after the text scrolled off the top (`at - 1`) overflows;
-      needs a buffer of about 1,000 bytes.
+    - [x] c64-kernal `Float::to_i32` stopped for -2,147,483,648, which fits; gives `i32::MIN` now (`kernal_float`).
+    - [x] c64-kernal `keyboard::stop_pressed` without the KERNAL moved the clock a tick with each call (UDTIM); it
+      puts the clock back now (`kernal_ram`: 100 questions, at most 2 ticks).
+    - [x] c64-iec `Records::read` with record 0 stops always now, not only with a buffer.
+    - [x] c64 `screen::read_line`: Delete at the top left corner after the line scrolled away overflowed (`at - 1`).
+      The letter leaves the buffer, the cursor stays. `c64_read_line_long`: 1,000 letters and 961 deletes from a
+      timer's handler (40 s of C64 time, its own limit).
     - [ ] c64-test `run_with_stack`: memory the tests take with `mem::claim` and write counts as stack (it looks
       for the lowest byte that isn't `$A5`); documented, a fix would mark claimed memory.
-    - [ ] c64-irq `modify_control1`'s doc says `vic::set_scroll_y` "has the same problem"; it writes bit 7 of
-      `$D011` as 0 rather than as read. Word it exactly.
+    - [x] c64-irq `modify_control1`'s doc said `vic::set_scroll_y` "has the same problem"; it says now that it writes
+      bit 8 of the raster line as 0.
     - [x] The guide said a handler starts "about 280 cycles" after its line; the entry code alone counts about 300.
       It says "4 to 5 lines" now, as tested.
   - [x] D4c Effect articles (2026-12-19): their example at the top (moving where it moves, a captioned screen:
@@ -1170,8 +1176,10 @@ no pictures, English only. Phases (each ends with its tests passing):
   sprites), SID envelope (reSID's rates and exponential steps). Cases `c64rs-site-js` (9 tests of the logic under
   Node) and `c64rs-site-browser` (`tools/site-check.js`: 57 pages in light and dark, no exception, console error,
   missing file or unbuilt tool, and 29 animations move; a still picture in an animation's place fails).
-- [ ] **D7 Shipping.** The installer's `doc/` becomes the site; `c64-rs/README.md` points to it; the release case
-  checks it.
+- [x] **D7 Shipping** (2026-12-19). The SDK installers carry the site as `doc/` (`sdkrelease.rs` builds it; a site
+  with a problem isn't shipped); `release-sdk-linux`/`-windows` check that the front page, both languages, the API
+  and a tool page are installed (33 MiB, 1,049 files). README.txt, README.md/.de.md and `c64-rs/README.md` point to
+  `doc/index.html`.
 
 ## Input check against SPEC §1 (2026-11-30)
 

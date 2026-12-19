@@ -42,7 +42,8 @@ VICE. Everything about it: [your first program](../docs/sdk/en/start.md).
 
 The whole documentation is a website, in English and German: every function, constant and type of the SDK with a
 sample, pictures of what the samples draw, diagrams of the chips, every example with its picture (moving where the
-example moves), and articles on the demo effects. In the SDK's installer it is the folder `doc`; from this
+example moves), articles on the demo effects, and pages to try things out (a sprite editor, the raster time, the
+SID's envelope). In the SDK's installer it is `doc/index.html`; from this
 repository, `cargo xtask c64 --site` makes it in `out/c64/site/index.html`.
 
 The guide, readable here as well:

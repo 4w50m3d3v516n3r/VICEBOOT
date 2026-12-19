@@ -632,6 +632,28 @@ fn a_full_disk_changes_nothing() {
     }
 }
 
+/// Any number of records can be reserved: what fits is taken (65,535 overflowed once, and a wish beyond the file's
+/// 16,382 blocks failed at once instead of taking what fits).
+#[test]
+fn reserve_any_number() {
+    let _alone = alone();
+    for drives in [&[8][..], &[8, 9]] {
+        new_disks(drives, 664);
+        let mut memory = Memory::<12>::new();
+        let mut db = Database::open_on(drives, "shop", &mut memory).unwrap();
+        for records in [60_000, u16::MAX, u16::MAX] {
+            match db.reserve::<Big>(records) {
+                Ok(()) | Err(Error::Disk(_, disk::Error::DiskFull)) => {}
+                Err(e) => panic!("{records}: {e}"),
+            }
+        }
+        with(|w| assert!(drives.iter().all(|d| w.drives[d].used() > 332), "more than half of each disk is reserved"));
+        let id = db.add(&Customer { number: 7, ..Default::default() }).unwrap();
+        assert!(db.get(id).unwrap().unwrap().number == 7);
+        db.close().unwrap();
+    }
+}
+
 #[test]
 fn uses_the_room_well() {
     let _alone = alone();
@@ -781,6 +803,16 @@ fn export_and_import() {
         let mut db = Database::open("copy", &mut memory).unwrap();
         disk::select(9);
         assert!(db.import::<Customer>("c") == Err(Error::BadLine(line)), "{text}");
+        disk::select(8);
+        db.close().unwrap();
+        with(|w| w.drives.get_mut(&8).unwrap().files.remove("copy"));
+    }
+    // More lines than a u16 counts (empty ones, which add nothing; they overflowed once), then one bad line.
+    for (text, want) in [("\n".repeat(70_000), Ok(0)), ("\n".repeat(70_000) + "x,Ada,London,1.00\n", Err(Error::BadLine(u16::MAX)))] {
+        with(|w| w.drives.get_mut(&9).unwrap().files.insert("c".into(), Content::Text(text.into())));
+        let mut db = Database::open("copy", &mut memory).unwrap();
+        disk::select(9);
+        assert!(db.import::<Customer>("c") == want);
         disk::select(8);
         db.close().unwrap();
         with(|w| w.drives.get_mut(&8).unwrap().files.remove("copy"));

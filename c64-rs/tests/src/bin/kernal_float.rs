@@ -38,7 +38,7 @@ fn constants_are_right() {
 }
 
 fn whole_numbers() {
-    for n in [0, 1, -1, 2, 255, 256, 1000, -32768, 65535, 1_000_000, 123_456_789, i32::MAX, i32::MIN + 1] {
+    for n in [0, 1, -1, 2, 255, 256, 1000, -32768, 65535, 1_000_000, 123_456_789, i32::MAX, i32::MIN + 1, i32::MIN] {
         let x = Float::from(n);
         assert!(x.to_i32() == n, "{n}: {x}");
         assert!(x.is_negative() == (n < 0));

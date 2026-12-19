@@ -745,11 +745,12 @@ pub(crate) fn allocate(index: bool) -> u16 {
 
 /// Makes the file bigger by this many pages, or as many as there is room for. `false`: the disk is full, and `ERROR` says
 /// that already.
-fn grow(v: u8, mut more: u16) -> bool {
+fn grow(v: u8, more: u16) -> bool {
     let made = entry(MADE + 2 * v);
     set_error(v, disk::Error::DiskFull);
-    // A page's number has 14 bits for it.
-    while more != 0 && made + more < 0x3FFF {
+    // A page's number has 14 bits for it: no more than up to there (a bigger wish failed at once, or overflowed).
+    let mut more = more.min(0x3FFE_u16.saturating_sub(made));
+    while more != 0 {
         // Writing the last record makes all the others. What is in it doesn't matter.
         if try_write((v as u16) << 14 | made + more - 1, &PAD, 1) {
             set_entry(MADE + 2 * v, made + more);
@@ -765,11 +766,11 @@ pub(crate) fn reserve(records: u16, index: u16) {
     let last = COUNT.get() - 1;
     for v in 0..=last {
         let pages = if last == 0 {
-            records + index
+            records.saturating_add(index)
         } else if v == last {
             index
         } else {
-            records / last as u16 + 1
+            (records / last as u16).saturating_add(1)
         };
         let spare = entry(MADE + 2 * v) - entry(NEXT + 2 * v);
         if spare < pages && !grow(v, pages - spare) {

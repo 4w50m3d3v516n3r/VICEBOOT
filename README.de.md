@@ -242,7 +242,7 @@ VICEBOOT-Rechner (`cargo c64 run --target <seine Adresse>`).
    ```
 
 Die Einführung mit Bildern der vier Vorlagen ist `c64-rs/README.md` im installierten Ordner (auf
-Englisch), die Dokumentation jeder Crate `doc/c64/index.html` dort.
+Englisch), die Dokumentation auf Deutsch und Englisch `doc/index.html` dort.
 
 ## Aus dem Quelltext bauen
 

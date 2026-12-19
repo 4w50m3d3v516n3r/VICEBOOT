@@ -52,7 +52,8 @@ pub enum Error {
     /// [`together`](crate::Database::together), or with a small `Memory`. Take a bigger `Memory`, or do fewer changes
     /// together. Nothing was changed.
     TooMuch,
-    /// [`import`](crate::Database::import): this line of the text file doesn't fit the table. The first line is 1.
+    /// [`import`](crate::Database::import): this line of the text file doesn't fit the table. The first line is 1; a
+    /// line after 65,535 is reported as 65,535.
     BadLine(u16),
     /// What is on the disk contradicts itself: a disk that has gone bad, or a file that another program has
     /// changed. Use your copy of the disk.

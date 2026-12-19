@@ -619,6 +619,11 @@ real C64 yet.
   session, 43 different letters; test `fx_sine_full_fail`, which also failed without the fix). The same in
   `SineScroller::free`: `area.start + area.len` is `$10000` for an area that ends at `$FFFF`, and `u16` stops there; it
   uses `Region::end()` (a `u32`) now, as `Plasma::free` did. *Found* by reading (D4b review of the docs).
+- **Every count that comes from outside overflows a `u16` or `u8` somewhere, and overflow checks make that a stop.** The
+  review of the docs found six: `SidTune::play_song(256)` (`256 as u8 - 1`), a `choice` holding 255 (`now + 1`), an
+  import of 70,000 lines, `reserve(65535)` (three sums, one of them found only by the test of the other two),
+  `Float::to_i32` refusing `i32::MIN`, Delete at the corner of a scrolled line (`at - 1`). Test the edge itself (255,
+  256, 65,535, the first and last place), not a value near it. *Happened* (D4b, each with a test now).
 - **A CIA timer read as 16 bits wraps at 65,536 cycles**: a measured 39,000 were 104,000. Chain timer A and B for anything longer
   than three pictures. *Happened* (S6b).
 - **llvm-mos assembles addressing modes the 6502 doesn't have**: `sty abs,x` became `$8B`, an illegal opcode, without a

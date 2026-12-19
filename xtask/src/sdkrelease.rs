@@ -97,7 +97,14 @@ pub fn common_files(version: &str) -> R<Vec<(String, Vec<u8>)>> {
         }
         files.push((path.to_string(), data));
     }
-    let doc = crate::c64examples::build_docs()?;
+    // The documentation site (ADR 0080): English and German, the guide, the API, the effects, the pages to try
+    // things out. A site with a problem (a link that leads nowhere, a missing picture) isn't shipped.
+    let doc = crate::util::cache().join("c64rs-site-release");
+    let _ = std::fs::remove_dir_all(&doc);
+    let site = crate::c64examples::build_site(&doc)?;
+    if !site.problems.is_empty() {
+        return Err(format!("the documentation site has {} problems, the first: {}", site.problems.len(), site.problems[0]));
+    }
     for entry in walk(&doc)? {
         let rel = entry.strip_prefix(&doc).unwrap().to_string_lossy().replace('\\', "/");
         files.push((format!("doc/{rel}"), std::fs::read(&entry).map_err(|e| format!("{}: {e}", entry.display()))?));
@@ -130,9 +137,10 @@ Programs for the Commodore 64, written in Rust: `cargo c64 new my-game --templat
 `cargo c64 run` in its folder.
 
 - c64-rs/README.md: the introduction, your first program in five minutes.
-- doc/c64/index.html: the documentation of every crate, with examples.
+- doc/index.html: the documentation, in English and German: a guide from the first program on,
+  every function and constant with a sample, how the demo effects work, the examples moving,
+  and pages to try things out (sprite editor, raster time, the SID's envelope ...).
 - cargo-c64/templates: the four programs `cargo c64 new` starts from.
-- docs/sdk/en/effects: how the effects work (raster bars, sprites in the border, FLI ...).
 - acceptance: a demo, a game and a shop with two drives, each built with one `cargo c64 build`.
 
 `cargo c64` needs Rust (https://rustup.rs). The compiler for the C64 (about 700 MB) comes with the
@@ -300,6 +308,12 @@ fn linux(dir: &Path, setup: &Path) -> R<String> {
 
 /// `cargo c64 new` + `build` of a game, and the acceptance game as it is installed; both with the installed SDK.
 fn build_projects(dir: &Path, installed: &Path, cargo: &dyn Fn(&[&str], &Path) -> R<String>) -> R<String> {
+    // The documentation came along: its front page, both languages, the API and a page with a tool.
+    for page in ["doc/index.html", "doc/en/index.html", "doc/de/index.html", "doc/en/api/index.html", "doc/en/tools/sprite-editor.html", "doc/assets/tools.js", "doc/assets/c64data.js"] {
+        if !installed.join(page).is_file() {
+            return Err(format!("the installed SDK has no {page}"));
+        }
+    }
     let work = dir.join("work");
     mkdirs(&work)?;
     cargo(&["c64", "new", "my-game", "--template", "game"], &work)?;

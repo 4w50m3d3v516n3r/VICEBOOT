@@ -24,7 +24,7 @@ has together):
   its fade if it `runs()` (as Spindle: it loads during parts without `main`, and minimises loading during parts
   with one).
 - **`irq::frames()`**: the raster entry code counts the rounds of the table, after the handler of its last entry
-  (about 14 cycles after each ordinary handler, 9 after a direct one at the frame's end). Counted before the
+  (17 cycles after each ordinary handler, 8 more after the last; 9 after a direct one at the frame's end). Counted before the
   handler, the 9 cycles made every table's last entry late: `fx_sides` failed, five example pictures moved.
 - **`sound::music_time()`**: the player counts the tune's play calls, 12 cycles a call, in sections of its own so
   that the player's code keeps its places; 0 at `play`.
@@ -59,7 +59,8 @@ has together):
 - Example `little_demo`: bars, the sunset loaded meanwhile (two files: the dots straight to $E000), its fade, the
   end; looked at in five pictures from 9 to 38 million cycles. It taught the memory lesson in `docs/effects/demo.md`:
   43 KB of program leave no room for a 10 KB buffer and a tune at $A000.
-- Every ordinary raster entry pays about 14 cycles after its handler for `irq::frames`, every `SidTune` 12 per
+- Every ordinary raster entry pays 17 cycles after its handler (corrected from "about 14": the instructions'
+  own counts add up to 17, checked in the disassembly, 2026-12-19) for `irq::frames`, every `SidTune` 12 per
   play call.
 - No memory declarations: two parts that need the same memory need a `Blank` between them, by the author's
   judgement.

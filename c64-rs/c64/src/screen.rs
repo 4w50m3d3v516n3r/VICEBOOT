@@ -549,11 +549,14 @@ pub fn read_line(buffer: &mut [u8]) -> &str {
             Key::Return => break,
             Key::Delete if n > 0 => {
                 n -= 1;
-                // Back over the end of a row, too.
-                let at = at - 1;
-                poke(base + at, 0x20);
-                COLUMN.set((at % COLUMNS as u16) as u8);
-                ROW.set((at / COLUMNS as u16) as u8);
+                // Back over the end of a row, too; at the top left corner the letter has scrolled away, and the
+                // cursor stays (`at - 1` overflowed there: test c64_read_line_long).
+                if at > 0 {
+                    let at = at - 1;
+                    poke(base + at, 0x20);
+                    COLUMN.set((at % COLUMNS as u16) as u8);
+                    ROW.set((at / COLUMNS as u16) as u8);
+                }
             }
             Key::Char(c) if c.is_ascii() => {
                 if let Some(b) = buffer.get_mut(n) {

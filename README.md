@@ -232,7 +232,7 @@ the network (`cargo c64 run --target <its address>`).
    ```
 
 The introduction, with pictures of the four templates, is `c64-rs/README.md` in the installed
-folder; the documentation of every crate is `doc/c64/index.html` there.
+folder; the documentation, in English and German, is `doc/index.html` there.
 
 ## Building from source
 

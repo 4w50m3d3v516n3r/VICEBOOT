@@ -89,6 +89,14 @@ pub fn keep(start: u16, len: u16) -> bool {
     true
 }
 
+/// For `c64-ui`: whether [`claim_under_kernal`] has given the RAM under the KERNAL away (to the program, not to
+/// [`keep`]).
+#[doc(hidden)]
+pub fn is_kernal_ram_claimed() -> bool {
+    // SAFETY: single-threaded.
+    unsafe { KERNAL_RAM_TAKEN && !HIGH_KEPT }
+}
+
 /// Whether [`keep`] has something in this area.
 #[doc(hidden)]
 pub fn is_kept(start: u16, len: u16) -> bool {

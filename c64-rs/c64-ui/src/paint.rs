@@ -222,7 +222,7 @@ pub(crate) struct Layer {
 impl Layer {
     /// For a [`frame`] of this size: it keeps what the shadow covers, too.
     pub fn open(column: u8, y: u8, width: u8, height: u8) -> Layer {
-        let layer = Layer { column, y: y.min(200), width: (width + 1).min(COLUMNS.saturating_sub(column)), height: (height + 2).min(200u8.saturating_sub(y)) };
+        let layer = Layer::of(column, y, width, height);
         // SAFETY: only this and `close` use it, one after the other.
         let at = unsafe { KEPT };
         assert!(at + layer.size() <= KEEP_END, "ui: too many boxes on each other, there is no room to keep what they cover");
@@ -230,6 +230,18 @@ impl Layer {
         unsafe { KEPT = at + layer.size() };
         frame(column, y, width, height);
         layer
+    }
+
+    /// What it covers: the frame, and its shadow one column to the right and two lines down.
+    fn of(column: u8, y: u8, width: u8, height: u8) -> Layer {
+        let y = y.min(200);
+        let width = (width + 1).min(COLUMNS.saturating_sub(column));
+        Layer { column, y, width, height: (height + 2).min(200 - y) }
+    }
+
+    /// Whether a box of this size can keep what it covers when no other box is open (3 KB at `$D400`).
+    pub(crate) fn fits_alone(column: u8, y: u8, width: u8, height: u8) -> bool {
+        Layer::of(column, y, width, height).size() <= KEEP_END - KEEP
     }
 
     pub fn close(self) {

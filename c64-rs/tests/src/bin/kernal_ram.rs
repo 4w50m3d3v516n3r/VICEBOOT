@@ -150,6 +150,13 @@ fn keys_without_the_kernals_interrupt() {
     assert!(k == Some(Key::Char('1')), "{k:?}");
     assert!(keyboard::key().is_none());
     assert!(!keyboard::stop_pressed());
+    // Asking for RUN/STOP doesn't move the clock (it went a tick ahead with each question once).
+    let before = c64_kernal::clock::ticks();
+    for _ in 0..100 {
+        assert!(!keyboard::stop_pressed());
+    }
+    let moved = c64_kernal::clock::ticks().wrapping_sub(before);
+    assert!(moved <= 2, "the clock moved {moved} ticks in 100 questions");
 }
 
 c64_test::tests!(calls_switch_the_kernal_in, interrupts_go_on_in_long_calls, many_short_calls, keys_without_the_kernals_interrupt);

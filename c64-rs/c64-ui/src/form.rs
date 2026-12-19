@@ -168,13 +168,17 @@ fn with_check<'a>(mut f: Field<'a>, check: unsafe fn(*const ()) -> bool, message
 /// One of several names. The variable is the number of the name, counted from 0. The space bar and the cursor keys to the left
 /// and right go through them, and so does a click. After the last name comes the first one again.
 ///
-/// The box is 14 columns wide; a longer name is cut off. A number without a name shows `?`.
+/// The box is 14 columns wide; a longer name is cut off. A number without a name shows `?`; stepping on from it
+/// goes to the first name.
+///
+/// Panics if there are more than 256 names: the variable is a `u8`.
 ///
 /// ```ignore
 /// let mut state = 0;
 /// let fields = [ui::choice("State", &mut state, &["Ordered", "Delivered", "Paid"])];
 /// ```
 pub fn choice<'a>(label: &'a str, value: &'a mut u8, names: &'a [&'a str]) -> Field<'a> {
+    assert!(names.len() <= 256, "ui::choice: at most 256 names, the variable is a u8");
     let mut f = made(label, value as *mut u8 as *mut (), &NAMES);
     f.names = names;
     f
@@ -242,8 +246,9 @@ impl Field<'_> {
 
     /// The other value, or the next or last name.
     fn step(&mut self, forward: bool) {
-        let n = if self.how.kind == BOOL { 2 } else { self.names.len() as u8 };
-        let now = self.byte();
+        // In u16: a variable can hold 255, and there can be 256 names (`choice` allows no more).
+        let n = if self.how.kind == BOOL { 2 } else { self.names.len() as u16 };
+        let now = self.byte() as u16;
         let next = if forward {
             if now + 1 < n { now + 1 } else { 0 }
         } else if now == 0 || now >= n {
@@ -252,7 +257,7 @@ impl Field<'_> {
             now - 1
         };
         // SAFETY: as above; a `bool` gets 0 or 1.
-        unsafe { *(self.value as *mut u8) = next }
+        unsafe { *(self.value as *mut u8) = next as u8 }
     }
 
     /// Its text into the line, for a field that can be edited.

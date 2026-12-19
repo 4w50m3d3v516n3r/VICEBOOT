@@ -34,6 +34,10 @@ fn limit_cycles(program: &str) -> &'static str {
     if program.starts_with("data_") || program.starts_with("iec_records_") {
         return LIMIT_CYCLES_DATA;
     }
+    // About 2,000 keys at one a picture (`c64_read_line_long`): 40 seconds of C64 time.
+    if program == "c64_read_line_long" {
+        return LIMIT_CYCLES_LONG;
+    }
     if program == "sys_mem" && !SMALL.load(Relaxed) {
         return LIMIT_CYCLES_SYS_MEM;
     }

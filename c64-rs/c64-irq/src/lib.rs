@@ -729,7 +729,8 @@ pub fn start_stable_timer() -> u8 {
 /// Why not `vic::CONTROL1.modify`? One bit of this register is two things: when you read
 /// it, it belongs to the line being drawn now; when you write it, to the line of the next
 /// raster interrupt. Writing back what you read sends the interrupt to a wrong line now
-/// and then. [`vic::set_scroll_y`] has the same problem. This function writes the bit of
+/// and then. [`vic::set_scroll_y`] is no better while a table runs: it always writes the bit as 0, which
+/// moves an interrupt meant for line 256 or later 256 lines up. This function writes the bit of
 /// the raster table's next line instead, with IRQs blocked ([`critical`]).
 pub fn modify_control1(f: impl FnOnce(Control1) -> Control1) {
     critical(|| {

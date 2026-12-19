@@ -11,7 +11,7 @@
         .globl  c64_rle_len
 ; u16 c64_rle_len(const u8 *packed, u16 limit): how many bytes come out, or $FFFF if there is
 ; no end mark before `limit` or it is more than a u16. `limit` must be even: the counts lie at
-; even places, so the comparison can't miss it. 31 cycles per pair.
+; even places, so the comparison can't miss it. 30 cycles per pair, 31 when the read crosses a page.
 c64_rle_len:
         sta     __rc4           ; 3
         stx     __rc5           ; 3  pages up to the limit
@@ -22,7 +22,7 @@ c64_rle_len:
         cpy     __rc4           ; 3
         beq     .Llimit         ; 2/3
 .Linside:
-        lda     (__rc2),y       ; 5
+        lda     (__rc2),y       ; 5/6 (6 across a page)
         beq     .Lsum           ; 2/3
         clc                     ; 2
         adc     __rc6           ; 3
@@ -33,7 +33,7 @@ c64_rle_len:
 .Lnext:
         iny                     ; 2
         iny                     ; 2
-        bne     .Lpair          ; 3 = 31
+        bne     .Lpair          ; 3 = 30, 31 when the lda crosses a page
         inc     __rc3           ; 5
         dec     __rc5           ; 5
         jmp     .Lpair          ; 3

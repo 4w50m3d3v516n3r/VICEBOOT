@@ -73,8 +73,8 @@ impl<A> Menu<A> {
     ///
     /// **How many entries:** 16 fit on the screen. While a menu is open, what it covers is kept in 3 KB of memory:
     /// (its columns + 1) × (11 lines for each entry + 4) bytes must stay within 3,072. Six entries always fit, sixteen
-    /// in a menu up to 16 columns wide (a column is 8 dots). Otherwise the program panics when the menu opens, and so it
-    /// does with more than 21 entries.
+    /// in a menu up to 16 columns wide (a column is 8 dots). Otherwise the program panics when the menu opens, saying
+    /// which. A menu with more entries works as long as it isn't opened: its entries are chosen by their keys.
     pub const fn new(title: &'static str, entries: &'static [Entry<A>]) -> Menu<A> {
         Menu { title, entries }
     }
@@ -343,6 +343,12 @@ fn pull_down(menu: u8) -> Answer {
     COLUMN.set(at);
     WIDTH.set(width);
     show_title(column, title, TURNED);
+    // Asked here, where the menu opens: a menu whose entries are only chosen by their keys may have more.
+    assert!(count <= 16, "ui::Menu: at most 16 entries fit below the bar");
+    assert!(
+        Layer::fits_alone(at, TOP, width, count * ROW + 2),
+        "ui::Menu: too wide for its entries: what it covers must fit into 3,072 bytes, (columns + 1) x (11 x entries + 4). Fewer entries or shorter texts"
+    );
     let layer = Layer::open(at, TOP, width, count * ROW + 2);
     for entry in 0..count {
         show_entry(entry, if entry == 0 { TURNED } else { 0 });

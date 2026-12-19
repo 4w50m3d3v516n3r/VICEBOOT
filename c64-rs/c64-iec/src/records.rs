@@ -127,7 +127,7 @@ impl Records {
     /// What is missing at the end of a card is filled with zeros. If the buffer is smaller than the card, you get its
     /// beginning. An empty buffer reads nothing and gives `false`.
     ///
-    /// Panics if `number` is 0 (and `buffer` isn't empty): the first card is number 1.
+    /// Panics if `number` is 0: the first card is number 1.
     ///
     /// ```ignore
     /// let mut scores = drive::Records::open("scores", 4)?;
@@ -140,6 +140,7 @@ impl Records {
     /// # Ok::<(), disk::Error>(())
     /// ```
     pub fn read(&mut self, number: u16, buffer: &mut [u8]) -> Result<bool, Error> {
+        assert!(number >= 1, "Records: the first card has the number 1"); // also with an empty buffer
         let (device, channel) = self.file.place();
         let mut n = 0;
         if !buffer.is_empty() && self.go_to(number)? {

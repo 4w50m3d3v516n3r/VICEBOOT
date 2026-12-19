@@ -45,6 +45,16 @@ fn switches() {
     let mut kind = 0;
     is(run(&mut desk, &mut [ui::choice("Kind", &mut kind, &names)], &[Press(&[LEFT, LEFT, F1])]));
     is(kind == 1);
+    // A variable that holds 255, with 3 names and with 256 (`now + 1` overflowed once).
+    let mut odd = 255;
+    is(run(&mut desk, &mut [ui::choice("Odd", &mut odd, &names)], &[Press(&[RIGHT, F1])]));
+    is(odd == 0);
+    static ALL: [&str; 256] = ["x"; 256];
+    let mut last = 255;
+    is(run(&mut desk, &mut [ui::choice("All", &mut last, &ALL)], &[Press(&[RIGHT, F1])]));
+    is(last == 0);
+    is(run(&mut desk, &mut [ui::choice("All", &mut last, &ALL)], &[Press(&[LEFT, F1])]));
+    is(last == 255);
 }
 
 fn clicks() {

@@ -454,8 +454,8 @@ impl<'a> Database<'a> {
     /// `Ok` doesn't promise room for all the records. Only if not even one more block fits, you get [`Error::Disk`] with
     /// [`disk::Error::DiskFull`].
     ///
-    /// Panics if `records` is so large that the count of the blocks it needs goes beyond 65,535. That takes more than
-    /// 16,000 records, far more than four 1541 disks hold.
+    /// However large `records` is, it reserves what the disks and the file can hold (a file has room for 16,382
+    /// blocks on each drive).
     ///
     /// ```ignore
     /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
@@ -600,19 +600,21 @@ fn read_file(info: &Info, columns: &[Column], file: &str, only_count: bool) -> R
 #[inline(never)]
 fn read_lines(info: &Info, columns: &[Column], f: &mut File, only_count: bool) -> Result<u16, Error> {
     let mut buffer = [0; LINE];
-    let (mut number, mut added) = (0, 0);
+    // Saturating: a file may have more lines than a u16 counts (they overflowed once); more records than that never
+    // fit, and a line after 65,535 is reported as 65,535.
+    let (mut number, mut added) = (0u16, 0u16);
     while let Some(text) = f.read_line(&mut buffer)? {
-        number += 1;
+        number = number.saturating_add(1);
         let length = text.len();
         if only_count {
-            added += 1;
+            added = added.saturating_add(1);
         } else if length != 0 && !(number == 1 && is_names(columns, text)) {
             if length == LINE || !parse_record(columns, buffer.get_mut(..length).unwrap_or(&mut [])) {
                 return Err(Error::BadLine(number));
             }
             PAGE.set(0);
             change(store::add, info, true)?;
-            added += 1;
+            added = added.saturating_add(1);
         }
     }
     Ok(added)

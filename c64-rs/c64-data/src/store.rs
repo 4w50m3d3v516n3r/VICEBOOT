@@ -405,10 +405,11 @@ pub(crate) fn reserve() -> bool {
     table_or_new();
     let records = PAGE.get();
     // After many changes in any order, the pages of an index are at least half full.
-    let mut index = 0;
+    let mut index = 0u16;
     for i in 0..info().count {
-        index += records / ((SIZE - 2) / (key_size(i) + 4) / 2) as u16 + 2;
+        index = index.saturating_add(records / ((SIZE - 2) / (key_size(i) + 4) / 2) as u16 + 2);
     }
-    pages::reserve(records / info().full.count_ones() as u16 + 1, index);
+    // Saturating: a huge wish gets as much as the file and the disks hold (pages::grow).
+    pages::reserve((records / info().full.count_ones() as u16).saturating_add(1), index);
     true
 }

@@ -106,9 +106,11 @@ impl Heap {
     pub fn init(&self, block: Block) {
         assert!(self.size.get() == 0, "Heap::init: call it only once");
         let r = block.region();
-        let start = (r.start + (UNIT - 1)) & !(UNIT - 1);
-        let len = (r.end().min(0xFFFC) as u16).saturating_sub(start) & !(UNIT - 1);
-        assert!(len > 0, "Heap::init: the block is too small, it needs at least 8 bytes");
+        // In u32: a block from $FFFD on would pass $FFFF while rounding up.
+        let start = (r.start as u32 + (UNIT as u32 - 1)) & !(UNIT as u32 - 1);
+        let len = (r.end().min(0xFFFC).saturating_sub(start) as u16) & !(UNIT - 1);
+        assert!(len > 0, "Heap::init: the block is too small: it needs 4 bytes from a multiple of 4, below $FFFC");
+        let start = start as u16; // below $FFFC, as len > 0
         // SAFETY: exclusive RAM of the block.
         unsafe { set_hole(start, len, 0) };
         self.first.set(start);

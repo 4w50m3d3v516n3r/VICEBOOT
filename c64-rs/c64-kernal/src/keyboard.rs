@@ -238,7 +238,7 @@ pub fn clear() {
 ///
 /// It reads what the KERNAL's interrupt saw on the keyboard's row with RUN/STOP (`$91`),
 /// so the answer can be up to a 60th of a second old. Without the KERNAL it calls the
-/// KERNAL's UDTIM itself ([`raw::udtim`]), which also moves the clock on by one tick.
+/// KERNAL's UDTIM itself ([`raw::udtim`]) for a fresh look, and leaves the clock as it was.
 ///
 /// ```ignore
 /// while !keyboard::stop_pressed() {
@@ -247,7 +247,14 @@ pub fn clear() {
 /// ```
 pub fn stop_pressed() -> bool {
     if current().e000() == Area::Ram {
-        raw::udtim();
+        // UDTIM looks at the key, and moves the clock on: that part is undone (it went 100 ticks ahead in 100 calls).
+        without_irqs(|| {
+            let clock = [read(0xA0), read(0xA1), read(0xA2)];
+            raw::udtim();
+            for (i, b) in clock.into_iter().enumerate() {
+                write(0xA0 + i as u16, b);
+            }
+        });
     }
     // What the KERNAL's interrupt saw on the keyboard's last line.
     read(0x91) == 0x7F
