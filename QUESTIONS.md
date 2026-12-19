@@ -48,7 +48,7 @@ have. Options when we get there (Phase 6/9):
 - or try VirtualBox's own settings for NEM (to be researched).
 No decision needed now.
 
-## Q6 (not blocking): Should the binary monitor be off by default?
+## Q6 (ANSWERED 2026-12-19: leave it on, ADR 0079): Should the binary monitor be off by default?
 
 SPEC §6 wants a "Developer mode", **off** by default, for VICE's binary monitor on the network, because
 it has no password: anyone in your network can read and change the C64, and write files on the
@@ -59,7 +59,7 @@ VICEBOOT stick. Since ADR 0019 it is **on** by default, so that tools reach the 
   once in the menu under Network, and the setting stays.
 - **On by default** (as now): `cargo c64 run --target` works on a fresh stick.
 
-Until you decide it stays on.
+Answer: it stays on; both READMEs say so and where to switch it off (ADR 0079).
 
 ## Q7 (not blocking): May I report a compiler mistake to llvm-mos?
 

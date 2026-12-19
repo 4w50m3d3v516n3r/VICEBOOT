@@ -18,7 +18,7 @@ from a USB stick: no Windows, no Linux, no installation. About two seconds after
 
 ## Status
 
-This is an early release (`v0.1.0`). It works on the PCs it was tested on, but many PCs have not
+This is an early release (`v0.1.1`). It works on the PCs it was tested on, but many PCs have not
 been tried yet.
 
 Works today:
@@ -31,6 +31,9 @@ Works today:
 - settings, snapshots, saved disks, printer output and logs are stored on the stick;
 - network over Ethernet (Intel, Realtek, virtio, USB adapters with CDC ECM): WiC64, RS232 over TCP,
   VICE's remote monitor.
+  The binary monitor is **on** from the start, so that `cargo c64 run --target` reaches the machine.
+  It has no password: anyone in your network can change the C64 and write files on the stick. In a
+  network you don't trust, switch it off in F12 → Network → *Binary monitor* (the setting stays).
 
 ![The F12 settings menu](docs/images/settings-menu.png)
 
@@ -48,8 +51,8 @@ Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## Quick start
 
-1. Download `viceboot-v0.1.0.zip` from the release page and unpack it.
-2. Write `viceboot-v0.1.0.img` to the USB stick with [Rufus](https://rufus.ie).
+1. Download `viceboot-v0.1.1.zip` from the release page and unpack it.
+2. Write `viceboot-v0.1.1.img` to the USB stick with [Rufus](https://rufus.ie).
 3. Download VICE for Windows and copy its folders `C64` and `DRIVES` into the folder `roms` on
    the stick.
 4. Boot the PC from the stick.
@@ -58,17 +61,17 @@ The steps in detail:
 
 ## Step 1: Write the image to the USB stick
 
-1. Download `viceboot-v0.1.0.zip` from the release page (*Assets*) and unpack it
-   (right-click → *Extract All*). It contains `viceboot-v0.1.0.img`.
+1. Download `viceboot-v0.1.1.zip` from the release page (*Assets*) and unpack it
+   (right-click → *Extract All*). It contains `viceboot-v0.1.1.img`.
 2. Download Rufus from <https://rufus.ie> (the portable version is fine) and start it.
 3. *Device*: select your USB stick. Check the drive letter and size carefully: this drive will
    be erased.
-4. *Boot selection*: **SELECT** → `viceboot-v0.1.0.img`. If Rufus asks how to write the image,
+4. *Boot selection*: **SELECT** → `viceboot-v0.1.1.img`. If Rufus asks how to write the image,
    choose **"Write in DD Image mode"**.
 5. **START**, confirm the warning, wait until Rufus says *READY*.
 
 Instead of Rufus you can use [balenaEtcher](https://etcher.balena.io) ("Flash from file" → the
-`.img` → the stick → "Flash!"). On Linux: `sudo dd if=viceboot-v0.1.0.img of=/dev/sdX bs=4M
+`.img` → the stick → "Flash!"). On Linux: `sudo dd if=viceboot-v0.1.1.img of=/dev/sdX bs=4M
 conv=fsync status=progress` (`/dev/sdX` is the whole stick, not a partition).
 
 Afterwards Windows shows the stick as a drive named **VICEBOOT**. Open it: you see the folders
@@ -192,7 +195,7 @@ and German keyboards. The full table: [docs/keymap.md](docs/keymap.md).
 - **The PC doesn't start from the stick:** Secure Boot must be off; pick the stick in the boot
   menu; try the other entry (UEFI / non-UEFI) of the same stick.
 - **Black screen:** after 8 seconds VICEBOOT shows a blue screen "boot stalled" with details; take a
-  photo. The release also contains `viceboot-v0.1.0-debug.zip`: the same system, but it shows its
+  photo. The release also contains `viceboot-v0.1.1-debug.zip`: the same system, but it shows its
   log on screen while starting. Write that image the same way (and copy the ROMs again).
 
   ![The debug image's start log](docs/images/debug-log.png)
@@ -235,7 +238,7 @@ folder; the documentation of every crate is `doc/c64/index.html` there.
 
 VICEBOOT is built on Windows 11 with WSL2 (Ubuntu 24.04): [SETUP.md](SETUP.md). Put the ROM
 files into `roms/` (see [roms/README.md](roms/README.md)) for development images, then
-`cargo xtask build`. `cargo xtask release v0.1.0` makes the release images **without** ROMs, and
+`cargo xtask build`. `cargo xtask release v0.1.1` makes the release images **without** ROMs, and
 `cargo xtask test qemu` runs the test suite. Design decisions are in [docs/adr/](docs/adr/),
 progress in [PROGRESS.md](PROGRESS.md).
 

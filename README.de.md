@@ -19,7 +19,7 @@ automatischen Tests, QEMU mit 1280×800).*
 
 ## Stand
 
-Dies ist eine frühe Version (`v0.1.0`). Sie läuft auf den PCs, auf denen sie getestet wurde, viele
+Dies ist eine frühe Version (`v0.1.1`). Sie läuft auf den PCs, auf denen sie getestet wurde, viele
 PCs sind aber noch nicht ausprobiert.
 
 Was heute funktioniert:
@@ -33,6 +33,10 @@ Was heute funktioniert:
   Stick;
 - Netzwerk über Ethernet (Intel, Realtek, virtio, USB-Adapter mit CDC ECM): WiC64, RS232 über
   TCP, VICEs Fern-Monitor.
+  Der Binär-Monitor ist von Anfang an **an**, damit `cargo c64 run --target` die Maschine erreicht.
+  Er hat kein Passwort: Jeder in deinem Netzwerk kann den C64 verändern und Dateien auf den Stick
+  schreiben. In einem Netzwerk, dem du nicht traust, schalte ihn unter F12 → Network → *Binary
+  monitor* aus (die Einstellung bleibt).
 
 ![Das Einstellungsmenü auf F12](docs/images/settings-menu.png)
 
@@ -51,8 +55,8 @@ Getestete Rechner: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## Kurzfassung
 
-1. `viceboot-v0.1.0.zip` von der Release-Seite laden und entpacken.
-2. `viceboot-v0.1.0.img` mit [Rufus](https://rufus.ie) auf den USB-Stick schreiben.
+1. `viceboot-v0.1.1.zip` von der Release-Seite laden und entpacken.
+2. `viceboot-v0.1.1.img` mit [Rufus](https://rufus.ie) auf den USB-Stick schreiben.
 3. VICE für Windows laden und dessen Ordner `C64` und `DRIVES` in den Ordner `roms` auf dem Stick
    kopieren.
 4. Den PC vom Stick starten.
@@ -61,17 +65,17 @@ Die Schritte im Einzelnen:
 
 ## Schritt 1: Das Image auf den USB-Stick schreiben
 
-1. `viceboot-v0.1.0.zip` von der Release-Seite (*Assets*) herunterladen und entpacken
-   (Rechtsklick → *Alle extrahieren*). Darin ist `viceboot-v0.1.0.img`.
+1. `viceboot-v0.1.1.zip` von der Release-Seite (*Assets*) herunterladen und entpacken
+   (Rechtsklick → *Alle extrahieren*). Darin ist `viceboot-v0.1.1.img`.
 2. Rufus von <https://rufus.ie> laden (die portable Version genügt) und starten.
 3. *Laufwerk*: Ihren USB-Stick auswählen. Laufwerksbuchstaben und Größe genau prüfen: dieses
    Laufwerk wird gelöscht.
-4. *Startart*: **AUSWAHL** → `viceboot-v0.1.0.img`. Fragt Rufus, wie das Image geschrieben werden
+4. *Startart*: **AUSWAHL** → `viceboot-v0.1.1.img`. Fragt Rufus, wie das Image geschrieben werden
    soll, **„Im DD-Abbild-Modus schreiben“** wählen.
 5. **START**, die Warnung bestätigen und warten, bis Rufus *BEREIT* meldet.
 
 Statt Rufus geht auch [balenaEtcher](https://etcher.balena.io) („Flash from file“ → die `.img` →
-der Stick → „Flash!“). Unter Linux: `sudo dd if=viceboot-v0.1.0.img of=/dev/sdX bs=4M
+der Stick → „Flash!“). Unter Linux: `sudo dd if=viceboot-v0.1.1.img of=/dev/sdX bs=4M
 conv=fsync status=progress` (`/dev/sdX` ist der ganze Stick, keine Partition).
 
 Danach zeigt Windows den Stick als Laufwerk **VICEBOOT**. Öffnen Sie es: Sie sehen die Ordner
@@ -201,7 +205,7 @@ was auf ihr steht) und zwischen US- und deutscher Tastatur. Die vollständige Ta
   den anderen Eintrag (UEFI / nicht UEFI) desselben Sticks probieren.
 - **Schwarzer Bildschirm:** nach 8 Sekunden zeigt VICEBOOT einen blauen Bildschirm „boot stalled“
   mit Einzelheiten; bitte fotografieren. Das Release enthält außerdem
-  `viceboot-v0.1.0-debug.zip`: dasselbe System, das beim Start sein Protokoll auf dem Bildschirm
+  `viceboot-v0.1.1-debug.zip`: dasselbe System, das beim Start sein Protokoll auf dem Bildschirm
   zeigt. Dieses Image genauso schreiben (und die ROMs erneut kopieren).
 
   ![Das Startprotokoll des Debug-Images](docs/images/debug-log.png)
@@ -244,7 +248,7 @@ Englisch), die Dokumentation jeder Crate `doc/c64/index.html` dort.
 
 VICEBOOT wird unter Windows 11 mit WSL2 (Ubuntu 24.04) gebaut: [SETUP.md](SETUP.md). Für
 Entwicklungs-Images die ROM-Dateien nach `roms/` legen (siehe [roms/README.md](roms/README.md)),
-dann `cargo xtask build`. `cargo xtask release v0.1.0` erzeugt die Release-Images **ohne** ROMs,
+dann `cargo xtask build`. `cargo xtask release v0.1.1` erzeugt die Release-Images **ohne** ROMs,
 `cargo xtask test qemu` startet die Testsuite. Entwurfsentscheidungen stehen in
 [docs/adr/](docs/adr/), der Fortschritt in [PROGRESS.md](PROGRESS.md) (alles auf Englisch).
 

@@ -985,9 +985,11 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
     30.8 MiB, 2,219 files; test build, a new game and the acceptance game from the installed SDK; PATH and the entry of
     installed apps set and removed (test names); uninstall leaves nothing). The Windows run fetched mos.5 for Windows
     and built with it. The installer's output stays in `out/test/release-sdk-<os>-installer.txt`.
-  - [ ] Open: `test vbox`, the release as a draft, the owner's test on a real PC (VICEBOOT image and the SDK installer
-    on a PC that has never seen the repository). For the owner: the version number (README.md and README.de.md still
-    name `v0.1.0`), Q6 (monitor on by default). Not tested: a Linux older than Ubuntu 24.04 (the Linux programs are
+  - [x] Owner, 2026-12-19: "Bump the revision number. Leave it turned on." The next release is **`v0.1.1`** (both
+    READMEs say so); Q6 answered: the binary monitor stays on by default (ADR 0079), and both READMEs (so the stick's
+    README.txt and LIESMICH.txt) now say it has no password and where to switch it off.
+  - [ ] Open: `test vbox`, the full suite, the release `v0.1.1` as a draft, the owner's test on a real PC (VICEBOOT
+    image and the SDK installer on a PC that has never seen the repository). Not tested: a Linux older than Ubuntu 24.04 (the Linux programs are
     built against its glibc 2.39), Windows SmartScreen on an unsigned download (README tells what to click).
 - [x] **Release v1.100.1-mos.5** (2026-12-19, ADR 0076 addendum 2): two more LLVM patches (no repeated compares; a
   loop's exit gets the incremented counter). Pinned in `toolchain.rs` (SHA-256 as on GitHub and in the `.sha256` files).
