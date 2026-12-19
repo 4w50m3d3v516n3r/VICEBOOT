@@ -1,5 +1,5 @@
 //! Tech-tech: every line of a logo at its own place to the side (`asm/techtech.s`,
-//! `docs/effects/techtech.md`, ADR 0070).
+//! `docs/sdk/en/effects/techtech.md`, ADR 0070).
 
 use c64_irq::Raster;
 use c64_mem as mem;
@@ -46,7 +46,7 @@ const ROOM: usize = 56;
 ///
 /// Sprites take cycles in the band's lines that it needs. Keep them out of the band and the two lines
 /// before it; one sprite in the band does no harm, except, on PAL, sprite 5, 6 or 7 in a bad line right
-/// before it (measured: `docs/effects/techtech.md`).
+/// before it (measured: `docs/sdk/en/effects/techtech.md`).
 ///
 /// ```ignore
 /// # use c64::prelude::*;

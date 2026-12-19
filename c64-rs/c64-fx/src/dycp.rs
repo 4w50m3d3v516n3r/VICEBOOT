@@ -1,4 +1,4 @@
-//! DYCP: each character of a line of text at its own height (`asm/dycp.s`, `docs/effects/dycp.md`).
+//! DYCP: each character of a line of text at its own height (`asm/dycp.s`, `docs/sdk/en/effects/dycp.md`).
 
 unsafe extern "C" {
     fn c64_fx_dycp_draw(state: *mut Dycp);

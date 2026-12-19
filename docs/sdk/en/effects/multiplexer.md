@@ -1,7 +1,9 @@
 # The sprite multiplexer
 
-`c64::fx::Multiplexer`, `c64::fx::multiplexer` · code: `c64-rs/c64-fx/asm/mux.s` · test: `c64rs-fx_mux`,
-picture test `fx_mux`, example `swarm` · decision: ADR 0063
+[`c64::fx::Multiplexer`], [`c64::fx::multiplexer`] · code: [`c64-rs/c64-fx/asm/mux.s`](../../../../c64-rs/c64-fx/asm/mux.s) · test: `c64rs-fx_mux`,
+picture test `fx_mux`, example [`swarm`](../../../../c64-rs/c64-fx/examples/swarm.rs) · decision: [ADR 0063](../../../adr/0063-multiplexer.md)
+
+![The example `swarm`: 32 balls on the VIC's 8 sprites](../../../../c64-rs/c64-fx/examples/swarm.png)
 
 ## What you see
 
@@ -10,14 +12,18 @@ demos fill the screen with balls. There is no hidden ninth sprite. Each of the e
 in one picture: once the VIC has finished drawing a sprite, the program moves it further down, and the VIC
 draws it again there. A program that does this for many sprites is a *multiplexer*.
 
-```rust,ignore
+```rust
 static TABLE: [Raster; 1] = [fx::multiplexer(256)];
+# static BALL: [[u8; 63]; 1] = [[0xFF; 63]];
+# let ball = Shapes::load(&BALL);
+# let (x, y) = ([0i16; 32], [0i16; 32]);
 
 let mut sprites = fx::Multiplexer::new();
 for n in 0..32 {
     sprites.set_shape(n, ball, 0);
-    sprites.move_to(n, x[n], y[n]);
+    sprites.move_to(n, x[n as usize], y[n as usize]);
 }
+irq::start_stable_timer(); // the multiplexer's interrupt is a stable one
 irq::set_rasters(&TABLE);
 loop {
     // move them ...

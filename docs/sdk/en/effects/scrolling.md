@@ -1,8 +1,10 @@
 # Hardware scrolling: fine steps by the VIC, whole characters by copying, colours ahead of the beam
 
-`c64::tiles::View` (crate `c64lib-text`) · code: `c64-rs/c64lib-text/src/tiles.rs`, `c64lib-text/asm/tiles.s` ·
-tests: `c64rs-text_tiles`, `c64rs-text_tiles_scroll`, `c64rs-text_tiles_sprite`, `c64rs-machine_tiles` · examples `world_map`, `side_scroller` · decision: ADR 0047 ·
+[`c64::tiles::View`] (crate [`c64lib-text`](../../../../c64-rs/c64lib-text)) · code: [`c64-rs/c64lib-text/src/tiles.rs`](../../../../c64-rs/c64lib-text/src/tiles.rs), [`c64lib-text/asm/tiles.s`](../../../../c64-rs/c64lib-text/asm/tiles.s) ·
+tests: `c64rs-text_tiles`, `c64rs-text_tiles_scroll`, `c64rs-text_tiles_sprite`, `c64rs-machine_tiles` · examples [`world_map`](../../../../c64-rs/c64lib-text/examples/world_map.rs), [`side_scroller`](../../../../c64-rs/c64lib-text/examples/side_scroller.rs) · decision: [ADR 0047](../../../adr/0047-c64lib-text.md) ·
 the other way: [AGSP](agsp.md)
+
+![The example `world_map`: an island much bigger than the screen, in every direction](../../../../c64-rs/c64lib-text/examples/world_map.png)
 
 ## What you see
 

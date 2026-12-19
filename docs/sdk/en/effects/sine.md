@@ -1,7 +1,9 @@
 # Sine scroller: every column of dots at its own height
 
-`c64::fx::SineScroller` · code: `c64-rs/c64-fx/asm/sine.s` · test: `c64rs-fx_sine`, picture test `fx_sine` · example
-`sine_scroller` · decision: ADR 0069
+[`c64::fx::SineScroller`] · code: [`c64-rs/c64-fx/asm/sine.s`](../../../../c64-rs/c64-fx/asm/sine.s) · test: `c64rs-fx_sine`, picture test `fx_sine` · example
+[`sine_scroller`](../../../../c64-rs/c64-fx/examples/sine_scroller.rs) · decision: [ADR 0069](../../../adr/0069-sine-scroller.md)
+
+![The example `sine_scroller`: a rainbow text on two waves, every column of dots at its own height](../../../../c64-rs/c64-fx/examples/sine_scroller.png)
 
 ## What you see
 

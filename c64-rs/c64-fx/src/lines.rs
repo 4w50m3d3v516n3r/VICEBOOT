@@ -1,4 +1,4 @@
-//! Fast lines for vector graphics, in a canvas of characters (`asm/lines.s`, `docs/effects/lines.md`).
+//! Fast lines for vector graphics, in a canvas of characters (`asm/lines.s`, `docs/sdk/en/effects/lines.md`).
 
 unsafe extern "C" {
     static mut c64_fx_lines_page: u8;

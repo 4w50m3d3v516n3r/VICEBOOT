@@ -117,6 +117,8 @@ pub struct Api {
     by_path: HashMap<String, Place>,
     /// Items that bitflags! makes (their methods are the same for every flag type).
     bitflags_impls: HashSet<(String, String)>,
+    /// Re-exports: "crate::module::name" → the path it leads to.
+    uses: HashMap<String, String>,
 }
 
 /// Where a link to an entry of `core` goes on doc.rust-lang.org.
@@ -227,7 +229,7 @@ impl Api {
         for c in crates {
             list.push(Krate::load(&dir.join(format!("{c}.json")))?);
         }
-        let mut api = Api { crates: list, by_id: HashMap::new(), by_path: HashMap::new(), bitflags_impls: HashSet::new() };
+        let mut api = Api { crates: list, by_id: HashMap::new(), by_path: HashMap::new(), bitflags_impls: HashSet::new(), uses: HashMap::new() };
         api.place_all(&source_lines);
         Ok(api)
     }
@@ -285,7 +287,10 @@ impl Api {
                                     ("variant", _) => "variant",
                                     _ => "method",
                                 };
-                                by_id.insert((k.name.clone(), id_key(&pid)), Place { url: format!("{page}#{anchor}.{}", name(p)), key: format!("{ck}::{}", name(p)) });
+                                let member = Place { url: format!("{page}#{anchor}.{}", name(p)), key: format!("{ck}::{}", name(p)) };
+                                // For guide links such as `Actor::touches` (trait impls aren't among the parts).
+                                by_path.entry(member.key.clone()).or_insert_with(|| member.clone());
+                                by_id.insert((k.name.clone(), id_key(&pid)), member);
                             }
                             Place { url: page, key: ck.clone() }
                         }
@@ -312,6 +317,58 @@ impl Api {
         self.by_id = by_id;
         self.by_path = by_path;
         self.bitflags_impls = bitflags;
+        // The re-exports of every module, for the guide's links (`link_path`).
+        for k in &self.crates {
+            for (id, p) in k.json["paths"].as_object().into_iter().flatten() {
+                if p["crate_id"].as_u64() != Some(0) || p["kind"].as_str() != Some("module") {
+                    continue;
+                }
+                let module: Vec<&str> = p["path"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                let Some(m) = k.json["index"].get(id) else { continue };
+                for child in m["inner"]["module"]["items"].as_array().into_iter().flatten() {
+                    let Some(u) = k.item(child).filter(|i| kind(i) == "use") else { continue };
+                    let u = &u["inner"]["use"];
+                    if u["is_glob"].as_bool() == Some(true) {
+                        continue;
+                    }
+                    let (Some(name), Some(source)) = (u["name"].as_str(), u["source"].as_str()) else { continue };
+                    let source = match source.strip_prefix("crate::") {
+                        Some(rest) => format!("{}::{rest}", k.name),
+                        None => source.to_string(),
+                    };
+                    self.uses.insert(format!("{}::{name}", module.join("::")), source);
+                }
+            }
+        }
+    }
+
+    /// The URL of an entry named by a Rust path as a program writes it: `vic::BORDER`, `mem::claim`,
+    /// `Canvas::disc`, `c64_fx::Fli`, `mem::prepare!`. Tried as written, then from `c64`, then from its
+    /// prelude, following re-exports.
+    pub fn link_path(&self, p: &str) -> Option<String> {
+        let p = p.trim().trim_end_matches("()").trim_end_matches('!');
+        if p.is_empty() || !p.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':') {
+            return None;
+        }
+        [p.to_string(), format!("c64::{p}"), format!("c64::prelude::{p}")].iter().find_map(|q| self.follow(q, 0))
+    }
+
+    fn follow(&self, p: &str, depth: u32) -> Option<String> {
+        if depth > 8 {
+            return None;
+        }
+        if let Some(pl) = self.by_path.get(p) {
+            return Some(pl.url.clone());
+        }
+        let segs: Vec<&str> = p.split("::").collect();
+        for k in (1..=segs.len()).rev() {
+            if let Some(src) = self.uses.get(&segs[..k].join("::")) {
+                let rest = &segs[k..];
+                let next = if rest.is_empty() { src.clone() } else { format!("{src}::{}", rest.join("::")) };
+                return self.follow(&next, depth + 1);
+            }
+        }
+        None
     }
 
     /// The URL of item `id` as crate `k` names it, through its own index or its `paths`.

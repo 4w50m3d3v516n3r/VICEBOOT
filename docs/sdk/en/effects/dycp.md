@@ -1,7 +1,9 @@
 # DYCP: every letter at its own height
 
-`c64::fx::Dycp`, `fx::sine`, `fx::sample` · code: `c64-rs/c64-fx/asm/dycp.s` · test: `c64rs-fx_dycp`, picture test
-`fx_dycp` · example `dycp` · decision: ADR 0067
+[`c64::fx::Dycp`], [`fx::sine`], [`fx::sample`] · code: [`c64-rs/c64-fx/asm/dycp.s`](../../../../c64-rs/c64-fx/asm/dycp.s) · test: `c64rs-fx_dycp`, picture test
+`fx_dycp` · example [`dycp`](../../../../c64-rs/c64-fx/examples/dycp.rs) · decision: [ADR 0067](../../../adr/0067-dycp.md)
+
+![The example `dycp`: a rainbow scroll text on a wave, every letter at its own height](../../../../c64-rs/c64-fx/examples/dycp.png)
 
 ## What you see
 

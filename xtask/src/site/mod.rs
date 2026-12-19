@@ -30,7 +30,21 @@ use crate::util::{R, root};
 
 /// The guide's pages: (page in the site, its English source in the repository). D4 replaces these
 /// with `docs/sdk/en/`; the German sources go to `docs/sdk/de/` with the same names.
-const GUIDE: &[(&str, &str)] = &[("index.html", "c64-rs/README.md")];
+/// The guide's pages, in the order of the navigation: (page, English source). The German one is the
+/// same name under `docs/sdk/de/` (`german_source`).
+const GUIDE: &[(&str, &str)] = &[
+    ("index.html", "docs/sdk/en/index.md"),
+    ("start.html", "docs/sdk/en/start.md"),
+    ("machine.html", "docs/sdk/en/machine.md"),
+    ("graphics.html", "docs/sdk/en/graphics.md"),
+    ("input.html", "docs/sdk/en/input.md"),
+    ("sound.html", "docs/sdk/en/sound.md"),
+    ("interrupts.html", "docs/sdk/en/interrupts.md"),
+    ("memory.html", "docs/sdk/en/memory.md"),
+    ("disks.html", "docs/sdk/en/disks.md"),
+    ("effects/index.html", "docs/sdk/en/effects/index.md"),
+    ("debugging.html", "docs/sdk/en/debugging.md"),
+];
 
 /// The source of a German page, if there is one: `docs/sdk/de/<page>.md`.
 fn german_source(page: &str) -> PathBuf {
@@ -69,20 +83,34 @@ struct Record {
 }
 
 /// Where the links of a Markdown file in the repository go.
-struct Sources {
+struct Sources<'a> {
+    /// The API, for links written as Rust paths (`` [`vic::BORDER`] ``).
+    api: &'a api::Api,
     /// Repository path → site URL (`@/…`), for the pages the site has.
     pages: HashMap<PathBuf, String>,
     /// Pictures to copy: repository path → `pictures/…`.
     pictures: std::cell::RefCell<BTreeMap<PathBuf, String>>,
     /// Source files and folders the pages link to, which get pages of their own.
     sources: std::cell::RefCell<BTreeSet<PathBuf>>,
+    /// The examples that move: a link to the picture `c64-rs/<crate>/examples/<name>.png` shows the animation.
+    anims: &'a BTreeMap<String, PathBuf>,
 }
 
-impl Sources {
+impl Sources<'_> {
     /// A link from the Markdown file `from` (repository path) to `target`.
     fn resolve(&self, from: &Path, target: &str) -> Option<String> {
         if target.starts_with("http://") || target.starts_with("https://") || target.starts_with('#') || target.starts_with("mailto:") {
             return Some(target.to_string());
+        }
+        // A page of the site itself (`@/examples/index.html`); the site check finds a wrong one.
+        if target.starts_with("@/") {
+            return Some(target.to_string());
+        }
+        // An entry of the API, named as a program names it.
+        if !target.contains(['/', '.', '#']) || target.contains("::") {
+            if let Some(u) = self.api.link_path(target) {
+                return Some(u);
+            }
         }
         let (path, anchor) = match target.split_once('#') {
             Some((p, a)) => (p, format!("#{a}")),
@@ -98,6 +126,12 @@ impl Sources {
         }
         let ext = repo.extension().and_then(|e| e.to_str()).unwrap_or("");
         if matches!(ext, "png" | "svg" | "jpg") {
+            if ext == "png" && repo.parent().is_some_and(|d| d.ends_with("examples")) && repo.starts_with("c64-rs") {
+                let stem = repo.file_stem()?.to_string_lossy();
+                if self.anims.contains_key(stem.as_ref()) {
+                    return Some(format!("@@/pictures/anim/{stem}.png"));
+                }
+            }
             let name = format!("pictures/{}", repo.to_string_lossy().replace('/', "--"));
             self.pictures.borrow_mut().insert(repo, name.clone());
             return Some(format!("@@/{name}"));
@@ -207,7 +241,7 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
 
     // The examples.
     let examples = crate::c64examples::examples()?;
-    let mut sources = Sources { pages: HashMap::new(), pictures: Default::default(), sources: Default::default() };
+    let mut sources = Sources { api: &api, pages: HashMap::new(), pictures: Default::default(), sources: Default::default(), anims };
     for (page, src) in GUIDE {
         sources.pages.insert(PathBuf::from(src), format!("@/{page}"));
     }
@@ -231,15 +265,12 @@ pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Re
             pages.push(markdown_page(&sources, lang, page, Path::new(src), "guide", &mut problems)?);
         }
         // The effect articles, and an overview of them.
-        let mut list = String::new();
+        // (Their overview is a page of the guide.)
         for e in effect_articles() {
             let stem = e.file_stem().unwrap().to_string_lossy().into_owned();
             let rel = e.strip_prefix(root()).unwrap().to_path_buf();
-            let p = markdown_page(&sources, lang, &format!("effects/{stem}.html"), &rel, "effect", &mut problems)?;
-            list.push_str(&format!("<li><a href=\"@/effects/{stem}.html\">{}</a></li>\n", escape(&p.title)));
-            pages.push(p);
+            pages.push(markdown_page(&sources, lang, &format!("effects/{stem}.html"), &rel, "effect", &mut problems)?);
         }
-        pages.push(plain_page(lang, "effects/index.html", lang.t("effects"), "effects", &format!("<h1>{}</h1>\n<ul class=\"cards\">\n{list}</ul>\n", lang.t("effects"))));
         // The examples.
         let mut cards = String::new();
         for (n, src) in &examples {
@@ -336,7 +367,7 @@ fn write(path: &Path, bytes: &[u8]) -> R<()> {
 }
 
 fn effect_articles() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(root().join("docs/effects")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")).collect();
+    let mut v: Vec<PathBuf> = std::fs::read_dir(root().join("docs/sdk/en/effects")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md") && !p.ends_with("index.md")).collect();
     v.sort();
     v
 }
@@ -452,7 +483,8 @@ fn navigation(lang: Lang, pages: &[Page], api: &api::Api) -> String {
     n.push_str(&format!("<div class=\"nav-group\"><div class=\"nav-title\">{}</div><ul>", lang.t("guide")));
     for (p, _) in GUIDE {
         if let Some(page) = pages.iter().find(|x| x.url == *p) {
-            n.push_str(&format!("<li><a href=\"@/{}\">{}</a></li>", page.url, escape(&page.title)));
+            let title = if page.url == "index.html" { lang.t("overview").to_string() } else { escape(&page.title) };
+            n.push_str(&format!("<li><a href=\"@/{}\">{}</a></li>", page.url, title));
         }
     }
     n.push_str("</ul></div>\n");

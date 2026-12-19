@@ -686,6 +686,10 @@ fn snippet_sources(all: &[Snippet]) -> Vec<Generated> {
 fn all_snippets() -> R<(Vec<Snippet>, usize)> {
     let rs = root().join("c64-rs");
     let mut files = vec![rs.join("README.md")];
+    // The guide and the effect articles (ADR 0080), in both languages.
+    for dir in ["docs/sdk/en", "docs/sdk/en/effects", "docs/sdk/de", "docs/sdk/de/effects"] {
+        files.extend(std::fs::read_dir(root().join(dir)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")));
+    }
     // c64-test has no examples of its own, but its documentation has.
     for c in crates().into_iter().chain([rs.join("c64-test")]) {
         files.extend(std::fs::read_dir(c.join("src")).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")));
@@ -694,7 +698,8 @@ fn all_snippets() -> R<(Vec<Snippet>, usize)> {
     let mut all = Vec::new();
     for f in &files {
         let text = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        all.extend(snippets(&f.strip_prefix(&rs).unwrap_or(f).display().to_string(), &text));
+        let name = f.strip_prefix(&rs).or_else(|_| f.strip_prefix(root())).unwrap_or(f);
+        all.extend(snippets(&name.display().to_string(), &text));
     }
     Ok((all, files.len()))
 }

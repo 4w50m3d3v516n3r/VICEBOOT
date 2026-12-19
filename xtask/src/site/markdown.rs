@@ -289,11 +289,16 @@ impl Renderer<'_, '_> {
                         _ => "",
                     })
                     .collect();
-                html.push_str("<div class=\"table\"><table>\n<thead><tr>");
-                for (k, c) in head.iter().enumerate() {
-                    html.push_str(&format!("<th{}>{}</th>", align.get(k).unwrap_or(&""), self.inline(c)));
+                html.push_str("<div class=\"table\"><table>\n");
+                // `| | |`: a table without a head, for pictures beside their text.
+                if head.iter().any(|c| !c.trim().is_empty()) {
+                    html.push_str("<thead><tr>");
+                    for (k, c) in head.iter().enumerate() {
+                        html.push_str(&format!("<th{}>{}</th>", align.get(k).unwrap_or(&""), self.inline(c)));
+                    }
+                    html.push_str("</tr></thead>\n");
                 }
-                html.push_str("</tr></thead>\n<tbody>\n");
+                html.push_str("<tbody>\n");
                 i += 2;
                 while i < lines.len() && lines[i].trim_start().starts_with('|') {
                     html.push_str("<tr>");
@@ -325,6 +330,16 @@ impl Renderer<'_, '_> {
                 i += 1;
             }
             let text = para.join("\n");
+            // A picture alone in its paragraph, not a diagram: a C64 screen, with its text below it.
+            let alone = text.strip_prefix("![").and_then(|r| r.split_once("](")).filter(|(alt, rest)| {
+                rest.ends_with(')') && !rest.starts_with("diagram:") && !alt.is_empty() && !rest.contains(char::is_whitespace)
+            });
+            if let Some((alt, _)) = alone {
+                let img = self.inline(&text);
+                let moving = if img.contains("/pictures/anim/") { " moving" } else { "" };
+                html.push_str(&format!("<figure class=\"screen{moving}\">{img}<figcaption>{}</figcaption></figure>\n", self.inline(alt)));
+                continue;
+            }
             html.push_str(&format!("<p>{}</p>\n", self.inline(&text)));
         }
         html
@@ -856,6 +871,17 @@ mod tests {
     fn blockquote_and_rule() {
         let r = md("> **Note:** this\n> too\n\n---\n");
         assert_eq!(r.html, "<blockquote>\n<p><strong>Note:</strong> this\ntoo</p>\n</blockquote>\n<hr>\n");
+    }
+
+    #[test]
+    fn a_picture_alone_is_a_screen() {
+        let link = |t: &str| -> Option<String> { Some(if t == "swarm.png" { "@@/pictures/anim/swarm.png".into() } else { t.into() }) };
+        let code = |_: &str, c: &str| -> Option<String> { Some(c.into()) };
+        let r = render("![32 balls](swarm.png)\n", &Context { link: &link, code: &code, shift: 0, id_prefix: "" });
+        assert_eq!(r.html, "<figure class=\"screen moving\"><img src=\"@@/pictures/anim/swarm.png\" alt=\"32 balls\" loading=\"lazy\"><figcaption>32 balls</figcaption></figure>\n");
+        // Beside text, or without a text of its own, it stays in its paragraph.
+        let r = render("See ![x](a.png) here\n\n![](a.png)\n", &Context { link: &link, code: &code, shift: 0, id_prefix: "" });
+        assert_eq!(r.html, "<p>See <img src=\"a.png\" alt=\"x\" loading=\"lazy\"> here</p>\n<p><img src=\"a.png\" alt=\"\" loading=\"lazy\"></p>\n");
     }
 
     #[test]

@@ -167,7 +167,7 @@ real C64 yet.
   screen jumped by 8 pixels, a flicker on its way. Fixed by writing each new character where the shown picture
   can't see it, before the change (left column, top and bottom rows) or after it (right column), and changing
   start, fine and XSCROLL at line 250. *Measured* (test `fx_wander`: 1024 rounds in 1024 pictures, the change done
-  13 to 15 lines after 250, the screen right to the place; `docs/effects/agsp.md`).
+  13 to 15 lines after 250, the screen right to the place; `docs/sdk/en/effects/agsp.md`).
 - **38 columns hide 7 pixels on the left and 9 on the right** (pixels 31 to 334 instead of 24 to 343): column 0, at
   24 + XSCROLL, always shows 1 to 8 pixels, column 39 never shows. So a new column on the right can only be
   written once it is column 39. *Derived* (Bauer's VIC article, the X coordinates of CSEL; seen in `wander`).

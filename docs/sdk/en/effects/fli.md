@@ -1,7 +1,9 @@
 # FLI and AFLI: a colour for every line
 
-`c64::fx::Fli`, `c64::fx::fli`, `c64::fx::fli_late` · code: `c64-rs/c64-fx/asm/fli.s` · test: `c64rs-fx_fli`,
-picture tests `fx_fli` and `fx_afli`, example `aurora` · the picture's maker: `tools/make_fli.py` · decision: ADR 0064
+[`c64::fx::Fli`], [`c64::fx::fli`], [`c64::fx::fli_late`] · code: [`c64-rs/c64-fx/asm/fli.s`](../../../../c64-rs/c64-fx/asm/fli.s) · test: `c64rs-fx_fli`,
+picture tests `fx_fli` and `fx_afli`, example [`aurora`](../../../../c64-rs/c64-fx/examples/aurora.rs) · the picture's maker: `tools/make_fli.py` · decision: [ADR 0064](../../../adr/0064-fli.md)
+
+![The example `aurora`: northern lights over a lake, with other colours in every line](../../../../c64-rs/c64-fx/examples/aurora.png)
 
 ## What you see
 
@@ -13,7 +15,10 @@ FLI ("Flexible Line Interpretation") gives every *line* of the square its own co
 4 × 1 dots have three colours of their own and a background that changes from line to line. In hires (AFLI) each
 8 × 1 dots have two. Pictures look as if the C64 had a much finer colour grid.
 
-```rust,ignore
+```rust
+# #![no_std]
+# #![no_main]
+# use c64::prelude::*;
 c64::main!(start, stack_top = 0xC000); // the picture needs $C000 to $DFFF
 
 static TABLE: [Raster; 1] = [fx::fli()];
@@ -27,7 +32,7 @@ fn start() {
 }
 ```
 
-The example `aurora` does exactly this, and shows northern lights over a lake.
+The example [`aurora`](../../../../c64-rs/c64-fx/examples/aurora.rs) does exactly this, and shows northern lights over a lake.
 
 ## Where the colours come from
 

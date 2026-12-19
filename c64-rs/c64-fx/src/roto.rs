@@ -1,5 +1,5 @@
 //! A rotozoomer in characters: a texture of 16 × 16 texels, turned and scaled, a texel per cell
-//! (`asm/roto.s`, `docs/effects/rotozoomer.md`).
+//! (`asm/roto.s`, `docs/sdk/en/effects/rotozoomer.md`).
 
 use c64_mem::Region;
 

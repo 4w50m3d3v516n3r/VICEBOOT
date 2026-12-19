@@ -1,7 +1,9 @@
 # FLD and line crunch: rows of text that move without moving
 
-`c64::fx::fld`, `c64::fx::line_crunch` · code: `c64-rs/c64-fx/asm/fld.s` · test: `c64rs-fx_fld`, picture tests
-`fx_fld` and `fx_crunch`, examples `bounce` and `roll` · decision: ADR 0065
+[`c64::fx::fld`], [`c64::fx::line_crunch`] · code: [`c64-rs/c64-fx/asm/fld.s`](../../../../c64-rs/c64-fx/asm/fld.s) · test: `c64rs-fx_fld`, picture tests
+`fx_fld` and `fx_crunch`, examples [`bounce`](../../../../c64-rs/c64-fx/examples/bounce.rs) and [`roll`](../../../../c64-rs/c64-fx/examples/roll.rs) · decision: [ADR 0065](../../../adr/0065-fld.md)
+
+![The example `bounce`: a logo bounces on a gap of empty lines, and the text below it stands still](../../../../c64-rs/c64-fx/examples/bounce.png)
 
 ## What you see
 

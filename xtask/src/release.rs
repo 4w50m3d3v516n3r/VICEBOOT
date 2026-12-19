@@ -249,7 +249,7 @@ pub fn cmd_release(version: &str) -> R<()> {
         return Err(format!("version `{version}`: use the tag's form, e.g. v0.1.0"));
     }
     // The SDK from what is committed, as the tag will show it (ADR 0078).
-    let changed = crate::util::output(Command::new("git").current_dir(root()).args(["status", "--porcelain", "--untracked-files=no", "--", "c64-rs", "cargo-c64", "c64-sdk-setup", "docs/effects", "acceptance"]))?;
+    let changed = crate::util::output(Command::new("git").current_dir(root()).args(["status", "--porcelain", "--untracked-files=no", "--", "c64-rs", "cargo-c64", "c64-sdk-setup", "docs/sdk", "acceptance"]))?;
     if !changed.trim().is_empty() {
         return Err(format!("the SDK has changes that aren't committed; commit them first:\n{changed}"));
     }

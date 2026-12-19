@@ -1,5 +1,5 @@
 //! Plasma: a value for every cell of an area of the screen, from waves along its lines and its rows,
-//! written by code made for the area (`asm/plasma.s`, `docs/effects/plasma.md`).
+//! written by code made for the area (`asm/plasma.s`, `docs/sdk/en/effects/plasma.md`).
 
 use c64_mem::Region;
 

@@ -6,7 +6,7 @@
 //! - `release-sdk-windows`: the Windows installer on this PC (through WSL), with other names for `PATH` and the entry
 //!   of installed apps (`--test-names`), so that nothing of the user's changes; the same checks.
 //!
-//! The folder keeps the repository's names (`c64-rs`, `cargo-c64`, `docs/effects`, `acceptance`), so the README's
+//! The folder keeps the repository's names (`c64-rs`, `cargo-c64`, `docs/sdk`, `acceptance`), so the README's
 //! links work and the acceptance projects build as they are. `doc` has the HTML documentation.
 
 use std::path::{Path, PathBuf};
@@ -72,7 +72,7 @@ fn fnv(data: &[u8]) -> u64 {
 /// What both installers carry besides `bin/cargo-c64`: the files git knows (no build output, nothing left lying
 /// around), the HTML documentation, licences.
 pub fn common_files(version: &str) -> R<Vec<(String, Vec<u8>)>> {
-    let listed = output(Command::new("git").current_dir(root()).args(["ls-files", "-z", "--", "c64-rs", "cargo-c64", "docs/effects", "acceptance"]))?;
+    let listed = output(Command::new("git").current_dir(root()).args(["ls-files", "-z", "--", "c64-rs", "cargo-c64", "docs/sdk", "acceptance"]))?;
     let mut files = Vec::new();
     for path in listed.split('\0').filter(|p| !p.is_empty()) {
         let take = match path.split('/').collect::<Vec<_>>().as_slice() {
@@ -132,7 +132,7 @@ Programs for the Commodore 64, written in Rust: `cargo c64 new my-game --templat
 - c64-rs/README.md: the introduction, your first program in five minutes.
 - doc/c64/index.html: the documentation of every crate, with examples.
 - cargo-c64/templates: the four programs `cargo c64 new` starts from.
-- docs/effects: how the effects work (raster bars, sprites in the border, FLI ...).
+- docs/sdk/en/effects: how the effects work (raster bars, sprites in the border, FLI ...).
 - acceptance: a demo, a game and a shop with two drives, each built with one `cargo c64 build`.
 
 `cargo c64` needs Rust (https://rustup.rs). The compiler for the C64 (about 700 MB) comes with the

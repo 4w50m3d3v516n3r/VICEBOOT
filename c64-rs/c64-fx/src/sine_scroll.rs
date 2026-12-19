@@ -1,4 +1,4 @@
-//! The sine scroller (`asm/sine.s`, ADR 0069, docs/effects/sine.md).
+//! The sine scroller (`asm/sine.s`, ADR 0069, docs/sdk/en/effects/sine.md).
 
 use c64_mem::Region;
 

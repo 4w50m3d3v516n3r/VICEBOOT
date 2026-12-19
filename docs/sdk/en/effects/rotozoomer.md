@@ -1,7 +1,9 @@
 # Rotozoomer: a floor of tiles that turns and swoops
 
-`c64::fx::Rotozoomer` · code: `c64-rs/c64-fx/asm/roto.s`, `c64-rs/c64-fx/src/roto.rs` · test: `c64rs-fx_roto`,
-picture test `fx_roto` · example `rotozoomer` · decision: ADR 0072
+[`c64::fx::Rotozoomer`] · code: [`c64-rs/c64-fx/asm/roto.s`](../../../../c64-rs/c64-fx/asm/roto.s), [`c64-rs/c64-fx/src/roto.rs`](../../../../c64-rs/c64-fx/src/roto.rs) · test: `c64rs-fx_roto`,
+picture test `fx_roto` · example [`rotozoomer`](../../../../c64-rs/c64-fx/examples/rotozoomer.rs) · decision: [ADR 0072](../../../adr/0072-rotozoomer.md)
+
+![The example `rotozoomer`: a chessboard with rings that spins and swoops](../../../../c64-rs/c64-fx/examples/rotozoomer.png)
 
 ## What you see
 
@@ -85,6 +87,10 @@ for an example.
 ## Using it
 
 ```rust
+# const SCREEN: u16 = 0x8000;
+# const AREA: mem::Region = mem::Region { start: 0xA000, len: 0x1000 };
+# static TILE: [u8; 256] = [0; 256];
+# let (angle, step, u, v) = (0u8, 16u8, 0x80u8, 0x80u8);
 let mut roto = fx::Rotozoomer::new(SCREEN + 3 * 40, 40, 18, AREA); // AREA: Rotozoomer::needs bytes
 roto.texture().copy_from_slice(&TILE);                             // 16 × 16, texel (u, v) at 16 v + u
 roto.draw(angle, step, u, v);                                      // step 16: a texel a cell

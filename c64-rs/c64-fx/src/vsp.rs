@@ -1,5 +1,5 @@
 //! VSP: the screen begun further on in its memory, sideways without moving a byte (`asm/vsp.s`,
-//! `docs/effects/vsp.md`).
+//! `docs/sdk/en/effects/vsp.md`).
 
 use c64_irq::Raster;
 
@@ -29,7 +29,7 @@ const VSP_LEAD: u8 = 8;
 /// each page of the RAM the bytes at `$xx07`, `$xx0F`, ... `$xxFF` can take bits of each other. It
 /// depends on the machine, its VIC, its temperature, even on the power-on; on many machines it never
 /// happens. VICE shows it with `-VICIIvspbug`: on two of six emulated machines the corruption stopped
-/// our test picture's VSP after 6 and after 22 pictures. `docs/effects/vsp.md` explains it and how
+/// our test picture's VSP after 6 and after 22 pictures. `docs/sdk/en/effects/vsp.md` explains it and how
 /// demos protect themselves: keep the bytes at those addresses equal in every page, or nothing of
 /// worth at them. Use it in a demo; not in a program whose data must survive.
 ///

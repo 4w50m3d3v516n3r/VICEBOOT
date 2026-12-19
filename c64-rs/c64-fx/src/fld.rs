@@ -1,5 +1,5 @@
 //! FLD and line crunch: rows of text moved down and up without moving a byte (`asm/fld.s`,
-//! `docs/effects/fld.md`).
+//! `docs/sdk/en/effects/fld.md`).
 
 use c64_irq::Raster;
 

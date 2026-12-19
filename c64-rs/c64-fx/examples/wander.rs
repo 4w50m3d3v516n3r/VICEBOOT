@@ -5,7 +5,7 @@
 // colours. The fine scrolling ($D016 sideways, fx::agsp's `fine` up and down) moves the rest by
 // pixels; 38 columns and 24 rows hide the edges that are being written.
 //
-// The VSP inside fx::agsp can corrupt memory on some C64s (docs/effects/vsp.md): the world's bytes at
+// The VSP inside fx::agsp can corrupt memory on some C64s (docs/sdk/en/effects/vsp.md): the world's bytes at
 // $xx07, $xx0F, ... would be the first to suffer. A demo takes that risk; a game that must keep its
 // data protects them.
 #![no_std]

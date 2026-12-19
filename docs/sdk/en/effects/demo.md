@@ -1,8 +1,10 @@
 # A demo: parts, joins, music
 
-`c64::demo` (`Part`, `Until`, `Step`, `run`, `Blank`, `darker`), `irq::frames`, `sound::music_time` · code:
-`c64-rs/c64/src/demo.rs`, the counters in `c64-rs/c64-irq/asm/entry.s` and `c64-rs/c64-sound/asm/player.s` ·
-test: `c64rs-loader_demo` (PAL and both NTSC machines) · example `little_demo` · decision: ADR 0074
+[`c64::demo`] ([`Part`](demo::Part), [`Until`](demo::Until), [`Step`](demo::Step), [`run`](demo::run), [`Blank`](demo::Blank), [`darker`](demo::darker)), [`irq::frames`], [`sound::music_time`] · code:
+[`c64-rs/c64/src/demo.rs`](../../../../c64-rs/c64/src/demo.rs), the counters in [`c64-rs/c64-irq/asm/entry.s`](../../../../c64-rs/c64-irq/asm/entry.s) and [`c64-rs/c64-sound/asm/player.s`](../../../../c64-rs/c64-sound/asm/player.s) ·
+test: `c64rs-loader_demo` (PAL and both NTSC machines) · example [`little_demo`](../../../../c64-rs/c64/examples/little_demo.rs) · decision: [ADR 0074](../../../adr/0074-demo-framework.md)
+
+![The example `little_demo`: colour bars while the sunset loads, the sunset, which fades to black, and the end](../../../../c64-rs/c64/examples/little_demo.png)
 
 ## What you see
 

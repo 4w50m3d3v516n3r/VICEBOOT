@@ -420,7 +420,7 @@ fn sid_envelope(t: T) -> String {
     b.push_str(&text(mid(s_end, r_end), base + 22.0, "release", "dg-text", "middle"));
     b.push_str(&line(x0, base + 40.0, s_end, base + 40.0, "dg-gate"));
     b.push_str(&text(mid(x0, s_end), base + 56.0, t("gate on: sid::start_note", "Gate an: sid::start_note"), "dg-small", "middle"));
-    b.push_str(&text(s_end + 6.0, base + 56.0, t("gate off: sid::stop_note", "Gate aus: sid::stop_note"), "dg-small", "start"));
+    b.push_str(&text(s_end + 6.0, base + 56.0, t("gate off: sid::end_note", "Gate aus: sid::end_note"), "dg-small", "start"));
     b.push_str(&text(x0 - 8.0, y0 + 4.0, "15", "dg-mono dg-small dg-muted", "end"));
     b.push_str(&text(x0 - 8.0, sustain + 4.0, t("sustain", "Sustain"), "dg-small dg-muted", "end"));
     b.push_str(&text(x0 - 8.0, base, "0", "dg-mono dg-small dg-muted", "end"));

@@ -1,7 +1,9 @@
 # AGSP: the screen begins anywhere, and scrolls in every direction
 
-`c64::fx::agsp` · code: `c64-rs/c64-fx/asm/agsp.s` · test: `c64rs-fx_vsp`, picture test `fx_agsp` · example
-`wander` · decision: ADR 0066 · built from [FLD and line crunch](fld.md) and [VSP](vsp.md)
+[`c64::fx::agsp`] · code: [`c64-rs/c64-fx/asm/agsp.s`](../../../../c64-rs/c64-fx/asm/agsp.s) · test: `c64rs-fx_vsp`, picture test `fx_agsp` · example
+[`wander`](../../../../c64-rs/c64-fx/examples/wander.rs) · decision: [ADR 0066](../../../adr/0066-vsp-agsp.md) · built from [FLD and line crunch](fld.md) and [VSP](vsp.md)
+
+![The example `wander`: a world of 64 × 64 characters glides by in every direction, and the screen is never copied](../../../../c64-rs/c64-fx/examples/wander.png)
 
 ## What you see
 

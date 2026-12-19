@@ -1,5 +1,5 @@
 //! The side borders opened in a band of the screen: sprites at any height over the whole width, DYSP
-//! (`asm/sides.s`, `docs/effects/dysp.md`).
+//! (`asm/sides.s`, `docs/sdk/en/effects/dysp.md`).
 
 use c64_irq::Raster;
 

@@ -61,7 +61,7 @@
 //! And if a row begins in the middle of a line, the VIC reads fewer characters in it: [`vsp`] lets
 //! the screen begin further on, sideways, and [`agsp`] at any of its 1024 characters, with a crunch,
 //! a gap and VSP together: scrolling in every direction without copying the screen. **On some C64s
-//! VSP corrupts memory** (`docs/effects/vsp.md`): a risk for demos, not for data that must survive.
+//! VSP corrupts memory** (`docs/sdk/en/effects/vsp.md`): a risk for demos, not for data that must survive.
 //!
 //! ```ignore
 //! # use c64::prelude::*;
@@ -174,7 +174,7 @@
 //! ```
 //!
 //! Each effect is an entry of a raster table ([`c64_irq::Raster`]); its 6502 code waits for its
-//! clock cycle by itself. How each one works, with the cycles counted: `docs/effects/` in the
+//! clock cycle by itself. How each one works, with the cycles counted: `docs/sdk/en/effects/` in the
 //! repository.
 //!
 //! # Good to know

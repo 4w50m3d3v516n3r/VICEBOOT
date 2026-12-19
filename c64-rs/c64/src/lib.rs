@@ -49,9 +49,10 @@
 //! | stop the program and look inside it | [`breakpoint`] |
 //! | reach every last register | [`sys`] |
 //!
-//! Every crate has complete example programs in its `examples` folder; the
-//! guide in `c64-rs/README.md` shows how to build and start them, with a
-//! picture of each.
+//! Every crate has complete example programs in its `examples` folder. The
+//! documentation's website shows each with its picture, and has the guide: the
+//! machine, graphics, sound, interrupts, memory, disks and finding mistakes
+//! (`docs/sdk/en/` in the repository).
 //!
 //! # Five things to know about the C64
 //!

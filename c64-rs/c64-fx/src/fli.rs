@@ -1,4 +1,4 @@
-//! FLI and AFLI pictures: colours for every line instead of every eighth (`asm/fli.s`, `docs/effects/fli.md`).
+//! FLI and AFLI pictures: colours for every line instead of every eighth (`asm/fli.s`, `docs/sdk/en/effects/fli.md`).
 
 use c64_irq::{Raster, modify_control1};
 use c64_mem::{self as mem, VideoLayout};

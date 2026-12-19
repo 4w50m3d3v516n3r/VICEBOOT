@@ -239,7 +239,7 @@ fn time() {
     c64_test::log!("new: {new} cycles, {code} bytes of code for 29 letters; set_wave {set} cycles ");
     c64_test::log!("a picture: flat {flat_least} to {flat}, sine(20, 8) {gentle_least} to {gentle}, sine(20, 20) {wave_least} to {wave}, twice as steep {steep_least} to {steep}, worst {worst} cycles ");
     assert!(flat < gentle && wave < worst && steep < worst);
-    // Measured: see docs/effects/sine.md. A smooth wave, however steep, below 27,000.
+    // Measured: see docs/sdk/en/effects/sine.md. A smooth wave, however steep, below 27,000.
     assert!(gentle < 27_000 && wave < 27_000 && steep < 27_000, "a smooth wave in less than 27,000 cycles");
 }
 

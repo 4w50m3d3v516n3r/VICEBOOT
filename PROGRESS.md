@@ -1108,6 +1108,19 @@ no pictures, English only. Phases (each ends with its tests passing):
 - [ ] **D4 The English text.** Guide rewritten (first program, the machine explained, tutorials), every crate's
   overview, every API entry reviewed against ADR 0080's questions (what, when, how it works, cost, panics, sample,
   see also), the effect articles with their pictures and animations.
+  - [x] D4a The guide (2026-12-19): `docs/sdk/en/` has index, start, machine, graphics, input, sound, interrupts,
+    memory, disks, effects/index and debugging; the effect articles moved from `docs/effects/` to
+    `docs/sdk/en/effects/`. Links written as Rust paths (`` [`vic::BORDER`] ``, `` [`Actor::touches`] ``) lead
+    to the API entry; a picture of an example that moves shows its animation; 8 more samples drawn as pictures;
+    tables with an empty head have none. Every code block of the guide compiles (`c64rs-doc-snippets` reads
+    `docs/sdk/*/**.md`). `c64-rs/README.md` is a short entry point now. Fixed on the way: the envelope diagram
+    named `sid::stop_note` (it is `end_note`). Until D7 the installer's `doc/` is still rustdoc's, although the
+    README already calls it the documentation website.
+  - [ ] D4b Crate overviews and the 1,360 API entries, reviewed; more `picture` samples.
+  - [x] D4c Effect articles (2026-12-19): their example at the top (moving where it moves, a captioned screen:
+    a picture alone in its paragraph), their first lines link the API, the code, the example and the ADR; every
+    code block in them compiles now (hidden `# ` lines declare what a fragment uses; the multiplexer's block
+    also starts the stable timer, as the one in its rustdoc).
 - [ ] **D5 German.** Guide, explanations, articles, and all API entries (`docs/sdk/de/api/`, fingerprints of the
   English they translate; a missing or stale section fails `c64rs-site`).
 - [ ] **D6 Pages to try things out.** Colours, sprite editor, character editor, register explorer, raster time

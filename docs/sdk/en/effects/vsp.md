@@ -1,7 +1,9 @@
 # VSP: the screen begins further on, and nothing moves
 
-`c64::fx::vsp` · code: `c64-rs/c64-fx/asm/vsp.s` · test: `c64rs-fx_vsp`, picture test `fx_vsp` · decision: ADR 0066 ·
+[`c64::fx::vsp`] · code: [`c64-rs/c64-fx/asm/vsp.s`](../../../../c64-rs/c64-fx/asm/vsp.s) · test: `c64rs-fx_vsp`, picture test `fx_vsp` · decision: [ADR 0066](../../../adr/0066-vsp-agsp.md) ·
 with crunch and gap: [AGSP](agsp.md)
+
+![The picture test `fx_vsp`: the screen begins further on](../../../../c64-rs/tests/examples/fx_vsp.png)
 
 ## What you see
 

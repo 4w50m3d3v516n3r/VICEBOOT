@@ -1,5 +1,5 @@
 //! 3D for vector graphics: fast multiplication, turns and perspective (`asm/vectors.s`,
-//! `docs/effects/lines.md`).
+//! `docs/sdk/en/effects/lines.md`).
 
 unsafe extern "C" {
     fn c64_fx_mul(a: i8, b: i8) -> i16;

@@ -1,5 +1,5 @@
 //! AGSP: the screen begins at any of its 1024 characters, scrolling in every direction without moving
-//! a byte (`asm/agsp.s`, `docs/effects/agsp.md`).
+//! a byte (`asm/agsp.s`, `docs/sdk/en/effects/agsp.md`).
 
 use c64_irq::Raster;
 

@@ -1,4 +1,4 @@
-//! The sprite multiplexer: more sprites than the VIC has (`asm/mux.s`, `docs/effects/multiplexer.md`).
+//! The sprite multiplexer: more sprites than the VIC has (`asm/mux.s`, `docs/sdk/en/effects/multiplexer.md`).
 
 use c64_gfx::Shapes;
 use c64_irq::Raster;
@@ -169,7 +169,7 @@ impl Multiplexer {
     /// Shows everything set so far from the next picture on, and tells how many of the sprites can be shown. Call it
     /// once per picture, after `vic::wait_frames(1)` or whenever you have moved them. For 32 sprites it takes about
     /// 10,000 cycles, half a picture, when their order from top to bottom has changed little since the last time:
-    /// about 55 for each in the sort, 260 to plan its write (measured: `docs/effects/multiplexer.md`).
+    /// about 55 for each in the sort, 260 to plan its write (measured: `docs/sdk/en/effects/multiplexer.md`).
     ///
     /// ```ignore
     /// let mut sprites = fx::Multiplexer::new();

@@ -1,8 +1,10 @@
 # Tech-tech: every line of a logo at its own place
 
-`c64::fx::TechTech`, `fx::tech_tech`, `fx::tech_tech_late`, `fx::TECH_TECH_LINES` · code: `c64-rs/c64-fx/asm/techtech.s`,
-`c64-rs/c64-fx/src/techtech.rs` · tests: `c64rs-fx_techtech`, `c64rs-fx_techtech_band`, picture tests `fx_techtech`
-and `fx_techtech_end` · example `tech_tech` · decision: ADR 0070
+[`c64::fx::TechTech`], [`fx::tech_tech`], [`fx::tech_tech_late`], [`fx::TECH_TECH_LINES`] · code: [`c64-rs/c64-fx/asm/techtech.s`](../../../../c64-rs/c64-fx/asm/techtech.s),
+[`c64-rs/c64-fx/src/techtech.rs`](../../../../c64-rs/c64-fx/src/techtech.rs) · tests: `c64rs-fx_techtech`, `c64rs-fx_techtech_band`, picture tests `fx_techtech`
+and `fx_techtech_end` · example [`tech_tech`](../../../../c64-rs/c64-fx/examples/tech_tech.rs) · decision: [ADR 0070](../../../adr/0070-tech-tech.md)
+
+![The example `tech_tech`: "C64" in balls, every line swaying on its own](../../../../c64-rs/c64-fx/examples/tech_tech.png)
 
 ## What you see
 
@@ -18,7 +20,7 @@ The references: Pasi 'Albert' Ojala's article in [C=Hacking #7](https://codebase
 ## Two registers in every line
 
 **The fine scrolling.** `$D016`'s lowest three bits push the whole picture 0 to 7 dots to the right. Write it in
-every line, and every line has its own push: that is [`copper::wave`](../../c64-rs/c64lib-copper64/src/copper.rs).
+every line, and every line has its own push: that is [`copper::wave`](../../../../c64-rs/c64lib-copper64/src/copper.rs).
 Eight dots are not much of a wave.
 
 **The character set.** For more, the trick is in *when* the VIC reads what. It reads a row's 40 codes only in the
@@ -40,7 +42,7 @@ cycle 2 and `$D018` in cycle 10. In a bad line that is just in time: from cycle 
 processor, and a write still goes through at cycle 10. After the VIC's cycles the routine writes the next line's
 values at once (cycles 2 and 6 of that line on PAL, 0 and 4 on NTSC), without waiting.
 
-Between the lines it waits as [copper's lists](../../c64-rs/c64lib-copper64/asm/copper.s) do: it reads the timer
+Between the lines it waits as [copper's lists](../../../../c64-rs/c64lib-copper64/asm/copper.s) do: it reads the timer
 that `irq::start_stable_timer` runs and slides to cycle N − 1, so a line that started a few cycles late costs
 nothing in the next one. Copper's loop needs 36 cycles for its own work in a line, because it counts: the lines
 left, and the lines to the next bad one. The tech-tech counts nothing:
@@ -110,6 +112,13 @@ when the picture isn't counted as late.
 ## Using it
 
 ```rust
+# const SETS: [u16; 7] = [0xC000, 0xC800, 0xD000, 0xD800, 0xE000, 0xE800, 0xF000];
+# const SCREEN: u16 = 0xF800;
+# static FONT: [u8; 16] = [0; 16];
+# static LOGO: [u8; 192] = [0; 192];
+# static WAVE: [u8; 256] = fx::sine(28, 27);
+# let mut places = [0u8; 64];
+# let mut angle = 0u8;
 static LIST: Copper<1> = Copper::new([fx::tech_tech(115, 64)]); // rows 8 to 15
 let mut tech = fx::TechTech::new(&SETS, SCREEN);                // 1 to 8 sets, one bank
 tech.show(&FONT, &LOGO, 24, 8, 5);                               // logo of 24 × 8 codes at row 8, column 5

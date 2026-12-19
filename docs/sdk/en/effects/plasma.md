@@ -1,7 +1,9 @@
 # Plasma: clouds of colour, a cell at a time
 
-`c64::fx::Plasma`, `fx::sample_add` · code: `c64-rs/c64-fx/asm/plasma.s`, `c64-rs/c64-fx/src/plasma.rs` · test:
-`c64rs-fx_plasma`, picture test `fx_plasma` · example `plasma` · decision: ADR 0071
+[`c64::fx::Plasma`], [`fx::sample_add`] · code: [`c64-rs/c64-fx/asm/plasma.s`](../../../../c64-rs/c64-fx/asm/plasma.s), [`c64-rs/c64-fx/src/plasma.rs`](../../../../c64-rs/c64-fx/src/plasma.rs) · test:
+`c64rs-fx_plasma`, picture test `fx_plasma` · example [`plasma`](../../../../c64-rs/c64-fx/examples/plasma.rs) · decision: [ADR 0071](../../../adr/0071-plasma.md)
+
+![The example `plasma`: fire over the whole screen, 256 shades in multicolour](../../../../c64-rs/c64-fx/examples/plasma.png)
 
 ## What you see
 
@@ -103,6 +105,11 @@ row.
 ## Using it
 
 ```rust
+# const SCREEN: u16 = 0x8400;
+# const AREA: mem::Region = mem::Region { start: 0x9000, len: 0x2400 };
+# static WAVE: [u8; 256] = fx::sine(64, 63);
+# static BEND: [u8; 256] = fx::sine(8, 8);
+# let (a, b, c, t) = (0u8, 0u8, 0u8, 0u8);
 let mut plasma = fx::Plasma::new(SCREEN, 40, 25, None, AREA); // AREA at a multiple of 256, Plasma::needs bytes
 loop {
     vic::wait_line(251);

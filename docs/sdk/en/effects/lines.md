@@ -1,9 +1,11 @@
 # Vectors: fast lines and 3D
 
-`c64::fx::Lines`, `fx::Matrix`, `fx::Projection`, `fx::facing`, `fx::mul` · code: `c64-rs/c64-fx/asm/lines.s`,
-`c64-rs/c64-fx/asm/vectors.s`, `c64-rs/c64-fx/src/lines.rs`, `c64-rs/c64-fx/src/vectors.rs` · tests:
-`c64rs-fx_lines`, `c64rs-fx_vectors`, `c64rs-fx_facing`, `c64rs-fx_cube`, picture test `fx_lines` · example `vectors` ·
-decision: ADR 0073
+[`c64::fx::Lines`], [`fx::Matrix`], [`fx::Projection`], [`fx::facing`], [`fx::mul`] · code: [`c64-rs/c64-fx/asm/lines.s`](../../../../c64-rs/c64-fx/asm/lines.s),
+[`c64-rs/c64-fx/asm/vectors.s`](../../../../c64-rs/c64-fx/asm/vectors.s), [`c64-rs/c64-fx/src/lines.rs`](../../../../c64-rs/c64-fx/src/lines.rs), [`c64-rs/c64-fx/src/vectors.rs`](../../../../c64-rs/c64-fx/src/vectors.rs) · tests:
+`c64rs-fx_lines`, `c64rs-fx_vectors`, `c64rs-fx_facing`, `c64rs-fx_cube`, picture test `fx_lines` · example [`vectors`](../../../../c64-rs/c64-fx/examples/vectors.rs) ·
+decision: [ADR 0073](../../../adr/0073-vectors.md)
+
+![The example `vectors`: a cube of lines that tumbles in perspective and hides its back faces](../../../../c64-rs/c64-fx/examples/vectors.png)
 
 ## What you see
 
@@ -203,9 +205,16 @@ for a cube of 22 in a canvas of 12 × 12; a canvas of 13 × 13 missed by 10 cycl
 use c64::prelude::*;
 
 static VIEW: fx::Projection = fx::Projection::new(200, [56, 56]);
-const CUBE: [[i8; 3]; 8] = [/* corners */];
-const FACES: [[u8; 3]; 6] = [/* three corners of each face, clockwise from outside */];
-static SHOWN: [([[u8; 2]; 12], u8); 64] = /* the edges for each set of faces, made at compile time */;
+const CUBE: [[i8; 3]; 8] = [
+    [-26, -26, -26], [26, -26, -26], [-26, 26, -26], [26, 26, -26],
+    [-26, -26, 26], [26, -26, 26], [-26, 26, 26], [26, 26, 26],
+];
+// Three corners of each face, clockwise as seen from outside.
+const FACES: [[u8; 3]; 6] = [[0, 2, 6], [1, 5, 7], [0, 4, 5], [2, 3, 7], [0, 1, 3], [4, 6, 7]];
+// The edges for each set of faces that look at the eye: the example `vectors` makes them at compile time.
+static SHOWN: [([[u8; 2]; 12], u8); 64] = edges_for_faces();
+# const fn edges_for_faces() -> [([[u8; 2]; 12], u8); 64] { [([[0; 2]; 12], 0); 64] }
+# let (a, b) = (0u8, 0u8);
 
 let mut canvas = fx::Lines::new(0x8800, 14, 14);   // 112 × 112 dots, character set at $8800
 canvas.show(0x8400, 5, 13);

@@ -34,6 +34,7 @@ impl Lang {
             "other-lang" => ("Deutsch", "English"),
             "on-this-page" => ("On this page", "Auf dieser Seite"),
             "guide" => ("Guide", "Anleitung"),
+            "overview" => ("Overview", "Überblick"),
             "examples" => ("Examples", "Beispiele"),
             "effects" => ("Demo effects", "Demo-Effekte"),
             "api" => ("API reference", "API-Referenz"),

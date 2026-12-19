@@ -1,7 +1,9 @@
 # DYSP: sprites at any height, through the side borders
 
-`c64::fx::open_sides`, `fx::open_sides_late` · code: `c64-rs/c64-fx/asm/sides.s` · test: `c64rs-fx_sides`, picture
-tests `fx_sides` and `fx_sides_end` · example `dysp` · decision: ADR 0068
+[`c64::fx::open_sides`], [`fx::open_sides_late`] · code: [`c64-rs/c64-fx/asm/sides.s`](../../../../c64-rs/c64-fx/asm/sides.s) · test: `c64rs-fx_sides`, picture
+tests `fx_sides` and `fx_sides_end` · example [`dysp`](../../../../c64-rs/c64-fx/examples/dysp.rs) · decision: [ADR 0068](../../../adr/0068-dysp-open-sides.md)
+
+![The example `dysp`: eight shaded balls in a snake, through both side borders](../../../../c64-rs/c64-fx/examples/dysp.png)
 
 ## What you see
 
