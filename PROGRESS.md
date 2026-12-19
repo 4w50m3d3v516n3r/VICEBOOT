@@ -965,6 +965,12 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   examples. Quick suite 4th run: 365 passed, 0 failed. **Full suite (2026-12-18): 504 passed, 1 failed**:
   `ktest-vice-uefi`, the fast clock 5.85 ms from the precise one (limit 5; the open item below, 6.01/6.43 ms before;
   no kernel or VICE change here). Committed.
+- [ ] **Release with the SDK** (owner rule 2026-12-19, ADR 0078): every release carries the images, the SDK and an
+  installer for it. Steps: `cargo-c64` finds an installed SDK (`C64_SDK`, `../sdk` beside it); the SDK folder for a
+  release (crates, examples, built docs, templates, licences; ROM guard); `cargo-c64` for Linux and Windows; the
+  installer `c64-sdk-setup` (per user, `PATH`, `--uninstall`, offers the compiler); pipeline cases; then `test vbox`,
+  the release as a draft and the owner's test on a real PC. Open for the owner: the version number, Q6 (monitor on by
+  default).
 - [x] **Release v1.100.1-mos.5** (2026-12-19, ADR 0076 addendum 2): two more LLVM patches (no repeated compares; a
   loop's exit gets the incremented counter). Pinned in `toolchain.rs` (SHA-256 as on GitHub and in the `.sha256` files).
   Full suite: 498 passed, 11 failed: pictures of 9 examples and the `demo` template (each looked at:

@@ -19,8 +19,24 @@ pub const TEMPLATES: [Template; 4] = [
     Template { name: "app", about: "a list of notes, kept on the disk", main: include_str!("../templates/app/main.rs") },
 ];
 
-/// The SDK in the repository this tool was built from.
+/// Where the SDK (`c64-rs`) is: `C64_SDK` if set; else `../sdk` beside this program, where the installer puts it
+/// (ADR 0078); else the repository this tool was built in.
 pub fn sdk() -> PathBuf {
+    let installed = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("sdk")));
+    find_sdk(std::env::var_os("C64_SDK").map(PathBuf::from), installed)
+}
+
+fn find_sdk(set: Option<PathBuf>, installed: Option<PathBuf>) -> PathBuf {
+    if let Some(dir) = set.filter(|d| !d.as_os_str().is_empty()) {
+        return dir;
+    }
+    match installed {
+        Some(dir) if dir.join("c64/Cargo.toml").exists() => dir,
+        _ => sdk_in_repo(),
+    }
+}
+
+fn sdk_in_repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("is in the repository").join("c64-rs")
 }
 
@@ -52,7 +68,7 @@ pub fn create(parent: &Path, name: &str, template: &str, sdk: &Path) -> R<PathBu
         .find(|t| t.name == template)
         .ok_or_else(|| format!("there is no template \"{template}\"; there are {}", TEMPLATES.map(|t| t.name).join(", ")))?;
     if !sdk.join("c64/Cargo.toml").exists() {
-        return Err(format!("the SDK isn't in {} any more. Install this tool again from where it is now: cargo install --path cargo-c64", sdk.display()));
+        return Err(format!("the SDK isn't in {} any more. Install it again (its installer, or in its repository: cargo install --path cargo-c64), or set C64_SDK to its folder", sdk.display()));
     }
     let dir = parent.join(name);
     if dir.exists() {
@@ -145,12 +161,28 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_sdk() {
+        let tmp = std::env::temp_dir().join(format!("cargo-c64-sdk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let repo = sdk_in_repo();
+        // Installed: only where there is one.
+        assert_eq!(find_sdk(None, Some(tmp.clone())), repo);
+        std::fs::create_dir_all(tmp.join("c64")).unwrap();
+        std::fs::write(tmp.join("c64/Cargo.toml"), "").unwrap();
+        assert_eq!(find_sdk(None, Some(tmp.clone())), tmp);
+        // C64_SDK before everything; empty counts as not set.
+        assert_eq!(find_sdk(Some("/elsewhere".into()), Some(tmp.clone())), PathBuf::from("/elsewhere"));
+        assert_eq!(find_sdk(Some("".into()), None), repo);
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
     fn makes_a_folder_once() {
         let tmp = std::env::temp_dir().join(format!("cargo-c64-new-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         assert!(create(&tmp, "x", "unknown", &sdk()).unwrap_err().contains("there are hello, demo, game, app"));
-        assert!(create(&tmp, "x", "hello", &tmp).unwrap_err().contains("Install this tool again"));
+        assert!(create(&tmp, "x", "hello", &tmp).unwrap_err().contains("Install it again"));
         assert!(!tmp.join("x").exists(), "nothing half done");
         let d = create(&tmp, "x", "hello", &sdk()).unwrap();
         let m = std::fs::read_to_string(d.join("Cargo.toml")).unwrap();
