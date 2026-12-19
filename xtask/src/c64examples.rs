@@ -12,6 +12,8 @@
 //!   `c64-rs/README.md` compiles.
 //! - `c64rs-docs`: the documentation builds without a warning (broken links, public items
 //!   without a description).
+//! - `c64rs-site`: the documentation site (ADR 0080, `xtask/src/site/`) builds, every link
+//!   and picture of it leads somewhere, nothing comes from outside.
 //!
 //! `cargo xtask c64` builds examples for people: `.prg` files and the documentation.
 
@@ -683,6 +685,35 @@ fn snippet_errors(log: &str, sources: &[Generated]) -> Vec<String> {
 }
 
 /// Builds the documentation with the PC's rustdoc: rust-mos has none.
+/// rustdoc's JSON of every crate (`<crate>.json`), for the checks and the site.
+pub(crate) fn doc_json() -> R<PathBuf> {
+    // With the hidden items: what a `#[doc(inline)]` re-export shows (`rle::pack!`) is one of them.
+    // The site and the check of the samples leave out the others (`site::api::Api::placed`).
+    rustdoc("c64rs-docjson", "-Z unstable-options --output-format json --document-hidden-items", &[])
+}
+
+/// The documentation site (ADR 0080) into `out`; the problems it finds are errors.
+pub(crate) fn build_site(out: &Path) -> R<crate::site::Report> {
+    // `SITE_JSON=<folder>`: rustdoc's JSON from there, without making it again (while writing pages).
+    let json = match std::env::var("SITE_JSON") {
+        Ok(d) => PathBuf::from(d),
+        Err(_) => doc_json()?,
+    };
+    crate::site::build(&json, out)
+}
+
+fn check_site() -> Result<String, String> {
+    let out = cache().join("c64rs-site");
+    let r = build_site(&out)?;
+    let german = format!("German: {} of {} API entries ({} out of date)", r.german_entries, r.entries, r.german_stale);
+    if !r.problems.is_empty() {
+        let n = r.problems.len();
+        let shown: Vec<&String> = r.problems.iter().take(25).collect();
+        return Err(format!("{n} problems: {}", shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" | ")));
+    }
+    Ok(format!("{} pages in each language, {} pictures, every link leads somewhere; {german}", r.pages, r.pictures))
+}
+
 pub(crate) fn build_docs() -> R<PathBuf> {
     rustdoc("c64rs-doc", "-D warnings", &["--exclude", "c64-test"])
 }
@@ -725,7 +756,11 @@ fn rustdoc(dir: &str, flags: &str, more: &[&str]) -> R<PathBuf> {
 /// Every entry of the API has a sample in its documentation (the owner's rule, SPEC §6).
 /// rustdoc itself says what the entries are, so macros can't hide any.
 fn check_samples() -> Result<String, String> {
-    let doc = rustdoc("c64rs-docjson", "-Z unstable-options --output-format json", &[])?;
+    let doc = doc_json()?;
+    // The entries are those the site shows: not hidden, or shown by a `#[doc(inline)]` re-export.
+    let mut names: Vec<String> = std::fs::read_dir(&doc).map_err(|e| e.to_string())?.flatten().filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|_| e.path().extension().is_some_and(|x| x == "json"))).collect();
+    names.sort();
+    let site = crate::site::api::Api::load(&doc, &names)?;
     let (mut entries, mut missing) = (0, Vec::new());
     for c in crates().into_iter().chain([root().join("c64-rs/c64-test")]) {
         let name = c.file_name().unwrap_or_default().to_string_lossy().replace('-', "_");
@@ -737,7 +772,8 @@ fn check_samples() -> Result<String, String> {
             let text = [root(), root().join("c64-rs")].iter().find_map(|d| std::fs::read_to_string(d.join(f)).ok())?;
             text.lines().nth(n - 1).map(str::to_string)
         };
-        let (n, m) = without_sample(&api, &line);
+        let placed = |id: &str| site.placed(&name, id);
+        let (n, m) = without_sample(&api, &line, &placed);
         if n == 0 {
             return Err(format!("{name}.json has no public entries: has rustdoc's format changed?"));
         }
@@ -753,7 +789,7 @@ fn check_samples() -> Result<String, String> {
 /// The number of public entries in rustdoc's JSON, and those without a sample: a code block of
 /// its own for functions, macros, types and constants; for variants, flags and fields it is
 /// enough that a code block on the page of their type names them.
-fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Option<String>) -> (usize, Vec<String>) {
+fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Option<String>, placed: &dyn Fn(&str) -> bool) -> (usize, Vec<String>) {
     use serde_json::Value;
     let empty = serde_json::Map::new();
     let index = api["index"].as_object().unwrap_or(&empty);
@@ -801,7 +837,7 @@ fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Optio
         let own = matches!(k.as_str(), "function" | "macro" | "constant" | "assoc_const" | "struct" | "enum" | "union" | "trait" | "static" | "type_alias");
         let part = matches!(k.as_str(), "variant" | "struct_field");
         let visible = matches!(i["visibility"].as_str(), Some("public" | "default"));
-        if i["crate_id"] != 0 || !visible || repeated.contains(id) || !(own || part) {
+        if i["crate_id"] != 0 || !visible || repeated.contains(id) || !(own || part) || !placed(id) {
             continue;
         }
         let (file, line) = (i["span"]["filename"].as_str().unwrap_or("?"), i["span"]["begin"][0].as_u64().unwrap_or(1) as usize);
@@ -857,7 +893,7 @@ pub fn suite(results: &mut Results) {
         }
     };
     let timed = |name: &str, f: &dyn Fn() -> Result<String, String>| crate::timing::time(crate::timing::Phase::Host, name, f);
-    for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs), ("c64rs-doc-samples", check_samples)] {
+    for (name, f) in [("c64rs-doc-snippets", check_snippets as fn() -> Result<String, String>), ("c64rs-docs", check_docs), ("c64rs-doc-samples", check_samples), ("c64rs-site", check_site)] {
         if selected(name) {
             push(name.into(), timed(name, &f), None);
         }
@@ -909,8 +945,8 @@ pub fn suite(results: &mut Results) {
 pub fn cmd(args: &[&str]) -> R<()> {
     let all = examples()?;
     let (flags, names): (Vec<&str>, Vec<&str>) = args.iter().partition(|a| a.starts_with("--"));
-    if let Some(f) = flags.iter().find(|f| !["--pictures", "--templates", "--test-pictures", "--doc"].contains(*f)) {
-        return Err(format!("c64: unknown option {f} (--pictures, --templates, --test-pictures, --doc)"));
+    if let Some(f) = flags.iter().find(|f| !["--pictures", "--templates", "--test-pictures", "--doc", "--site"].contains(*f)) {
+        return Err(format!("c64: unknown option {f} (--pictures, --templates, --test-pictures, --doc, --site)"));
     }
     if let Some(n) = names.iter().find(|n| !all.iter().any(|(a, _)| a == *n)) {
         return Err(format!("no example {n}; there are: {}", all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")));
@@ -923,6 +959,18 @@ pub fn cmd(args: &[&str]) -> R<()> {
         let _ = std::fs::remove_dir_all(&to);
         run(Command::new("cp").arg("-r").arg(&doc).arg(&to))?;
         println!("out/c64/doc/c64/index.html");
+    }
+    if flags.contains(&"--site") {
+        let to = out.join("site");
+        let r = build_site(&to)?;
+        for p in r.problems.iter().take(200) {
+            println!("  problem: {p}");
+        }
+        println!("out/c64/site/index.html: {} pages in each language, {} problems; German: {} of {} API entries", r.pages, r.problems.len(), r.german_entries, r.entries);
+        if !r.problems.is_empty() {
+            return Err(format!("the site has {} problems (above)", r.problems.len()));
+        }
+        return Ok(());
     }
     if flags.contains(&"--templates") {
         for t in templates() {
@@ -1019,7 +1067,7 @@ mod tests {
             "13": item("EMPTY", "public", 1, "```ignore\n```", serde_json::json!({"constant": {}})),
         }});
         // Line 2 is where bitflags! stands, which makes `contains` and the flags.
-        let (n, missing) = without_sample(&api, &|_, line| Some(if line == 2 { "bitflags! {".into() } else { String::new() }));
+        let (n, missing) = without_sample(&api, &|_, line| Some(if line == 2 { "bitflags! {".into() } else { String::new() }), &|_| true);
         assert_eq!(missing, ["EMPTY (a.rs:1)", "Mode::Slow (a.rs:1)", "Mode::method (a.rs:1)", "no_docs (a.rs:1)"]);
         assert_eq!(n, 8);
     }

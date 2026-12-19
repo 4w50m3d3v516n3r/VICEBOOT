@@ -1057,10 +1057,28 @@ and type, with graphics. Owner's choices: SDK only, our own site generator, Engl
 animations + diagrams + interactive pages. Today: rustdoc (1,076 entries with samples), a 572-line guide, 15 articles;
 no pictures, English only. Phases (each ends with its tests passing):
 
-- [ ] **D1 The generator.** `xtask/src/site/`: Markdown subset renderer, Rust/6502 highlighting, layout and CSS
-  (offline, no outside resources), navigation, search (index as a script), API pages from rustdoc JSON (English),
-  language twin links; `cargo xtask c64 --site` → `out/c64/site/`; case `c64rs-site` (links, anchors, pictures,
-  nothing external, every API entry has a page).
+- [x] **D1 The generator** (2026-12-19). `xtask/src/site/`:
+  - `markdown.rs`: the subset, everything else an error; 10 unit tests.
+  - `highlight.rs`: Rust, 6502, TOML, shell.
+  - `api.rs`: the API pages from rustdoc's JSON, format 61 pinned. One page per module, with its functions,
+    constants and macros on it, and one per struct, enum and trait.
+  - `layout.rs`, `check.rs`.
+  - Assets in `docs/sdk/assets/`: CSS with light and dark themes, a script for the search, copy buttons, the
+    table of contents and the language switch. Nothing comes from outside.
+  - `cargo xtask c64 --site` → `out/c64/site/`: 237 pages in each language, made from the guide, the 15 effect
+    articles, the 54 examples (picture, explanation, source), the API and the source files the pages link to.
+    The German half shows the English text with a note until D5.
+  - Case `c64rs-site`, area `docs`: every link, anchor and picture leads somewhere; ids are unique; nothing is
+    loaded from outside.
+  - Two problems of rustdoc's JSON solved:
+    - Items of private modules exist there only as `use`. Each item now gets one home: its module, or the
+      shallowest one that re-exports it.
+    - `rle::pack!` (a hidden `#[macro_export]` with a `#[doc(inline)]` re-export) was missing entirely; so the
+      sample check never saw it either. The JSON is now made with `--document-hidden-items`. The site and
+      `c64rs-doc-samples` count only what is visible or shown by a `#[doc(inline)]` re-export
+      (`site::api::Api::placed`): 1,077 entries now, one more than before (`rle::pack!`).
+  - Links to methods of other crates go through their type's page (`paths` doesn't list methods).
+  - Looked at in headless Chrome, light and dark: the crate pages, `vic`, the examples' gallery, `Multiplexer`.
 - [ ] **D2 Diagrams and screenshots.** SVG generated from the SDK's data (memory maps, register bits, raster
   timing) plus hand-drawn ones; doc samples marked as pictures are built, run and pictured; stored and compared.
 - [ ] **D3 Animations.** APNG recorded from x64sc picture by picture (how: addendum); the effects and the examples

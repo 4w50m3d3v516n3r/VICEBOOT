@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Raster bars: the icon of the C64 SDK's documentation (ADR 0080). -->
+  <rect width="32" height="32" rx="6" fill="#352879"/>
+  <rect x="5" y="6" width="22" height="3" rx="1.5" fill="#9a6759"/>
+  <rect x="5" y="11" width="22" height="3" rx="1.5" fill="#b8c76f"/>
+  <rect x="5" y="16" width="22" height="3" rx="1.5" fill="#9ad284"/>
+  <rect x="5" y="21" width="22" height="3" rx="1.5" fill="#70a4b2"/>
+  <rect x="5" y="26" width="22" height="2" rx="1" fill="#6c5eb5"/>
+</svg>

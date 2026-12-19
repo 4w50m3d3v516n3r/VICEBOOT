@@ -31,6 +31,7 @@ mod c64rs;
 mod c64run;
 mod acceptance;
 mod sdkrelease;
+mod site;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -44,9 +45,10 @@ cargo xtask <command>
 
   build [--release]                 kernel + images -> out/viceboot.img, out/viceboot.iso
   qemu [--bios|--uefi] [--iso]      build, then run interactively (default: --uefi, disk image)
-  c64 [<example>...] [--doc] [--pictures] [--templates]
+  c64 [<example>...] [--doc] [--site] [--pictures] [--templates]
                                     C64 example programs -> out/c64/*.prg; --doc: the documentation of
-                                    c64-rs -> out/c64/doc; --pictures: take the stored pictures again;
+                                    c64-rs -> out/c64/doc; --site: the documentation site (ADR 0080)
+                                    -> out/c64/site; --pictures: take the stored pictures again;
                                     --templates: those of `cargo c64 new`
   release <vX.Y.Z>                  release images without ROMs -> out/release/<version>/ (zips, SHA256SUMS)
   test qemu                         headless QEMU suite (BIOS+UEFI, disk image + ISO, kernel tests)
@@ -2843,6 +2845,8 @@ fn cmd_quick(mut o: TestOpts) -> R<()> {
 /// `core` is for kernel files no other area claims.
 const AREAS: &[(&str, &[&str], &[&str])] = &[
     ("c64", &["c64-rs/", "cargo-c64/", "xtask/src/mos.rs", "xtask/src/c64rs.rs", "xtask/src/c64examples.rs", "xtask/src/c64run.rs"], &["c64rs-"]),
+    // The SDK's documentation site (ADR 0080).
+    ("docs", &["xtask/src/site/", "docs/sdk/", "docs/effects/"], &["c64rs-site", "c64rs-doc"]),
     // The SDK in a release, installed on Linux and Windows (ADR 0078).
     ("sdk", &["c64-sdk-setup/", "xtask/src/sdkrelease.rs", "cargo-c64/src/new.rs", "cargo-c64/Cargo.toml"], &["release-sdk-"]),
     (
