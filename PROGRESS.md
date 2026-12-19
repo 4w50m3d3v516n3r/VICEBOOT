@@ -988,7 +988,19 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] Owner, 2026-12-19: "Bump the revision number. Leave it turned on." The next release is **`v0.1.1`** (both
     READMEs say so); Q6 answered: the binary monitor stays on by default (ADR 0079), and both READMEs (so the stick's
     README.txt and LIESMICH.txt) now say it has no password and where to switch it off.
-  - [ ] Open: `test vbox`, the full suite, the release `v0.1.1` as a draft, the owner's test on a real PC (VICEBOOT
+  - [ ] Found by the ClockCycleIDE session (its gap G-15), for after v0.1.1: `fx::SineScroller::add_letter`
+    (`c64-fx/src/sine_scroll.rs`) stops with "attempt to subtract with overflow" instead of its own message when the
+    letters' code runs past `$FFFF` (an area from `mem::claim_under_kernal()`, 43 different letters; about 34 fit).
+    Fix: `wrapping_sub` and `letter.at >= self.end` in the assert, plus a test program that expects the message.
+  - [x] Before `v0.1.1` (from `203ca50`): full suite 511 of 511; `test vbox` 399 of 400. The one failure,
+    `ktest-net-e1000-efi`, had the same signature as the known `virtio-net` one (host side acknowledged the hello, its
+    nonce never reached the guest, the echo through the port forward was "actively refused" on Windows). It passed when
+    run again alone (65,536 bytes echoed intact). So the e1000 case is flaky on VirtualBox too, now and then. Not
+    pursued (VirtualBox is secondary, owner 2026-12-11).
+  - [x] `cargo xtask release v0.1.1` (from `203ca50`, the tag `v0.1.1`): two zips of 5.7 MiB, installers 31.2 MiB
+    (Linux) and 30.8 MiB (Windows); no ROM in any of them; `SHA256SUMS` checked. Pushed with the tag, **draft** GitHub
+    release with the two zips, both installers and `SHA256SUMS`.
+  - [ ] Open: the owner's test on a real PC (VICEBOOT
     image and the SDK installer on a PC that has never seen the repository). Not tested: a Linux older than Ubuntu 24.04 (the Linux programs are
     built against its glibc 2.39), Windows SmartScreen on an unsigned download (README tells what to click).
 - [x] **Release v1.100.1-mos.5** (2026-12-19, ADR 0076 addendum 2): two more LLVM patches (no repeated compares; a
