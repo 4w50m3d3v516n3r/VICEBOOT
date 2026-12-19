@@ -965,6 +965,14 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   examples. Quick suite 4th run: 365 passed, 0 failed. **Full suite (2026-12-18): 504 passed, 1 failed**:
   `ktest-vice-uefi`, the fast clock 5.85 ms from the precise one (limit 5; the open item below, 6.01/6.43 ms before;
   no kernel or VICE change here). Committed.
+- [x] **Release v1.100.1-mos.5** (2026-12-19, ADR 0076 addendum 2): two more LLVM patches (no repeated compares; a
+  loop's exit gets the incremented counter). Pinned in `toolchain.rs` (SHA-256 as on GitHub and in the `.sha256` files).
+  Full suite: 498 passed, 11 failed: pictures of 9 examples and the `demo` template (each looked at:
+  moments, the program's own numbers, `stable_split`'s trembling half; taken again), and `c64rs-acceptance-viceboot-bios`
+  once, a race of the test (it read the demo's text at `$0400` before the part had started; it now waits for the
+  sprites; passed alone). `--small` run 353 of 353. `sys_mem` move down 17,815 cycles (limit 19,000). Mistake of mine
+  worth not repeating: the `--small` run writes its pictures into the same `c64rs-runs/` folder; the first pictures I
+  looked at were those, not the normal build's (`free_memory` showed it: 892 bytes more free).
 - [x] **The `--small` run passes again** (2026-12-19, ADR 0057 addendum 1). With 1.100 it had 23 (mos.2) and 24 (mos.4)
   failures, 3 of them already with 1.87; it had not been made since ADR 0057. Two were **real errors**, shown only by
   the other layout of the code: `fx_sides`/`fx_sides_end` wrote a 0 to `$3FFF` without looking, and with `--small` their

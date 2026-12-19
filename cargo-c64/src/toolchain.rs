@@ -11,12 +11,12 @@ use crate::{R, mkdirs, run};
 
 /// rust-mos-sync's release: Rust, cargo and the sources of `core` and `alloc` in one archive.
 /// SHA-256 as published with the release (and checked against the downloaded files).
-const RELEASE: &str = "v1.100.1-mos.4";
+const RELEASE: &str = "v1.100.1-mos.5";
 const RUST_URL: &str = "https://github.com/4w50m3d3v516n3r/rust-mos-sync/releases/download";
 #[cfg(not(windows))]
-const RUST: (&str, &str) = ("rust-mos-stable-x86_64-unknown-linux-gnu.tar.xz", "cc7f4189ae3bc31bb057fc32c1349a30756710b3655cb4affa52ad2e1a7d0d8b");
+const RUST: (&str, &str) = ("rust-mos-stable-x86_64-unknown-linux-gnu.tar.xz", "1f313ef95f0090b07d03fb3e9e084f520d751640c1b8c2fa191f519aed7ab0bb");
 #[cfg(windows)]
-const RUST: (&str, &str) = ("rust-mos-stable-x86_64-pc-windows-msvc.tar.xz", "341b1544b09b284a066f40ac0bc5b4064cef6394253830ec9690933873c97969");
+const RUST: (&str, &str) = ("rust-mos-stable-x86_64-pc-windows-msvc.tar.xz", "14a95b1860994513dcef457776a64add1bed9895057a5945c6f425c01f43e089");
 /// llvm-mos-sdk v23.2.0 (2026-09-06), the one rust-mos-sync's release was tested with; SHA-256 as
 /// published with the release.
 const SDK_URL: &str = "https://github.com/llvm-mos/llvm-mos-sdk/releases/download/v23.2.0";

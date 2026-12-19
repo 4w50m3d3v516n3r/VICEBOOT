@@ -52,9 +52,18 @@ fn demo(addr: &str, dir: &Path, connect: &impl Fn(&str) -> R<Monitor>) -> R<Stri
     wait_for(&mut m, &mut vicemon::screen, "STABLE RASTER, OPEN BORDERS", Duration::from_secs(30))?;
     // 2,200 of the music's steps (44 s) and the picture from the disk.
     wait_for(&mut m, &mut vicemon::screen, "32 BALLS ON 8", Duration::from_secs(120))?;
-    // The multiplexer: all eight sprites on, and they move.
-    let first = m.read(Bank::Cpu, 0xD000, 0xD015)?;
-    m.resume()?;
+    // The multiplexer: all eight sprites on, and they move. The text is at $0400 before the part starts (its
+    // `prepare` writes it while the VIC still shows the picture), so first wait for the sprites: once, under load,
+    // the test looked in between (2026-12-19).
+    let until = Instant::now() + Duration::from_secs(20);
+    let first = loop {
+        let now = m.read(Bank::Cpu, 0xD000, 0xD015)?;
+        m.resume()?;
+        if now[0x15] == 0xFF || Instant::now() > until {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    };
     std::thread::sleep(Duration::from_millis(300));
     let then = m.read(Bank::Cpu, 0xD000, 0xD015)?;
     m.resume()?;

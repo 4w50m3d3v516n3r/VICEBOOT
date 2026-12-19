@@ -98,3 +98,19 @@ showed up:
   starts in line 246, cycle 37 to 51, with mos.2 as with mos.4. The limit is 7 now, with the measurement beside it.
 
 And the pictures of things that move, as with every compiler change.
+
+## Addendum 2 (2026-12-19): release v1.100.1-mos.5
+
+Again the same Rust tree and llvm-mos SDK (v23.2.0), and two more LLVM patches: 0006 drops a compare that repeats one
+whose flags are still there, 0007 gives a loop's exit the counter after its increment (no second copy of it). We follow
+it: `toolchain.rs` pins its two archives (SHA-256 `1f313ef9…b0bb` for Linux, `14a95b18…e089` for Windows, the same as
+GitHub's digests and the release's `.sha256` files).
+
+What it changed here: programs a little smaller (`free_memory` has 40 bytes more, `title_under_kernal` ends at
+`$3BCA` instead of `$3BF0`), and so the pictures of 9 examples and the `demo` template, each looked at: moments of things
+that move, numbers about the program, the trembling half of `stable_split` (its stable half is the same to the pixel), and
+in the `demo` template a bar's colour that now changes before the line begins (the old picture had a few wrong pixels
+there). `sys_mem`'s "move down" of 1,000 bytes takes 17,815 cycles: its array now crosses a page; `memmove` itself is
+unchanged, the limit is 19,000. The `--small` run passes (353 of 353). One acceptance case failed once in the full run:
+a race of the test, not of the compiler (it read the demo's text at `$0400` before the part had started; it now waits for
+the sprites).
