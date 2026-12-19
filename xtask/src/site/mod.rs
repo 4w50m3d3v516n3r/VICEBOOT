@@ -13,6 +13,7 @@
 //! - every source file a page links to.
 
 pub mod api;
+pub mod apng;
 pub mod check;
 pub mod diagrams;
 pub mod highlight;
@@ -171,7 +172,8 @@ fn german_api() -> R<HashMap<String, (String, String)>> {
 }
 
 /// Builds the site into `out`, from rustdoc's JSON in `json`.
-pub fn build(json: &Path, out: &Path) -> R<Report> {
+/// `anims`: the examples that move, and their APNG (`c64examples::animations`).
+pub fn build(json: &Path, out: &Path, anims: &BTreeMap<String, PathBuf>) -> R<Report> {
     let _ = std::fs::remove_dir_all(out);
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut problems = Vec::new();
@@ -241,7 +243,7 @@ pub fn build(json: &Path, out: &Path) -> R<Report> {
         // The examples.
         let mut cards = String::new();
         for (n, src) in &examples {
-            let (page, card) = example_page(&sources, lang, n, src, &mut problems)?;
+            let (page, card) = example_page(&sources, lang, n, src, anims.contains_key(n.as_str()), &mut problems)?;
             cards.push_str(&card);
             pages.push(page);
         }
@@ -298,6 +300,10 @@ pub fn build(json: &Path, out: &Path) -> R<Report> {
             }
             // The pictures of code blocks marked `picture` (`cargo xtask c64 --doc-pictures`); the check
             // finds a block whose picture is missing.
+            for (name, file) in anims {
+                let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+                write(&out.join(format!("pictures/anim/{name}.png")), &bytes)?;
+            }
             for e in std::fs::read_dir(root().join("c64-rs/doc-pictures")).into_iter().flatten().flatten() {
                 let bytes = std::fs::read(e.path()).map_err(|x| x.to_string())?;
                 write(&out.join("pictures/doc").join(e.file_name()), &bytes)?;
@@ -378,7 +384,7 @@ fn first_paragraph(md: &str) -> String {
 }
 
 /// An example: its picture, what its first comment says, how to start it, and its source.
-fn example_page(sources: &Sources, lang: Lang, name: &str, src: &Path, problems: &mut Vec<String>) -> R<(Page, String)> {
+fn example_page(sources: &Sources, lang: Lang, name: &str, src: &Path, moves: bool, problems: &mut Vec<String>) -> R<(Page, String)> {
     let code = std::fs::read_to_string(src).map_err(|e| format!("{}: {e}", src.display()))?;
     let rel = src.strip_prefix(root()).unwrap().to_path_buf();
     // The first comment lines: what it shows.
@@ -395,7 +401,9 @@ fn example_page(sources: &Sources, lang: Lang, name: &str, src: &Path, problems:
         Lang::En => ("Start it", "In the SDK's folder, <code>cargo xtask c64 {n}</code> builds it into <code>out/c64/{n}.prg</code>; or copy it into a project of your own (<code>cargo c64 new</code>) as its <code>src/main.rs</code> and type <code>cargo c64 run</code>.", "The whole program"),
         Lang::De => ("Starten", "Im Ordner des SDK baut <code>cargo xtask c64 {n}</code> es nach <code>out/c64/{n}.prg</code>; oder kopieren Sie es als <code>src/main.rs</code> in ein eigenes Projekt (<code>cargo c64 new</code>) und tippen Sie <code>cargo c64 run</code>.", "Das ganze Programm"),
     };
-    let figure = pic.as_ref().map(|p| format!("<figure class=\"screen\"><img src=\"{p}\" alt=\"{name}\"></figure>\n")).unwrap_or_default();
+    // What moves is shown moving (4 seconds from the moment of its picture, recorded in x64sc).
+    let shown = if moves { Some(format!("@@/pictures/anim/{name}.png")) } else { pic.clone() };
+    let figure = shown.map(|p| format!("<figure class=\"screen{}\"><img src=\"{p}\" alt=\"{name}\"></figure>\n", if moves { " moving" } else { "" })).unwrap_or_default();
     let body = format!(
         "<h1 class=\"item-title\"><span class=\"kind\">{ex}</span> {name}</h1>\n{figure}<div class=\"docblock\">{about}</div>\n<p class=\"meta\"><a href=\"@/api/{krate}/index.html\">{krate}</a> · {lines} {lines_word}</p>\n<h2 id=\"start\">{start}</h2>\n<p>{run}</p>\n<h2 id=\"source\">{source_text}</h2>\n<pre class=\"code\" data-lang=\"rust\"><code>{src}</code></pre>\n",
         ex = if lang == Lang::En { "Example" } else { "Beispiel" },

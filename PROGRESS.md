@@ -1098,8 +1098,13 @@ no pictures, English only. Phases (each ends with its tests passing):
     `start_stable_timer` and stopped at once on the C64 (fixed; notes, "Testing on the C64"). With its
     rows 30 lines apart it showed 23 of 24 balls, the measured limit (rows of 8 need 41 lines): now 40 apart
     and `assert_eq!(sprites.show(), 24)`.
-- [ ] **D3 Animations.** APNG recorded from x64sc picture by picture (how: addendum); the effects and the examples
-  that move.
+- [x] **D3 Animations** (2026-12-19; ADR 0080, addendum 1). Our headless VICE records with `VICEBOOT_FRAMES`
+  (each picture with its cycle; a recording with a picture left out fails). Every example is recorded from the
+  moment of its picture: 4 seconds, 25 pictures a second; the 33 that move become APNG (`site::apng`, only the
+  changed rectangle of each picture), shown on their pages; the gallery keeps the still pictures. Cached under the
+  program's hash in `~/.cache/viceboot/c64rs-anim/` (8 MB, not in git); the first build takes 3 minutes. Played
+  in Chrome in real time (DevTools protocol, two screenshots): it moves. Effect articles get animations with D4,
+  when their pages get their programs.
 - [ ] **D4 The English text.** Guide rewritten (first program, the machine explained, tutorials), every crate's
   overview, every API entry reviewed against ADR 0080's questions (what, when, how it works, cost, panics, sample,
   see also), the effect articles with their pictures and animations.

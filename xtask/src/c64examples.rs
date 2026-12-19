@@ -213,10 +213,19 @@ fn show(name: &str) -> R<Shown> {
     Ok(s)
 }
 
+/// The cycles after which an example's picture is taken.
+fn example_cycles(name: &str) -> u32 {
+    LONGER.iter().find(|(n, _)| *n == name).map_or(CYCLES, |(_, c)| *c)
+}
+
 fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
+    run_vice_env(name, speed, example_cycles(name), &[])
+}
+
+/// An example in x64sc for `cycles`, with its keys and disks, and `env` for our VICE.
+fn run_vice_env(name: &str, speed: &[&str], cycles: u32, env: &[(&str, String)]) -> R<(Shown, Vec<(u8, u8)>)> {
     let dir = cache().join("c64rs-runs");
     mkdirs(&dir)?;
-    let cycles = LONGER.iter().find(|(n, _)| *n == name).map_or(CYCLES, |(_, c)| *c);
     let mut more: Vec<String> = speed.iter().map(|s| s.to_string()).collect();
     if let Some((_, keys)) = TYPED.iter().find(|(n, _)| *n == name) {
         more.extend(["-keybuf".into(), keys.to_string()]);
@@ -252,12 +261,16 @@ fn run_vice(name: &str, speed: &[&str]) -> R<(Shown, Vec<(u8, u8)>)> {
             more.extend(["-drive9type".into(), "1541".into(), "-drive9truedrive".into(), "-9".into(), second.display().to_string()]);
         }
     }
-    run_file(&format!("example-{name}"), &prg(name), cycles, &more)
+    run_file_env(&format!("example-{name}"), &prg(name), cycles, &more, env)
 }
 
 /// Starts a program or a disk in x64sc for `cycles`; gives the last picture and the SID's
 /// writes. `id`: for the names of the files it leaves in `c64rs-runs`.
 pub fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown, Vec<(u8, u8)>)> {
+    run_file_env(id, file, cycles, more, &[])
+}
+
+fn run_file_env(id: &str, file: &Path, cycles: u32, more: &[String], env: &[(&str, String)]) -> R<(Shown, Vec<(u8, u8)>)> {
     crate::c64rs::compiler_check(file)?;
     let vice = crate::c64rs::vice()?;
     let (x64sc, sys, home) = (&vice.x64sc, &vice.sys, crate::c64rs::home(id)?);
@@ -272,6 +285,7 @@ pub fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown
         .env_clear()
         .env("HOME", &home)
         .env("VICEBOOT_LASTFRAME", &frame)
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .arg("-default")
         .args(more)
         .args(["-seed", "1", "-limitcycles", &cycles.to_string()])
@@ -291,6 +305,64 @@ pub fn run_file(id: &str, file: &Path, cycles: u32, more: &[String]) -> R<(Shown
     let (width, height, rgb) = parse_frame(&f)?;
     let sid = cargo_c64::testing::parse_record(&std::fs::read_to_string(&sid).unwrap_or_default()).1;
     Ok((Shown { width, height, rgb, sid: Vec::new() }, sid))
+}
+
+/// A PAL picture: 312 lines of 63 cycles.
+const PAL_FRAME: u64 = 312 * 63;
+/// An animation: 4 seconds, 25 pictures a second.
+const ANIM_PICTURES: u32 = 100;
+const ANIM_EVERY: u32 = 2;
+
+/// Records an example from the moment its picture is taken on (ADR 0080, D3): `None` if nothing
+/// moves. Fails if VICE left out a picture.
+pub(crate) fn record(name: &str) -> R<Option<Vec<crate::site::apng::Frame>>> {
+    let from = example_cycles(name);
+    let file = cache().join("c64rs-runs").join(format!("anim-{name}.frames"));
+    let _ = std::fs::remove_file(&file);
+    let env = [
+        ("VICEBOOT_FRAMES", file.display().to_string()),
+        ("VICEBOOT_FRAMES_FROM", from.to_string()),
+        ("VICEBOOT_FRAMES_EVERY", ANIM_EVERY.to_string()),
+        ("VICEBOOT_FRAMES_COUNT", ANIM_PICTURES.to_string()),
+    ];
+    let cycles = from + ((ANIM_PICTURES * ANIM_EVERY + 2) as u64 * PAL_FRAME) as u32;
+    run_vice_env(name, &["-speed", "1000"], cycles, &env)?;
+    let data = std::fs::read(&file).map_err(|e| format!("VICE recorded nothing: {e}"))?;
+    let _ = std::fs::remove_file(&file);
+    let frames = parse_frames(&data)?;
+    if frames.len() != ANIM_PICTURES as usize {
+        return Err(format!("{} pictures recorded, not {ANIM_PICTURES}", frames.len()));
+    }
+    for w in frames.windows(2) {
+        let d = w[1].0 - w[0].0;
+        if d.abs_diff(ANIM_EVERY as u64 * PAL_FRAME) > 63 {
+            return Err(format!("{d} cycles between two recorded pictures, not {}: VICE left out pictures", ANIM_EVERY as u64 * PAL_FRAME));
+        }
+    }
+    let frames: Vec<crate::site::apng::Frame> = frames.into_iter().map(|f| f.1).collect();
+    let moves = frames.windows(2).any(|w| crate::site::apng::changed(&w[0], &w[1]).is_some());
+    Ok(moves.then_some(frames))
+}
+
+/// Our VICE's "VBFRAME2" records: the cycle and the picture of each.
+fn parse_frames(mut f: &[u8]) -> R<Vec<(u64, crate::site::apng::Frame)>> {
+    let mut v = Vec::new();
+    while !f.is_empty() {
+        if f.len() < 24 || &f[..8] != b"VBFRAME2" {
+            return Err("not a VBFRAME2 record".into());
+        }
+        let n = |i: usize| u32::from_le_bytes(f[i..i + 4].try_into().unwrap());
+        let (w, h) = (n(8), n(12));
+        let clk = u64::from_le_bytes(f[16..24].try_into().unwrap());
+        let len = 24 + (w * h * 4) as usize;
+        if f.len() < len {
+            return Err("a VBFRAME2 record cut short".into());
+        }
+        let rgb = f[24..len].chunks(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+        v.push((clk, crate::site::apng::Frame { width: w, height: h, rgb }));
+        f = &f[len..];
+    }
+    Ok(v)
 }
 
 /// Our VICE's "VBFRAME1" dump: width, height, then 0x00RRGGBB, little endian.
@@ -822,7 +894,56 @@ pub(crate) fn build_site(out: &Path) -> R<crate::site::Report> {
         Ok(d) => PathBuf::from(d),
         Err(_) => doc_json()?,
     };
-    crate::site::build(&json, out)
+    let (anims, failed) = animations()?;
+    let mut r = crate::site::build(&json, out, &anims)?;
+    r.problems.extend(failed);
+    Ok(r)
+}
+
+/// The examples that move, recorded as APNG (ADR 0080, D3): (name → file, failures). Kept in the cache
+/// under the hash of the program: only a changed example is recorded again.
+fn animations() -> R<(BTreeMap<String, PathBuf>, Vec<String>)> {
+    build()?;
+    let dir = cache().join("c64rs-anim");
+    mkdirs(&dir)?;
+    let mut jobs = Vec::new();
+    let mut anims = BTreeMap::new();
+    for (n, _) in examples()? {
+        let bytes = std::fs::read(prg(&n)).map_err(|e| format!("{}: {e}", prg(&n).display()))?;
+        // FNV-1a over the program.
+        let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3));
+        let (anim, still) = (dir.join(format!("{n}-{hash:016x}.png")), dir.join(format!("{n}-{hash:016x}.still")));
+        // Recordings of earlier versions go.
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let f = e.path();
+            let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            if stem.rsplit_once('-').is_some_and(|(a, h)| a == n && h != format!("{hash:016x}")) {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+        if anim.exists() {
+            anims.insert(n, anim);
+        } else if !still.exists() {
+            jobs.push((n, anim, still));
+        }
+    }
+    let done = crate::c64rs::side_by_side(&jobs, |_| 1.0, |(n, anim, still)| -> Result<bool, String> {
+        match record(n)? {
+            Some(frames) => crate::site::apng::write(anim, &frames, (ANIM_EVERY as u16, 50)).map(|()| true),
+            None => std::fs::write(still, b"").map(|()| false).map_err(|e| e.to_string()),
+        }
+    });
+    let mut failed = Vec::new();
+    for ((n, anim, _), (r, _)) in jobs.into_iter().zip(done) {
+        match r {
+            Ok(true) => {
+                anims.insert(n, anim);
+            }
+            Ok(false) => {}
+            Err(e) => failed.push(format!("the animation of {n}: {e}")),
+        }
+    }
+    Ok((anims, failed))
 }
 
 fn check_site() -> Result<String, String> {

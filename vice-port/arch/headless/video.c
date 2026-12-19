@@ -89,6 +89,63 @@ static void vb_dump_last_frame(void)
     fclose(f);
 }
 
+/* The SDK's animations (ADR 0080, D3): with VICEBOOT_FRAMES=<file>, the frames
+ * from cycle VICEBOOT_FRAMES_FROM on, every VICEBOOT_FRAMES_EVERY-th (default 1),
+ * VICEBOOT_FRAMES_COUNT of them (default 50), are appended to <file>: each
+ * "VBFRAME2", width and height (32-bit), the cycle (64-bit), little endian, then
+ * 0x00RRGGBB pixels. The cycles show whether a frame was left out. */
+static FILE *vb_rec;
+static int vb_rec_state;  /* 0 not asked yet, 1 recording, 2 off or done */
+static unsigned long long vb_rec_from;
+static unsigned long vb_rec_every = 1, vb_rec_left = 50, vb_rec_seen;
+
+static void vb_record_frame(void)
+{
+    const char *path, *v;
+    uint32_t hdr[2];
+    uint64_t clk;
+
+    if (vb_rec_state == 0) {
+        vb_rec_state = 2;
+        path = getenv("VICEBOOT_FRAMES");
+        if (path == NULL) {
+            return;
+        }
+        if ((v = getenv("VICEBOOT_FRAMES_FROM")) != NULL) {
+            vb_rec_from = strtoull(v, NULL, 10);
+        }
+        if ((v = getenv("VICEBOOT_FRAMES_EVERY")) != NULL && strtoul(v, NULL, 10) > 0) {
+            vb_rec_every = strtoul(v, NULL, 10);
+        }
+        if ((v = getenv("VICEBOOT_FRAMES_COUNT")) != NULL) {
+            vb_rec_left = strtoul(v, NULL, 10);
+        }
+        vb_rec = fopen(path, "wb");
+        if (vb_rec == NULL) {
+            return;
+        }
+        vb_rec_state = 1;
+    }
+    if (vb_rec_state != 1 || (unsigned long long)maincpu_clk < vb_rec_from) {
+        return;
+    }
+    if (vb_rec_seen++ % vb_rec_every != 0) {
+        return;
+    }
+    hdr[0] = vb_w;
+    hdr[1] = vb_h;
+    clk = (uint64_t)maincpu_clk;
+    fwrite("VBFRAME2", 1, 8, vb_rec);
+    fwrite(hdr, sizeof hdr, 1, vb_rec);
+    fwrite(&clk, sizeof clk, 1, vb_rec);
+    fwrite(vb_frame, sizeof(uint32_t), (size_t)vb_w * vb_h, vb_rec);
+    if (--vb_rec_left == 0) {
+        fclose(vb_rec);
+        vb_rec = NULL;
+        vb_rec_state = 2;
+    }
+}
+
 /* ADR 0034: a PC without a network card. The kernel says whether there is
  * one (VB_IOC_NET_STATE); without one, a short notice shows in the bottom
  * border for the first seconds, outside the menu. It is drawn into the frame
@@ -439,6 +496,7 @@ void video_canvas_refresh(struct video_canvas_s *canvas,
     if (vb_frames++ == 0) {
         log_message(LOG_DEFAULT, "VICEBOOT: first frame (%ux%u)", vb_w, vb_h);
     }
+    vb_record_frame();
     if (!vb_ready_seen && vb_screen_shows_ready()) {
         vb_ready_seen = 1;
         vb_ready_at = vb_frames;

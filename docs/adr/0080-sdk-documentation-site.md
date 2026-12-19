@@ -118,3 +118,34 @@ The SDK installer's `doc/` becomes the site. `c64-rs/README.md` keeps the first 
   It is done in phases (PROGRESS.md, "SDK documentation"), and each phase ends with its tests passing.
 - Changing an English doc comment now also means changing its German section; the test says which.
 - The SDK installer grows by the site's pictures and animations; `release-sdk-*` shows the size.
+
+## Addendum 1 (2026-12-19): how D2 and D3 were built, and where they differ from the plan
+
+**Pictures of doc samples** are stored in `c64-rs/doc-pictures/<key>.png`, not in `docs/sdk/pictures/`: they belong to
+the SDK's sources, and the installer's copy of the SDK carries them. A sample is marked with the code block word
+`picture` (```` ```ignore,picture ````; rustdoc accepts it without a warning, tried with the pinned nightly). The key is a
+fingerprint of the block's lines (`site::picture_key`), so a changed sample fails `c64rs-doc-pictures` until its
+picture is taken again (`cargo xtask c64 --doc-pictures`), and a picture no block uses any more fails it too.
+
+**Diagrams**: the bits of a register come from the type, as planned (its `bitflags!` block). The memory map, the
+picture's lines and the raster line's cycles are drawn from numbers written in `diagrams.rs`, not read from
+`c64-mem`'s regions or the machine's constants: the regions don't say what is ROM, what the start-up switches show,
+or where the stack grows, and the drawing needs all of that. Each number there is one `docs/c64-notes.md` or the
+SDK's docs state with its evidence; a change of those has to change the drawing by hand.
+
+**Animations**: our headless VICE (`vice-port/arch/headless/video.c`) records with `VICEBOOT_FRAMES=<file>`: from cycle
+`VICEBOOT_FRAMES_FROM` on, every `VICEBOOT_FRAMES_EVERY`-th picture, `VICEBOOT_FRAMES_COUNT` of them, each with the
+cycle at which it was drawn. xtask records every example from the moment its picture is taken: 100 pictures, every
+second one (25 a second, 4 seconds). The cycles must be 2 × 19,656 apart, or the recording fails: VICE left out a
+picture. Without warp, at `-speed 1000`, it never has so far. An example whose pictures are all the same stays a
+still picture. The APNG keeps of each picture only the rectangle that changed (`site::apng`); equal pictures in a
+row become one that lasts longer. Recordings are cached under the hash of the program
+(`~/.cache/viceboot/c64rs-anim/`): only a changed example is recorded again. They are not stored in the repository
+(33 examples move, 8 MB). The site's build makes them, so `c64rs-site` builds the examples and, on an empty cache,
+runs for about 3 minutes.
+
+Headless Chrome doesn't advance an APNG by its virtual time (`--virtual-time-budget`): two screenshots that way were
+the same. Through the DevTools protocol in real time (screenshots 1.5 s apart) `swarm`'s page showed the balls
+moved, and the pictures built from changed rectangles without stray dots. That check becomes part of
+`c64rs-site-browser` (D6); until then `apng`'s test reads a file back with the png crate's decoder, and all 33 files
+were checked by hand for their chunks' CRCs, their number of pictures and that every picture lies inside.
