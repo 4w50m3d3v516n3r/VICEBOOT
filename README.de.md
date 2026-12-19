@@ -211,6 +211,35 @@ was auf ihr steht) und zwischen US- und deutscher Tastatur. Die vollständige Ta
 
 Mehr zu echten PCs: [docs/usb-stick.md](docs/usb-stick.md) (Englisch).
 
+## Eigene C64-Programme schreiben: das SDK
+
+Zu jeder Version gehört auch das **C64-SDK für Rust**: Programme, Spiele und Demos für den C64 in
+Rust schreiben, mit einem Befehl bauen und in VICE auf dem PC starten oder über das Netz auf einem
+VICEBOOT-Rechner (`cargo c64 run --target <seine Adresse>`).
+
+1. Installieren Sie **Rust** von [rustup.rs](https://rustup.rs). Unter Windows bietet dessen
+   Installationsprogramm Microsofts C++-Build-Tools an, die Rust dort braucht: mit Ja antworten.
+2. Laden Sie das Installationsprogramm des SDK von der Release-Seite und starten Sie es:
+   - Windows: `c64-sdk-<version>-windows-setup.exe` (Doppelklick). Windows warnt eventuell vor
+     einem unbekannten Programm: *Weitere Informationen* → *Trotzdem ausführen*. Es installiert
+     nur für Sie, ohne Administratorrechte, nach `%LOCALAPPDATA%\Programs\c64-sdk` und steht unter
+     *Installierte Apps*, zum Entfernen.
+   - Linux: `chmod +x c64-sdk-<version>-linux-setup`, dann `./c64-sdk-<version>-linux-setup`. Es
+     installiert nach `~/.local/share/c64-sdk`, mit `cargo-c64` in `~/.local/bin`.
+
+   Es bietet an, gleich den Compiler für den C64 zu holen (etwa 700 MB, einmalig), und baut ein
+   kleines Programm, das zeigt, dass alles da ist.
+3. In einem neuen Terminal:
+
+   ```sh
+   cargo c64 new mein-spiel --template game
+   cd mein-spiel
+   cargo c64 run
+   ```
+
+Die Einführung mit Bildern der vier Vorlagen ist `c64-rs/README.md` im installierten Ordner (auf
+Englisch), die Dokumentation jeder Crate `doc/c64/index.html` dort.
+
 ## Aus dem Quelltext bauen
 
 VICEBOOT wird unter Windows 11 mit WSL2 (Ubuntu 24.04) gebaut: [SETUP.md](SETUP.md). Für

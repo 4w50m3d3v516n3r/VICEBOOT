@@ -20,13 +20,19 @@ the folder it was built in (`env!("CARGO_MANIFEST_DIR")` in `cargo-c64/src/new.r
    inside). It installs for the user alone, without administrator rights: Windows
    `%LOCALAPPDATA%\Programs\c64-sdk`, its `bin` added to the user's `PATH`; Linux `~/.local/share/c64-sdk` and
    `~/.local/bin/cargo-c64`. It says what it needs and doesn't find (Rust from rustup.rs, which on Windows brings the
-   linker), offers to fetch the compiler for the C64 (about 550 MB) at once, and takes everything away again
+   linker), offers to fetch the compiler for the C64 (about 700 MB to download) at once, and takes everything away again
    (`--uninstall`). Running it again installs a newer version over an older one.
-4. **`cargo-c64` finds the SDK where it is installed**: `C64_SDK` if set, else `../sdk` beside its own program file,
-   else (built in this repository) the repository's `c64-rs`.
-5. **Tested in the pipeline**: the Linux installer into an empty home folder, then `cargo c64 new`, `build`, the
-   program in our x64sc, `--uninstall` leaves nothing; the Windows installer the same on this PC (when the pipeline
-   runs on Windows with WSL).
+4. **`cargo-c64` finds the SDK where it is installed**: `C64_SDK` if set, else `../c64-rs` beside its own program
+   file, else (built in this repository) the repository's `c64-rs`. The installed folder keeps the repository's names
+   (`c64-rs` without its test programs, `cargo-c64` with the templates, `docs/effects`, `acceptance`, and `doc` for
+   the HTML documentation), so the README's links work and the three acceptance projects build as they are.
+5. **Tested in the pipeline** (`release-sdk-linux`, `release-sdk-windows`, `xtask/src/sdkrelease.rs`): the Linux
+   installer into an empty home folder, the Windows installer on this PC (through WSL, with other names for `PATH`
+   and the entry of installed apps, so the user's stay untouched). Each must build its own test program; then a new
+   game from `cargo c64 new` and the acceptance game, both from the installed SDK (the new project's `Cargo.toml` must
+   point there); then `uninstall` must leave nothing, on Windows neither folder nor registry entries. That the
+   programs run is shown by the cases that build the same sources from the repository (`c64rs-template-*`,
+   `c64rs-acceptance-*`).
 
 ## Alternatives
 
@@ -34,5 +40,5 @@ the folder it was built in (`env!("CARGO_MANIFEST_DIR")` in `cargo-c64/src/new.r
 - **NSIS, Inno Setup, WiX or MSI**: the usual Windows installers, but new tools to install in the build, Windows-only,
   and a second language for what our own Rust program does in a few hundred lines, tested like the rest.
 - **`cargo install` from crates.io**: needs a public registry release of every crate; possible later, not instead.
-- **The compiler inside the installer**: 550 MB more per release, and twice (Linux, Windows); `cargo-c64` already
+- **The compiler inside the installer**: about 700 MB more per release, and twice (Linux, Windows); `cargo-c64` already
   fetches and checks it (SHA-256) on first use.

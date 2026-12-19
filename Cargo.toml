@@ -3,7 +3,7 @@
 # script; xtask drives it.
 [workspace]
 resolver = "3"
-members = ["xtask", "cargo-c64", "shared/testpattern", "shared/c64keymap", "shared/ustar", "shared/gpt", "shared/fat32", "shared/video", "shared/hda", "shared/chacha", "shared/romset"]
+members = ["xtask", "cargo-c64", "c64-sdk-setup", "shared/testpattern", "shared/c64keymap", "shared/ustar", "shared/gpt", "shared/fat32", "shared/video", "shared/hda", "shared/chacha", "shared/romset"]
 
 [workspace.package]
 edition = "2024"

@@ -19,10 +19,10 @@ pub const TEMPLATES: [Template; 4] = [
     Template { name: "app", about: "a list of notes, kept on the disk", main: include_str!("../templates/app/main.rs") },
 ];
 
-/// Where the SDK (`c64-rs`) is: `C64_SDK` if set; else `../sdk` beside this program, where the installer puts it
+/// Where the SDK (`c64-rs`) is: `C64_SDK` if set; else `../c64-rs` beside this program, where the installer puts it
 /// (ADR 0078); else the repository this tool was built in.
 pub fn sdk() -> PathBuf {
-    let installed = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("sdk")));
+    let installed = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("c64-rs")));
     find_sdk(std::env::var_os("C64_SDK").map(PathBuf::from), installed)
 }
 

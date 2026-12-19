@@ -7,6 +7,8 @@
 //! - `viceboot-<version>.zip`: `viceboot-<version>.img` (MBR: Windows shows
 //!   the stick's files) and the read-me files;
 //! - `viceboot-<version>-debug.zip`: the same with the kernel log on screen;
+//! - `c64-sdk-<version>-linux-setup`, `c64-sdk-<version>-windows-setup.exe`: the SDK and its installer (ADR 0078,
+//!   `sdkrelease.rs`);
 //! - `SHA256SUMS`.
 //!
 //! The stick's partition gets `README.txt`, `LIESMICH.txt`, `LICENSE.txt`,
@@ -84,7 +86,7 @@ pub fn third_party_notices() -> R<String> {
         ("smoltcp 0.14.0 (TCP/IP, vendored): 0BSD".into(), root().join("kernel/vendor/smoltcp-0.14.0/LICENSE-0BSD.txt")),
     ];
     // The kernel's other Rust crates, with the licence file each ships.
-    for (name, version, license, dir) in kernel_crates()? {
+    for (name, version, license, dir) in rust_crates(&root().join("kernel"), &["--target", "x86_64-unknown-none"])? {
         if name == "smoltcp" {
             continue;
         }
@@ -112,11 +114,13 @@ pub fn third_party_notices() -> R<String> {
     Ok(s)
 }
 
-/// (name, version, licence, source dir) of every crate linked into the kernel.
-fn kernel_crates() -> R<Vec<(String, String, String, PathBuf)>> {
+/// (name, version, licence, source dir) of every crate from crates.io linked into what `cargo tree` shows in `dir`
+/// with `args`: the kernel, cargo-c64 (ADR 0078).
+pub fn rust_crates(dir: &Path, args: &[&str]) -> R<Vec<(String, String, String, PathBuf)>> {
     let o = Command::new("cargo")
-        .current_dir(root().join("kernel"))
-        .args(["tree", "-e", "normal", "--prefix", "none", "--format", "{p}|{l}", "--target", "x86_64-unknown-none"])
+        .current_dir(dir)
+        .args(["tree", "-e", "normal", "--prefix", "none", "--format", "{p}|{l}"])
+        .args(args)
         .output()
         .map_err(|e| format!("cargo tree: {e}"))?;
     if !o.status.success() {
@@ -244,6 +248,11 @@ pub fn cmd_release(version: &str) -> R<()> {
     if !version.starts_with('v') || version.len() < 2 || !version[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
         return Err(format!("version `{version}`: use the tag's form, e.g. v0.1.0"));
     }
+    // The SDK from what is committed, as the tag will show it (ADR 0078).
+    let changed = crate::util::output(Command::new("git").current_dir(root()).args(["status", "--porcelain", "--untracked-files=no", "--", "c64-rs", "cargo-c64", "c64-sdk-setup", "docs/effects", "acceptance"]))?;
+    if !changed.trim().is_empty() {
+        return Err(format!("the SDK has changes that aren't committed; commit them first:\n{changed}"));
+    }
     let k = crate::kernel::build(false, &[])?;
     let dir = out().join("release").join(version);
     let _ = std::fs::remove_dir_all(&dir);
@@ -270,9 +279,16 @@ pub fn cmd_release(version: &str) -> R<()> {
         sums.push(zip);
         sums.push(img.clone());
     }
+    // ADR 0078: the SDK with its installer, for Linux and Windows.
+    let common = crate::sdkrelease::common_files(version)?;
+    for os in [crate::sdkrelease::Os::Linux, crate::sdkrelease::Os::Windows] {
+        let setup = crate::sdkrelease::build_installer(os, &dir, version, &common)?;
+        eprintln!("xtask: {}: no ROM inside", setup.display());
+        sums.push(setup);
+    }
     let o = Command::new("sha256sum").current_dir(&dir).args(sums.iter().map(|p| p.file_name().unwrap())).output().map_err(|e| e.to_string())?;
     std::fs::write(dir.join("SHA256SUMS"), &o.stdout).map_err(|e| e.to_string())?;
-    for z in sums.iter().filter(|p| p.extension().is_some_and(|x| x == "zip")) {
+    for z in sums.iter().filter(|p| !p.extension().is_some_and(|x| x == "img")) {
         let len = std::fs::metadata(z).map(|m| m.len()).unwrap_or(0);
         eprintln!("xtask: release file {} ({:.1} MiB)", z.display(), len as f64 / 1048576.0);
     }

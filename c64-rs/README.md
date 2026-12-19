@@ -31,7 +31,11 @@ You need:
 - Linux or Windows (64-bit), or Windows' **WSL2** (Linux inside Windows);
 - **Rust** from [rustup.rs](https://rustup.rs). On Windows its installer also offers Microsoft's
   C++ build tools, which Rust needs there: say yes;
-- this repository. Go into its folder and install the tool:
+- the SDK: the installer from a VICEBOOT release, `c64-sdk-<version>-windows-setup.exe` or
+  `c64-sdk-<version>-linux-setup`. It puts everything for you alone into one folder (Windows
+  `%LOCALAPPDATA%\Programs\c64-sdk`, Linux `~/.local/share/c64-sdk`), makes `cargo c64` work, and
+  takes it all away again with `uninstall` in that folder. Or, from this repository, go into its
+  folder and install the tool:
 
 ```sh
 cargo install --path cargo-c64

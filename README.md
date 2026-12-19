@@ -202,6 +202,35 @@ and German keyboards. The full table: [docs/keymap.md](docs/keymap.md).
 
 More details for real PCs: [docs/usb-stick.md](docs/usb-stick.md).
 
+## Writing your own C64 programs: the SDK
+
+Every release also brings the **C64 SDK for Rust**: write programs, games and demos for the C64 in
+Rust, build them with one command, and start them in VICE on your PC or on a VICEBOOT machine over
+the network (`cargo c64 run --target <its address>`).
+
+1. Install **Rust** from [rustup.rs](https://rustup.rs). On Windows its installer offers
+   Microsoft's C++ build tools, which Rust needs there: say yes.
+2. Download the SDK's installer from the release page and start it:
+   - Windows: `c64-sdk-<version>-windows-setup.exe` (a double click). Windows may warn that the
+     program is unknown: *More info* → *Run anyway*. It installs for you alone, without
+     administrator rights, into `%LOCALAPPDATA%\Programs\c64-sdk`, and is under *Installed apps*
+     to remove it again.
+   - Linux: `chmod +x c64-sdk-<version>-linux-setup`, then `./c64-sdk-<version>-linux-setup`. It
+     installs into `~/.local/share/c64-sdk`, with `cargo-c64` in `~/.local/bin`.
+
+   It offers to fetch the compiler for the C64 at once (about 700 MB, once) and builds a small
+   program to show that everything works.
+3. In a new terminal:
+
+   ```sh
+   cargo c64 new my-game --template game
+   cd my-game
+   cargo c64 run
+   ```
+
+The introduction, with pictures of the four templates, is `c64-rs/README.md` in the installed
+folder; the documentation of every crate is `doc/c64/index.html` there.
+
 ## Building from source
 
 VICEBOOT is built on Windows 11 with WSL2 (Ubuntu 24.04): [SETUP.md](SETUP.md). Put the ROM

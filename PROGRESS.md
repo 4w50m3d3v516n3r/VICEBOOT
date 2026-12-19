@@ -966,11 +966,29 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   `ktest-vice-uefi`, the fast clock 5.85 ms from the precise one (limit 5; the open item below, 6.01/6.43 ms before;
   no kernel or VICE change here). Committed.
 - [ ] **Release with the SDK** (owner rule 2026-12-19, ADR 0078): every release carries the images, the SDK and an
-  installer for it. Steps: `cargo-c64` finds an installed SDK (`C64_SDK`, `../sdk` beside it); the SDK folder for a
-  release (crates, examples, built docs, templates, licences; ROM guard); `cargo-c64` for Linux and Windows; the
-  installer `c64-sdk-setup` (per user, `PATH`, `--uninstall`, offers the compiler); pipeline cases; then `test vbox`,
-  the release as a draft and the owner's test on a real PC. Open for the owner: the version number, Q6 (monitor on by
-  default).
+  installer for it.
+  - [x] `cargo-c64` finds an installed SDK (`C64_SDK`, else `../c64-rs` beside its program, else the repository's).
+  - [x] The installer `c64-sdk-setup` (Rust, no dependencies; the SDK appended as tar + FNV-1a checksum + length +
+    mark, so one build serves every release): per user, no administrator rights; Windows
+    `%LOCALAPPDATA%\Programs\c64-sdk` + user `PATH` (read and written as `REG_EXPAND_SZ`, `%USERPROFILE%` stays) +
+    an entry under Installed apps; Linux `~/.local/share/c64-sdk` + link `~/.local/bin/cargo-c64`; replaces an older
+    version of its own, refuses a folder with other files; warns if Rust or `PATH` is missing or another cargo-c64
+    comes first; offers the compiler and proves the setup with a test build; `uninstall` (on Windows the rest after it
+    has ended). Unit tests (archive format, damage, names outside the folder, options).
+  - [x] `cargo xtask release` makes `c64-sdk-<v>-linux-setup` and `c64-sdk-<v>-windows-setup.exe` beside the image
+    zips (in `SHA256SUMS`), from committed files only (it refuses uncommitted SDK changes); the folder keeps the
+    repository's names (`c64-rs` without its tests, `cargo-c64` source + templates, `docs/effects`, `acceptance`, `doc`
+    HTML); ROM guard over every file; `THIRD-PARTY-NOTICES.txt` (ZX0, c64lib's MIT licence, now in
+    `c64-rs/LICENSE-C64LIB`, cargo-c64's crates). cargo-c64 for Windows is built with this PC's Windows Rust through
+    WSL, statically linked (`+crt-static`).
+  - [x] Cases `release-sdk-linux` and `release-sdk-windows` (area `sdk`): both PASS on the first run (installers 31.2 /
+    30.8 MiB, 2,219 files; test build, a new game and the acceptance game from the installed SDK; PATH and the entry of
+    installed apps set and removed (test names); uninstall leaves nothing). The Windows run fetched mos.5 for Windows
+    and built with it. The installer's output stays in `out/test/release-sdk-<os>-installer.txt`.
+  - [ ] Open: `test vbox`, the release as a draft, the owner's test on a real PC (VICEBOOT image and the SDK installer
+    on a PC that has never seen the repository). For the owner: the version number (README.md and README.de.md still
+    name `v0.1.0`), Q6 (monitor on by default). Not tested: a Linux older than Ubuntu 24.04 (the Linux programs are
+    built against its glibc 2.39), Windows SmartScreen on an unsigned download (README tells what to click).
 - [x] **Release v1.100.1-mos.5** (2026-12-19, ADR 0076 addendum 2): two more LLVM patches (no repeated compares; a
   loop's exit gets the incremented counter). Pinned in `toolchain.rs` (SHA-256 as on GitHub and in the `.sha256` files).
   Full suite: 498 passed, 11 failed: pictures of 9 examples and the `demo` template (each looked at:

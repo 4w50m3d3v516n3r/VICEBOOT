@@ -30,6 +30,7 @@ mod c64examples;
 mod c64rs;
 mod c64run;
 mod acceptance;
+mod sdkrelease;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -53,7 +54,7 @@ cargo xtask <command>
   test all                          everything that runs without real hardware
   test quick [--area <a>[,<a>]]     host tests, boot-uefi-img, boot-bios-usb-mbr, plus the cases of the
                                     areas a change touches (default: derived from `git status`);
-                                    areas: net usb audio vice user fs time video input core c64
+                                    areas: net usb audio vice user fs time video input core c64 sdk
     test ... --only <text>[,<text>] only cases whose name contains one of the texts (e.g. --only ktest-time)
     test ... --small                the C64's programs with repeated code as subroutines, as cargo c64 build --small
     test ... --jobs <n>             QEMU cases at a time (default 3); timing-sensitive cases always run alone
@@ -2842,6 +2843,8 @@ fn cmd_quick(mut o: TestOpts) -> R<()> {
 /// `core` is for kernel files no other area claims.
 const AREAS: &[(&str, &[&str], &[&str])] = &[
     ("c64", &["c64-rs/", "cargo-c64/", "xtask/src/mos.rs", "xtask/src/c64rs.rs", "xtask/src/c64examples.rs", "xtask/src/c64run.rs"], &["c64rs-"]),
+    // The SDK in a release, installed on Linux and Windows (ADR 0078).
+    ("sdk", &["c64-sdk-setup/", "xtask/src/sdkrelease.rs", "cargo-c64/src/new.rs", "cargo-c64/Cargo.toml"], &["release-sdk-"]),
     (
         "net",
         &["kernel/src/net/", "userland/nettests/", "xtask/src/nethost.rs", "xtask/src/sockhost.rs", "tools/rx_blaster.py"],
@@ -2964,6 +2967,8 @@ fn cmd_test(o: &TestOpts, do_qemu: bool, do_vbox: bool) -> R<()> {
     // The c64-rs test programs in x64sc (Step 2, ADR 0036).
     c64rs::suite(&mut results);
     c64examples::suite(&mut results);
+    // The SDK in a release, installed and used (ADR 0078).
+    sdkrelease::suite(&mut results);
     if do_qemu {
         if let Err(e) = qemu_suite(&mut results, o.jobs.unwrap_or(3)) {
             errors.push(format!("qemu suite aborted: {e}"));

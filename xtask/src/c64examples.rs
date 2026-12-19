@@ -683,7 +683,7 @@ fn snippet_errors(log: &str, sources: &[Generated]) -> Vec<String> {
 }
 
 /// Builds the documentation with the PC's rustdoc: rust-mos has none.
-fn build_docs() -> R<PathBuf> {
+pub(crate) fn build_docs() -> R<PathBuf> {
     rustdoc("c64rs-doc", "-D warnings", &["--exclude", "c64-test"])
 }
 

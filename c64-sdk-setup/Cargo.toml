@@ -1,0 +1,14 @@
+# The installer of the C64 SDK in a release (ADR 0078). The SDK is not built in: `cargo xtask release` appends it to
+# this program (a tar archive, its checksum, its length and a mark), so one build serves every release.
+[package]
+name = "c64-sdk-setup"
+description = "Installs the C64 SDK for Rust (cargo-c64 and c64-rs) for one user"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/4w50m3d3v516n3r/VICEBOOT"
+publish = false
+
+[dev-dependencies]
+# Only to test the reader with archives as xtask writes them.
+ustar = { path = "../shared/ustar" }
