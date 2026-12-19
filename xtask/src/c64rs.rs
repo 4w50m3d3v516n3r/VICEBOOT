@@ -4,7 +4,8 @@
 //! the SID (the log, and what the SID got: `cargo_c64::testing`). One case per program: `c64rs-<name>`.
 //!
 //! Programs whose name ends in `_fail` are positive controls: they must
-//! fail in their second test (exit code 2, `FAILED` in the log). Those
+//! fail in their second test (exit code 2, `FAILED` in the log; each
+//! `//! Message: <text>` line of their source must be in the log too). Those
 //! ending in `_sidfail` must pass on the C64 but fail the SID write check.
 
 use cargo_c64::testing::{check_files, check_sid, parse_record, reporting};
@@ -371,6 +372,12 @@ fn judge(name: &str, r: &Run) -> Result<String, String> {
         };
     }
     if name.ends_with("_fail") {
+        // `//! Message: <text>` lines in the program's source: its panic must say each of them.
+        let source = std::fs::read_to_string(root().join("c64-rs/tests/src/bin").join(format!("{name}.rs"))).unwrap_or_default();
+        let wanted: Vec<&str> = source.lines().filter_map(|l| l.strip_prefix("//! Message: ")).collect();
+        if let Some(w) = wanted.iter().find(|w| !r.log.contains(*w)) {
+            return Err(format!("positive control: the log doesn't say \"{w}\"; log: {}", summary(&r.log)));
+        }
         return match r.code {
             Some(2) if r.log.contains("FAILED") => Ok(format!("failed as it must (exit 2): {}", summary(&r.log))),
             c => Err(format!("positive control: want exit 2 with FAILED in the log, got exit {c:?}; log: {}", summary(&r.log))),

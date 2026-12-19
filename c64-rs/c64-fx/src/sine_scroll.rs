@@ -215,8 +215,10 @@ impl SineScroller {
         }
         // SAFETY: counting only, it writes nothing but `letter.at`.
         unsafe { c64_fx_sine_letter(&mut letter) };
-        let len = letter.at - self.end;
-        assert!(len <= self.free(), "fx::SineScroller: the work area is too small for the letters (about 200 bytes each)");
+        // The area under the KERNAL ends at $FFFA: a letter's code that would go on past $FFFF counts on
+        // from $0000, which `letter.at < self.end` shows.
+        let len = letter.at.wrapping_sub(self.end);
+        assert!(letter.at >= self.end && len <= self.free(), "fx::SineScroller: the work area is too small for the letters (about 200 bytes each)");
         (letter.at, letter.count) = (self.end, 0);
         // SAFETY: `len` bytes from `self.end`, inside the area (checked above).
         unsafe { c64_fx_sine_letter(&mut letter) };

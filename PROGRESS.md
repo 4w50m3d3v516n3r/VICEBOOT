@@ -988,10 +988,12 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   - [x] Owner, 2026-12-19: "Bump the revision number. Leave it turned on." The next release is **`v0.1.1`** (both
     READMEs say so); Q6 answered: the binary monitor stays on by default (ADR 0079), and both READMEs (so the stick's
     README.txt and LIESMICH.txt) now say it has no password and where to switch it off.
-  - [ ] Found by the ClockCycleIDE session (its gap G-15), for after v0.1.1: `fx::SineScroller::add_letter`
-    (`c64-fx/src/sine_scroll.rs`) stops with "attempt to subtract with overflow" instead of its own message when the
-    letters' code runs past `$FFFF` (an area from `mem::claim_under_kernal()`, 43 different letters; about 34 fit).
-    Fix: `wrapping_sub` and `letter.at >= self.end` in the assert, plus a test program that expects the message.
+  - [x] Found by the ClockCycleIDE session (its gap G-15), fixed after v0.1.1: `fx::SineScroller::add_letter`
+    (`c64-fx/src/sine_scroll.rs`) stopped with "attempt to subtract with overflow" instead of its own message when the
+    letters' code ran past `$FFFF` (an area from `mem::claim_under_kernal()`, 43 different letters; about 34 fit).
+    Fix: `wrapping_sub` and `letter.at >= self.end` in the assert. New test `fx_sine_full_fail` (test 1 proves that
+    test 2's letter really ends past `$FFFF`): without the fix it fails with the overflow, with it the message is
+    right, on all three machines. The runner now checks `//! Message: <text>` lines of `_fail` programs.
   - [x] Before `v0.1.1` (from `203ca50`): full suite 511 of 511; `test vbox` 399 of 400. The one failure,
     `ktest-net-e1000-efi`, had the same signature as the known `virtio-net` one (host side acknowledged the hello, its
     nonce never reached the guest, the echo through the port forward was "actively refused" on Windows). It passed when
@@ -1047,6 +1049,31 @@ addendum 2); network-deployment acceptance in QEMU (automated) + once on the own
   1101 ms per write on average (half the steps with another file open). xtask: `C64RS_PRG=<file>` (run someone
   else's build instead of ours), `C64RS_VICE=<options>` (e.g. a monitor script). Checked independently by
   rust-mos-sync's author on b253b34: their sweep (their builds, our judge) 48 of 48, before 41 of 48.
+
+## SDK documentation (owner request 2026-12-19, ADR 0080), started 2026-12-19
+
+The owner wants all of the SDK's documentation reworked: rendered, extraordinarily clear for every function, constant
+and type, with graphics. Owner's choices: SDK only, our own site generator, English and German, screenshots +
+animations + diagrams + interactive pages. Today: rustdoc (1,076 entries with samples), a 572-line guide, 15 articles;
+no pictures, English only. Phases (each ends with its tests passing):
+
+- [ ] **D1 The generator.** `xtask/src/site/`: Markdown subset renderer, Rust/6502 highlighting, layout and CSS
+  (offline, no outside resources), navigation, search (index as a script), API pages from rustdoc JSON (English),
+  language twin links; `cargo xtask c64 --site` → `out/c64/site/`; case `c64rs-site` (links, anchors, pictures,
+  nothing external, every API entry has a page).
+- [ ] **D2 Diagrams and screenshots.** SVG generated from the SDK's data (memory maps, register bits, raster
+  timing) plus hand-drawn ones; doc samples marked as pictures are built, run and pictured; stored and compared.
+- [ ] **D3 Animations.** APNG recorded from x64sc picture by picture (how: addendum); the effects and the examples
+  that move.
+- [ ] **D4 The English text.** Guide rewritten (first program, the machine explained, tutorials), every crate's
+  overview, every API entry reviewed against ADR 0080's questions (what, when, how it works, cost, panics, sample,
+  see also), the effect articles with their pictures and animations.
+- [ ] **D5 German.** Guide, explanations, articles, and all API entries (`docs/sdk/de/api/`, fingerprints of the
+  English they translate; a missing or stale section fails `c64rs-site`).
+- [ ] **D6 Pages to try things out.** Colours, sprite editor, character editor, register explorer, raster time
+  calculator, SID envelope; cases `c64rs-site-js` (Node.js) and `c64rs-site-browser` (headless Chrome).
+- [ ] **D7 Shipping.** The installer's `doc/` becomes the site; `c64-rs/README.md` points to it; the release case
+  checks it.
 
 ## Input check against SPEC §1 (2026-11-30)
 

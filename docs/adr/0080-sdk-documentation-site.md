@@ -1,0 +1,120 @@
+# ADR 0080: the SDK's documentation becomes one rendered site, in English and German, with pictures, animations, diagrams and pages to try things out
+
+Status: accepted, 2026-12-19. Owner: "We need to rework all of the documentation. It needs to be very clear on how
+things work. Those should be rendered. The documentation needs to be extraordinarily good, so that it is clear on how not
+only to use the examples, but each and every function, or constant or whatever. Add Graphics, be creative and make it the
+best out there." Asked about the details, the owner chose:
+- **scope:** the SDK only (`c64-rs`, `cargo-c64`, the effect articles); VICEBOOT's own docs stay as they are;
+- **format:** our own site generator;
+- **languages:** English and German;
+- **graphics:** screenshots from VICE, animated pictures, diagrams, and interactive pages.
+
+## What there is today
+
+- rustdoc for 16 crates: 1,076 API entries, each with a sample (`c64rs-doc-samples`), 896 code blocks that compile
+  (`c64rs-doc-snippets`).
+- A guide of 572 lines (`c64-rs/README.md`), and 15 effect articles (`docs/effects/`).
+- Not one picture or diagram in any of them. Only rustdoc is rendered; the guide and the articles are Markdown files.
+- Everything is in English only.
+
+## Decision
+
+### One site, made by `xtask`
+
+`cargo xtask c64 --site` writes `out/c64/site/`, a static HTML site with an `en/` and a `de/` half. Every page links to
+its twin in the other language. It contains:
+- the guide, the tutorials and the explanations of the machine;
+- the effect articles;
+- the API reference of every crate;
+- the examples with their pictures;
+- the pages to try things out.
+
+The site works offline from the installed folder (`file://`): no CDN, no fonts or scripts from the net, and the search
+index is a script file, not a `fetch`. It uses no fonts made from the C64's character ROM, which is Commodore's.
+
+The generator lives in `xtask/src/site/` and has these parts:
+- **Markdown:** a renderer of our own for the subset these docs use. That subset is written down in the generator and
+  checked: anything else is an error, not a guess.
+- **Highlighting:** Rust and 6502 assembly.
+- **API pages:** made from rustdoc's JSON (`c64rs-docjson` already makes it). That includes the intra-doc links, the
+  signatures, the methods and the trait implementations. The format version is pinned, and checked against what
+  rustdoc writes.
+- **Navigation and search:** each page in its place in the navigation, a full-text search in both languages, and
+  "see also" links.
+
+No new outside tool. The tests use the Node.js and the Chrome that are installed on this PC.
+
+### Where the text comes from
+
+- **English API text:** the doc comments in the code, as now. rustdoc and the editors keep working, and there is one
+  place to change.
+- **German API text:** `docs/sdk/de/api/<crate>.md`, one section per API entry, keyed by its path. Each section carries a
+  fingerprint of the English text it translates. A missing section, or one whose English has changed since, fails the
+  test. So an English change needs its German in the same commit.
+- **Guide, explanations and articles:** `docs/sdk/en/**.md` and `docs/sdk/de/**.md`, with the same file names. The effect
+  articles move there from `docs/effects/`.
+- **German style:** "Sie", as in `README.de.md`. Terms of the C64 scene stay as German users know them (Sprite,
+  Rasterzeile, Bad Line), and each is explained at its first use.
+
+### Graphics
+
+1. **Screenshots** come from our x64sc, taken by the pipeline that already pictures the examples:
+   - every example;
+   - doc samples that draw something. Those are marked as pictures, built as whole programs, run, and pictured.
+   The pictures are stored in `docs/sdk/pictures/` and compared on every run, like the examples' pictures. So a picture
+   in the docs always shows what the code does today.
+2. **Animations** are APNG (the `png` crate xtask already uses writes them), recorded from x64sc picture by picture.
+   They show:
+   - the effects: scrollers, raster bars, FLD, sprites;
+   - what moves in an example.
+   An addendum will say how the pictures are taken.
+3. **Diagrams** are SVG.
+   - Where the SDK has the data, xtask generates them from it, so that they can't drift from the code:
+     - memory maps from `c64-mem`'s regions;
+     - the bits of a register from its type;
+     - a raster line's cycles from the machine's constants.
+   - Diagrams that can't be generated are drawn by hand in `docs/sdk/diagrams/`.
+4. **Pages to try things out** are plain JavaScript, without libraries:
+   - the 16 colours;
+   - a sprite editor and a character editor, both of which give the Rust code;
+   - a register explorer: click the bits, see the value and the SDK call;
+   - a raster time calculator with bad lines and sprites;
+   - the SID's envelope.
+   Their logic is in modules that Node.js tests. Each page is loaded in headless Chrome and must show no errors.
+
+### Each API entry answers the same questions
+
+What it does, and when to use it. How it works, in words for someone new to the C64, with a diagram or picture where one
+helps. What it costs where that matters (cycles, bytes, memory it takes). When it panics. A sample. "See also". The test
+`c64rs-doc-samples` keeps asking for the sample; the site's test checks that every entry has a page in both languages.
+
+### Tests
+
+- `c64rs-site` checks:
+  - the site builds;
+  - every link and anchor resolves;
+  - every API entry has an English page and a German one that is up to date;
+  - every picture exists;
+  - nothing is loaded from outside.
+- `c64rs-site-js`: the logic of the interactive pages, with Node.js.
+- `c64rs-site-browser`: every page in headless Chrome, without errors in its console.
+- The doc pictures and animations are compared like the examples' pictures.
+
+### Shipping
+
+The SDK installer's `doc/` becomes the site. `c64-rs/README.md` keeps the first program and points to the site.
+
+## Alternatives
+
+- **mdBook for the guide, rustdoc for the API:** an outside tool that needs the owner's approval to download and run.
+  rustdoc can't make a German API, and the two would look like two sites.
+- **rustdoc only:** the guide as crate-level pages. No German, little freedom in layout, no interactive pages.
+- **German in the doc comments, next to the English:** doubles every comment in the editor, and rustdoc would show both.
+- **GIF instead of APNG:** needs a new crate; APNG has full colour and shows in every current browser.
+
+## Consequences
+
+- A lot of writing: 1,076 API entries reviewed in English and translated, the guide rewritten, 15 articles translated.
+  It is done in phases (PROGRESS.md, "SDK documentation"), and each phase ends with its tests passing.
+- Changing an English doc comment now also means changing its German section; the test says which.
+- The SDK installer grows by the site's pictures and animations; `release-sdk-*` shows the size.

@@ -606,6 +606,12 @@ real C64 yet.
 - **`i16` arithmetic in a loop with more than about ten live bytes goes to the soft stack and is slow**: a circle's loop
   took 2700 cycles per step, with `u8` in a function of its own half of the whole time. Look at the type of each
   variable before you think about assembly. *Measured* (ADR 0050).
+- **An address that counts on past `$FFFF` wraps to `$0000`, and with overflow checks a subtraction then stops the
+  program before the check that would explain it.** Memory under the KERNAL ends at `$FFFA`: `fx::SineScroller`'s
+  `letter.at - self.end` overflowed when a letter's code ran past `$FFFF`, so the user saw "attempt to subtract with
+  overflow" instead of "the work area is too small". Compare addresses before subtracting (`a >= b && a - b <= free`), or
+  use `wrapping_sub` and check the order. Every area that may reach `$FFFF` needs this. *Happened* (the ClockCycleIDE
+  session, 43 different letters; test `fx_sine_full_fail`, which also failed without the fix).
 - **A CIA timer read as 16 bits wraps at 65,536 cycles**: a measured 39,000 were 104,000. Chain timer A and B for anything longer
   than three pictures. *Happened* (S6b).
 - **llvm-mos assembles addressing modes the 6502 doesn't have**: `sty abs,x` became `$8B`, an illegal opcode, without a

@@ -34,8 +34,8 @@ Was heute funktioniert:
 - Netzwerk über Ethernet (Intel, Realtek, virtio, USB-Adapter mit CDC ECM): WiC64, RS232 über
   TCP, VICEs Fern-Monitor.
   Der Binär-Monitor ist von Anfang an **an**, damit `cargo c64 run --target` die Maschine erreicht.
-  Er hat kein Passwort: Jeder in deinem Netzwerk kann den C64 verändern und Dateien auf den Stick
-  schreiben. In einem Netzwerk, dem du nicht traust, schalte ihn unter F12 → Network → *Binary
+  Er hat kein Passwort: Jeder in Ihrem Netzwerk kann den C64 verändern und Dateien auf den Stick
+  schreiben. In einem Netzwerk, dem Sie nicht trauen, schalten Sie ihn unter F12 → Network → *Binary
   monitor* aus (die Einstellung bleibt).
 
 ![Das Einstellungsmenü auf F12](docs/images/settings-menu.png)
