@@ -66,3 +66,51 @@ How:
   their own data. Rejected by the owner's choice.
 - **The driver under the KERNAL ROM or in the GeoRAM window.** Under the ROM it must switch the ROM off for every
   byte (and BASIC programs may use that RAM); the window doesn't exist on an REU. Kept as a later option for GeoRAM.
+
+## Addendum 1 (2026-12-20): R1 as built, `expansion::RamDisk`
+
+**As built** (`c64-expansion/src/ramdisk.rs`, module `expansion::ramdisk`):
+- `RamDisk::open(&mut Expansion)` (the claim `ramdisk`, or a new one in all that is free), `RamDisk::on(region)` (any
+  region; formats it if it holds no RAM disk of this size), `format`, `free_blocks`, `directory()`.
+- Files: `create` (SEQ), `open_file` (read, and write from the start), `append`; a `File` has `read`, `write`, `seek`,
+  `position`, `len`, `close`. Whole files: `save`/`replace` (PRG with the address in front, as BASIC's SAVE), `load`
+  (to its own address) and `load_to` (elsewhere), `delete`, `rename`.
+- Drives: `copy_from_drive(drive, name)` and `copy_to_drive(name, drive)`, with name and type.
+- Errors: `c64-kernal`'s `disk::Error` (`NotFound`, `FileExists`, `DiskFull`, `Unfinished`, `BadName`, `TooBig`,
+  `WrongType`, and the drive's own when copying); so c64-expansion depends on c64-kernal now (no cycle: c64-kernal
+  depends only on c64-mem and c64-sys).
+
+**The format as built**, a little more exact than above:
+- Block 0: `C64RSRD\x01`, blocks (2 bytes), free blocks (2), where to look for a free block (2), the directory's first
+  block (2), the disk's name (16, `$A0` after it).
+- The table from block 1: 2 bytes a block, 0 free, `$FFFF` the end of a chain, otherwise the next block. Block 0, the
+  table and the directory's first block are marked used when it is formatted.
+- Directory entries of 32 bytes: type (`$81` SEQ, `$82` PRG, `$83` USR; bit 7 clear while the file is written),
+  first block (2; 0 for an empty file), length (3), from byte 16 the name in PETSCII.
+- A disk has at most 65,535 blocks: the catalogue keeps page 0 of a 16 MB REU, so `$FFFF` is never a block.
+
+**Decisions inside it.**
+- **No REL files in R1.** Nothing in the SDK API needs them; `copy_from_drive` refuses one with `WrongType`. R2 decides
+  whether the KERNAL drive gets them.
+- **A file is unfinished while it is written**, as on a 1541, and `open_file` refuses one (`Unfinished`). Unlike on a
+  1541, deleting such a file is safe (its blocks are linked before they are used), so `delete` allows it.
+- **A finished file's chain has exactly the blocks its length needs**; writing relies on it (the last block's link
+  isn't read).
+- **`copy_from_drive` reads the drive's directory first** for the file's type and to refuse a `*` file: 302 bytes took
+  4.1 s from a 1541, longer than a `file::load` would. Opening with `,P,R`, then `,S,R` would save the directory for
+  PRG files but couldn't see an unfinished file. Kept simple and safe.
+
+**Measured** (screen off): with an REU, saving 8,000 bytes 273,800 cycles, loading 95,800; a GeoRAM 577,300 and
+245,600; a 1541 needs about 49 and 22 seconds. A first version needed 346,400 to save: nine accesses to the expansion
+for each new block, each 700 to 1,500 cycles before a byte moves. The count and the hint of free blocks side by side
+(read and written together) and the end of a chain known without reading it made it six.
+
+**Size: too big, open.** A program using the RAM disk gets 9.7 to 13.7 KB of its code (`ramdisk_reu_files`,
+`kernal_disk_ramdisk_reu`): 32-bit arithmetic and the 32-byte `File` moved through the soft stack. Its tests had to be
+spread over five programs. R2 needs the same format in hand-written 6502 for the KERNAL driver; the plan is to share
+that core with the SDK's API and measure both again.
+
+**Tests:** `ramdisk_reu` (empty, programs), `ramdisk_reu_files` (files, names, many, full, unfinished),
+`ramdisk_georam` (files, speed), `ramdisk_reu16m` (65,535 blocks: files in blocks above 60,000, a search for a free
+block that goes round to find none; speed), `kernal_disk_ramdisk_reu` (with 1541s: a PRG and a SEQ file there and back,
+the errors NotFound, NoDrive, BadName, DiskFull, WriteProtected, FileExists).

@@ -1012,6 +1012,23 @@ real C64 yet.
 - **Code that only an opt-in call reaches costs the others nothing**: the UIs copy through a function pointer that only
   `use_expansion` sets; fat LTO sees that no other store exists and folds it away. Programs without an expansion kept
   their sizes to the byte. *Measured* (U1: `terminal`, `terminal_wide`, `shop_terminal`).
+- **Count the accesses, not the bytes**: each access to the expansion costs 700 to 1,500 cycles before its first byte
+  moves (mostly Rust), so small reads and writes of a table dominate. The RAM disk's first version made nine for each
+  new block of a file and saved 8,000 bytes in 346,400 cycles with an REU; two fields of its header read and written
+  together, and a link that must be the end left unread, made it six and 273,800. *Measured* (R1, `ramdisk_reu16m`;
+  GeoRAM 717,100 → 577,300).
+- **Rust with 32-bit places and a 32-byte struct is big on the 6502**: the RAM disk's code is 9.7 to 13.7 KB in a
+  program; `RamDisk::load`, three calls and a check, is 469 instructions, 102 of them `lda` and 95 `sta`: the 32-byte
+  `File` and its `u32` fields moved through the soft stack. Keeping four small helpers with `u32` arithmetic out of line
+  (`#[inline(never)]`) saved only a tenth (`File::copy` 2,342 → 2,067 bytes). One test of it was 3 to 5 KB: its tests
+  needed five programs. *Measured* (R1, `llvm-nm -S`, `llvm-objdump`).
+- **New code in a crate can change the code of functions that don't call it**: with the RAM disk in c64-expansion,
+  `Expansion::claim` (source unchanged, same calls) became 118 bytes bigger: the disassemblies differ only in which
+  zero-page registers hold what and in a few more values kept on the soft stack. Compare sizes of programs that don't
+  use a new feature too, with `llvm-nm -S` and the hashes cut off. *Measured* (R1, `ui_reu_records_term`).
+- **A linker overflow leaves no ELF**, even with `-Wl,--noinhibit-exec` (rustc drops the output when the linker
+  fails): to see what is big, build a smaller program with one test and read its symbols (`llvm-nm -S --size-sort`).
+  *Tried* (R1).
 
 ## The screen
 

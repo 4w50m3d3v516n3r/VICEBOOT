@@ -19,6 +19,7 @@
 //! | copy memory in and out | [`Region::stash`], [`Region::fetch`], [`Region::swap`] |
 //! | put Rust data there and get it back | [`Region::write`], [`Region::read`] |
 //! | keep many values of one type there, by number: rows of a list, a table | [`Records`] |
+//! | a RAM disk: files with names, load and save, copied to and from disk drives | [`RamDisk`], [`ramdisk`] |
 //! | switch parts of the expansion into a window of the C64's memory | [`Banks`] |
 //! | use a GeoRAM's page directly | [`Region::window`] |
 //! | program the chips yourself | [`reu`], [`georam`] |
@@ -56,10 +57,12 @@ mod catalog;
 mod find;
 pub mod georam;
 mod records;
+pub mod ramdisk;
 mod region;
 pub mod reu;
 
 pub use banks::Banks;
+pub use ramdisk::RamDisk;
 pub use records::Records;
 pub use region::Region;
 

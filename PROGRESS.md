@@ -1270,7 +1270,18 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   - [x] `expansion::Records<T>` (by number; starts empty in each program, for soundness) and `browse_records` on the
     desk, the terminal and `ui::Screen`; the database's lists unchanged (a few bytes smaller); tests `records` in
     `expansion_reu`/`_georam`, `ui_reu_records_desk`, `ui_reu_records_term`.
-- [ ] **R1 `RamDisk`**: the format, the file API, load/save, copying to and from drives.
+- [x] **R1 `RamDisk`** (ADR 0083 addendum 1): `expansion::RamDisk` and `expansion::ramdisk::{File, Entry, FileType,
+  Directory}`:
+  - the format (links in a table, 256 data bytes a block, entries of 32 bytes), `open`/`on`/`format`, files to read,
+    write, seek and append, `save`/`replace`/`load`/`load_to`, `delete`, `rename`, `directory`, `free_blocks`;
+  - `copy_from_drive`/`copy_to_drive` with name and type, tested with 1541s (302 bytes: 4.1 s and 4.4 s);
+  - measured with an REU: 8,000 bytes saved in 273,800 cycles, loaded in 95,800; GeoRAM 577,300 and 245,600;
+  - tests `ramdisk_reu`, `ramdisk_reu_files`, `ramdisk_georam`, `ramdisk_reu16m`, `kernal_disk_ramdisk_reu`;
+  - **open: too big**, 9.7 to 13.7 KB in a program that uses it; the core is to become 6502 assembly in R2, shared with
+    the KERNAL driver. No REL files yet;
+  - programs without the RAM disk: shop, shop_terminal, terminal unchanged; but `Expansion::claim` became 118 bytes
+    bigger with no change in its source (`ui_reu_records_term` 41,636 → 41,754): other registers, more values on the
+    soft stack (disassembly compared). Not chased yet.
 - [ ] **R2 The KERNAL drive**: a resident driver; tested with BASIC's LOAD, SAVE, OPEN, `$`, channel 15.
 - [ ] **R3 `c64-data` on the RAM disk.**
 - [ ] **O1 Code overlays**: `#[c64::overlay(n)]`, `cargo c64 build`, `overlay!`.

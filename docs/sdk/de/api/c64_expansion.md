@@ -1,4 +1,4 @@
-<!-- entry: c64_expansion en:64ff249b859b872e -->
+<!-- entry: c64_expansion en:940229fc6c7da537 -->
 Mehr Speicher für den C64: eine REU oder eine GeoRAM, gefunden, über Namen geteilt und eingeblendet.
 
 **Neu beim C64?** Ein C64 hat 64 KB, mehr nicht, und Ihr Programm, seine Daten und der Bildschirm teilen sie sich.
@@ -89,6 +89,7 @@ fn draw(n: u8, found: &expansion::Expansion) {
 | Speicher hinein- und herauskopieren | [`Region::stash`], [`Region::fetch`], [`Region::swap`] |
 | Rust-Daten dort ablegen und zurückholen | [`Region::write`], [`Region::read`] |
 | viele Werte eines Typs dort aufbewahren, über ihre Nummer: Zeilen einer Liste, eine Tabelle | [`Records`] |
+| eine RAM-Disk: Dateien mit Namen, Laden und Speichern, kopiert von und zu Diskettenlaufwerken | [`RamDisk`], [`ramdisk`] |
 | Teile der Erweiterung in ein Fenster im Speicher des C64 einblenden | [`Banks`] |
 | die Seite einer GeoRAM direkt benutzen | [`Region::window`] |
 | die Chips selbst programmieren | [`reu`], [`georam`] |
@@ -755,6 +756,499 @@ c64::expansion::georam::PAGE.write(63); // the last page of the block
 ```ignore
 let first = unsafe { core::ptr::read_volatile(c64::expansion::georam::WINDOW as *const u8) };
 ```
+
+<!-- entry: c64_expansion::ramdisk en:d5fd1eec90bc2c08 -->
+Eine RAM-Disk in der Erweiterung: Dateien mit Namen wie auf einer Diskette, zweihundertmal so schnell (ADR 0083).
+
+**Neu beim C64?** Ein Diskettenlaufwerk ist langsam: Eine 1541 liest etwa 400 Bytes in der Sekunde. Eine REU oder ein
+GeoRAM fasst so viel wie ein Stapel Disketten, und nichts davon geht verloren, wenn ein Programm endet oder der C64
+zurückgesetzt wird; nur Ausschalten löscht es. Eine RAM-Disk nutzt diesen Speicher so, wie Programme schon eine Diskette
+nutzen: Dateien mit Namen, ein Inhaltsverzeichnis, Laden und Speichern. Kopieren Sie Ihre Arbeit auf eine echte Diskette
+([`RamDisk::copy_to_drive`]), bevor der Strom weg ist.
+
+```ignore
+let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.save("picture", 0x2000, 8000)?;
+ram.load("picture")?;
+# Ok::<(), disk::Error>(())
+```
+
+# Was Sie wo finden {#where-to-find-what}
+
+| Sie möchten | Schauen Sie hier |
+|---|---|
+| die RAM-Disk, neu angelegt, wenn es keine gibt | [`RamDisk::open`], [`RamDisk::on`] |
+| Speicher speichern und laden, wie mit LOAD und SAVE | [`RamDisk::save`], [`RamDisk::load`], [`RamDisk::load_to`] |
+| eine Datei Stück für Stück lesen und schreiben, an jeder Stelle | [`File`] ([`RamDisk::create`], [`RamDisk::open_file`]) |
+| sehen, was darauf ist | [`RamDisk::directory`], [`RamDisk::free_blocks`] |
+| löschen und umbenennen | [`RamDisk::delete`], [`RamDisk::rename`] |
+| Dateien von einem Diskettenlaufwerk und auf eines kopieren | [`RamDisk::copy_from_drive`], [`RamDisk::copy_to_drive`] |
+
+# Wie sie gespeichert ist {#how-it-is-stored}
+
+In Blöcken von 256 Bytes, alle für Daten: Anders als eine 1541, die den Verweis auf den nächsten Block einer Datei im
+Block selbst aufbewahrt (und darum 254 Datenbytes in jedem hat), stehen die Verweise in einer eigenen Tabelle.
+
+- **Block 0:** `C64RSRD` und die Version, 1; die Zahl der Blöcke, wie viele frei sind, wo nach einem freien zu suchen
+  ist, der erste Block des Inhaltsverzeichnisses; der Name der Disk.
+- **Ab Block 1 die Tabelle**, 2 Bytes für jeden Block: der nächste Block der Datei, 0, wenn der Block frei ist, `$FFFF`
+  nach dem letzten. 512 Blöcke für eine Disk von 16 MB.
+- **Das Inhaltsverzeichnis**, eine Kette von Blöcken wie die einer Datei, mit 8 Einträgen von 32 Bytes in jedem: der Typ
+  (wie im Inhaltsverzeichnis einer 1541: `$81` SEQ, `$82` PRG, `$83` USR, Bit 7 gelöscht, solange sie geschrieben
+  wird), der erste Block, die Länge in Bytes (3 Bytes) und ab Byte 16 der Name, 16 Zeichen in PETSCII, danach `$A0`.
+
+Namen folgen den Regeln von [`disk`](c64_kernal::disk#file-names) im KERNAL: bis zu 16 Zeichen, kleine und große
+Buchstaben gelten gleich, `*` am Ende eines Namens zum Lesen steht für den Rest.
+
+<!-- entry: c64_expansion::ramdisk::Directory en:4a0d8e0bbe49a9ac -->
+Die Dateien einer RAM-Disk, eine nach der anderen: das, was [`RamDisk::directory`] liefert.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let files = ram.directory().count();
+```
+
+<!-- entry: c64_expansion::ramdisk::Entry en:1b1b9bd3838000c2 -->
+Eine Datei im Inhaltsverzeichnis einer RAM-Disk: das, was [`RamDisk::directory`] liefert.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+for entry in ram.directory() {
+    println!("{:16} {:?} {}", entry.name(), entry.file_type(), entry.len());
+}
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::Entry::file_type en:7c21f3a046e7d54e -->
+Ihr Typ: SEQ, PRG oder USR.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let texts = ram.directory().filter(|e| e.file_type() == expansion::ramdisk::FileType::Seq).count();
+```
+
+<!-- entry: c64_expansion::ramdisk::Entry::is_empty en:661a9758a0f508c6 -->
+Ob sie keine Bytes hat.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let empty = ram.directory().filter(|e| e.is_empty()).count();
+```
+
+<!-- entry: c64_expansion::ramdisk::Entry::is_finished en:8bae37f8700d9506 -->
+Ob sie fertig ist: `false`, während ein [`File`] sie schreibt, und wenn das Programm anhielt, bevor sie geschlossen war
+(eine 1541 zeigt dann ein `*`). [`RamDisk::delete`] entfernt eine solche Datei.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+for e in ram.directory().filter(|e| !e.is_finished()) {
+    println!("{} was never finished", e.name());
+}
+```
+
+<!-- entry: c64_expansion::ramdisk::Entry::len en:1d05f2db49e5475f -->
+Wie viele Bytes sie hat: bei einer PRG-Datei die zwei ihrer Adresse mitgezählt.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let bytes: u32 = ram.directory().map(|e| e.len()).sum();
+```
+
+<!-- entry: c64_expansion::ramdisk::Entry::name en:9c92a6ca9226823d -->
+Der Name der Datei, wie er gegeben wurde (kleine Buchstaben für die Buchstaben, die ein C64 als große zeigt).
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let names_with_a = ram.directory().filter(|e| e.name().starts_with('a')).count();
+```
+
+<!-- entry: c64_expansion::ramdisk::File en:c1d19bd0ca1f3cfc -->
+Eine Datei auf der RAM-Disk, offen zum Lesen und Schreiben Stück für Stück, an jeder Stelle: [`RamDisk::create`],
+[`RamDisk::open_file`], [`RamDisk::append`].
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut log = ram.create("log").expect("a new file");
+log.write(b"started")?;
+log.close();
+# Ok::<(), disk::Error>(())
+```
+
+Solange eine Datei geschrieben wird, zeigt das Inhaltsverzeichnis sie als unfertig, wie eine 1541 mit einem `*`;
+[`close`](File::close) (oder das Ende der Variablen) macht sie fertig. Öffnen Sie jede Datei nur einmal zur Zeit: Zwei
+`File`s, die dieselbe Datei schreiben, wissen nichts voneinander.
+
+<!-- entry: c64_expansion::ramdisk::File::close en:ff090f82368ca288 -->
+Macht die Datei fertig: Ihre Länge kommt ins Inhaltsverzeichnis, und das Inhaltsverzeichnis zeigt sie als fertig. Das
+Ende der Variablen tut dasselbe; dies sagt es dort, wo man es sieht.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut f = ram.create("numbers").expect("a new file");
+f.write(&[1, 2, 3])?;
+f.close();
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::File::is_empty en:db96ee3177f10a48 -->
+Ob die Datei keine Bytes hat.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+assert!(ram.create("new").expect("a new file").is_empty());
+```
+
+<!-- entry: c64_expansion::ramdisk::File::len en:9e71661ff72b7ac4 -->
+Wie viele Bytes die Datei hat.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let f = ram.open_file("notes")?;
+println!("{} bytes", f.len());
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::File::position en:c69d44910b3ede69 -->
+Wo die Datei gerade steht: die Stelle des nächsten Bytes, das gelesen oder geschrieben wird.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut f = ram.open_file("notes")?;
+let mut b = [0u8; 10];
+f.read(&mut b)?;
+assert_eq!(f.position(), 10);
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::File::read en:11cd4d456b63a688 -->
+Liest die nächsten Bytes nach `buffer` und gibt ihre Zahl zurück: so viele, wie hineinpassen, weniger am Ende der Datei,
+0 danach.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut f = ram.open_file("notes")?;
+let mut buffer = [0u8; 64];
+while f.read(&mut buffer)? > 0 {}
+# Ok::<(), disk::Error>(())
+```
+
+64 Bytes dauern 2.800 Takte mit einer REU, 4.400 mit einem GeoRAM; jeder neue Block der Datei 1.100 oder 1.900 mehr
+(siehe [`RamDisk`]). Ein `Err` kommt nur von einer beschädigten Disk ([`Error::ReadError`]).
+
+<!-- entry: c64_expansion::ramdisk::File::seek en:1fdd95eeccb0570e -->
+Geht zu Byte `at` der Datei, für das nächste [`read`](File::read) oder [`write`](File::write); an ihr Ende, wenn `at`
+dahinter liegt.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut scores = ram.open_file("scores")?;
+scores.seek(10 * 4);
+scores.write(&9000u32.to_le_bytes())?;
+# Ok::<(), disk::Error>(())
+```
+
+Zurück oder um mehr als einen Block vorwärts folgt es den Blöcken der Datei von ihrem ersten an (oder von dort, wo sie
+steht): 1.100 Takte für jeden mit einer REU, 1.900 mit einem GeoRAM.
+
+<!-- entry: c64_expansion::ramdisk::File::write en:7fb7c08b26dcd442 -->
+Schreibt `data` dort, wo die Datei gerade steht (siehe [`seek`](File::seek)): über das, was dort ist, und weiter an ihrem
+Ende.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut f = ram.create("numbers").expect("a new file");
+f.write(&[1, 2, 3])?;
+# Ok::<(), disk::Error>(())
+```
+
+[`Error::DiskFull`], wenn kein Block dafür frei ist; was passte, ist geschrieben, und die Datei bleibt benutzbar. So
+schnell wie [`read`](File::read).
+
+<!-- entry: c64_expansion::ramdisk::FileType en:d6e6d771d52777f0 -->
+Der Typ einer Datei, wie ihn das Inhaltsverzeichnis einer 1541 zeigt.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+use expansion::ramdisk::FileType;
+for e in ram.directory() {
+    let kind = match e.file_type() {
+        FileType::Seq => "SEQ",
+        FileType::Prg => "PRG",
+        FileType::Usr => "USR",
+    };
+    println!("{:16} {kind}", e.name());
+}
+```
+
+<!-- entry: c64_expansion::ramdisk::FileType::Prg en:c632cbda4bce96cf -->
+Ein Programm, oder Daten mit der Adresse, an die sie gehören, in ihren ersten zwei Bytes: das, was [`RamDisk::save`]
+anlegt.
+
+<!-- entry: c64_expansion::ramdisk::FileType::Seq en:d2891e94bc34d171 -->
+Daten, ein Byte nach dem anderen: das, was [`RamDisk::create`] anlegt.
+
+<!-- entry: c64_expansion::ramdisk::FileType::Usr en:8aac76ca3be646e1 -->
+Ein Typ, den Programme für ihre eigenen Dateien verwenden.
+
+<!-- entry: c64_expansion::ramdisk::RamDisk en:06c280224f5a53aa -->
+Eine RAM-Disk in einer Region der Erweiterung: das, was [`RamDisk::open`] liefert.
+
+```ignore
+let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+println!("{} blocks free", ram.free_blocks());
+```
+
+Wie eine [`Region`] ist sie nur eine Beschreibung: Kopien davon sind dieselbe Disk. Alles, was zählt, steht in der
+Erweiterung, und darum ist es für das nächste Programm noch da.
+
+**Wie schnell** (gemessen bei ausgeschaltetem Bild in den Testprogrammen `ramdisk_reu16m` und `ramdisk_georam`):
+
+| | REU | GeoRAM | eine 1541 zum Vergleich |
+|---|---|---|---|
+| 8.000 Bytes speichern | 273.800 Takte (0,28 s) | 577.300 (0,59 s) | etwa 49 s |
+| 8.000 Bytes laden | 95.800 Takte (0,10 s) | 245.600 (0,25 s) | etwa 22 s |
+| 64 Bytes einer Datei lesen | 2.800 Takte | 4.400 | |
+| jeder Eintrag des Inhaltsverzeichnisses, in dem ein Name gesucht wird | 1.700 Takte | 2.900 | |
+
+Das meiste davon ist nicht das Kopieren, sondern die Schritte darum herum: Jeder Zugriff auf die Erweiterung kostet 700
+bis 1.500 Takte, bevor das erste Byte sich bewegt ([wie lange es dauert](Region#how-long-it-takes)), und ein neuer Block
+braucht sechs davon.
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::append en:3d369353395625d6 -->
+Öffnet eine Datei, um an ihrem Ende mehr zu schreiben. Was dort steht, bleibt. Fehler wie bei
+[`open_file`](RamDisk::open_file).
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut log = ram.append("log")?;
+log.write(b"one more line\r")?;
+log.close();
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::copy_from_drive en:c31ebe015911f5c0 -->
+Kopiert eine Datei von einem Diskettenlaufwerk (8 bis 30) auf die RAM-Disk, mit ihrem Namen und Typ. Von dort lädt sie
+zweihundertmal so schnell.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.copy_from_drive(8, "level 1")?;
+# Ok::<(), disk::Error>(())
+```
+
+Die Fehler des Laufwerks wie bei [`file::load`](c64_kernal::file::load); [`Error::FileExists`], wenn die RAM-Disk eine
+Datei mit diesem Namen hat, [`Error::Unfinished`] für eine mit `*` auf dem Laufwerk, [`Error::WrongType`] für eine
+REL-Datei. Geht mittendrin etwas schief, behält die RAM-Disk nichts davon. Das gewählte Laufwerk
+([`disk::select`]) bleibt, wie es war.
+
+Es liest zuerst das Inhaltsverzeichnis des Laufwerks, für den Typ der Datei, dann die Datei: 302 Bytes dauerten von
+einer 1541 4,1 Sekunden (gemessen in `kernal_disk_ramdisk_reu`), danach etwa 365 Bytes in der Sekunde, wie
+[`file::load`](c64_kernal::file::load).
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::copy_to_drive en:0a98209ef5c13092 -->
+Kopiert eine Datei der RAM-Disk auf eine Diskette in einem Laufwerk (8 bis 30), mit ihrem Namen und Typ: damit sie noch
+da ist, wenn der C64 ausgeschaltet wird.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.copy_to_drive("level 1", 8)?;
+# Ok::<(), disk::Error>(())
+```
+
+[`Error::NotFound`], wenn die RAM-Disk keine solche Datei hat; [`Error::DiskFull`], bevor etwas geschrieben ist, wenn
+die Diskette keinen Platz dafür hat; die Fehler des Laufwerks wie bei [`file::save`](c64_kernal::file::save)
+([`Error::FileExists`], [`Error::WriteProtected`], ...). Es fragt das Laufwerk, wie viele Blöcke frei sind, dann
+schreibt es: 302 Bytes dauerten zu einer 1541 4,4 Sekunden (gemessen in `kernal_disk_ramdisk_reu`);
+[`file::save`](c64_kernal::file::save) schreibt 1.000 in 6,1.
+
+Eine 1541 kann eine Datei von 0 oder 1 Byte nicht so behalten, wie sie ist: Eine leere gibt sie mit einem RETURN darin
+zurück, eine mit einem einzigen Byte mit vieren.
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::create en:d1046f8783804b98 -->
+Legt eine neue Datei vom Typ SEQ zum Schreiben an. [`Error::FileExists`], wenn es eine mit diesem Namen gibt,
+[`Error::BadName`] für einen Namen, der nicht erlaubt ist (hier kein `*`), [`Error::DiskFull`], wenn das
+Inhaltsverzeichnis einen neuen Block braucht und keiner frei ist.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut notes = ram.create("notes").expect("a new file");
+notes.write(b"Buy milk")?;
+notes.close();
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::delete en:ecb36717fbbb71c1 -->
+Löscht eine Datei und gibt ihre Blöcke frei: auch eine, die nie fertig wurde. [`Error::NotFound`], wenn es keine gibt;
+ein Name, eine Datei (kein `*`).
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.delete("old notes")?;
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::directory en:7aa84f24751eccac -->
+Die Dateien auf der Disk, in der Reihenfolge des Inhaltsverzeichnisses.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+for entry in ram.directory() {
+    println!("{:16} {} bytes", entry.name(), entry.len());
+}
+```
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::format en:86f0b09392a7a173 -->
+Leert die Disk: Alle Dateien sind verloren.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.format();
+assert_eq!(ram.directory().count(), 0);
+```
+
+Es schreibt den Kopf, die Tabelle und einen leeren Block für das Inhaltsverzeichnis: 142.000 Takte für 16 MB mit einer
+REU, eine Siebtelsekunde (gemessen in `ramdisk_reu16m`).
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::free_blocks en:ddb1191ffd10e8b4 -->
+Wie viele Blöcke von 256 Bytes frei sind.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+if ram.free_blocks() < 32 {
+    println!("Less than 8 KB left");
+}
+```
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::load en:0b4c9960890b6f7b -->
+Lädt eine Datei vom Typ PRG an die Adresse in ihren ersten zwei Bytes, wie es `LOAD "name",8,1` tut, und gibt diese
+Adresse und die Zahl der Bytes zurück. Es schreibt ins RAM, auch unter BASIC, dem KERNAL und den Chips.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let (address, len) = ram.load("screen")?;
+# Ok::<(), disk::Error>(())
+```
+
+[`Error::NotFound`]; [`Error::TooBig`], wenn sie über `$FFFF` hinauslaufen würde; [`Error::WrongType`] für eine Datei,
+die kürzer als eine Adresse ist. Panik, wenn sie im Programm selbst, seinem Stack oder den ersten 512 Bytes des Speichers
+landen würde (wie [`Region::fetch`]).
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::load_to en:74e072d222007706 -->
+Lädt eine Datei vom Typ PRG nach `address`, welche Adresse sie selbst auch hat, wie es `LOAD "name",8` für Programme tut,
+und gibt die Zahl der Bytes zurück. Fehler und Panik wie bei [`load`](RamDisk::load).
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let buffer = mem::claim(1000);
+let len = ram.load_to("screen", buffer.region().start)?;
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::on en:26b7a4b970466681 -->
+Eine RAM-Disk in einer beliebigen Region: die, die dort ist, oder eine neue, leere, wenn die Region keine dieser Größe
+enthält.
+
+```ignore
+let mut found = expansion::find().expect("an expansion");
+let small = expansion::RamDisk::on(found.claim("scratch", 64 * 1024)?);
+# Ok::<(), expansion::Error>(())
+```
+
+Panik, wenn die Region weniger als 4 Blöcke (1 KB) hat: den Kopf, die Tabelle, das Inhaltsverzeichnis und einen für
+Daten.
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::open en:165e482cc0959e1e -->
+Die RAM-Disk dieser Erweiterung: der Teil, der mit dem Namen `ramdisk` beansprucht ist, oder, wenn es noch keinen gibt,
+eine neue in allem, was frei ist.
+
+```ignore
+let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found)?;
+println!("{} blocks free", ram.free_blocks());
+# Ok::<(), expansion::Error>(())
+```
+
+Für eine kleinere Disk beanspruchen Sie vorher selbst einen kleineren Teil: `found.claim("ramdisk", 256 * 1024)`. Fehler
+wie bei [`Expansion::claim`]; [`Error::Full`](crate::Error::Full) auch, wenn weniger als 1 KB frei ist.
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::open_file en:52f06ea3f639c6ec -->
+Öffnet eine Datei zum Lesen, und zum Hineinschreiben, wenn Sie wollen: ab ihrem Anfang, auch über das, was dort steht.
+[`Error::NotFound`], wenn es keine gibt; `*` am Ende des Namens steht für den Rest. [`Error::Unfinished`] für eine Datei,
+die gerade geschrieben wird oder nie fertig wurde (das Programm hielt an, während es schrieb).
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut notes = ram.open_file("notes")?;
+let mut text = [0u8; 80];
+let n = notes.read(&mut text)?;
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::rename en:8f079f9f38bb1346 -->
+Gibt einer Datei einen neuen Namen. [`Error::NotFound`], wenn es keine Datei `old` gibt, [`Error::FileExists`], wenn
+schon eine `new` heißt.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.rename("notes", "old notes")?;
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::replace en:59d6ad6da3a5ee47 -->
+Speichert wie [`save`](RamDisk::save) und löscht vorher eine ältere Datei mit diesem Namen, wenn die neue passt.
+Andernfalls bekommen Sie [`Error::DiskFull`], und die alte Datei bleibt.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.replace("screen", 0x0400, 1000)?;
+# Ok::<(), disk::Error>(())
+```
+
+<!-- entry: c64_expansion::ramdisk::RamDisk::save en:36cd312c66ecadd5 -->
+Speichert `len` Bytes Speicher ab `address` in eine neue Datei vom Typ PRG, mit der Adresse in ihren ersten zwei Bytes,
+wie es SAVE in BASIC tut. Es liest das RAM, auch unter BASIC, dem KERNAL und den Chips.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.save("screen", 0x0400, 1000)?;
+# Ok::<(), disk::Error>(())
+```
+
+[`Error::FileExists`], wenn es eine Datei mit diesem Namen gibt ([`replace`](RamDisk::replace) überschreibt);
+[`Error::DiskFull`], bevor etwas geschrieben ist, wenn sie nicht passt. Panik, wenn `address + len` über `$FFFF`
+hinausläuft.
 
 <!-- entry: c64_expansion::reu en:b0ae736936087b4f -->
 Die Register der REU, für Experten: Der Rest dieses Crates benutzt sie für Sie.

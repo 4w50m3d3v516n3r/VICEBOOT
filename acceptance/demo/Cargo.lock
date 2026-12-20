@@ -53,6 +53,7 @@ dependencies = [
 name = "c64-expansion"
 version = "0.1.0"
 dependencies = [
+ "c64-kernal",
  "c64-mem",
  "c64-sys",
 ]

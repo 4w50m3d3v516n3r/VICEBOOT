@@ -297,7 +297,7 @@ impl Region {
     // Not inlined: one copy for all methods. Lean on purpose: a first version with a `u32` loop for both kinds in here
     // spent 1,400 cycles before an REU started (docs/c64-notes.md).
     #[inline(never)]
-    fn go(&self, at: u32, address: u16, len: u16, op: u8) -> bool {
+    pub(crate) fn go(&self, at: u32, address: u16, len: u16, op: u8) -> bool {
         let inside = at.checked_add(len as u32).is_some_and(|end| end <= self.len);
         if !inside {
             beyond();
