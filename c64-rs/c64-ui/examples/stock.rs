@@ -61,7 +61,8 @@ fn start() {
 
 fn work(desk: &mut Desk) -> Result<(), data::Error> {
     let mut memory = data::Memory::<12>::new();
-    let mut shop = Database::open("shop", &mut memory)?;
+    // The shop's database (examples/shop.rs); not "shop", the name a project would give its program.
+    let mut shop = Database::open("shop data", &mut memory)?;
     if shop.count::<Article>()? == 0 {
         desk.window("Putting the first articles in ...");
         for (name, pieces, cents) in FIRST {

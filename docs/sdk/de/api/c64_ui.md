@@ -983,7 +983,7 @@ if terminal.confirm("Delete", "Really delete \"Disk drive 1541-II\"?", "Delete")
 }
 ```
 
-<!-- entry: c64_ui::Terminal::form en:64e72963dd86ba44 -->
+<!-- entry: c64_ui::Terminal::form en:7ab8a2dacc085c7b -->
 Ein Formular im Panel: Die Leute füllen Ihre Variablen aus. `true`: Es wurde F1 gedrückt. `false`: F3 oder RUN/STOP.
 
 Jedes Feld hat eine Zeile: seine Beschriftung, Punkte bis zum Feld und das Feld, in dem jeder leere Platz unten einen
@@ -998,7 +998,7 @@ Die Tastenleiste zeigt `F1=OK F3=Cancel`.
 
 Bis zu 16 Felder passen hinein. Die Felder, [`field`](crate::field), [`checked`](crate::checked) und
 [`choice`](crate::choice), sind dieselben wie bei [`Desk::form`](crate::Desk::form), ebenso die Werte, die sie
-annehmen, und ihre Prüfungen; eine Beschriftung hat hier bis zu 14 Zeichen, ein Feld bis zu 23 (63 mit 80 Spalten).
+annehmen, und ihre Prüfungen; eine Beschriftung hat hier bis zu 13 Zeichen, ein Feld bis zu 23 (63 mit 80 Spalten).
 
 ```ignore
 let (mut name, mut price, mut offer) = (Text::<24>::new("Disk drive 1541-II"), Money::new(34900), true);

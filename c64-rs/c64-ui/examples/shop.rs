@@ -107,7 +107,8 @@ fn shop(ui: &mut impl Screen) {
 }
 
 fn work(ui: &mut impl Screen, memory: &mut data::Memory<4>) -> Result<(), data::Error> {
-    let mut shop = Database::open_on(&[8, 9], "shop", memory)?;
+    // Not "shop": a project of that name has its program by that name on the disk in drive 8.
+    let mut shop = Database::open_on(&[8, 9], "shop data", memory)?;
     if shop.count::<Article>()? == 0 {
         ui.window("Putting the first records in ...");
         for (name, pieces, cents) in ARTICLES {

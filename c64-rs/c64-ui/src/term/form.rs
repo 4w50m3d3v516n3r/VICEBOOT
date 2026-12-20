@@ -29,7 +29,7 @@ impl Terminal {
     ///
     /// Up to 16 fields fit. The fields, [`field`](crate::field), [`checked`](crate::checked) and
     /// [`choice`](crate::choice), are the same as for [`Desk::form`](crate::Desk::form), and so are the values they
-    /// accept and their checks; a label has up to 14 characters here, and a field up to 23 (63 in 80 columns).
+    /// accept and their checks; a label has up to 13 characters here, and a field up to 23 (63 in 80 columns).
     ///
     /// ```ignore
     /// let (mut name, mut price, mut offer) = (Text::<24>::new("Disk drive 1541-II"), Money::new(34900), true);
