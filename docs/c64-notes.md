@@ -1122,6 +1122,12 @@ real C64 yet.
   vector last, high byte before low byte: an interrupt between the two jumps to half an address. Copy the table
   yourself under SEI when a program may live under the KERNAL (`c64_kernal_release` does). *Read* (c64-rom-src,
   `kernal/init.s`, `restor` and `vector`).
+- **INPUT# (and INPUT, GET, GET#) are illegal in direct mode**: typed at READY. they give `?ILLEGAL DIRECT  ERROR`.
+  A BASIC session that reads a file must put those lines into a program and RUN it. PRINT#, OPEN and CLOSE work
+  directly. *Happened* (R2e, `c64rs-ramdrive-basic`'s first version).
+- **The monitor types into BASIC through the keyboard buffer**: up to ten PETSCII codes at `$0277`, their number at
+  `$C6`, resume, and wait for `$C6` to be 0 before the next ten; `$93` first clears the screen, so the answer is all
+  that stands between the typed line and READY. *Tested* (`c64rs-ramdrive-basic`).
 - **A linker overflow leaves no ELF**, even with `-Wl,--noinhibit-exec` (rustc drops the output when the linker
   fails): to see what is big, build a smaller program with one test and read its symbols (`llvm-nm -S --size-sort`).
   *Tried* (R1).

@@ -776,7 +776,8 @@ pub fn kernal_api() {
 /// back, and device 12 is gone. A program that keeps below `$CE00` leaves them.
 pub fn vectors_released() {
     use c64::kernal::vectors::{self, Vector};
-    let _d = installed();
+    let d = installed();
+    save(b"KEPT", 0x0400, 40);
     let hooked = [Vector::Open, Vector::Close, Vector::Chkin, Vector::Chkout, Vector::Clrchn, Vector::Chrin, Vector::Chrout,
         Vector::Getin, Vector::Load, Vector::Save];
     check(hooked.iter().all(|&v| vectors::get(v) >= 0xCE00 && vectors::get(v) != vectors::rom(v)));
@@ -793,4 +794,7 @@ pub fn vectors_released() {
     check(hooked.iter().all(|&v| vectors::get(v) == vectors::rom(v)));
     check(load(b"X", 1, 0) == Err(raw::Error(5)));
     check(!c64::kernal::disk::is_there(12));
+    // Installed again: the RAM disk and its files are as they were.
+    check(d.install_drive(&mut expansion::find().expect("an expansion"), 12).is_ok());
+    check(same(b"KEPT"));
 }

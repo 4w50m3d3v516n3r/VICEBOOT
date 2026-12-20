@@ -1312,8 +1312,12 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     **`shop_terminal` has about 3 bytes left** below `$CD00` (47,433 bytes): what grows c64-data, c64-ui's terminal
     or c64-kernal's files next has to find room first; `c64rs-acceptance-linux` failed once in the quick suite (the
     demo's first screen not there within 30 s, under the suite's load) and passed alone right after;
-  - [ ] R2e, the rest: BASIC through the monitor (`LOAD"$",12`, `LIST`, `SAVE`, `OPEN`/`PRINT#`/`INPUT#`), the same
-    steps against an emulated 1541 for comparison, RUN/STOP+RESTORE while the drive works;
+  - [x] R2e, the rest: BASIC through the monitor and against an emulated 1541 (`c64rs-ramdrive-basic`: 18 lines, every
+    answer the 1541's but the directory's head and blocks free; its sessions in `c64rs-runs/ramdrive-basic.txt`);
+    RUN/STOP+RESTORE: the drive gone (RESTOR), the files kept, installed again they are there (`vectors_released`);
+  - [ ] R2f (open, ADR 0083 sixth step): NMIs while the work area is in (RUN/STOP+RESTORE then leaves the drive's code
+    in `$8800`-`$9FFF`): holding them back costs about 41 bytes of the resident part, which has 6 left with a GeoRAM;
+    first find the room;
   - [x] R1's Rust API on the same core, sizes and speed measured again (all R1 tests unchanged and passing): programs 3.2 to
     4.9 KB smaller; REU save 8,000 bytes 105,100 cycles (was 273,800), load 48,000 (95,800), an entry 372 (1,700);
     GeoRAM 309,200 (577,300), 168,400 (245,600), 1,074 (2,900); format 16 MB slower, 293,000 (142,000), a page per

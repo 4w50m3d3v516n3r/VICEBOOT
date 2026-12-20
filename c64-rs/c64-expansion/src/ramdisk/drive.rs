@@ -89,6 +89,10 @@ impl RamDisk {
     /// `stack_top`) takes the drive away at its start, as `c64::main!` gives the KERNAL's vectors back to the ROM:
     /// install it again then. The RAM disk and its files stay.
     ///
+    /// RUN/STOP+RESTORE takes the drive away as well: the KERNAL gives itself its own routines back, as for every drive
+    /// that lives in them. Install it again; the files are there. Pressed while the drive is at work (half a second
+    /// for a LOAD with a GeoRAM), it also leaves the drive's code in `$8800`–`$9FFF` instead of the program's bytes.
+    ///
     /// A LOAD of 8,000 bytes takes 64,700 cycles with an REU (a fifteenth of a second) and 512,400 with a GeoRAM,
     /// most of which is swapping the drive's code in and out; a SAVE 117,800 and 623,000. A byte through CHROUT and
     /// CHRIN takes 427 and 517 cycles with an REU, 1,337 and 1,398 with a GeoRAM, 211 of them the call itself

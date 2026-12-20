@@ -12,6 +12,8 @@
 //! - `c64rs-run-viceboot-bios`: a whole VICEBOOT machine in QEMU.
 //! - `c64rs-acceptance-linux`, `c64rs-acceptance-viceboot-bios`: the three projects of `acceptance/`
 //!   (`crate::acceptance`), on our x64sc and on VICEBOOT in QEMU.
+//! - `c64rs-ramdrive-basic`: the RAM disk's drive from BASIC, typed through the monitor, and the same lines on an
+//!   emulated 1541.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -571,4 +573,130 @@ fn projects_for(name: &str) -> R<PathBuf> {
     // Compiled before the machine starts.
     cargo_c64(&hello, &["build"])?;
     Ok(hello)
+}
+
+const RAMDRIVE: &str = r#"#![no_std]
+#![no_main]
+use c64::prelude::*;
+c64::main!(start, stack_top = 0xCE00);
+
+fn start() {
+    let mut found = expansion::find().expect("an expansion");
+    if found.claimed("ramdisk").is_none() {
+        found.claim("ramdisk", 256 * 1024).expect("room for the disk");
+    }
+    let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+    ram.install_drive(&mut found, 12).expect("room for the drive");
+    println!("drive 12 is there");
+}
+"#;
+
+/// What is typed in BASIC, for each drive: `D` is its number. Lines with a number go into the program and get no
+/// READY. INPUT# only works in a program (in direct mode: ?ILLEGAL DIRECT), so the files are written and read by one.
+const BASIC: &[&str] = &[
+    "NEW",
+    "10 PRINT\"HELLO\"",
+    "SAVE\"PROG\",D",
+    "NEW",
+    "LOAD\"PROG\",D",
+    "LIST",
+    "VERIFY\"PROG\",D",
+    "NEW",
+    "10 OPEN1,D,2,\"DATA,S,W\":PRINT#1,\"ABC\":CLOSE1",
+    "20 OPEN1,D,2,\"DATA,S,R\":INPUT#1,A$:CLOSE1:PRINTA$",
+    "30 OPEN15,D,15:INPUT#15,E,E$,T,S:CLOSE15:PRINTE;E$;T;S",
+    "40 OPEN15,D,15,\"S:DATA\":INPUT#15,E,E$,T:CLOSE15:PRINTE;E$;T",
+    "50 SAVE\"PROG\",D",
+    "60 OPEN15,D,15:INPUT#15,E,E$:CLOSE15:PRINTE;E$",
+    "RUN",
+    "LOAD\"$\",D",
+    "LIST",
+    "LOAD\"NOPE\",D",
+];
+
+/// Types `text` and RETURN into BASIC, ten keys at a time through the keyboard buffer, on a cleared screen; gives the
+/// screen's rows once READY. is there again (`ready`), without the empty ones.
+fn type_basic(m: &mut Monitor, text: &str, ready: bool) -> R<Vec<String>> {
+    let keys: Vec<u8> = [&[0x93][..], text.as_bytes(), b"\r"].concat();
+    for chunk in keys.chunks(10) {
+        m.write(Bank::Ram, 0x0277, chunk)?;
+        m.write(Bank::Ram, 0x00C6, &[chunk.len() as u8])?;
+        m.resume()?;
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            let left = m.read(Bank::Ram, 0x00C6, 0x00C6)?[0];
+            m.resume()?;
+            if left == 0 {
+                break;
+            }
+            if Instant::now() > until {
+                return Err(format!("BASIC doesn't take the keys of {text:?}"));
+            }
+        }
+    }
+    if !ready {
+        std::thread::sleep(Duration::from_millis(500));
+        return Ok(Vec::new());
+    }
+    let rows = wait_for(m, "READY.", Duration::from_secs(60)).map_err(|e| format!("{text}: {e}"))?;
+    Ok(rows.into_iter().filter(|r| !r.is_empty()).collect())
+}
+
+/// `c64rs-ramdrive-basic`: the RAM disk's drive (ADR 0083) used from BASIC as a user does, and the same steps with an
+/// emulated 1541 for drive 8: every answer the same, but the directory's head and its blocks free.
+pub fn ramdrive_basic() -> Result<String, String> {
+    let port = crate::runner::port();
+    let addr = format!("127.0.0.1:{port}");
+    let project = new_project(&projects("c64rs-ramdrive-basic")?, "ramdrive", "hello")?;
+    std::fs::write(project.join("src/main.rs"), RAMDRIVE).map_err(|e| e.to_string())?;
+    let _vice = start_vice(port, &["-reu", "-reusize", "512", "-warp"])?;
+    let mut m = connect(&addr)?;
+    let disk = crate::c64media::d64::Disk::new("test", "rd")?.image();
+    m.insert_disk(8, &disk)?;
+    m.resume()?;
+    drop(m);
+    cargo_c64(&project, &["run", "--target", &addr])?;
+    let mut m = connect(&addr)?;
+    wait_for(&mut m, "DRIVE 12 IS THERE", PATIENCE)?;
+    wait_for(&mut m, "READY.", PATIENCE)?;
+    let mut answers: Vec<Vec<Vec<String>>> = Vec::new();
+    for device in ["12", "8"] {
+        let mut said = Vec::new();
+        for line in BASIC {
+            let text = line.replace(",D", &format!(",{device}"));
+            let ready = !line.starts_with(|c: char| c.is_ascii_digit());
+            // The line typed (it may take two rows) and READY. aren't the answer.
+            let rows = type_basic(&mut m, &text, ready)?;
+            let rows: Vec<String> = rows.into_iter().filter(|r| r != "READY." && !text.starts_with(r.as_str()) && !text.contains(r.as_str())).collect();
+            said.push(rows);
+        }
+        answers.push(said);
+    }
+    let (ram, real) = (&answers[0], &answers[1]);
+    // Both sessions, to be read.
+    let text: String = BASIC.iter().zip(ram.iter().zip(real)).map(|(l, (a, b))| format!("{l}\n  12: {a:?}\n   8: {b:?}\n")).collect();
+    let said = cache().join("c64rs-runs/ramdrive-basic.txt");
+    std::fs::write(&said, text).map_err(|e| format!("{}: {e}", said.display()))?;
+    let mut report = Vec::new();
+    for (i, line) in BASIC.iter().enumerate() {
+        let (a, b) = (&ram[i], &real[i]);
+        if *line == "LIST" && i == BASIC.len() - 2 {
+            // The directory: the files the same; the head (the disk's name) and the blocks free not.
+            let files = |rows: &[String]| rows.iter().filter(|r| r.contains("PRG") || r.contains("SEQ")).cloned().collect::<Vec<_>>();
+            if files(a) != files(b) || !a.last().is_some_and(|r| r.ends_with("BLOCKS FREE.")) {
+                return Err(format!("the directory: drive 12 {a:?}, the 1541 {b:?}"));
+            }
+            report.push(format!("{} files listed", files(a).len()));
+        } else if a != b {
+            return Err(format!("{line}: drive 12 {a:?}, the 1541 {b:?}"));
+        }
+    }
+    let wanted: &[(usize, &str)] = &[(5, "10 PRINT\"HELLO\""), (6, "OK"), (14, "ABC"), (14, " 0 OK 0  0"), (14, " 1 FILES SCRATCHED 1"), (14, " 63 FILE EXISTS"), (17, "?FILE NOT FOUND  ERROR")];
+    for &(i, text) in wanted {
+        if !ram[i].iter().any(|r| r == text) {
+            return Err(format!("{}: {:?} doesn't show {text:?}", BASIC[i], ram[i]));
+        }
+    }
+    Ok(format!("{} lines of BASIC, each answered as by the 1541; {}", BASIC.len(), report.join(", ")))
 }

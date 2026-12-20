@@ -262,4 +262,21 @@ into the RAM under the KERNAL too, where a program may keep its bytes. A first v
 each vector needed 95 bytes, and two of the biggest examples no longer fit. The drive is then gone until installed again; the RAM disk stays. The first plan, unhooking at the start and
 hooking in again at the end, would need the drive's place to survive the program, which it doesn't. Tests:
 `ramdrive_kernal_*` (save, load, `File`, rename, delete, free blocks, a command, the message; the KERNAL's table empty
-afterwards), `ramdrive_errors_*` (`vectors_released`: none below `$CE00`, all ten at `$D000`, device 12 gone).
+afterwards), `ramdrive_errors_*` (`vectors_released`: none below `$CE00`, all ten at `$D000`, device 12 gone), installed
+again: the file saved before is there).
+
+**Sixth step built** (2026-12-21, R2e's rest): BASIC and RUN/STOP+RESTORE. *BASIC*: `c64rs-ramdrive-basic` types 18
+lines through the monitor's keyboard buffer, as a user would, first for device 12 and then the same for an emulated
+1541 on device 8: SAVE, LOAD, LIST, VERIFY, a program that writes and reads a sequential file with PRINT# and INPUT#,
+reads the command channel, scratches, SAVEs over an existing file (63, FILE EXISTS), `LOAD"$"` and a file that isn't
+there. Every answer is the 1541's, to the letter ("SEARCHING FOR PROG", "VERIFYING", "OK", " 1 FILES SCRATCHED 1"),
+but the directory's head and its blocks free. *RUN/STOP+RESTORE*: the KERNAL's NMI routine calls RESTOR, so the
+drive is gone afterwards, as every drive in the KERNAL's routines is (Commodore's RAMDOS too); the RAM disk and its
+files stay, and installing again finds them (tested). Pressed while the drive works, which is up to a fifteenth of a
+second with an REU and half a second with a GeoRAM for a LOAD of 8,000 bytes, the warm start comes with the work area
+swapped in: the drive's code stays in `$8800`-`$9FFF` instead of the program's bytes, and the operation's changes
+that were only in the work area are lost. Not guarded, for now: holding NMIs back while the work area is in (an NMI
+hook that remembers one and calls the routine before afterwards) costs about 41 bytes of the resident part, simply
+dropping them about 22, and the resident part has 6 bytes left with a GeoRAM, 29 with an REU. Dropping would also lose
+CIA 2's NMIs, which RS-232 lives on, where today the KERNAL's routine runs, harmlessly, in the ROM. To be decided
+with the room: what the resident part can give up (R2f, open).
