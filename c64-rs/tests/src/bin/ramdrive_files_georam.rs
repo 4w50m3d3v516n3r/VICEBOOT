@@ -10,6 +10,6 @@ mod common;
 #[allow(dead_code)]
 mod drive;
 
-use drive::{channels, modes, sequential};
+use drive::{modes, sequential};
 
-c64_test::tests_small!(stack_top = 0xCE00; sequential, modes, channels);
+c64_test::tests_small!(stack_top = 0xCE00; sequential, modes);

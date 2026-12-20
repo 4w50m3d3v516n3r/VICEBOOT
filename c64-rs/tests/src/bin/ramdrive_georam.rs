@@ -13,7 +13,7 @@ mod drive;
 use drive::{errors, loads_and_saves, work_area};
 
 fn speed() {
-    drive::speed(500_000, 625_000);
+    drive::speed(560_000, 685_000);
 }
 
 c64_test::tests_small!(stack_top = 0xCE00; loads_and_saves, work_area, errors, speed);

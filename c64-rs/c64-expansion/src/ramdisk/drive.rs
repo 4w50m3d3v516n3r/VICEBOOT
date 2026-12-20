@@ -2,9 +2,13 @@
 //! `OPEN 2,12,2,"NAME,S,W"` from BASIC, and from every program that loads, saves and opens files through the KERNAL.
 //!
 //! Two parts in 6502 (`asm/drive/`): 512 bytes that stay at `$CE00`–`$CFFF`, hooked into the KERNAL's vectors, and a
-//! work area from `$8800` (up to `drv_work_top`, at most 6 KB) that the resident part swaps in for each OPEN, CLOSE,
-//! LOAD and SAVE of our device, and for a byte at the start of a block, and out again afterwards. The program's own bytes
-//! there wait in the expansion meanwhile. The resident part is built twice, for an REU and for a GeoRAM.
+//! work area from `$8800` to `$9FFF`. The resident part swaps the work area's common part (up to `drv_common_top`) in
+//! for each OPEN, CLOSE, LOAD and SAVE of our device, and for a byte at the start of a block, and out again afterwards;
+//! LOAD, SAVE, OPEN and the command channel bring in an overlay after it from its copy in the expansion. The program's
+//! own bytes there wait in the expansion meanwhile. The resident part is built twice, for an REU and for a GeoRAM.
+//!
+//! The drive's claim in the expansion (`ramdrive`): the work image (6 KB), a copy of the resident part, the command
+//! channel's page, the directory's, and the overlays, 2 KB each.
 
 use super::RamDisk;
 use crate::{Expansion, Kind};
@@ -13,11 +17,17 @@ use crate::{Expansion, Kind};
 mod symbols {
     include!(concat!(env!("OUT_DIR"), "/drive_syms.rs"));
 }
-use symbols::{C64_RD, DRV_HOOKS, DRV_SLOT, DRV_WORK_TOP, R_DEVICE, R_OLD, R_SWAP};
+use symbols::{C64_RD, DRV_COMMON_TOP, DRV_HOOKS, DRV_SLOT, R_DEVICE, R_OLD, R_SWAP_GEO, R_SWAP_REU};
 
 static WORK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/drive-work.bin"));
 static RESIDENT_REU: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/drive-resident-reu.bin"));
 static RESIDENT_GEO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/drive-resident-geo.bin"));
+/// The overlays, in the order of `OVL_*` in `asm/drive/drive.inc`.
+static OVERLAYS: [&[u8]; 3] = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/drive-ovl-command.bin")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/drive-ovl-load.bin")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/drive-ovl-open.bin")),
+];
 
 /// Where the work area is swapped in, and its size.
 const WORK_AT: u16 = 0x8800;
@@ -28,6 +38,10 @@ const HERE_LEN: u16 = 0x200;
 /// The KERNAL's vectors from OPEN (`$031A`) to SAVE (`$0332`), 13 words.
 const VECTORS: u16 = 0x031A;
 const SIGNATURE: &[u8; 8] = b"C64RSDRV";
+/// The overlays' copies in the claim (`PAGE_OVL` and `OVL_PAGES` in `asm/drive/drive.inc`), and the claim's size.
+const OVERLAY_AT: u32 = 0x1C00;
+const OVERLAY_LEN: u32 = 0x800;
+const CLAIM: u32 = OVERLAY_AT + OVERLAYS.len() as u32 * OVERLAY_LEN;
 
 impl RamDisk {
     /// Makes the RAM disk a drive of the KERNAL with the number `device`: `LOAD"GAME",12` and `SAVE"GAME",12` from
@@ -50,22 +64,29 @@ impl RamDisk {
     ///
     /// It stays after the program has ended, until the C64 is reset or [`remove_drive`] is called; installing it again
     /// replaces it. It needs `$CE00`–`$CFFF` for itself (a program that writes there crashes the C64 the next time it
-    /// uses the drive), and 6.5 KB of the expansion (a claim called `ramdrive`). Each LOAD, SAVE, OPEN and CLOSE, and
-    /// every 256th byte of a file, swaps the drive's 4.8 KB of code at `$8800` with what is there and back; interrupts
-    /// wait meanwhile. The other bytes go straight between the expansion and the program.
+    /// uses the drive), and 13 KB of the expansion (a claim called `ramdrive`). Each LOAD, SAVE, OPEN and CLOSE, and
+    /// every 256th byte of a file, swaps the drive's 3.9 KB of code at `$8800` with what is there and back; LOAD, SAVE,
+    /// OPEN of a file and the error channel bring in 2 KB more after it, up to `$9FFF`. Interrupts wait meanwhile. The
+    /// other bytes go straight between the expansion and the program.
     ///
     /// The drive loads and saves what a 1541 does: `LOAD"NAME",12,1` at the file's own address, `,12` (or `,12,0`) at
     /// BASIC's, VERIFY, `@:` in front of a name to replace a file, `*` and `?` in names. A LOAD that would overwrite
     /// `$CE00`–`$CFFF` stops with ?OUT OF MEMORY. Its files open as a 1541's do: secondary address 0 reads a program,
     /// 1 writes one, 2 to 14 a file of the type and mode after the name (`,S,W` a new sequential file, `,A` writes
-    /// on at its end, `,P,R` reads a program); four at a time. The status is 64 with a file's last byte. So far a file
-    /// that isn't there, or a fifth one, can be told only by the status 66 at the first GET#; the error channel 15,
-    /// the directory (`LOAD"$",12`) and the drive's commands still go to the serial bus, where there is no drive 12.
-    /// CLALL (and BASIC's CLR and RUN) leaves the drive's files open: CLOSE them, or open their secondary address again.
+    /// on at its end, `,P,R` reads a program); four at a time. The status is 64 with a file's last byte.
     ///
-    /// A LOAD of 8,000 bytes takes 57,400 cycles with an REU (a seventeenth of a second) and 455,300 with a GeoRAM,
-    /// most of which is swapping the drive's code in and out; a SAVE 110,500 and 565,900. A byte through CHROUT and
-    /// CHRIN takes 439 and 529 cycles with an REU, 1,518 and 1,595 with a GeoRAM, 213 of them the call itself
+    /// The error channel 15 tells what went wrong, in a 1541's words: `73,C64-RS RAM DRIVE,00,00` first, then
+    /// `00, OK,00,00`, `62, FILE NOT FOUND,00,00` and the others. Commands written to it (`PRINT#15,"S:OLD*"`, or as the
+    /// name of `OPEN 15,12,15`) work as on a 1541: `S:` scratches files, `R:NEW=OLD` renames one, `C:NEW=A,B` copies
+    /// files into a new one, `N:NAME` empties the disk, `I`, `V` and `UJ` are there. Closing channel 15 closes all of
+    /// the drive's files. `LOAD"$",12` loads the directory as a 1541 lists it (`$:A*` only the files that fit), and
+    /// `OPEN 1,12,0,"$"` reads it, one listing at a time (on every secondary address: a 1541 gives its raw directory
+    /// blocks on the others). CLALL (and BASIC's CLR and RUN) leaves the drive's files open: CLOSE them, or open their
+    /// secondary address again.
+    ///
+    /// A LOAD of 8,000 bytes takes 64,700 cycles with an REU (a fifteenth of a second) and 512,400 with a GeoRAM,
+    /// most of which is swapping the drive's code in and out; a SAVE 117,800 and 623,000. A byte through CHROUT and
+    /// CHRIN takes 427 and 517 cycles with an REU, 1,337 and 1,398 with a GeoRAM, 211 of them the call itself
     /// (measured in `ramdrive_reu`, `ramdrive_georam`, `ramdrive_speed_reu` and `ramdrive_speed_georam`).
     ///
     /// Panics if `device` isn't 8 to 30, or if this program's stack or code reaches above `$CE00`. [`crate::Error::Full`]
@@ -77,13 +98,21 @@ impl RamDisk {
             "expansion::RamDisk::install_drive: the drive needs $CE00-$CFFF: c64::main!(start, stack_top = 0xCE00)"
         );
         let place = match expansion.claimed("ramdrive") {
-            Some(r) => r,
-            None => expansion.claim("ramdrive", WORK_LEN + HERE_LEN as u32)?,
+            Some(r) if r.len >= CLAIM => r,
+            Some(_) => {
+                // An older drive's, too small.
+                expansion.release("ramdrive");
+                expansion.claim("ramdrive", CLAIM)?
+            }
+            None => expansion.claim("ramdrive", CLAIM)?,
         };
         remove_drive();
         // The work image as it was built, and the disk in the core's control block.
         place.write(0, WORK);
         place.fill(WORK.len() as u32, WORK_LEN - WORK.len() as u32, 0);
+        for (i, overlay) in OVERLAYS.iter().enumerate() {
+            place.write(OVERLAY_AT + i as u32 * OVERLAY_LEN, overlay);
+        }
         let geo = self.region.kind == Kind::GeoRam;
         let mut disk = [0u8; 8];
         disk[..2].copy_from_slice(&((self.region.start >> 8) as u16).to_le_bytes());
@@ -99,15 +128,15 @@ impl RamDisk {
             core::ptr::copy_nonoverlapping(resident.as_ptr(), HERE as *mut u8, resident.len());
             poke(R_DEVICE, device);
             if geo {
-                // The GeoRAM's registers for the work image's first page, and the page after the work area.
-                poke(R_SWAP + 3, (page & 63) as u8);
-                poke(R_SWAP + 4, (page >> 6) as u8);
-                poke(R_SWAP + 7, (DRV_WORK_TOP >> 8) as u8);
+                // The GeoRAM's registers for the work image's first page, and the page after the common part.
+                poke(R_SWAP_GEO + 1, (page & 63) as u8);
+                poke(R_SWAP_GEO + 2, (page >> 6) as u8);
+                poke(R_SWAP_GEO + 3, (DRV_COMMON_TOP >> 8) as u8);
             } else {
                 // The REU's: the expansion's address and the length.
-                poke(R_SWAP + 3, page as u8);
-                poke(R_SWAP + 4, (page >> 8) as u8);
-                poke16(R_SWAP + 5, DRV_WORK_TOP - WORK_AT);
+                poke(R_SWAP_REU + 3, page as u8);
+                poke(R_SWAP_REU + 4, (page >> 8) as u8);
+                poke16(R_SWAP_REU + 5, DRV_COMMON_TOP - WORK_AT);
             }
         }
         c64_mem::without_irqs(|| {

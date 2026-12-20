@@ -35,10 +35,17 @@ reu_byte:
 swap:
         ldx     #8                      ; 2
 .Lreg:
-        lda     r_swap,x                ; 4
+        lda     r_swap_reu,x            ; 4
         sta     $df02,x                 ; 5
         dex                             ; 2
         bpl     .Lreg                   ; 3
         lda     #$92                    ; 2  execute now, swap
         sta     $df01                   ; 4
         rts                             ; 6
+
+; The REU's registers $DF02-$DF0A for the swap: C64 address $8800; the expansion's address (0, the work image's first
+; page low, high: the installer); the length (drv_work_top - $8800: the installer); no interrupts; both counting.
+        .section .data.resident_kind,"aw",@progbits
+        .globl  r_swap_reu
+r_swap_reu:
+        .byte   $00, $88, 0, 0, 0, $00, $18, 0, 0

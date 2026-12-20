@@ -1,6 +1,7 @@
 /* The KERNAL drive of the RAM disk (ADR 0083, addendum 2): a work area from $8800, swapped in from the expansion for
  * each call that needs it, and the resident part at $CE00-$CFFF. build.rs links asm/ramdisk.s and asm/drive/ with
- * this, once with kind_reu.s and once with kind_geo.s, and makes an image of each part (llvm-objcopy --only-section). */
+ * this, once for each overlay (ovl_*.s) with kind_reu.s and once with kind_geo.s, and makes an image of each part
+ * (llvm-objcopy --only-section): the common part and the resident part are the same in all links (checked). */
 ENTRY(drv_entry)
 
 MEMORY {
@@ -19,6 +20,7 @@ SECTIONS {
         KEEP(*(.data.resident))
         KEEP(*(.text.resident))
         KEEP(*(.text.resident_kind))
+        KEEP(*(.data.resident_kind))
     } > resident
     .work : {
         KEEP(*(.text.drive_head))
@@ -27,7 +29,18 @@ SECTIONS {
         *(.data .data.*)
         *(.bss .bss.*)
     } > work
+    /* An overlay (ovl_*.s, one in each link): its jump table first. */
+    .ovl ALIGN(256) : {
+        KEEP(*(.ovl.head))
+        *(.ovl.text)
+        *(.ovl.rodata)
+        *(.ovl.bss)
+    } > work
 }
 
-/* The page after the work area: only up to it is swapped. */
-drv_work_top = ALIGN(ADDR(.work) + SIZEOF(.work), 256);
+/* The common part's end, which the resident part swaps, and the overlay's place after it (OVL_PAGES in drive.inc). */
+drv_common_top = ALIGN(ADDR(.work) + SIZEOF(.work), 256);
+drv_work_top = drv_common_top + 0x800;
+ASSERT(ADDR(.ovl) == drv_common_top, "the overlay goes right after the common part")
+ASSERT(SIZEOF(.ovl) <= 0x800, "an overlay is at most OVL_PAGES (8) pages")
+ASSERT(drv_work_top <= 0xA000, "the work area ends by $A000")

@@ -201,3 +201,39 @@ the resident part is the next thing to try if that matters. Tests: `ramdrive_fil
 block edges, reading past the end, `,A`, `@0:`, types, SA 0 and 1, two files written at once, a fifth file, CLALL),
 `ramdrive_names_reu` and `_georam` (a name and a LOAD inside the swapped memory), `ramdrive_reu` (all 13 vectors back
 after `remove_drive`, OPEN's own errors 6 and 2).
+
+**Fourth step built** (2026-12-20): channel 15 and the directory, and with them **overlays in the work area**. Channel
+15 is the resident part's fifth hot channel for good: its page in the expansion holds the status text at its end,
+so reading it is reading a file whose last byte is the return, and the next read after it comes to the work area,
+which writes the next status there; a command written to it lands at the page's start and runs at CLRCHN (the 1541
+runs it at UNLISTEN), or at once as the name of OPEN 15. The commands: `S` (with patterns and several names; files
+being read or written end with it), `R`, `C` (several sources joined), `N` (an empty disk; every open file ends), `I`,
+`V`, `U` (`UJ`, `U:`, `UI` give 73, `UI+`, `UI-` nothing), each with the 1541's error numbers and words (`erproc.s`):
+30 to 34, 60 to 64, 70, 72; 73 is the drive's own message, `C64-RS RAM DRIVE`. CLOSE 15 closes all of the drive's
+files. The directory is made a line at a time from the RAM disk's entries, with the 1541's columns (`lstdir.s`): it is
+the bytes of a LOAD (`LOAD"$",12`, also `$0`, `$:pattern`), or a page at a time in the drive's page for it, from
+where the resident part reads it as a file (`OPEN 1,12,0,"$"`, one at a time). A 1541 gives raw directory blocks on
+secondary addresses other than 0; ours gives the listing on every one (a program that reads the raw blocks parses a
+1541's sectors, which a RAM disk doesn't have). An unfinished file shows `*` and 0 blocks, as on a 1541, which writes
+the blocks into the entry when it closes the file.
+
+*The work area didn't fit*: with all of this, the common code, the core, the commands and the listing came to 7,277
+bytes, 1,133 more than `$8800`–`$9FFF`. Kept: the owner's layout. Changed: only the **common part** (the head, the
+dispatch, OPEN's and CLOSE's KERNAL work, the block starts of files, names, the core and every lasting variable:
+3,909 bytes, `$8800`–`$97FF` now) is what the resident part swaps. After it, `$9800`–`$9FFF` is an **overlay's place**:
+LOAD and SAVE with the listing for LOAD (2,007 bytes), OPEN of a file with the listing for OPEN (1,408), and the
+command channel (1,372) are each linked for that place on their own; `ovl_run` in the common part puts the program's
+bytes from there into the work image's tail (where the code that moves a LOAD's or SAVE's bytes finds them, as for the
+common part), brings the overlay from its copy in the expansion, calls it, and puts the program's bytes back. Each
+overlay link includes the whole common part, and `build.rs` checks that its bytes are the same in all six links (two
+kinds, three overlays), that a kind's resident part is the same with every overlay, and an overlay with both kinds. The
+claim grew to 13 KB: the work image, the resident copy, the pages of channel 15 and the listing, three 2 KB overlays.
+*Measured*: a byte at a block's start costs less now, as the resident part swaps 3.9 KB instead of 4.8: through CHROUT
+and CHRIN 427 and 517 cycles with an REU, 1,337 and 1,398 with a GeoRAM (was 1,518 and 1,595); LOAD and SAVE of 8,000
+bytes cost more, as they bring their overlay in: 64,700 and 117,800 with an REU, 512,400 and 623,000 with a GeoRAM.
+Alternatives: a smaller layout with more swaps (slower); the commands and the listing left out (not a 1541); a larger
+work area (the owner's choice was `$8800`–`$9FFF`). Tests: `ramdrive_command_*` (the status, every command, its
+errors, PRINT# with and without a return, too long, OPEN's name), `ramdrive_cfiles_*` (open files and S, N and CLOSE
+15), `ramdrive_dir_*` (the listing's bytes for 0, 1, 2 and 3 digits, a 16-character name, an unfinished file,
+patterns, `$` and `$0`, SA 1 to `$0401`, OPEN with its address, one at a time), `ramdrive_names_*` (names in both
+parts of the work area), `ramdrive_errors_reu`, `ramdrive_chans_*` (split off: the programs had grown too big).

@@ -1294,8 +1294,16 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     of 512 bytes, work area 4,847 bytes to `$9B00`; a byte through CHROUT / CHRIN 439 / 529 cycles (REU), 1,518 / 1,595
     (GeoRAM, mostly the swap at block starts); tests `ramdrive_files_*`, `ramdrive_names_*`, `ramdrive_speed_*`; fixed
     R2a's GeoRAM error code (the swap used A's byte as scratch);
-  - [ ] R2b+: a GeoRAM path for block starts without the swap (if byte files on a GeoRAM must be faster);
-  - [ ] R2c: the directory (`LOAD"$",12`, OPEN `$`), channel 15 (`S:`, `R:`, `I`, `N:`, the status);
+  - [ ] R2b+: a GeoRAM path for block starts without the swap (if byte files on a GeoRAM must be faster; R2c made
+    them 12 % faster by swapping only the common part);
+  - [ ] R2d: the GeoRAM's own tests for what is still only tested with an REU (`ramdrive_errors_reu`), and sizes;
+  - [x] R2c: channel 15 (the status in the 1541's words; `S`, `R`, `C`, `N`, `I`, `V`, `U`; CLOSE 15 closes all) and
+    the directory (`LOAD"$",12`, `$:pattern`, OPEN `$` a page at a time); the work area as a common part
+    (`$8800`–`$97FF`, 3,909 bytes, swapped by the resident part) and three overlays at `$9800`–`$9FFF` (LOAD/SAVE
+    2,007, OPEN 1,408, channel 15 1,372 bytes), the claim 13 KB; resident 483 / 506 bytes; a byte 427 / 517 (REU),
+    1,337 / 1,398 (GeoRAM) cycles; LOAD 8,000 bytes 64,700 / 512,400, SAVE 117,800 / 623,000; tests
+    `ramdrive_command_*`, `ramdrive_cfiles_*`, `ramdrive_dir_*`, programs split (`ramdrive_errors_reu`,
+    `ramdrive_chans_*`); fixed c64-test's room check for the stack (an address subtraction that wrapped);
   - [ ] R2e: tests with c64-kernal's file API on device 12, an SDK program running with it, BASIC through the monitor;
     do other SDK programs unhook the drive at their start?
   - [x] R1's Rust API on the same core, sizes and speed measured again (all R1 tests unchanged and passing): programs 3.2 to

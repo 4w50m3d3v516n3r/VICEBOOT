@@ -1075,6 +1075,26 @@ real C64 yet.
   CHROUT costs 1,518 cycles on average against 439 with an REU, most of it the swaps. A GeoRAM-only path for block
   starts in the resident part is the way to make it faster (not tried). *Measured* (R2b, `ramdrive_speed_georam`,
   `ramdrive_speed_reu`; the swap counted from its loop).
+- **Overlays fit more code into a swapped work area** (the RAM drive's, R2c): one part common to every call, which the
+  resident part swaps, and a place after it that holds one overlay at a time, each overlay linked for that place in a
+  link of its own with the whole common part. Two things make it safe: the overlay's code only calls into the common
+  part (never another overlay), and everything that must last from one call to the next (the channels, the listing's
+  place, the status) lives in the common part; an overlay's variables live only while it runs. `build.rs` compares the
+  common part's bytes across all links: a symbol of an overlay that ends up in a common section would make them
+  differ. The most frequent call (a byte at a block's start) then swaps only the common part: 3.9 KB instead of 4.8,
+  so GeoRAM byte files got 12 % faster; LOAD and SAVE, which bring an overlay in and out, 6 to 13 % slower. *Measured*
+  (`ramdrive_speed_*`, `ramdrive_reu`, `ramdrive_georam`).
+- **A helper that sets a shared "current place" variable can be undone by a call in between**: the RAM drive's listing
+  set `x_page` to its page, then called `dir_byte` for the next byte, which reads the disk's header and directory
+  through `x_page`; the bytes then went into the header's block. Only the first byte, handed out directly, was right.
+  Set such a variable in the routine that uses it (`send` now does), not once before a loop. *Happened* (R2c,
+  `ramdrive_dir_reu`: byte 1 of OPEN "$" was 0).
+- **A 1541 knows its channels by secondary address**: two files opened on the same drive with the same secondary
+  address share one channel, the second OPEN replacing the first. A test that opened two listings on SA 0 read the first
+  one's bytes from the second file. *Happened* (R2c, a mistake in the test).
+- **The directory of a 1541 shows an unfinished file with 0 blocks** and `*` before its type: the drive writes the block
+  count into the entry only when it closes the file (`1541-rom-src/close.s`). The RAM drive does the same. *Tested*
+  (`ramdrive_dir_*`).
 - **A linker overflow leaves no ELF**, even with `-Wl,--noinhibit-exec` (rustc drops the output when the linker
   fails): to see what is big, build a smaller program with one test and read its symbols (`llvm-nm -S --size-sort`).
   *Tried* (R1).
@@ -1167,6 +1187,12 @@ real C64 yet.
 
 ## Testing on the C64
 
+- **A program can reach past its stack's top** and `tests_small!` didn't notice: with `stack_top = 0xCE00`, a test program
+  of 50 KB ended at `$CE6E`, and `c64-test` computed the room for the stack as `$CE00 - $CE6E`, which wrapped to
+  `$FF92` and passed. The stack then grew over the program's variables (`expansion::find`'s `FOUND` at `$CD3F`: no
+  expansion found) and the RAM drive's resident part over the rest; one program hung, the other failed in a line that
+  had nothing to do with it. Now `saturating_sub`: such a program stops with "too few bytes left for the stack".
+  Lesson: a subtraction of addresses that can go below 0 must not wrap. *Happened* (R2c).
 - **A test that writes to a fixed address must count what fits there.** `crunch_unpack`'s `to_an_address` unpacked
   1,521 bytes of text to the screen, which has 1,000: the rest went over $0800-$09F0, the beginning of the program. Until
   now only code that never ran again lay there; with Rust 1.100's other names the linker put

@@ -477,7 +477,8 @@ fn begin(suite: &str, tests: &[Test], stack: u16) -> u16 {
     Log::number(tests.len() as u16);
     log!(" tests\n");
     let end = core::ptr::addr_of!(__heap_start) as u16;
-    let room = stack_top().wrapping_sub(end);
+    // 0 if the program reaches past the stack's top (with `stack_top = 0xCE00`, a program of 50 KB does).
+    let room = stack_top().saturating_sub(end);
     if room < stack {
         log!("bytes left for the stack: ");
         Log::number(room);

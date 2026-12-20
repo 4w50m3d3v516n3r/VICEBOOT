@@ -7,9 +7,12 @@
 ;   long as it is inside the block where the channel is (`h_off` not 0); the file's end is where `h_lim` says in the
 ;   last block;
 ; - CHKIN, CHKOUT and CLRCHN only choose and let go of channels, also right here;
-; - OPEN, CLOSE, LOAD, SAVE, and a byte at the start of a block, swap the work area ($8800 to drv_work_top) in from the
+; - OPEN, CLOSE, LOAD, SAVE, a byte at the start of a block, a byte that doesn't fit the channel's mode, and CLRCHN
+;   after bytes to the command channel (its command), swap the work area ($8800 to drv_work_top) in from the
 ;   expansion, call it, and swap it out again: the program's bytes there wait in the expansion meanwhile. Interrupts
 ;   are off for that time, because the program's interrupt routine may be in the work area.
+; The command channel, secondary address 15, is channel 4 for good: its page holds the status text (at its end, so that
+; the read after the last byte comes round to 0 and gets it again, as from a 1541) or the command being written.
 ; CLALL isn't hooked: as with a 1541, the drive's files stay open (a file being written stays unfinished) until the
 ; same secondary address is opened again.
 ;
@@ -33,12 +36,7 @@ drv_resident:
         .globl  r_device
 r_device:
         .byte   12
-; The swap. REU: its registers $DF02-$DF0A: C64 address $8800; the expansion's address (0, the work image's first page
-; low, high); the length (drv_work_top - $8800); no interrupts; both addresses counting. GeoRAM: +3 and +4 the values
-; of $DFFE and $DFFF for the work image's first page, +7 the page after the work area, +0 a counter.
-        .globl  r_swap
-r_swap:
-        .byte   $00, $88, 0, 0, 0, $00, $18, 0, 0
+; The swap's values are the kind's (r_swap_reu, r_swap_geo), at the resident part's end.
 ; The KERNAL's vectors as they were, of those hooked: OPEN, CLOSE, CHKIN, CKOUT, CLRCHN, BASIN, BSOUT, GETIN, LOAD,
 ; SAVE (the installer copies them in this order: drv_hooks in drive.s).
         .globl  r_old
@@ -57,25 +55,26 @@ r_old:
         .globl  r_byte
 r_byte:
         .byte   0                       ; the byte that CHRIN or CHROUT moves
-; The open channels, 4 of them; the work area keeps the rest of each (the core's 17 bytes) and fills these in.
+; The open channels, 4 for files and the fifth for the command channel; the work area keeps the rest of each (the
+; core's 17 bytes) and fills these in.
         .globl  r_in, r_out, h_mode, h_sa, h_off, h_plo, h_phi, h_lim
 r_in:
         .byte   $ff                     ; the channel of CHKIN, $FF: none
 r_out:
         .byte   $ff                     ; of CHKOUT
 h_mode:
-        .byte   0, 0, 0, 0              ; $80 reading, $40 writing; | $20 h_plo/h_phi are valid (for the work area),
+        .byte   0, 0, 0, 0, 0           ; $80 reading, $40 writing; | $20 h_plo/h_phi are valid (for the work area),
                                         ; | $10 the file's last block (h_lim counts)
 h_sa:
-        .byte   $ff, $ff, $ff, $ff      ; its secondary address 0-14, $FF when free
+        .byte   $ff, $ff, $ff, $ff, 15  ; its secondary address 0-14, $FF when free; 15 for good
 h_off:
-        .byte   0, 0, 0, 0              ; where the next byte is in the block; 0: at a block's start, the work area's job
+        .byte   0, 0, 0, 0, 0           ; where the next byte is in the block; 0: at a block's start, the work area's job
 h_plo:
-        .byte   0, 0, 0, 0              ; the block: REU its page's low byte, GeoRAM the value for $DFFE
+        .byte   0, 0, 0, 0, 0           ; the block: REU its page's low byte, GeoRAM the value for $DFFE
 h_phi:
-        .byte   0, 0, 0, 0              ;            REU its page's high byte, GeoRAM the value for $DFFF
+        .byte   0, 0, 0, 0, 0           ;            REU its page's high byte, GeoRAM the value for $DFFF
 h_lim:
-        .byte   0, 0, 0, 0              ; reading: where the file ends in its last block (0: at the block's end); 0 in
+        .byte   0, 0, 0, 0, 0           ; reading: where the file ends in its last block (0: at the block's end); 0 in
                                         ; the others
 
         .section .text.resident,"ax",@progbits
@@ -173,7 +172,7 @@ drv_ckout_hook:
         pla                             ; 4
         lda     sat,x                   ; 4
         and     #$0f                    ; 2
-        ldx     #3                      ; 2
+        ldx     #4                      ; 2
 .Lch_find:
         cmp     h_sa,x                  ; 4
         beq     .Lch_found              ; 2/3
@@ -200,6 +199,12 @@ drv_ckout_hook:
 ; ICLRCH ($0322): our device is let go here; the KERNAL's CLRCHN then needn't send it UNTALK or UNLISTEN.
         .globl  drv_clrchn_hook
 drv_clrchn_hook:
+        lda     r_out                   ; 4
+        cmp     #4                      ; 2
+        bne     .Lcc_out                ; 2/3
+        ldx     #6                      ; 2  after CHKOUT to the command channel: its command, as a 1541 at UNLISTEN
+        jsr     slow                    ; 6  (the work area lets go of r_out)
+.Lcc_out:
         lda     r_device                ; 4
         cmp     dflto                   ; 3
         bne     .Lcc_in                 ; 2/3
@@ -239,7 +244,7 @@ read:
         ldx     r_in                    ; 4
         bmi     .Lrd_end                ; 2/3
         lda     h_mode,x                ; 4
-        bpl     .Lrd_end                ; 2/3  not reading
+        bpl     .Lrd_slow               ; 2/3  not reading: the work area says what that means
         lda     h_off,x                 ; 4
         beq     .Lrd_slow               ; 2/3  a block's first byte
         cmp     h_lim,x                 ; 4
@@ -294,7 +299,7 @@ drv_bsout_hook:
         bmi     done                    ; 2/3
         lda     h_mode,x                ; 4
         asl     a                       ; 2  bit 6: writing
-        bpl     done                    ; 2/3
+        bpl     .Lwr_slow               ; 2/3  not: the work area says what that means
         lda     h_off,x                 ; 4
         beq     .Lwr_slow               ; 2/3  a block's first byte
         jsr     byte_write              ; 6

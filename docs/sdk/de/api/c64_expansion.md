@@ -1146,7 +1146,7 @@ if ram.free_blocks() < 32 {
 }
 ```
 
-<!-- entry: c64_expansion::ramdisk::RamDisk::install_drive en:a3f9c54e0af32358 -->
+<!-- entry: c64_expansion::ramdisk::RamDisk::install_drive en:3d574289fd6473a8 -->
 Macht die RAM-Disk zu einem Laufwerk des KERNAL mit der Nummer `device`: `LOAD"GAME",12` und `SAVE"GAME",12` laden und
 speichern dann aus BASIC auf ihr, `OPEN`, `PRINT#` und `GET#` schreiben und lesen ihre Dateien, und ebenso jedes
 Programm, das für seine Dateien den KERNAL benutzt.
@@ -1167,24 +1167,31 @@ fn start() {
 
 Das Laufwerk bleibt, wenn das Programm geendet hat, bis der C64 zurückgesetzt oder [`remove_drive`] aufgerufen wird;
 ein zweites Installieren ersetzt es. Es braucht `$CE00`–`$CFFF` für sich (ein Programm, das dorthin schreibt, bringt den
-C64 zum Absturz, sobald es das Laufwerk das nächste Mal benutzt) und 6,5 KB der Erweiterung (unter dem Namen `ramdrive`
-beansprucht). Jedes LOAD, SAVE, OPEN und CLOSE und jedes 256. Byte einer Datei tauscht die 4,8 KB Code des Laufwerks bei
-`$8800` mit dem, was dort steht, und danach zurück; Interrupts warten so lange. Die anderen Bytes gehen direkt zwischen
-der Erweiterung und dem Programm hin und her.
+C64 zum Absturz, sobald es das Laufwerk das nächste Mal benutzt) und 13 KB der Erweiterung (unter dem Namen `ramdrive`
+beansprucht). Jedes LOAD, SAVE, OPEN und CLOSE und jedes 256. Byte einer Datei tauscht die 3,9 KB Code des Laufwerks bei
+`$8800` mit dem, was dort steht, und danach zurück; LOAD, SAVE, OPEN einer Datei und der Fehlerkanal holen 2 KB mehr
+dahinter, bis `$9FFF`. Interrupts warten so lange. Die anderen Bytes gehen direkt zwischen der Erweiterung und dem
+Programm hin und her.
 
 Das Laufwerk lädt und speichert, was eine 1541 kann: `LOAD"NAME",12,1` an die eigene Adresse der Datei, `,12` (oder
 `,12,0`) an die von BASIC, VERIFY, `@:` vor einem Namen, um eine Datei zu ersetzen, `*` und `?` in Namen. Ein LOAD, das
 `$CE00`–`$CFFF` überschreiben würde, hält mit ?OUT OF MEMORY an. Seine Dateien öffnen sich wie die einer 1541:
 Sekundäradresse 0 liest ein Programm, 1 schreibt eines, 2 bis 14 eine Datei mit dem Typ und der Art nach dem Namen
 (`,S,W` eine neue sequentielle Datei, `,A` schreibt an ihrem Ende weiter, `,P,R` liest ein Programm); vier zugleich. Der
-Status ist 64 mit dem letzten Byte einer Datei. Bisher erkennt man eine Datei, die es nicht gibt, oder eine fünfte nur am
-Status 66 beim ersten GET#; der Fehlerkanal 15, das Inhaltsverzeichnis (`LOAD"$",12`) und die Befehle des Laufwerks
-gehen weiter zum seriellen Bus, an dem es kein Laufwerk 12 gibt. CLALL (und CLR und RUN von BASIC) lässt die Dateien des
-Laufwerks offen: Schließen Sie sie mit CLOSE, oder öffnen Sie ihre Sekundäradresse noch einmal.
+Status ist 64 mit dem letzten Byte einer Datei.
 
-Ein LOAD von 8.000 Bytes dauert mit einer REU 57.400 Takte (eine siebzehntel Sekunde) und mit einer GeoRAM 455.300,
-das meiste davon für das Hinein- und Hinaustauschen des Codes des Laufwerks; ein SAVE 110.500 und 565.900. Ein Byte durch
-CHROUT und CHRIN braucht mit einer REU 439 und 529 Takte, mit einer GeoRAM 1.518 und 1.595, davon 213 für den Aufruf
+Der Fehlerkanal 15 sagt, was schiefging, mit den Worten einer 1541: zuerst `73,C64-RS RAM DRIVE,00,00`, dann
+`00, OK,00,00`, `62, FILE NOT FOUND,00,00` und die anderen. Befehle, die man in ihn schreibt (`PRINT#15,"S:OLD*"` oder
+als Namen von `OPEN 15,12,15`), wirken wie bei einer 1541: `S:` löscht Dateien, `R:NEU=ALT` benennt eine um,
+`C:NEU=A,B` kopiert Dateien in eine neue, `N:NAME` leert die Disk, `I`, `V` und `UJ` gibt es auch. Wer den Kanal 15
+schließt, schließt alle Dateien des Laufwerks. `LOAD"$",12` lädt das Inhaltsverzeichnis, wie eine 1541 es zeigt
+(`$:A*` nur die Dateien, die passen), und `OPEN 1,12,0,"$"` liest es, ein Verzeichnis zur Zeit (auf jeder
+Sekundäradresse: eine 1541 gibt auf den anderen ihre rohen Blöcke des Verzeichnisses). CLALL (und CLR und RUN von BASIC)
+lässt die Dateien des Laufwerks offen: Schließen Sie sie mit CLOSE, oder öffnen Sie ihre Sekundäradresse noch einmal.
+
+Ein LOAD von 8.000 Bytes dauert mit einer REU 64.700 Takte (eine fünfzehntel Sekunde) und mit einer GeoRAM 512.400,
+das meiste davon für das Hinein- und Hinaustauschen des Codes des Laufwerks; ein SAVE 117.800 und 623.000. Ein Byte durch
+CHROUT und CHRIN braucht mit einer REU 427 und 517 Takte, mit einer GeoRAM 1.337 und 1.398, davon 211 für den Aufruf
 selbst (gemessen in `ramdrive_reu`, `ramdrive_georam`, `ramdrive_speed_reu` und `ramdrive_speed_georam`).
 
 Bricht ab, wenn `device` nicht 8 bis 30 ist oder wenn der Stack oder der Code dieses Programms über `$CE00` hinausreicht.

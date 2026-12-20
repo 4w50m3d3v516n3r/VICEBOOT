@@ -395,34 +395,344 @@ pub fn byte_speed(write: u32, read: u32) {
     }
 }
 
-/// A file name in the swapped part of the work area (BASIC keeps its strings at the top of its memory, which is there),
-/// and LOAD and SAVE of memory across the work area's end ($9B00 now; it only grows), in a program that leaves $9A00 on
-/// free.
+/// File names in the swapped memory (BASIC keeps its strings at the top of its memory, which is there): in the work
+/// area's common part (up to $9800, which the resident part swaps) and in the overlays' place after it (which the work
+/// area swaps itself); LOAD and SAVE of memory across the border, their names inside it. Only the KERNAL checks what
+/// came, so that the program stays small enough to leave $9700 on free.
 pub fn names_in_work_area() {
-    check(mem::program_end() <= 0x9a00);
-    let d = installed();
-    let name = memory(0x9a80, 11);
-    name.copy_from_slice(b"WORKSEQ,S,W");
-    raw::setlfs(2, 12, 2);
-    raw::setnam(name);
-    check(raw::open() == Ok(()));
-    put(2, (0..20).map(|k| pattern(k, 8)));
-    check(raw::close(2) == Ok(()));
-    check(holds_file(&d, "workseq", FileType::Seq, 20, 8));
-    let w = memory(0x9a00, 0x300);
+    check(mem::program_end() <= 0x9700);
+    let _d = installed();
+    for (at, salt) in [(0x9780u16, 8u8), (0x9a80, 9)] {
+        let name = memory(at, 11);
+        name.copy_from_slice(b"WORKSEQ,S,W");
+        name[3] = b'0' + salt;
+        raw::setlfs(2, 12, 2);
+        raw::setnam(name);
+        check(raw::open() == Ok(()));
+        put(2, (0..300).map(|k| pattern(k, salt)));
+        check(raw::close(2) == Ok(()));
+        check(open(3, 3, &name[..7]) == Ok(()) && get(3, salt, 400) == (300, true, 0x40) && raw::close(3) == Ok(()));
+    }
+    let w = memory(0x9700, 0x400);
     fill(w, 3);
-    save(b"WDATA", 0x9a00, 0x300);
-    check(stored(&d, "wdata", 0x9a00, 0x300, 3));
-    w.fill(0);
-    check(load(b"WDATA", 1, 0) == Ok(0x9d00));
-    check(holds(w, 3));
+    save(b"WDATA", 0x9700, 0x400);
     check(same(b"WDATA"));
-    // Its name inside the memory it is loaded into.
     w.fill(0);
-    name[..5].copy_from_slice(b"WDATA");
-    raw::setlfs(1, 12, 1);
-    raw::setnam(&name[..5]);
-    // SAFETY: into this program's free memory.
-    check(unsafe { raw::load(false, 0) } == Ok(0x9d00));
+    check(load(b"WDATA", 1, 0) == Ok(0x9b00));
     check(holds(w, 3));
+    // Its name inside the memory it is loaded into, in both parts.
+    for at in [0x9790u16, 0x9a90] {
+        w.fill(0);
+        let name = memory(at, 5);
+        name.copy_from_slice(b"WDATA");
+        raw::setlfs(1, 12, 1);
+        raw::setnam(name);
+        // SAFETY: into this program's free memory.
+        check(unsafe { raw::load(false, 0) } == Ok(0x9b00));
+        check(holds(w, 3));
+    }
+}
+
+// ---- the command channel and the directory (R2c) ------------------------------------------------------------------
+
+/// Reads the command channel (file 15, open) as INPUT# does, up to its return: whether it says `text`. Another text
+/// goes to the log.
+fn status_is(text: &[u8]) -> bool {
+    let mut got = [0u8; 48];
+    let mut n = 0;
+    check(raw::chkin(15).is_ok());
+    loop {
+        let b = raw::chrin().ok().unwrap_or(0);
+        if b == 13 || n == got.len() {
+            break;
+        }
+        got[n] = b;
+        n += 1;
+    }
+    raw::clrchn();
+    let same = got[..n] == *text;
+    if !same {
+        log!("status: ");
+        got[..n].iter().for_each(|&b| Log::byte(b));
+        log!("\n");
+    }
+    same
+}
+
+/// A command for the command channel (file 15, open), as `PRINT#15,"..."` sends it: with a return.
+fn command(text: &[u8]) {
+    put(15, text.iter().copied().chain([13]));
+}
+
+/// A sequential file of `pattern(k, salt)` for each `k` of `bytes`, through the KERNAL; `name` with its `,S,W`.
+fn write_seq(name: &[u8], bytes: core::ops::Range<u32>, salt: u8) {
+    check(open(2, 2, name) == Ok(()));
+    put(2, bytes.map(|k| pattern(k, salt)));
+    check(raw::close(2) == Ok(()));
+}
+
+/// The command channel as a 1541's: its message first (73), then 00, OK; the errors of LOAD and OPEN, each read once;
+/// the commands S, R, C, N, I, V, U and their errors, sent with PRINT# and as OPEN's name.
+pub fn command_channel() {
+    let d = installed();
+    let free = d.free_blocks();
+    check(open(15, 15, b"") == Ok(()));
+    check(status_is(b"73,C64-RS RAM DRIVE,00,00"));
+    check(status_is(b"00, OK,00,00"));
+    check(status_is(b"00, OK,00,00"));
+    // What went wrong in the drive.
+    check(load(b"MISSING", 1, 0) == Err(raw::Error(4)));
+    check(status_is(b"62, FILE NOT FOUND,00,00"));
+    check(status_is(b"00, OK,00,00"));
+    write_seq(b"ONE,S,W", 0..300, 1);
+    write_seq(b"TWO,S,W", 300..500, 1);
+    write_seq(b"TEN,S,W", 0..10, 2);
+    check(status_is(b"00, OK,00,00"));
+    for (name, error) in [(&b"ONE,S,W"[..], &b"63, FILE EXISTS,00,00"[..]), (b"ONE,P", b"64, FILE TYPE MISMATCH,00,00"),
+        (b"NOPE", b"62, FILE NOT FOUND,00,00"), (b"A*,S,W", b"33,SYNTAX ERROR,00,00"), (b"0:", b"34,SYNTAX ERROR,00,00")]
+    {
+        check(open(3, 3, name) == Ok(()) && raw::close(3) == Ok(()));
+        check(status_is(error));
+    }
+    // C: one after the other, in a new file.
+    command(b"C:BOTH=ONE,TWO");
+    check(status_is(b"00, OK,00,00"));
+    check(holds_file(&d, "both", FileType::Seq, 500, 1));
+    command(b"C:BOTH=TEN");
+    check(status_is(b"63, FILE EXISTS,00,00"));
+    command(b"C0:NEW=ONE,NOPE");
+    check(status_is(b"62, FILE NOT FOUND,00,00"));
+    check(d.directory().count() == 4);
+    // R: a new name.
+    command(b"R0:UNO=ONE");
+    check(status_is(b"00, OK,00,00"));
+    check(holds_file(&d, "uno", FileType::Seq, 300, 1) && d.directory().count() == 4);
+    command(b"R:UNO=TWO");
+    check(status_is(b"63, FILE EXISTS,00,00"));
+    command(b"R:X=NOPE");
+    check(status_is(b"62, FILE NOT FOUND,00,00"));
+    // S: as many as fit, their number in the message.
+    command(b"S:T*");
+    check(status_is(b"01, FILES SCRATCHED,02,00"));
+    command(b"S0:NOPE");
+    check(status_is(b"01, FILES SCRATCHED,00,00"));
+    command(b"S:UNO,B?TH");
+    check(status_is(b"01, FILES SCRATCHED,02,00"));
+    check(d.directory().count() == 0 && d.free_blocks() == free);
+    // Nothing to do, a 1541's reset, what isn't a command.
+    for (c, answer) in [(&b"I"[..], &b"00, OK,00,00"[..]), (b"V0", b"00, OK,00,00"), (b"UI+", b"00, OK,00,00"),
+        (b"UJ", b"73,C64-RS RAM DRIVE,00,00"), (b"X", b"31,SYNTAX ERROR,00,00"), (b"S", b"34,SYNTAX ERROR,00,00"),
+        (b"R:A", b"34,SYNTAX ERROR,00,00")]
+    {
+        command(c);
+        check(status_is(answer));
+    }
+    // Without a return; longer than a 1541's 40 bytes.
+    write_seq(b"ONE,S,W", 0..1, 1);
+    put(15, b"S:ONE".iter().copied());
+    check(status_is(b"01, FILES SCRATCHED,01,00"));
+    put(15, (0..300).map(|_| b'S'));
+    check(status_is(b"32,SYNTAX ERROR,00,00"));
+    check(status_is(b"00, OK,00,00"));
+    // N: an empty disk, its name.
+    write_seq(b"KEEP,S,W", 0..2000, 3);
+    command(b"N:NEW DISK,01");
+    check(status_is(b"00, OK,00,00"));
+    check(d.directory().count() == 0 && d.free_blocks() == free);
+    check(raw::close(15) == Ok(()));
+    // A command as OPEN's name.
+    write_seq(b"KEEP,S,W", 0..20, 3);
+    check(open(15, 15, b"S:KEEP") == Ok(()));
+    check(status_is(b"01, FILES SCRATCHED,01,00"));
+    check(raw::close(15) == Ok(()));
+}
+
+/// Open files and the command channel: a scratched file's channel reads nothing more and writes nowhere, so does every
+/// channel after N; CLOSE 15 closes all of the drive's files, which are finished then.
+pub fn command_and_files() {
+    let d = installed();
+    check(open(15, 15, b"") == Ok(()));
+    write_seq(b"OLD,S,W", 0..50, 3);
+    check(open(2, 2, b"LOG,S,W") == Ok(()));
+    put(2, (0..300).map(|k| pattern(k, 4)));
+    check(open(3, 3, b"OLD") == Ok(()));
+    check(open(4, 4, b"OLD") == Ok(()));
+    check(raw::chkin(4) == Ok(()) && raw::chrin() == Ok(pattern(0, 3)));
+    raw::clrchn();
+    command(b"S:LOG,OLD");
+    check(status_is(b"01, FILES SCRATCHED,02,00"));
+    put(2, (300..600).map(|k| pattern(k, 4)));
+    check(nothing(3) && nothing(4));
+    for f in [2, 3, 4] {
+        check(raw::close(f) == Ok(()));
+    }
+    check(d.directory().count() == 0);
+    // N, with files open.
+    write_seq(b"OLD,S,W", 0..50, 3);
+    check(open(2, 2, b"LOG,S,W") == Ok(()));
+    check(open(3, 3, b"OLD") == Ok(()));
+    command(b"N:EMPTY");
+    check(status_is(b"00, OK,00,00"));
+    put(2, (0..10).map(|k| pattern(k, 4)));
+    check(nothing(3));
+    check(raw::close(2) == Ok(()) && raw::close(3) == Ok(()));
+    check(d.directory().count() == 0);
+    // CLOSE 15: the file being written is finished; closed again, nothing happens to it.
+    check(open(2, 2, b"LAST,S,W") == Ok(()));
+    put(2, (0..20).map(|k| pattern(k, 5)));
+    check(raw::close(15) == Ok(()));
+    check(holds_file(&d, "last", FileType::Seq, 20, 5));
+    check(raw::close(2) == Ok(()));
+    check(holds_file(&d, "last", FileType::Seq, 20, 5));
+    // A new channel for it: the old ones are free again.
+    for f in 2..6 {
+        check(open(f, f, b"LAST") == Ok(()));
+    }
+    check(get(5, 5, 30) == (20, true, 0x40));
+    for f in 2..6 {
+        check(raw::close(f) == Ok(()));
+    }
+}
+
+/// A line of the listing as a 1541 makes it (lstdir.s): the link $0101, the number, 27 characters of text, 0. The
+/// type's last letter in column 24, one more to the left for each digit of the number after its first; the name in
+/// quotes from 21 columns before it, `*` in front of the type if the file is unfinished.
+fn dir_line(blocks: u16, name: &[u8], kind: &[u8; 3], finished: bool) -> [u8; 32] {
+    let mut l = [b' '; 32];
+    l[..2].copy_from_slice(&[1, 1]);
+    l[2..4].copy_from_slice(&blocks.to_le_bytes());
+    l[31] = 0;
+    let x = 4 + 24 - [10, 100].iter().filter(|&&n| blocks >= n).count();
+    l[x - 2..=x].copy_from_slice(kind);
+    if !finished {
+        l[x - 3] = b'*';
+    }
+    l[x - 21] = b'"';
+    l[x - 20..x - 20 + name.len()].copy_from_slice(name);
+    l[x - 20 + name.len()] = b'"';
+    l
+}
+
+/// The disk's line: number 0, its name in reverse and quotes, its ID; and the last: the blocks free.
+fn dir_head(name: &[u8]) -> [u8; 30] {
+    let mut l = [b' '; 30];
+    l[..4].copy_from_slice(&[1, 1, 0, 0]);
+    l[4] = 0x12;
+    l[5] = b'"';
+    l[6..6 + name.len()].copy_from_slice(name);
+    l[22..].copy_from_slice(b"\" RD 1A\0");
+    l
+}
+
+fn dir_foot(free: u16) -> [u8; 32] {
+    let mut l = [b' '; 32];
+    l[..2].copy_from_slice(&[1, 1]);
+    l[2..4].copy_from_slice(&free.to_le_bytes());
+    l[4..16].copy_from_slice(b"BLOCKS FREE.");
+    l[29..].copy_from_slice(&[0, 0, 0]);
+    l
+}
+
+/// The listing in `buffer()` up to `end`, as LOAD with SA 0 leaves it there: the disk's line, `files`, the blocks free.
+fn listed(end: u16, name: &[u8], files: &[[u8; 32]], free: u16) -> bool {
+    let b = buffer();
+    let len = (end - b.as_ptr() as usize as u16) as usize;
+    let mut want = [0u8; 300];
+    want[..30].copy_from_slice(&dir_head(name));
+    let mut at = 30;
+    for f in files {
+        want[at..at + 32].copy_from_slice(f);
+        at += 32;
+    }
+    want[at..at + 32].copy_from_slice(&dir_foot(free));
+    at += 32;
+    if len != at {
+        log!("listing: ");
+        Log::number(len as u16);
+        log!(" bytes, not ");
+        Log::number(at as u16);
+        log!("\n");
+    }
+    let first = (0..len.min(at)).find(|&i| b[i] != want[i]);
+    if let Some(i) = first {
+        log!("listing differs at ");
+        Log::number(i as u16);
+        log!(": ");
+        b[i..len.min(i + 32)].iter().for_each(|&x| Log::byte(if (32..127).contains(&x) { x } else { b'.' }));
+        log!("\n");
+    }
+    len == at && first.is_none()
+}
+
+/// `LOAD"$",12` and `OPEN 2,12,0,"$"`: the 1541's listing, its columns for 0, 1, 2 and 3 digits, an unfinished file,
+/// patterns; one listing open at a time.
+pub fn listing() {
+    let d = installed();
+    let at = buffer().as_ptr() as usize as u16;
+    check(open(15, 15, b"N:MY FILES") == Ok(()));
+    check(status_is(b"00, OK,00,00"));
+    write_seq(b"EMPTY,S,W", 0..0, 0);
+    write_seq(b"SMALL,P,W", 0..600, 0);
+    write_seq(b"MIDDLE,U,W", 0..2600, 0);
+    write_seq(b"0123456789ABCDEF,S,W", 0..1, 0);
+    let mut f = d.create("large").ok().expect("room");
+    crate::common::write_pattern(&mut f, 0, 25_600, 0, 128);
+    f.close();
+    check(open(4, 4, b"OPEN,S,W") == Ok(()));
+    put(4, (0..300).map(|k| pattern(k, 0)));
+    let free = d.free_blocks();
+    let files = [
+        dir_line(0, b"EMPTY", b"SEQ", true),
+        dir_line(3, b"SMALL", b"PRG", true),
+        dir_line(11, b"MIDDLE", b"USR", true),
+        dir_line(1, b"0123456789ABCDEF", b"SEQ", true),
+        dir_line(100, b"LARGE", b"SEQ", true),
+        // Unfinished: 0 blocks, as on a 1541, which writes them into the directory when it closes the file.
+        dir_line(0, b"OPEN", b"SEQ", false),
+    ];
+    check(load(b"$", 0, at).is_ok_and(|end| listed(end, b"MY FILES        ", &files, free)));
+    check(load(b"$0", 0, at).is_ok_and(|end| listed(end, b"MY FILES        ", &files, free)));
+    check(load(b"$:M*", 0, at).is_ok_and(|end| listed(end, b"MY FILES        ", &files[2..3], free)));
+    check(load(b"$0:?PEN", 0, at).is_ok_and(|end| listed(end, b"MY FILES        ", &files[5..], free)));
+    check(load(b"$:NOPE", 0, at).is_ok_and(|end| listed(end, b"MY FILES        ", &[], free)));
+    // With SA 1: at $0401 (on the screen here), where the address in front of it says.
+    let b = buffer();
+    let len = 30 + 7 * 32;
+    check(load(b"$", 0, at).is_ok());
+    check(load(b"$", 1, 0) == Ok(0x0401 + len as u16) && *memory(0x0401, len) == b[..len]);
+    // OPEN: the same bytes, with the address; at most one at a time. (The drive knows its channels by their secondary
+    // address: another listing on SA 0 would take the place of the first, as on a 1541.)
+    check(open(2, 0, b"$") == Ok(()));
+    check(open(3, 3, b"$") == Ok(()));
+    check(status_is(b"70,NO CHANNEL,00,00"));
+    check(nothing(3) && raw::close(3) == Ok(()));
+    let mut same_bytes = true;
+    check(raw::chkin(2) == Ok(()));
+    for k in 0..len + 2 {
+        let want = match k {
+            0 => 0x01,
+            1 => 0x04,
+            _ => b[k - 2],
+        };
+        let got = raw::chrin().ok().unwrap_or(0);
+        let status = raw::readst();
+        if same_bytes && (got != want || status != if k == len + 1 { 0x40 } else { 0 }) {
+            same_bytes = false;
+            log!("OPEN \"$\": byte ");
+            Log::number(k as u16);
+            log!(" is ");
+            Log::number(got as u16);
+            log!(", status ");
+            Log::number(status as u16);
+            log!("\n");
+        }
+    }
+    raw::clrchn();
+    check(same_bytes && nothing(2));
+    check(raw::close(2) == Ok(()));
+    check(raw::close(4) == Ok(()) && raw::close(15) == Ok(()));
+    // Closed: the next one may come.
+    check(open(2, 0, b"$:L*") == Ok(()));
+    check(get(2, 0, 1000).0 == 2 + 30 + 2 * 32);
+    check(raw::close(2) == Ok(()));
 }
