@@ -1282,13 +1282,18 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   - programs without the RAM disk: shop, shop_terminal, terminal unchanged; but `Expansion::claim` became 118 bytes
     bigger with no change in its source (`ui_reu_records_term` 41,636 → 41,754): other registers, more values on the
     soft stack (disassembly compared). Not chased yet.
-- [ ] **R2 The KERNAL drive** (ADR 0083 addendum 2; the owner chose the tape buffer for its resident part):
-  - [ ] the 6502 core of the format (find, allocate, free, read and write bytes; REU and GeoRAM), with cycle counts;
-  - [ ] the resident part in `$033C`–`$03FB` and `$02A7`–`$02FF`: hooks, channels, CHRIN/CHROUT/GETIN;
+- [ ] **R2 The KERNAL drive** (ADR 0083 addendum 2):
+  - [x] the 6502 core of the format (`asm/ramdisk.s`: find, create, close, delete, name, next, read, write, format;
+    REU and GeoRAM), with cycle counts: 2,244 bytes, a control block of 151;
+  - [ ] the resident page at `$CF00` (the owner's second choice, ADR 0083 addendum 2: the tape buffer holds sprites): hooks,
+    channels, CHRIN/CHROUT/GETIN; SDK programs unhook it at their start and bring it back at their end;
   - [ ] the swapped part at `$C000`: OPEN, CLOSE, LOAD, SAVE, `$`, channel 15 (`S:`, `R:`, `I`);
   - [ ] `RamDisk::install_drive(device)`; tests with c64-kernal's file API on device 12, an SDK program running with it,
     BASIC through the monitor;
-  - [ ] R1's Rust API on the same core, sizes and speed measured again.
+  - [x] R1's Rust API on the same core, sizes and speed measured again (all R1 tests unchanged and passing): programs 3.2 to
+    4.9 KB smaller; REU save 8,000 bytes 105,100 cycles (was 273,800), load 48,000 (95,800), an entry 372 (1,700);
+    GeoRAM 309,200 (577,300), 168,400 (245,600), 1,074 (2,900); format 16 MB slower, 293,000 (142,000), a page per
+    transfer;
 - [ ] **R3 `c64-data` on the RAM disk.**
 - [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
   with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with

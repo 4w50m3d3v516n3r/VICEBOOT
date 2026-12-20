@@ -46,7 +46,7 @@ fn big() {
 }
 
 fn speed() {
-    common::speed(330_000, 115_000, 2_100);
+    common::speed(116_000, 53_000, 420);
 }
 
 c64_test::tests_small!(big, speed);

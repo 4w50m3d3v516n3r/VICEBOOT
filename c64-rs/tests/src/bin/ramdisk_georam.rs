@@ -10,7 +10,7 @@ mod common;
 use common::files;
 
 fn speed() {
-    common::speed(700_000, 300_000, 3_500);
+    common::speed(340_000, 185_000, 1_200);
 }
 
 c64_test::tests_small!(files, speed);

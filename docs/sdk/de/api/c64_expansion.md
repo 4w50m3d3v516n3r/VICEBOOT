@@ -933,7 +933,7 @@ assert_eq!(f.position(), 10);
 # Ok::<(), disk::Error>(())
 ```
 
-<!-- entry: c64_expansion::ramdisk::File::read en:11cd4d456b63a688 -->
+<!-- entry: c64_expansion::ramdisk::File::read en:74e26bd0419c84ce -->
 Liest die nächsten Bytes nach `buffer` und gibt ihre Zahl zurück: so viele, wie hineinpassen, weniger am Ende der Datei,
 0 danach.
 
@@ -946,10 +946,10 @@ while f.read(&mut buffer)? > 0 {}
 # Ok::<(), disk::Error>(())
 ```
 
-64 Bytes dauern 2.800 Takte mit einer REU, 4.400 mit einem GeoRAM; jeder neue Block der Datei 1.100 oder 1.900 mehr
-(siehe [`RamDisk`]). Ein `Err` kommt nur von einer beschädigten Disk ([`Error::ReadError`]).
+64 Bytes dauern 1.800 Takte mit einer REU, 3.000 mit einem GeoRAM; weiter in den nächsten Block der Datei etwa 420
+oder 670 mehr (siehe [`RamDisk`]). Ein `Err` kommt nur von einer beschädigten Disk ([`Error::ReadError`]).
 
-<!-- entry: c64_expansion::ramdisk::File::seek en:1fdd95eeccb0570e -->
+<!-- entry: c64_expansion::ramdisk::File::seek en:1cc1b18642aa302a -->
 Geht zu Byte `at` der Datei, für das nächste [`read`](File::read) oder [`write`](File::write); an ihr Ende, wenn `at`
 dahinter liegt.
 
@@ -963,7 +963,7 @@ scores.write(&9000u32.to_le_bytes())?;
 ```
 
 Zurück oder um mehr als einen Block vorwärts folgt es den Blöcken der Datei von ihrem ersten an (oder von dort, wo sie
-steht): 1.100 Takte für jeden mit einer REU, 1.900 mit einem GeoRAM.
+steht): etwa 420 Takte für jeden mit einer REU, 670 mit einem GeoRAM (gemessen über 27 Blöcke).
 
 <!-- entry: c64_expansion::ramdisk::File::write en:7fb7c08b26dcd442 -->
 Schreibt `data` dort, wo die Datei gerade steht (siehe [`seek`](File::seek)): über das, was dort ist, und weiter an ihrem
@@ -1007,7 +1007,7 @@ Daten, ein Byte nach dem anderen: das, was [`RamDisk::create`] anlegt.
 <!-- entry: c64_expansion::ramdisk::FileType::Usr en:8aac76ca3be646e1 -->
 Ein Typ, den Programme für ihre eigenen Dateien verwenden.
 
-<!-- entry: c64_expansion::ramdisk::RamDisk en:06c280224f5a53aa -->
+<!-- entry: c64_expansion::ramdisk::RamDisk en:410140c1e77dc0dc -->
 Eine RAM-Disk in einer Region der Erweiterung: das, was [`RamDisk::open`] liefert.
 
 ```ignore
@@ -1023,14 +1023,14 @@ Erweiterung, und darum ist es für das nächste Programm noch da.
 
 | | REU | GeoRAM | eine 1541 zum Vergleich |
 |---|---|---|---|
-| 8.000 Bytes speichern | 273.800 Takte (0,28 s) | 577.300 (0,59 s) | etwa 49 s |
-| 8.000 Bytes laden | 95.800 Takte (0,10 s) | 245.600 (0,25 s) | etwa 22 s |
-| 64 Bytes einer Datei lesen | 2.800 Takte | 4.400 | |
-| jeder Eintrag des Inhaltsverzeichnisses, in dem ein Name gesucht wird | 1.700 Takte | 2.900 | |
+| 8.000 Bytes speichern | 105.100 Takte (0,11 s) | 309.200 (0,31 s) | etwa 49 s |
+| 8.000 Bytes laden | 48.000 Takte (0,05 s) | 168.400 (0,17 s) | etwa 22 s |
+| 64 Bytes einer Datei lesen | 1.800 Takte | 3.000 | |
+| jeder Eintrag des Inhaltsverzeichnisses, in dem ein Name gesucht wird | 372 Takte | 1.074 | |
 
-Das meiste davon ist nicht das Kopieren, sondern die Schritte darum herum: Jeder Zugriff auf die Erweiterung kostet 700
-bis 1.500 Takte, bevor das erste Byte sich bewegt ([wie lange es dauert](Region#how-long-it-takes)), und ein neuer Block
-braucht sechs davon.
+Das meiste davon ist nicht das Kopieren, sondern die Schritte darum herum: Ein neuer Block braucht sechs Zugriffe auf
+die Erweiterung (der Kopf, die Tabelle), jeder mit seinem eigenen Anlauf. Die Arbeit macht von Hand geschriebener
+6502-Code, derselbe, den das KERNAL-Laufwerk benutzt (ADR 0083).
 
 <!-- entry: c64_expansion::ramdisk::RamDisk::append en:3d369353395625d6 -->
 Öffnet eine Datei, um an ihrem Ende mehr zu schreiben. Was dort steht, bleibt. Fehler wie bei
@@ -1121,7 +1121,7 @@ for entry in ram.directory() {
 }
 ```
 
-<!-- entry: c64_expansion::ramdisk::RamDisk::format en:86f0b09392a7a173 -->
+<!-- entry: c64_expansion::ramdisk::RamDisk::format en:9434116bac0eb043 -->
 Leert die Disk: Alle Dateien sind verloren.
 
 ```ignore
@@ -1131,8 +1131,8 @@ ram.format();
 assert_eq!(ram.directory().count(), 0);
 ```
 
-Es schreibt den Kopf, die Tabelle und einen leeren Block für das Inhaltsverzeichnis: 142.000 Takte für 16 MB mit einer
-REU, eine Siebtelsekunde (gemessen in `ramdisk_reu16m`).
+Es schreibt den Kopf, die Tabelle und einen leeren Block für das Inhaltsverzeichnis, eine Seite nach der anderen:
+293.000 Takte für 16 MB mit einer REU, eine Drittelsekunde (gemessen in `ramdisk_reu16m`).
 
 <!-- entry: c64_expansion::ramdisk::RamDisk::free_blocks en:ddb1191ffd10e8b4 -->
 Wie viele Blöcke von 256 Bytes frei sind.

@@ -43,30 +43,82 @@
 use c64_kernal::disk::{self, Error, check_name, name_byte};
 use c64_kernal::petscii;
 
-use crate::region::{FETCH, STASH};
-use crate::{Expansion, Region};
+use crate::{Expansion, Kind, Region};
 
 const SIGNATURE: [u8; 8] = *b"C64RSRD\x01";
-/// The link after a file's last block.
-const END: u16 = 0xFFFF;
-/// Where the table begins in the region: block 1.
-const TABLE: u32 = 256;
-/// The header's fields.
-const BLOCKS: u32 = 8;
+/// The header's count of free blocks.
 const FREE: u32 = 10;
-const HINT: u32 = 12;
-const DIRECTORY: u32 = 14;
-const DISK_NAME: u32 = 16;
-/// An entry's fields.
-const TYPE: u32 = 0;
-const FIRST: u32 = 1;
-const LEN: u32 = 3;
-const NAME: u32 = 16;
 /// The types, as in a 1541's directory; bit 7: finished.
 const SEQ: u8 = 1;
 const PRG: u8 = 2;
 const USR: u8 = 3;
 const FINISHED: u8 = 0x80;
+
+// The work is done by 6502 code (`asm/ramdisk.s`), which the KERNAL drive uses as well (ADR 0083, addendum 2): a
+// control block with the disk and the arguments, and a channel for each open file, which the routines copy in and
+// back.
+
+/// An open file's place, as the 6502 code keeps it: its entry (block, place in it), its type, first block, the block
+/// it is in and that block's number in the file, its length, the place of the next byte, and whether it was written.
+type Channel = [u8; 17];
+const CH_KIND: usize = 3;
+const CH_LEN: usize = 10;
+const CH_AT: usize = 13;
+const CH_WRITTEN: usize = 16;
+
+/// The first 32 bytes of `c64_rd`.
+#[repr(C)]
+struct Control {
+    base: u16,
+    blocks: u16,
+    directory: u16,
+    kind: u8,
+    ram: u8,
+    channel: *mut Channel,
+    address: u16,
+    count: u16,
+    name: [u8; 16],
+    name_len: u8,
+    new_type: u8,
+}
+
+unsafe extern "C" {
+    static mut c64_rd: Control;
+    fn c64_rd_find() -> u8;
+    fn c64_rd_create() -> u8;
+    fn c64_rd_close() -> u8;
+    fn c64_rd_delete() -> u8;
+    fn c64_rd_name() -> u8;
+    fn c64_rd_next() -> u8;
+    fn c64_rd_read() -> u8;
+    fn c64_rd_write() -> u8;
+    fn c64_rd_format() -> u8;
+}
+
+fn control() -> *mut Control {
+    &raw mut c64_rd
+}
+
+/// The name to look for: up to a `*`, or all 16 bytes with the `$A0` after the name.
+fn set_name(name: &str) {
+    let star = name.bytes().position(|b| b == b'*');
+    // SAFETY: the control block is only used by the calls of this module, one at a time.
+    unsafe {
+        (*control()).name = stored_name(name);
+        (*control()).name_len = star.map_or(16, |i| i as u8 | 0x80);
+    }
+}
+
+/// What the 6502 code's answer means.
+fn result(code: u8) -> Result<(), Error> {
+    match code {
+        0 => Ok(()),
+        1 => Err(Error::NotFound),
+        2 => Err(Error::FileExists),
+        3 => Err(Error::DiskFull),
+        _ => Err(Error::ReadError),
+    }
+}
 
 /// A RAM disk in a region of the expansion: what [`RamDisk::open`] gives.
 ///
@@ -83,13 +135,14 @@ const FINISHED: u8 = 0x80;
 ///
 /// | | REU | GeoRAM | a 1541, for comparison |
 /// |---|---|---|---|
-/// | save 8,000 bytes | 273,800 cycles (0.28 s) | 577,300 (0.59 s) | about 49 s |
-/// | load 8,000 bytes | 95,800 cycles (0.10 s) | 245,600 (0.25 s) | about 22 s |
-/// | read 64 bytes of a file | 2,800 cycles | 4,400 | |
-/// | each entry of the directory a name is looked for in | 1,700 cycles | 2,900 | |
+/// | save 8,000 bytes | 105,100 cycles (0.11 s) | 309,200 (0.31 s) | about 49 s |
+/// | load 8,000 bytes | 48,000 cycles (0.05 s) | 168,400 (0.17 s) | about 22 s |
+/// | read 64 bytes of a file | 1,800 cycles | 3,000 | |
+/// | each entry of the directory a name is looked for in | 372 cycles | 1,074 | |
 ///
-/// Most of it is not the copying but the steps around it: every access to the expansion costs 700 to 1,500 cycles
-/// before the first byte moves ([how long it takes](Region#how-long-it-takes)), and a new block needs six.
+/// Most of it is not the copying but the steps around it: a new block needs six accesses to the expansion (the
+/// header, the table), each with its own start. The work is done by hand-written 6502 code, the same that the KERNAL
+/// drive uses (ADR 0083).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct RamDisk {
     region: Region,
@@ -114,16 +167,7 @@ pub struct RamDisk {
 /// don't know of each other.
 pub struct File {
     disk: RamDisk,
-    /// Its entry in the directory, as a place in the region.
-    entry: u32,
-    first: u16,
-    len: u32,
-    at: u32,
-    /// The block with the bytes from `index * 256`; 0: none chosen yet.
-    block: u16,
-    index: u16,
-    /// Written to: the entry needs its new length.
-    written: bool,
+    channel: Channel,
 }
 
 /// A file in the directory of a RAM disk: what [`RamDisk::directory`] gives.
@@ -178,8 +222,7 @@ pub enum FileType {
 /// ```
 pub struct Directory {
     disk: RamDisk,
-    block: u16,
-    slot: u8,
+    channel: Channel,
 }
 
 impl RamDisk {
@@ -239,24 +282,10 @@ impl RamDisk {
     /// assert_eq!(ram.directory().count(), 0);
     /// ```
     ///
-    /// It writes the header, the table and an empty directory block: 142,000 cycles for 16 MB with an REU, a seventh of
-    /// a second (measured in `ramdisk_reu16m`).
+    /// It writes the header, the table and an empty directory block, a page at a time: 293,000 cycles for 16 MB with an
+    /// REU, a third of a second (measured in `ramdisk_reu16m`).
     pub fn format(&self) {
-        let r = &self.region;
-        let used = self.directory as u32 + 1;
-        r.fill(0, 256, 0);
-        // Header, table and the directory's first block are in use, each a chain of its own.
-        r.fill(TABLE, used * 2, 0xFF);
-        r.fill(TABLE + used * 2, (self.blocks as u32 - used) * 2, 0);
-        r.fill(self.directory as u32 * 256, 256, 0);
-        r.write(0, &SIGNATURE);
-        self.set16(BLOCKS, self.blocks);
-        self.set16(FREE, self.blocks - used as u16);
-        self.set16(HINT, used as u16);
-        self.set16(DIRECTORY, self.directory);
-        let mut name = [0xA0u8; 16];
-        name[..8].copy_from_slice(b"RAM DISK");
-        r.write(DISK_NAME, &name);
+        self.core(&mut [0; 17], c64_rd_format);
     }
 
     /// How many blocks of 256 bytes are free.
@@ -269,7 +298,9 @@ impl RamDisk {
     /// }
     /// ```
     pub fn free_blocks(&self) -> u16 {
-        self.get16(FREE)
+        let mut b = [0u8; 2];
+        self.region.read(FREE, &mut b);
+        u16::from_le_bytes(b)
     }
 
     /// The files on the disk, in the order of the directory.
@@ -282,7 +313,9 @@ impl RamDisk {
     /// }
     /// ```
     pub fn directory(&self) -> Directory {
-        Directory { disk: *self, block: self.directory, slot: 0 }
+        let mut channel = [0; 17];
+        channel[..2].copy_from_slice(&self.directory.to_le_bytes());
+        Directory { disk: *self, channel }
     }
 
     /// Makes a new file of the type SEQ, to write. [`Error::FileExists`] if there is one with this name,
@@ -315,22 +348,11 @@ impl RamDisk {
     /// ```
     pub fn open_file(&self, name: &str) -> Result<File, Error> {
         check_name(name, true)?;
-        let (entry, kind) = self.find(name).ok_or(Error::NotFound)?;
-        if kind & FINISHED == 0 {
+        let channel = self.find(name).ok_or(Error::NotFound)?;
+        if channel[CH_KIND] & FINISHED == 0 {
             return Err(Error::Unfinished);
         }
-        let mut f = [0u8; 5];
-        self.region.read(entry + FIRST, &mut f);
-        Ok(File {
-            disk: *self,
-            entry,
-            first: u16::from_le_bytes([f[0], f[1]]),
-            len: u32::from_le_bytes([f[2], f[3], f[4], 0]),
-            at: 0,
-            block: 0,
-            index: 0,
-            written: false,
-        })
+        Ok(File { disk: *self, channel })
     }
 
     /// Opens a file to write more at its end. What is there stays. Errors as for [`open_file`](RamDisk::open_file).
@@ -345,7 +367,7 @@ impl RamDisk {
     /// ```
     pub fn append(&self, name: &str) -> Result<File, Error> {
         let mut f = self.open_file(name)?;
-        f.seek(f.len);
+        f.seek(f.len());
         Ok(f)
     }
 
@@ -360,11 +382,8 @@ impl RamDisk {
     /// ```
     pub fn delete(&self, name: &str) -> Result<(), Error> {
         check_name(name, false)?;
-        let (entry, _) = self.find(name).ok_or(Error::NotFound)?;
-        let mut first = [0u8; 2];
-        self.region.read(entry + FIRST, &mut first);
-        self.region.fill(entry, 32, 0);
-        self.free_chain(u16::from_le_bytes(first));
+        let mut channel = self.find(name).ok_or(Error::NotFound)?;
+        self.core(&mut channel, c64_rd_delete);
         Ok(())
     }
 
@@ -380,11 +399,12 @@ impl RamDisk {
     pub fn rename(&self, old: &str, new: &str) -> Result<(), Error> {
         check_name(old, false)?;
         check_name(new, false)?;
-        let (entry, _) = self.find(old).ok_or(Error::NotFound)?;
+        let mut channel = self.find(old).ok_or(Error::NotFound)?;
         if self.find(new).is_some() {
             return Err(Error::FileExists);
         }
-        self.region.write(entry + NAME, &stored_name(new));
+        set_name(new);
+        self.core(&mut channel, c64_rd_name);
         Ok(())
     }
 
@@ -419,10 +439,8 @@ impl RamDisk {
     /// ```
     pub fn replace(&self, name: &str, address: u16, len: u16) -> Result<(), Error> {
         check_name(name, false)?;
-        if let Some((entry, _)) = self.find(name) {
-            let mut l = [0u8; 3];
-            self.region.read(entry + LEN, &mut l);
-            let old = u32::from_le_bytes([l[0], l[1], l[2], 0]).div_ceil(256);
+        if let Some(channel) = self.find(name) {
+            let old = File { disk: *self, channel }.len().div_ceil(256);
             if (self.free_blocks() as u32 + old) < blocks_for(len) {
                 return Err(Error::DiskFull);
             }
@@ -466,7 +484,7 @@ impl RamDisk {
     /// ```
     pub fn load_to(&self, name: &str, address: u16) -> Result<u16, Error> {
         let mut f = self.open_file(name)?;
-        if f.len < 2 {
+        if f.len() < 2 {
             return Err(Error::WrongType);
         }
         f.seek(2);
@@ -531,14 +549,13 @@ impl RamDisk {
     pub fn copy_to_drive(&self, name: &str, drive: u8) -> Result<(), Error> {
         check_name(name, false)?;
         let mut from = self.open_file(name)?;
-        let mut kind = [0u8; 1];
-        self.region.read(from.entry, &mut kind);
+        let kind = from.channel[CH_KIND];
         on_drive(drive, || {
             // A block of a 1541 holds 254 bytes.
-            if (disk::free_blocks()? as u32) < from.len / 254 + 1 {
+            if (disk::free_blocks()? as u32) < from.len() / 254 + 1 {
                 return Err(Error::DiskFull);
             }
-            let mut to = c64_kernal::file::File::special(b"", name, &[b',', mode_letter(kind[0] & 7), b',', b'W'])?;
+            let mut to = c64_kernal::file::File::special(b"", name, &[b',', mode_letter(kind & 7), b',', b'W'])?;
             let copied = copy(|b| from.read(b), |b| to.write(b));
             copied.and(to.close())
         })
@@ -546,15 +563,29 @@ impl RamDisk {
 
     fn create_typed(&self, name: &str, kind: u8) -> Result<File, Error> {
         check_name(name, false)?;
-        if self.find(name).is_some() {
-            return Err(Error::FileExists);
+        set_name(name);
+        // SAFETY: as in `set_name`.
+        unsafe { (*control()).new_type = kind };
+        let mut channel = [0; 17];
+        result(self.core(&mut channel, c64_rd_create))?;
+        Ok(File { disk: *self, channel })
+    }
+
+    /// Fills the control block with this disk and `channel`, and calls `routine`, one of the 6502 code's.
+    #[inline(never)]
+    fn core(&self, channel: &mut Channel, routine: unsafe extern "C" fn() -> u8) -> u8 {
+        // SAFETY: as in `set_name`; the region lies inside the expansion (`Expansion::claim`), and the channel lives
+        // until the routine is over.
+        unsafe {
+            let c = control();
+            (*c).base = (self.region.start >> 8) as u16;
+            (*c).blocks = self.blocks;
+            (*c).directory = self.directory;
+            (*c).kind = (self.region.kind == Kind::GeoRam) as u8;
+            (*c).ram = 1;
+            (*c).channel = channel;
+            routine()
         }
-        let entry = self.free_entry()?;
-        let mut e = [0u8; 32];
-        e[TYPE as usize] = kind;
-        e[NAME as usize..].copy_from_slice(&stored_name(name));
-        self.region.write(entry, &e);
-        Ok(File { disk: *self, entry, first: 0, len: 0, at: 0, block: 0, index: 0, written: true })
     }
 
     fn write_program(&self, name: &str, address: u16, len: u16) -> Result<(), Error> {
@@ -564,133 +595,21 @@ impl RamDisk {
         // The entry first: the directory may need a block of its own.
         let mut f = self.create_typed(name, PRG)?;
         if (self.free_blocks() as u32) < blocks_for(len) {
-            f.written = false;
-            self.region.fill(f.entry, 32, 0);
+            f.channel[CH_WRITTEN] = 0;
+            self.core(&mut f.channel, c64_rd_delete);
             return Err(Error::DiskFull);
         }
         f.write(&address.to_le_bytes())?;
-        f.copy(address, len, STASH)?;
+        f.copy(address, len, false)?;
         f.close();
         Ok(())
     }
 
-    /// The entry of the first file whose name fits `name`, as a place in the region, and its type.
-    fn find(&self, name: &str) -> Option<(u32, u8)> {
-        let mut block = self.directory;
-        loop {
-            for slot in 0..8u32 {
-                let at = block as u32 * 256 + slot * 32;
-                let mut e = [0u8; 32];
-                self.region.read(at, &mut e);
-                if e[0] != 0 && fits(name, &e[NAME as usize..]) {
-                    return Some((at, e[0]));
-                }
-            }
-            block = self.link(block);
-            if block == END {
-                return None;
-            }
-        }
-    }
-
-    /// A free entry in the directory; a new block for it if all are taken.
-    fn free_entry(&self) -> Result<u32, Error> {
-        let mut block = self.directory;
-        loop {
-            for slot in 0..8u32 {
-                let at = block as u32 * 256 + slot * 32;
-                let mut kind = [0u8; 1];
-                self.region.read(at, &mut kind);
-                if kind[0] == 0 {
-                    return Ok(at);
-                }
-            }
-            let next = self.link(block);
-            if next == END {
-                let new = self.allocate()?;
-                self.region.fill(new as u32 * 256, 256, 0);
-                self.set_link(block, new);
-                return Ok(new as u32 * 256);
-            }
-            block = next;
-        }
-    }
-
-    /// A free block, now marked as the last of a chain.
-    fn allocate(&self) -> Result<u16, Error> {
-        // The count and the hint side by side: one copy each way instead of two (ramdisk_reu16m: saving 8,000 bytes
-        // took 346,400 cycles with nine copies for each new block).
-        let mut head = [0u8; 4];
-        self.region.read(FREE, &mut head);
-        let free = u16::from_le_bytes([head[0], head[1]]);
-        if free == 0 {
-            return Err(Error::DiskFull);
-        }
-        let mut b = u16::from_le_bytes([head[2], head[3]]);
-        let mut left = self.blocks;
-        let mut links = [0u8; 64];
-        while left > 0 {
-            if b >= self.blocks {
-                b = 0;
-            }
-            let n = (self.blocks - b).min(32).min(left);
-            let part = links.get_mut(..n as usize * 2).unwrap_or(&mut []);
-            self.region.read(TABLE + b as u32 * 2, part);
-            if let Some(i) = part.chunks(2).position(|l| *l == [0, 0]) {
-                let found = b + i as u16;
-                self.set_link(found, END);
-                let (f, h) = ((free - 1).to_le_bytes(), (found + 1).to_le_bytes());
-                self.region.write(FREE, &[f[0], f[1], h[0], h[1]]);
-                return Ok(found);
-            }
-            b += n;
-            left -= n;
-        }
-        // The count was wrong: the table has nothing free.
-        self.set16(FREE, 0);
-        Err(Error::DiskFull)
-    }
-
-    /// Frees a chain of blocks.
-    fn free_chain(&self, mut block: u16) {
-        if block == 0 {
-            return;
-        }
-        let (mut free, mut lowest) = (self.free_blocks(), block);
-        while block != END && block != 0 && block < self.blocks {
-            let next = self.link(block);
-            self.set_link(block, 0);
-            free += 1;
-            lowest = lowest.min(block);
-            block = next;
-        }
-        self.set16(FREE, free);
-        if lowest < self.get16(HINT) {
-            self.set16(HINT, lowest);
-        }
-    }
-
-    // Not inlined, these four: each call would carry its own 32-bit arithmetic (RamDisk::copy was 2.3 KB with them).
-    #[inline(never)]
-    fn link(&self, block: u16) -> u16 {
-        self.get16(TABLE + block as u32 * 2)
-    }
-
-    #[inline(never)]
-    fn set_link(&self, block: u16, to: u16) {
-        self.set16(TABLE + block as u32 * 2, to);
-    }
-
-    #[inline(never)]
-    fn get16(&self, at: u32) -> u16 {
-        let mut b = [0u8; 2];
-        self.region.read(at, &mut b);
-        u16::from_le_bytes(b)
-    }
-
-    #[inline(never)]
-    fn set16(&self, at: u32, value: u16) {
-        self.region.write(at, &value.to_le_bytes());
+    /// The first file whose name fits `name`, as a channel at its start.
+    fn find(&self, name: &str) -> Option<Channel> {
+        set_name(name);
+        let mut channel = [0; 17];
+        (self.core(&mut channel, c64_rd_find) == 0).then_some(channel)
     }
 }
 
@@ -707,11 +626,10 @@ impl File {
     /// # Ok::<(), disk::Error>(())
     /// ```
     ///
-    /// 64 bytes take 2,800 cycles with an REU, 4,400 with a GeoRAM; each new block of the file 1,100 or 1,900 more (see
-    /// [`RamDisk`]). An `Err` comes only from a damaged disk ([`Error::ReadError`]).
+    /// 64 bytes take 1,800 cycles with an REU, 3,000 with a GeoRAM; going on into the file's next block about 420 or 670
+    /// more (see [`RamDisk`]). An `Err` comes only from a damaged disk ([`Error::ReadError`]).
     pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
-        let n = (buffer.len() as u32).min(self.len - self.at) as u16;
-        self.copy(buffer.as_mut_ptr() as u16, n, FETCH).map(|()| n as usize)
+        self.copy(buffer.as_mut_ptr() as u16, buffer.len() as u16, true).map(usize::from)
     }
 
     /// Writes `data` where the file is at (see [`seek`](File::seek)): over what is there, and on at its end.
@@ -727,7 +645,7 @@ impl File {
     /// [`Error::DiskFull`] if no block is free for it; what fitted is written, and the file stays usable. As fast as
     /// [`read`](File::read).
     pub fn write(&mut self, data: &[u8]) -> Result<(), Error> {
-        self.copy(data.as_ptr() as u16, data.len() as u16, STASH)
+        self.copy(data.as_ptr() as u16, data.len() as u16, false).map(|_| ())
     }
 
     /// Goes to byte `at` of the file, for the next [`read`](File::read) or [`write`](File::write); to its end if `at`
@@ -743,9 +661,10 @@ impl File {
     /// ```
     ///
     /// Going back, or forward by more than a block, follows the file's blocks from its first one (or from where it is):
-    /// 1,100 cycles for each with an REU, 1,900 with a GeoRAM.
+    /// about 420 cycles for each with an REU, 670 with a GeoRAM (measured over 27 blocks).
     pub fn seek(&mut self, at: u32) {
-        self.at = at.min(self.len);
+        let at = at.min(self.len());
+        self.channel[CH_AT..CH_AT + 3].copy_from_slice(&at.to_le_bytes()[..3]);
     }
 
     /// Where the file is at: the place of the next byte to read or write.
@@ -760,7 +679,7 @@ impl File {
     /// # Ok::<(), disk::Error>(())
     /// ```
     pub fn position(&self) -> u32 {
-        self.at
+        u24(&self.channel, CH_AT)
     }
 
     /// How many bytes the file has.
@@ -773,7 +692,7 @@ impl File {
     /// # Ok::<(), disk::Error>(())
     /// ```
     pub fn len(&self) -> u32 {
-        self.len
+        u24(&self.channel, CH_LEN)
     }
 
     /// Whether the file has no bytes.
@@ -784,7 +703,7 @@ impl File {
     /// assert!(ram.create("new").expect("a new file").is_empty());
     /// ```
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.len() == 0
     }
 
     /// Finishes the file: its length goes into the directory, and the directory shows it as finished. The end of the
@@ -800,76 +719,33 @@ impl File {
     /// ```
     pub fn close(self) {}
 
-    /// `len` bytes between the file and `address`: `op` is `FETCH` (read) or `STASH` (write).
+    /// Moves `len` bytes between the file, from its place on, and `address`; the number moved.
     #[inline(never)]
-    fn copy(&mut self, mut address: u16, mut len: u16, op: u8) -> Result<(), Error> {
-        if op == STASH && len > 0 && !self.written {
-            // Unfinished until it is closed.
-            let mut kind = [0u8; 1];
-            self.disk.region.read(self.entry, &mut kind);
-            self.disk.region.write(self.entry, &[kind[0] & !FINISHED]);
-            self.written = true;
+    fn copy(&mut self, address: u16, len: u16, read: bool) -> Result<u16, Error> {
+        // SAFETY: as in `set_name`.
+        unsafe {
+            (*control()).address = address;
+            (*control()).count = len;
         }
-        while len > 0 {
-            let block = self.block_for((self.at >> 8) as u16)?;
-            let n = len.min(256 - (self.at & 0xFF) as u16);
-            self.disk.region.go(block as u32 * 256 + (self.at & 0xFF), address, n, op);
-            self.at += n as u32;
-            self.len = self.len.max(self.at);
-            address = address.wrapping_add(n);
-            len -= n;
-        }
-        Ok(())
+        let code = self.disk.core(&mut self.channel, if read { c64_rd_read } else { c64_rd_write });
+        // SAFETY: as in `set_name`.
+        result(code).map(|()| unsafe { (*control()).count })
     }
 
-    /// The block with the file's bytes from `index * 256`; a new one at the end when writing.
-    fn block_for(&mut self, index: u16) -> Result<u16, Error> {
-        let disk = self.disk;
-        if self.first == 0 {
-            let b = disk.allocate()?;
-            disk.set16(self.entry + FIRST, b);
-            self.first = b;
-        }
-        if self.block == 0 || index < self.index {
-            self.block = self.first;
-            self.index = 0;
-        }
-        while self.index < index {
-            // The file's last block links to nothing: a finished file has as many blocks as its length needs, and only
-            // a write adds one. One copy less for each new block.
-            let last = self.len <= (self.index as u32 + 1) * 256;
-            let mut next = if last { END } else { disk.link(self.block) };
-            if next == END {
-                next = disk.allocate()?;
-                disk.set_link(self.block, next);
-            } else if next == 0 || next >= disk.blocks {
-                return Err(Error::ReadError);
-            }
-            self.block = next;
-            self.index += 1;
-        }
-        Ok(self.block)
-    }
-
-    /// Loads from where it is to the end, to `address`.
     fn load_rest(&mut self, address: u16) -> Result<u16, Error> {
-        let rest = self.len - self.at;
+        let rest = self.len() - self.position();
         if address as u32 + rest > 0x1_0000 {
             return Err(Error::TooBig);
         }
         c64_mem::check_target(address, rest as u16);
-        self.copy(address, rest as u16, FETCH).map(|()| rest as u16)
+        self.copy(address, rest as u16, true)
     }
 }
 
 impl Drop for File {
     fn drop(&mut self) {
-        if self.written {
-            let mut e = [0u8; 6];
-            self.disk.region.read(self.entry, &mut e);
-            e[TYPE as usize] |= FINISHED;
-            e[LEN as usize..].copy_from_slice(&self.len.to_le_bytes()[..3]);
-            self.disk.region.write(self.entry, &e);
+        if self.channel[CH_WRITTEN] != 0 {
+            self.disk.core(&mut self.channel, c64_rd_close);
         }
     }
 }
@@ -943,31 +819,27 @@ impl Iterator for Directory {
     type Item = Entry;
 
     fn next(&mut self) -> Option<Entry> {
-        loop {
-            if self.slot == 8 {
-                self.block = self.disk.link(self.block);
-                self.slot = 0;
-            }
-            if self.block == END || self.block == 0 {
-                return None;
-            }
-            let mut e = [0u8; 32];
-            self.disk.region.read(self.block as u32 * 256 + self.slot as u32 * 32, &mut e);
-            self.slot += 1;
-            if e[0] != 0 {
-                let mut name = [0u8; 16];
-                let mut name_len = 0;
-                for (to, &c) in name.iter_mut().zip(&e[NAME as usize..]) {
-                    if c == 0xA0 {
-                        break;
-                    }
-                    *to = petscii::to_ascii(c).unwrap_or(b'?');
-                    name_len += 1;
-                }
-                return Some(Entry { name, name_len, kind: e[0], len: u32::from_le_bytes([e[3], e[4], e[5], 0]) });
-            }
+        if self.disk.core(&mut self.channel, c64_rd_next) != 0 {
+            return None;
         }
+        let mut name = [0u8; 16];
+        let mut name_len = 0;
+        // SAFETY: as in `set_name`.
+        let stored = unsafe { (*control()).name };
+        for (to, &c) in name.iter_mut().zip(&stored) {
+            if c == 0xA0 {
+                break;
+            }
+            *to = petscii::to_ascii(c).unwrap_or(b'?');
+            name_len += 1;
+        }
+        Some(Entry { name, name_len, kind: self.channel[CH_KIND], len: u24(&self.channel, CH_LEN) })
     }
+}
+
+/// The 3-byte number at `at`.
+fn u24(channel: &Channel, at: usize) -> u32 {
+    u32::from_le_bytes([channel[at], channel[at + 1], channel[at + 2], 0])
 }
 
 /// How many blocks the table needs: 2 bytes for each block.
@@ -987,21 +859,6 @@ fn stored_name(name: &str) -> [u8; 16] {
         *to = name_byte(c);
     }
     n
-}
-
-/// Whether a stored name fits `name`, where `*` stands for the rest.
-fn fits(name: &str, stored: &[u8]) -> bool {
-    let mut i = 0;
-    for c in name.bytes() {
-        if c == b'*' {
-            return true;
-        }
-        if stored.get(i) != Some(&name_byte(c)) {
-            return false;
-        }
-        i += 1;
-    }
-    stored.get(i).is_none_or(|&c| c == 0xA0)
 }
 
 /// The letter of the type for OPEN: `,S`, `,P`, `,U`.

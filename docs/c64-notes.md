@@ -1026,6 +1026,21 @@ real C64 yet.
   `Expansion::claim` (source unchanged, same calls) became 118 bytes bigger: the disassemblies differ only in which
   zero-page registers hold what and in a few more values kept on the soft stack. Compare sizes of programs that don't
   use a new feature too, with `llvm-nm -S` and the hashes cut off. *Measured* (R1, `ui_reu_records_term`).
+- **The same RAM disk in hand-written 6502 is 2.6 times as fast and 4 KB smaller**: `asm/ramdisk.s` (2,244 bytes, a
+  control block of 151 bytes, a 17-byte channel per open file) under the same Rust API and the same tests. REU: saving
+  8,000 bytes 273,800 → 105,100 cycles, loading 95,800 → 48,000, an entry of the directory 1,700 → 372; GeoRAM 577,300
+  → 309,200 and 245,600 → 168,400. The programs became 3.2 to 4.9 KB smaller. What made the difference: the places are
+  pages (16 bits) and a byte in the page, never `u32`; the arguments sit at fixed addresses, not on the soft stack; and
+  one REU transfer is about 80 cycles of register writes. Only formatting got slower (142,000 → 293,000 cycles for
+  16 MB): the core fills a page per transfer, so that a transfer never crosses an REU bank. *Measured* (R2,
+  `ramdisk_reu16m`, `ramdisk_georam`).
+- **The tape buffer is not free memory for a resident routine**: BASIC programs commonly keep sprites at 832–1023
+  (`$0340`–`$03FF`, pointers 13 to 15), the SDK's docs recommend those places for sprites, and c64-ui's 40-column terminal
+  keeps its pointer at `$0380` and `$03C0`. Code hooked into the KERNAL's vectors from there dies at the next `PRINT`.
+  Search the SDK for an address before calling it unused. *Happened* (R2: the owner chose the tape buffer for the RAM
+  drive on a question that called it free; asked again, `$CF00`).
+- **`llvm-nm -S` gives assembly labels no size** unless the source says `.size`: sums of symbol sizes leave hand-written
+  code out. Compare whole programs, or read `llvm-size -A` of the object file. *Happened* (R2).
 - **A linker overflow leaves no ELF**, even with `-Wl,--noinhibit-exec` (rustc drops the output when the linker
   fails): to see what is big, build a smaller program with one test and read its symbols (`llvm-nm -S --size-sort`).
   *Tried* (R1).
