@@ -114,3 +114,36 @@ that core with the SDK's API and measure both again.
 `ramdisk_georam` (files, speed), `ramdisk_reu16m` (65,535 blocks: files in blocks above 60,000, a search for a free
 block that goes round to find none; speed), `kernal_disk_ramdisk_reu` (with 1541s: a PRG and a SEQ file there and back,
 the errors NotFound, NoDrive, BadName, DiskFull, WriteProtected, FileExists).
+
+## Addendum 2 (2026-12-20): where the KERNAL driver lives (R2)
+
+**What the decision above missed.** "At the top of BASIC's memory, MEMTOP lowered by its size" works for BASIC, but an
+SDK program fills the memory from `$0801` to about `$CC00` while it runs (its stack ends at `$D000`): a driver at
+`$9800` or `$CF00` is overwritten by the next SDK program, whose KERNAL calls then jump into nothing. And the driver
+couldn't even be installed by an SDK program without overwriting the program itself.
+
+**Prior art.** Commodore's RAMDOS kept 256 bytes resident and swapped its 8 KB driver in from the REU whenever needed;
+"too much swapping is one reason for RAMDOS to be relatively slow at sequential file access" (Richard Hable,
+C=Hacking #8, docs/resources.md).
+
+**Decision** (the owner chose the place, 2026-12-20):
+- **A resident part in the tape buffer**: `$033C`–`$03FB` and `$02A7`–`$02FF`, 281 bytes in two pieces. Neither BASIC nor
+  the SDK uses them, so the driver survives SDK programs, and an SDK program can use drive 12 through the KERNAL too.
+  It holds the hooks of the 11 vectors (`$031A`–`$0333`: is it our device? otherwise on to the routine that was there),
+  the state of the open channels, and the fast path of CHRIN, CHROUT and GETIN: one byte from or to the expansion,
+  without swapping. Only for one kind, the one found at install (REU or GeoRAM). Conflicts: tape use, and programs that
+  keep their own code there. If it doesn't fit, `$CF00` is the fallback, and this addendum gets amended.
+- **The rest swapped in** for OPEN, CLOSE, LOAD, SAVE, the directory and channel 15: assembled for a fixed work area
+  (2 KB, `$C000`), kept in the expansion beside the RAM disk. With an REU, SWAP exchanges it with what is there and back
+  afterwards (half as fast as a copy: two accesses to the C64's memory per byte): nothing of the program is lost. With a
+  GeoRAM the same by copying through the window, slower, but only once per OPEN, LOAD or SAVE.
+- **One 6502 core for the Rust API too**: R1's `RamDisk` is 9.7 to 13.7 KB of Rust; it is to call the same routines,
+  linked into the program, without swapping. Both get measured.
+
+**Alternatives** (the owner was asked): one page at `$CF00` like RAMDOS (roomy, but every SDK program overwrites it, so
+our programs' start would have to put the KERNAL's vectors back); the top of BASIC's memory (the same problem, and 256
+bytes less for BASIC); a relocatable driver placed at install (flexible, more code and tests).
+
+**Tests planned:** c64-kernal's own file API against device 12 (`disk::select(12)`: `file::save`, `load`, `File`,
+`disk::delete`, `rename`, `free_blocks` through `$`, `status` through channel 15), an SDK program that runs while the
+driver is installed, and BASIC through the monitor (`LOAD"$",12`, `SAVE`, `OPEN`/`PRINT#`/`INPUT#`).
