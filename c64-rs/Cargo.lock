@@ -161,6 +161,7 @@ version = "0.1.0"
 dependencies = [
  "c64",
  "c64-data",
+ "c64-expansion",
  "c64-irq",
  "c64-kernal",
  "c64-mem",

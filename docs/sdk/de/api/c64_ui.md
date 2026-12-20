@@ -1,5 +1,5 @@
 <!-- c64_ui: deutsch -->
-<!-- entry: c64_ui en:a467f3ca10fe8f5b -->
+<!-- entry: c64_ui en:6da514b4bbd2af50 -->
 Zwei Oberflächen für Geschäftsprogramme: ein **Schreibtisch** mit Fenstern, aus Punkten gezeichnet, und ein
 **Terminal** mit Panels aus Text, wie auf den großen Rechnern. Beide haben Menüs, Formulare und Listen.
 
@@ -129,6 +129,7 @@ Ein Programm verwendet jeweils eine der beiden. Die Menüs ([`Menu`], [`Entry`])
 | oder zum Terminal, in seinen Farben | [`Terminal::open`], [`Theme`] |
 | das Terminal mit 80 Spalten | [`Terminal::open_wide`], [`Terminal::columns`] |
 | ein Programm, das auf beiden Oberflächen läuft | [`Screen`] |
+| in einer REU oder einem GeoRAM aufbewahren, was Kästen verdecken, und zwischen dort aufbewahrten ganzen Bildschirmen wechseln | [`Desk::use_expansion`], [`Desk::keep`], [`Desk::show`] |
 | Panels, Hinweise, Meldungen im Terminal | [`Terminal::window`], [`Terminal::text`], [`Terminal::note`], [`Terminal::say`] |
 | ein Fenster mit Textzeilen | [`Desk::window`], [`Desk::text`] |
 | Menüs in der Leiste oben | [`Menu`], [`Entry`], [`Desk::choose`] |
@@ -155,7 +156,9 @@ Der Schreibtisch ist ein Bild aus 320 × 200 Punkten im Bitmap-Modus des VIC, sc
 unterschiedlicher Breite, 9 Punktzeilen hoch. Das Bild liegt dort, wo es Ihr Programm keinen Speicher kostet: seine
 Punkte bei `$E000`–`$FF3F`, im RAM unter dem ROM des KERNAL, und seine Farben bei `$D000`–`$D3E7`, im RAM unter den
 I/O-Chips. Der VIC sieht dort RAM, der Prozessor das ROM und die Chips. Solange ein Menü oder ein Kasten offen ist,
-wird das, was er verdeckt, bei `$D400`–`$DFFF` aufbewahrt, 3 KB, und beim Schließen zurückgelegt.
+wird das, was er verdeckt, bei `$D400`–`$DFFF` aufbewahrt, 3 KB, und beim Schließen zurückgelegt. Mit einer REU oder
+einem GeoRAM ([`Desk::use_expansion`]) wird es stattdessen dort aufbewahrt, mit Platz für viele Kästen übereinander, und
+ganze Bilder können dort warten, um im Nu wieder gezeigt zu werden ([`Desk::keep`], [`Desk::show`]).
 
 Bedient wird er mit der Tastatur, einem Joystick in Port 2 oder einer 1351-Maus in Port 1. Der Zeiger besteht aus den
 Sprites 0 und 1; er erscheint, sobald jemand den Joystick oder die Maus bewegt, und der Feuerknopf oder die linke
@@ -354,6 +357,27 @@ Bricht ab, wenn `fields` leer ist oder mehr als 8 hat. Für mehr machen Sie zwei
 
 Siehe auch [`field`], [`checked`] und [`choice`] für die Arten von Feldern.
 
+<!-- entry: c64_ui::Desk::keep en:cc10a8d5136ecac2 -->
+Bewahrt das ganze Bild, Punkte und Farben, als Panel `panel` in der Erweiterung auf, um es später mit
+[`show`](Desk::show) wieder zu zeigen. `false` ohne [`use_expansion`](Desk::use_expansion) oder wenn es dieses Panel
+nicht gibt.
+
+```ignore
+let mut desk = ui::Desk::open("Inventory");
+let mut found = expansion::find().expect("an expansion");
+desk.use_expansion(&mut found, 2)?;
+desk.window("Articles");
+desk.keep(0);
+desk.window("Customers");
+desk.keep(1);
+desk.show(0); // the articles again, at once
+# Ok::<(), expansion::Error>(())
+```
+
+9.000 Bytes. Mit einer REU dauerte es 13.900 Takte, weniger als ein Bild des VIC (19.656 Takte bei einem PAL-C64), und
+[`show`](Desk::show) 14.800; mit einem GeoRAM jeweils 166.000, eine Sechstelsekunde (Tests `ui_reu_desk`,
+`ui_georam_desk`, bei eingeschaltetem Bildschirm).
+
 <!-- entry: c64_ui::Desk::message en:7ddb37162bc45808 -->
 Zeigt einen Kasten mit einem Text, bis jemand RETURN drückt (oder RUN/STOP, die Leertaste, `←`) oder auf „OK“ klickt.
 
@@ -394,6 +418,24 @@ Das Bild des Schreibtischs liegt unter dem KERNAL: Es bricht also auch ab, wenn 
 ([`under_kernal!`](c64_mem::under_kernal)) oder wenn Ihr Programm diesen Speicher angefordert hat
 ([`mem::claim_under_kernal`](c64_mem::claim_under_kernal)).
 
+<!-- entry: c64_ui::Desk::show en:96096a1e4669bb0e -->
+Zeigt Panel `panel` wieder, so wie [`keep`](Desk::keep) es aufbewahrt hat. `false`, wenn es nicht aufbewahrt wurde.
+
+```ignore
+let mut desk = ui::Desk::open("Inventory");
+let mut found = expansion::find().expect("an expansion");
+desk.use_expansion(&mut found, 1)?;
+desk.window("Help");
+desk.text(0, 8, "F1 shows this page.");
+desk.keep(0);
+// ... later, as fast as the expansion copies:
+desk.show(0);
+# Ok::<(), expansion::Error>(())
+```
+
+Nur das Bild kommt zurück. Was der Schreibtisch darüber weiß, nicht: Eine [`browse`](Desk::browse)-Liste darauf ist
+vorbei, und das nächste [`choose`](Desk::choose) zeichnet seine Menüleiste so, wie die Menüs jetzt sind.
+
 <!-- entry: c64_ui::Desk::text en:c4e0f1d9f4c7a21e -->
 Text im Fenster: seine Zeile (0 bis 13), und wie viele Punkte vom linken Rand des Fensters entfernt er beginnt. Was
 sonst in dieser Zeile stand, verschwindet; `text(row, 0, "")` leert also eine Zeile.
@@ -429,6 +471,30 @@ let memory = desk.text_memory().expect("the first time");
 let mut shop = Database::open("shop", memory)?;
 # Ok::<(), data::Error>(())
 ```
+
+<!-- entry: c64_ui::Desk::use_expansion en:e9ce40abcd1f3f0e -->
+Von nun an wird das, was Menüs und Kästen verdecken, in einer REU oder einem GeoRAM aufbewahrt statt in den 3 KB unter
+den I/O-Chips: 52 KB davon, sodass Kästen viele Male übereinander liegen dürfen. Und `panels` ganze Bilder (höchstens
+16) können dort mit [`keep`](Desk::keep) aufbewahrt und mit [`show`](Desk::show) zurückgeholt werden.
+
+```ignore
+let mut desk = ui::Desk::open("Inventory");
+if let Some(mut found) = expansion::find() {
+    desk.use_expansion(&mut found, 2)?;
+}
+# Ok::<(), expansion::Error>(())
+```
+
+Es beansprucht den Teil `"c64-ui"` der Erweiterung ([`Expansion::claim`](c64_expansion::Expansion::claim)), 52 KB und
+9 KB für jedes Panel; hat ein anderes Programm diesen Namen mit einer anderen Länge beansprucht, wird dieser Anspruch
+zuerst zurückgegeben. Die Fehler sind die von `claim`: [`Error::Full`], wenn die Erweiterung keinen Platz mehr hat, und
+der Schreibtisch arbeitet weiter wie bisher. Rufen Sie es auf, während kein Kasten offen ist, am besten gleich nach
+[`open`](Desk::open).
+
+**Warum:** Eine REU legt zurück, was ein Kasten verdeckt hat, mit etwa einem Byte pro Takt und einem Start für jede
+Zeile von Feldern, die er berührt. Ein GeoRAM kopiert nicht schneller als der C64 selbst, hat aber Platz für viele Kästen
+übereinander. Und nur ein Programm, das dies aufruft, enthält den Code dafür: Die anderen bleiben so klein, wie sie
+waren.
 
 <!-- entry: c64_ui::Desk::window en:aafe52d7ec964ed2 -->
 Ein leeres Fenster mit diesem Titel, mittig in der gestreiften Titelleiste. Was vorher im Fenster war, verschwindet.
@@ -623,6 +689,17 @@ fn price(ui: &mut impl ui::Screen, price: &mut Money) -> bool {
 }
 ```
 
+<!-- entry: c64_ui::Screen::keep en:3a64d6741bd6d55a -->
+Der ganze Bildschirm in Panel `panel` der Erweiterung: [`Desk::keep`], [`Terminal::keep`].
+
+```ignore
+fn prepare(ui: &mut impl ui::Screen) {
+    ui.window("Help");
+    ui.text(0, 0, "F1 shows this page.");
+    ui.keep(0);
+}
+```
+
 <!-- entry: c64_ui::Screen::memory en:196a3b480481add8 -->
 1 KB für die Blöcke einer [`Database`]: beim ersten Mal, danach `None`. Auf dem Schreibtisch ist es der Textbildschirm
 ([`Desk::text_memory`]), der nichts kostet; das Terminal zeigt den Textbildschirm (oder hält dort seine Buchstaben),
@@ -654,6 +731,17 @@ fn last_row(ui: &mut impl ui::Screen) {
 }
 ```
 
+<!-- entry: c64_ui::Screen::show en:ab81fb361a6e9285 -->
+Der Bildschirm von Panel `panel` wieder: [`Desk::show`], [`Terminal::show`].
+
+```ignore
+fn help(ui: &mut impl ui::Screen) {
+    if !ui.show(0) {
+        ui.message("Help", "F1 shows the help.");
+    }
+}
+```
+
 <!-- entry: c64_ui::Screen::text en:ce0dc38d566bc644 -->
 Text im Fenster: seine Zeile (0 bis [`rows`](Screen::rows) - 1) und `x` Punkte von links, wie in einer [`Row`]. Was
 sonst in der Zeile stand, verschwindet. Auf dem Schreibtisch wie [`Desk::text`], mit Platz für 280 Punkte; ein Text, der
@@ -665,6 +753,18 @@ fn articles(ui: &mut impl ui::Screen) {
     ui.window("Articles");
     ui.text(0, 0, "Floppy disks");
     ui.text(0, 200, "12.90");
+}
+```
+
+<!-- entry: c64_ui::Screen::use_expansion en:4ccc76fa7e69e198 -->
+Was Kästen verdecken, und `panels` ganze Bildschirme, aufbewahrt in einer REU oder einem GeoRAM:
+[`Desk::use_expansion`], [`Terminal::use_expansion`].
+
+```ignore
+fn faster(ui: &mut impl ui::Screen) {
+    if let Some(mut found) = expansion::find() {
+        let _ = ui.use_expansion(&mut found, 2);
+    }
 }
 ```
 
@@ -852,6 +952,27 @@ let ok = terminal.form("Change an article", &mut [
 Nach „Cancel“ können manche der Variablen schon neue Werte haben. Lassen Sie die Leute also eine Kopie ändern, und
 verwenden Sie sie erst nach `true`. Bricht ab, wenn `fields` leer ist oder mehr als 16 hat.
 
+<!-- entry: c64_ui::Terminal::keep en:9152f0578cc86129 -->
+Bewahrt den ganzen Bildschirm, Zeichen und Farben, als Panel `panel` in der Erweiterung auf, um ihn später mit
+[`show`](Terminal::show) wieder zu zeigen. `false` ohne [`use_expansion`](Terminal::use_expansion) oder wenn es dieses
+Panel nicht gibt.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+let mut found = expansion::find().expect("an expansion");
+terminal.use_expansion(&mut found, 2)?;
+terminal.window("Articles");
+terminal.keep(0);
+terminal.window("Customers");
+terminal.keep(1);
+terminal.show(0); // the articles again, at once
+# Ok::<(), expansion::Error>(())
+```
+
+2.000 Bytes bei 40 Spalten: Mit einer REU dauerte es 6.500 Takte und [`show`](Terminal::show) 7.700; mit einem GeoRAM
+jeweils 40.000. Bei 80 Spalten 9.000 Bytes: 14.500 und 14.900 Takte mit einer REU (Tests `ui_reu_term`,
+`ui_reu_term80`, `ui_georam_term`).
+
 <!-- entry: c64_ui::Terminal::message en:8db5d9f2790a0de2 -->
 Zeigt einen Kasten mit einem Text, bis jemand RETURN drückt (oder RUN/STOP, die Leertaste, `←`) oder auf „OK“ klickt.
 
@@ -939,6 +1060,25 @@ let mut terminal = ui::Terminal::open("Inventory");
 terminal.set_theme(ui::Theme::GREEN);
 ```
 
+<!-- entry: c64_ui::Terminal::show en:a0fc4a018fb170a0 -->
+Zeigt Panel `panel` wieder, so wie [`keep`](Terminal::keep) es aufbewahrt hat: auch seine Leisten, seine Meldung und
+seine Befehlszeile. `false`, wenn es nicht aufbewahrt wurde.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+let mut found = expansion::find().expect("an expansion");
+terminal.use_expansion(&mut found, 1)?;
+terminal.window("Help");
+terminal.text(0, 2, "F1 shows this page.");
+terminal.keep(0);
+// ... later, as fast as the expansion copies:
+terminal.show(0);
+# Ok::<(), expansion::Error>(())
+```
+
+Nur der Bildschirm kommt zurück. Das nächste [`choose`](Terminal::choose) zeichnet die Aktionsleiste, die Tasten und
+die Befehlszeile so, wie sie jetzt sind.
+
 <!-- entry: c64_ui::Terminal::text en:022cd4269ed19306 -->
 Text im Panel, in der Farbe für Text: seine Zeile (0 bis 18) und Spalte (0 bis 39, oder 79). Was sonst in dieser Zeile stand,
 verschwindet; `text(row, 0, "")` leert also eine Zeile. Was nicht in die Zeile passt, wird weggelassen, ebenso eine
@@ -950,6 +1090,24 @@ terminal.window("Articles");
 terminal.text(0, 2, "Floppy disks");
 terminal.text(1, 2, "Joysticks");
 ```
+
+<!-- entry: c64_ui::Terminal::use_expansion en:a1b4673c0a077da4 -->
+Von nun an wird das, was Menüs und Kästen verdecken, in einer REU oder einem GeoRAM aufbewahrt statt in den 3 KB unter
+den I/O-Chips: 52 KB davon, sodass Kästen viele Male übereinander liegen dürfen. Und `panels` ganze Bildschirme
+(höchstens 16) können dort mit [`keep`](Terminal::keep) aufbewahrt und mit [`show`](Terminal::show) zurückgeholt
+werden.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+if let Some(mut found) = expansion::find() {
+    terminal.use_expansion(&mut found, 4)?;
+}
+# Ok::<(), expansion::Error>(())
+```
+
+Dasselbe wie [`Desk::use_expansion`](crate::Desk::use_expansion): der Teil `"c64-ui"` der Erweiterung, 52 KB und 9 KB für
+jedes Panel. Rufen Sie es auf, während kein Kasten offen ist, am besten gleich nach [`open`](Terminal::open) oder
+[`open_wide`](Terminal::open_wide). Nur ein Programm, das es aufruft, enthält den Code dafür.
 
 <!-- entry: c64_ui::Terminal::window en:0738d356b09f78b2 -->
 Ein leeres Panel mit diesem Titel, mittig in seiner Zeile. Was vorher im Panel war, verschwindet, und die Meldung

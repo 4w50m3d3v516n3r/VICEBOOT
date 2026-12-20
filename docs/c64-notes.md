@@ -996,6 +996,14 @@ real C64 yet.
   2.2, fill 1.3, plus 720 to start, which is mostly Rust; GeoRAM through the processor 15.8 a byte, 26 under the chips
   (`$01` switched for each byte), swap 29, fill 11.2, plus 1,460. *Measured* (`expansion_reu`, `expansion_georam`).
   With the screen on, the VIC takes some cycles of the REU's DMA too.
+- **A whole screen with the screen on**: 9,000 bytes (a bitmap and its colours) took 13,900–14,900 cycles to keep or
+  bring back with an REU, not the 10,000 that the screen-off numbers suggest; 2,000 bytes (a text screen and the colour
+  RAM, two transfers) 6,500–7,700, mostly the two starts. A GeoRAM: 166,000 and 40,000. Few large transfers beat many
+  small ones: the desk keeps whole rows of cells of a box (at most 25 transfers), not its lines (up to 200).
+  *Measured* (`ui_reu_*`, `ui_georam_*`, U1).
+- **Code that only an opt-in call reaches costs the others nothing**: the UIs copy through a function pointer that only
+  `use_expansion` sets; fat LTO sees that no other store exists and folds it away. Programs without an expansion kept
+  their sizes to the byte. *Measured* (U1: `terminal`, `terminal_wide`, `shop_terminal`).
 
 ## The screen
 

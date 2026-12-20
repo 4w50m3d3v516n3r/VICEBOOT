@@ -1,6 +1,7 @@
 //! What both looks can do: [`Screen`].
 
 use c64_data::{Database, Error, Id, List, Memory, Table};
+use c64_expansion::Expansion;
 
 use crate::{Desk, Field, Menu, Row, Terminal};
 
@@ -130,6 +131,40 @@ pub trait Screen {
     /// }
     /// ```
     fn memory(&mut self) -> Option<&'static mut Memory<4>>;
+
+    /// What boxes cover, and `panels` whole screens, kept in an REU or a GeoRAM: [`Desk::use_expansion`],
+    /// [`Terminal::use_expansion`].
+    ///
+    /// ```ignore
+    /// fn faster(ui: &mut impl ui::Screen) {
+    ///     if let Some(mut found) = expansion::find() {
+    ///         let _ = ui.use_expansion(&mut found, 2);
+    ///     }
+    /// }
+    /// ```
+    fn use_expansion(&mut self, expansion: &mut Expansion, panels: u8) -> Result<(), c64_expansion::Error>;
+
+    /// The whole screen into panel `panel` of the expansion: [`Desk::keep`], [`Terminal::keep`].
+    ///
+    /// ```ignore
+    /// fn prepare(ui: &mut impl ui::Screen) {
+    ///     ui.window("Help");
+    ///     ui.text(0, 0, "F1 shows this page.");
+    ///     ui.keep(0);
+    /// }
+    /// ```
+    fn keep(&mut self, panel: u8) -> bool;
+
+    /// The screen of panel `panel` again: [`Desk::show`], [`Terminal::show`].
+    ///
+    /// ```ignore
+    /// fn help(ui: &mut impl ui::Screen) {
+    ///     if !ui.show(0) {
+    ///         ui.message("Help", "F1 shows the help.");
+    ///     }
+    /// }
+    /// ```
+    fn show(&mut self, panel: u8) -> bool;
 }
 
 impl Screen for Desk {
@@ -167,6 +202,15 @@ impl Screen for Desk {
     fn memory(&mut self) -> Option<&'static mut Memory<4>> {
         self.text_memory()
     }
+    fn use_expansion(&mut self, expansion: &mut Expansion, panels: u8) -> Result<(), c64_expansion::Error> {
+        Desk::use_expansion(self, expansion, panels)
+    }
+    fn keep(&mut self, panel: u8) -> bool {
+        Desk::keep(self, panel)
+    }
+    fn show(&mut self, panel: u8) -> bool {
+        Desk::show(self, panel)
+    }
 }
 
 impl Screen for Terminal {
@@ -203,5 +247,14 @@ impl Screen for Terminal {
     }
     fn memory(&mut self) -> Option<&'static mut Memory<4>> {
         crate::term::memory()
+    }
+    fn use_expansion(&mut self, expansion: &mut Expansion, panels: u8) -> Result<(), c64_expansion::Error> {
+        Terminal::use_expansion(self, expansion, panels)
+    }
+    fn keep(&mut self, panel: u8) -> bool {
+        Terminal::keep(self, panel)
+    }
+    fn show(&mut self, panel: u8) -> bool {
+        Terminal::show(self, panel)
     }
 }

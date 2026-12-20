@@ -302,6 +302,71 @@ impl Terminal {
         recolor();
     }
 
+    /// From now on, what menus and boxes cover is kept in an REU or a GeoRAM instead of the 3 KB under the I/O chips:
+    /// 52 KB of it, so boxes may lie on each other many times deep. And `panels` whole screens (at most 16) can be
+    /// kept there with [`keep`](Terminal::keep) and brought back with [`show`](Terminal::show).
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// if let Some(mut found) = expansion::find() {
+    ///     terminal.use_expansion(&mut found, 4)?;
+    /// }
+    /// # Ok::<(), expansion::Error>(())
+    /// ```
+    ///
+    /// The same as [`Desk::use_expansion`](crate::Desk::use_expansion): the part `"c64-ui"` of the expansion, 52 KB and
+    /// 9 KB for each panel. Call it while no box is open, best right after [`open`](Terminal::open) or
+    /// [`open_wide`](Terminal::open_wide). Only a program that calls it has the code for it.
+    pub fn use_expansion(&mut self, expansion: &mut c64_expansion::Expansion, panels: u8) -> Result<(), c64_expansion::Error> {
+        crate::keep::claim(expansion, panels)?;
+        screen::forget_covered();
+        Ok(())
+    }
+
+    /// Keeps the whole screen, characters and colours, as panel `panel` in the expansion, to show it again later
+    /// with [`show`](Terminal::show). `false` without [`use_expansion`](Terminal::use_expansion), or if there is no
+    /// such panel.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// let mut found = expansion::find().expect("an expansion");
+    /// terminal.use_expansion(&mut found, 2)?;
+    /// terminal.window("Articles");
+    /// terminal.keep(0);
+    /// terminal.window("Customers");
+    /// terminal.keep(1);
+    /// terminal.show(0); // the articles again, at once
+    /// # Ok::<(), expansion::Error>(())
+    /// ```
+    ///
+    /// 2,000 bytes in 40 columns: with an REU it took 6,500 cycles, and [`show`](Terminal::show) 7,700; with a GeoRAM
+    /// 40,000 each. In 80 columns 9,000 bytes: 14,500 and 14,900 cycles with an REU (tests `ui_reu_term`,
+    /// `ui_reu_term80`, `ui_georam_term`).
+    pub fn keep(&mut self, panel: u8) -> bool {
+        crate::keep::panel(panel, screen::whole(), false)
+    }
+
+    /// Shows panel `panel` again, as [`keep`](Terminal::keep) kept it: also its bars, its message and its command
+    /// line. `false` if it wasn't kept.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// let mut found = expansion::find().expect("an expansion");
+    /// terminal.use_expansion(&mut found, 1)?;
+    /// terminal.window("Help");
+    /// terminal.text(0, 2, "F1 shows this page.");
+    /// terminal.keep(0);
+    /// // ... later, as fast as the expansion copies:
+    /// terminal.show(0);
+    /// # Ok::<(), expansion::Error>(())
+    /// ```
+    ///
+    /// Only the screen comes back. The next [`choose`](Terminal::choose) draws the action bar, the keys and the command
+    /// line as they are now.
+    pub fn show(&mut self, panel: u8) -> bool {
+        crate::keep::panel(panel, screen::whole(), true)
+    }
+
     /// An empty panel with this title, in the middle of its row. What was in the panel before disappears, and so
     /// does the message.
     ///

@@ -1,10 +1,12 @@
 use core::cell::Cell;
 
 use c64_data::Memory;
+use c64_expansion::{Error, Expansion};
 use c64_mem as mem;
 use c64_sys::vic::{self, Color, Control1, Mode};
 
 use crate::input;
+use crate::keep;
 use crate::line::Shared;
 use crate::paint::{self, HEIGHT, PLACE};
 
@@ -21,6 +23,9 @@ pub(crate) const TITLE: u8 = 15;
 const ROW: u8 = 11;
 /// The rows of text in the window.
 pub(crate) const ROWS: u8 = 14;
+
+/// The whole picture, for [`Desk::keep`]: its dots under the KERNAL, its colours under the I/O chips (both RAM).
+pub(crate) const DESK_SCREEN: [(u16, u16, u8); 2] = [(0xE000, 8000, 0), (0xD000, 1000, 0)];
 
 /// The text screen, and has it been given away (`Desk::text_memory`)?
 const TEXT_SCREEN: u16 = 0x0400;
@@ -120,6 +125,74 @@ impl Desk {
             core::ptr::write_bytes(memory as *mut u8, 0, size_of::<Memory<4>>());
             Some(&mut *memory)
         }
+    }
+
+    /// From now on, what menus and boxes cover is kept in an REU or a GeoRAM instead of the 3 KB under the I/O chips: 52
+    /// KB of it, so boxes may lie on each other many times deep. And `panels` whole pictures (at most 16) can be kept
+    /// there with [`keep`](Desk::keep) and brought back with [`show`](Desk::show).
+    ///
+    /// ```ignore
+    /// let mut desk = ui::Desk::open("Inventory");
+    /// if let Some(mut found) = expansion::find() {
+    ///     desk.use_expansion(&mut found, 2)?;
+    /// }
+    /// # Ok::<(), expansion::Error>(())
+    /// ```
+    ///
+    /// It claims the part `"c64-ui"` of the expansion ([`Expansion::claim`](c64_expansion::Expansion::claim)), 52 KB and
+    /// 9 KB for each panel; if another program claimed that name with another length, that claim is given back first.
+    /// Errors are those of `claim`: [`Error::Full`] when the expansion has no room left, then the desk goes on as
+    /// before. Call it while no box is open, best right after [`open`](Desk::open).
+    ///
+    /// **Why:** an REU puts back what a box covered at about one byte per cycle, with a start for each row of cells it
+    /// touches. A GeoRAM copies no faster than the C64 itself, but it has room for many boxes on each other. And only a
+    /// program that calls this has the code for it: the others stay as small as they were.
+    pub fn use_expansion(&mut self, expansion: &mut Expansion, panels: u8) -> Result<(), Error> {
+        keep::claim(expansion, panels)?;
+        paint::forget_layers();
+        Ok(())
+    }
+
+    /// Keeps the whole picture, dots and colours, as panel `panel` in the expansion, to show it again later with
+    /// [`show`](Desk::show). `false` without [`use_expansion`](Desk::use_expansion), or if there is no such panel.
+    ///
+    /// ```ignore
+    /// let mut desk = ui::Desk::open("Inventory");
+    /// let mut found = expansion::find().expect("an expansion");
+    /// desk.use_expansion(&mut found, 2)?;
+    /// desk.window("Articles");
+    /// desk.keep(0);
+    /// desk.window("Customers");
+    /// desk.keep(1);
+    /// desk.show(0); // the articles again, at once
+    /// # Ok::<(), expansion::Error>(())
+    /// ```
+    ///
+    /// 9,000 bytes. With an REU it took 13,900 cycles, less than one picture of the VIC (19,656 cycles on a PAL C64), and
+    /// [`show`](Desk::show) 14,800; with a GeoRAM 166,000 each, a sixth of a second (tests `ui_reu_desk`,
+    /// `ui_georam_desk`, the screen on).
+    pub fn keep(&mut self, panel: u8) -> bool {
+        keep::panel(panel, DESK_SCREEN, false)
+    }
+
+    /// Shows panel `panel` again, as [`keep`](Desk::keep) kept it. `false` if it wasn't kept.
+    ///
+    /// ```ignore
+    /// let mut desk = ui::Desk::open("Inventory");
+    /// let mut found = expansion::find().expect("an expansion");
+    /// desk.use_expansion(&mut found, 1)?;
+    /// desk.window("Help");
+    /// desk.text(0, 8, "F1 shows this page.");
+    /// desk.keep(0);
+    /// // ... later, as fast as the expansion copies:
+    /// desk.show(0);
+    /// # Ok::<(), expansion::Error>(())
+    /// ```
+    ///
+    /// Only the picture comes back. What the desk knows of it does not: a [`browse`](Desk::browse) list on it is over,
+    /// and the next [`choose`](Desk::choose) draws its menu bar as the menus are now.
+    pub fn show(&mut self, panel: u8) -> bool {
+        keep::panel(panel, DESK_SCREEN, true)
     }
 
     /// An empty window with this title, centred in the striped title bar. What was in the window before disappears.

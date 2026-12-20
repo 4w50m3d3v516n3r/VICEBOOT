@@ -32,6 +32,8 @@ pub fn steps(ui: &mut impl Screen) -> (u8, bool, bool, bool, u8) {
     play(&[Press(&[F7])]);
     let chosen = ui.choose(MENUS);
     played();
+    // Without an expansion there is nowhere to keep a screen.
+    is(!ui.keep(0) && !ui.show(0));
     // What `window` and `text` left, after the boxes: the form drew its own window.
     ui.window("Both");
     ui.text(0, 0, "Row zero");

@@ -143,3 +143,46 @@ So an 80-column screen of 9,000 bytes comes back from an REU in about 10,000 cyc
 4 KB in about 5,000. The start was 1,230 cycles for an REU until a rare case moved into a `#[cold]` function
 (docs/c64-notes.md); the rest of it is mostly Rust checking the range and computing the place, and can go to assembly
 if a UI needs it faster.
+
+## Addendum 2 (2026-12-20): the UIs with an expansion, first part (U1)
+
+**As built.** `Desk::use_expansion(&mut expansion, panels)` and `Terminal::use_expansion` (and `ui::Screen`) claim the
+part `"c64-ui"`: 52 KB for what boxes cover, and 9 KB for each of up to 16 panels. `keep(n)` and `show(n)` store and
+bring back the whole screen. Without `use_expansion` everything works as before.
+
+**Decisions inside it.**
+- **Opt-in, not automatic.** The looks keep a function pointer, set only by `use_expansion`; fat LTO folds it to
+  "none" in a program that never calls it. The examples `terminal`, `terminal_wide` and `shop_terminal` kept their
+  sizes to the byte, and `shop` became 10 bytes smaller. Finding the expansion by itself would have put the code of
+  `c64-expansion` into every program with a UI.
+- **The same 16-bit offsets.** What boxes cover is kept at an offset that is an address under the I/O chips in RAM,
+  and an offset in the claim with an expansion. The first 52 KB (`$D000` bytes) are for that, so a box of at most
+  9,000 bytes never overflows 16 bits, and both looks' arithmetic stayed as it was. Only the copying branches.
+- **Whole rows of cells on the desk.** In RAM the desk keeps each line of a box (up to 200 copies). With an expansion
+  that would be up to 200 starts of a transfer; it keeps the rows of cells the box touches instead, each one piece of
+  the bitmap: at most 25 transfers.
+- **Panels by number**, not a handle that is handed out: `keep(0)`, `show(0)`, like the screens of a C64 program are
+  usually counted. A mask says which ones were kept; `show` of one that wasn't is `false`.
+- **The name taken with another length** (by another program, before a reset) is given back and claimed again: what
+  the UI keeps there is never needed by a later program.
+- **The 3 KB limit of the desk's menus stays**: a program must also work without an expansion.
+
+**Measured** (the screen on, interrupts as they come; tests `ui_reu_*`, `ui_georam_*`):
+
+| | keep | show |
+|---|---|---|
+| desk, REU (9,000 bytes) | 13,900 cycles | 14,800 cycles |
+| terminal 40 columns, REU (2,000 bytes) | 6,500 | 7,700 |
+| terminal 80 columns, REU (9,000 bytes) | 14,500 | 14,900 |
+| desk, GeoRAM | 166,000 | 165,900 |
+| terminal 40 columns, GeoRAM | 39,600 | 40,300 |
+
+Addendum 1 expected about 10,000 cycles for 9,000 bytes from an REU, with the screen off; with the screen on, the VIC
+takes its cycles too. A small transfer is mostly its start: the 40-column terminal's 2,000 bytes take 6,500.
+
+**Tests.** A pattern is written under the I/O chips (`$D400`–`$DFFF`, where boxes are kept without an expansion);
+after a message, a question and an open menu the screen's sum is the same as before, and the pattern is still
+there. Without `use_expansion` the same test fails at the pattern (tried). Two panels kept and shown, a third refused.
+`ui_screen` checks that `keep` and `show` are `false` without an expansion.
+
+**Still to come in U1:** `expansion::Records<T>`, lists from the expansion in `browse`.

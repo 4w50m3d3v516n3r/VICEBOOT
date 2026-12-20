@@ -5,6 +5,8 @@
 
 use c64_mem::{self as mem, Config, VideoLayout};
 
+use crate::keep;
+
 /// The dots under the KERNAL, the colours under the I/O chips: neither takes memory from the program.
 pub(crate) const PLACE: VideoLayout = VideoLayout::bitmap(0xD000, 0xE000);
 
@@ -205,7 +207,8 @@ pub(crate) fn copy_lines(column: u8, width: u8, from: u8, to: u8, lines: u8, tur
     }
 }
 
-/// Where the next layer is kept: the RAM under the I/O chips behind the colours, 3 KB.
+/// Where the next layer is kept: the RAM under the I/O chips behind the colours, 3 KB. With an expansion
+/// ([`Desk::use_expansion`](crate::Desk::use_expansion)) the offset in it instead, from 0 to [`keep::LAYERS`].
 const KEEP: u16 = 0xD400;
 const KEEP_END: u16 = 0xE000;
 static mut KEPT: u16 = KEEP;
@@ -225,7 +228,8 @@ impl Layer {
         let layer = Layer::of(column, y, width, height);
         // SAFETY: only this and `close` use it, one after the other.
         let at = unsafe { KEPT };
-        assert!(at + layer.size() <= KEEP_END, "ui: too many boxes on each other, there is no room to keep what they cover");
+        let end = if keep::mover().is_some() { keep::LAYERS } else { KEEP_END };
+        assert!(at + layer.size() <= end, "ui: too many boxes on each other, there is no room to keep what they cover");
         layer.copy(at, true);
         unsafe { KEPT = at + layer.size() };
         frame(column, y, width, height);
@@ -241,7 +245,7 @@ impl Layer {
 
     /// Whether a box of this size can keep what it covers when no other box is open (3 KB at `$D400`).
     pub(crate) fn fits_alone(column: u8, y: u8, width: u8, height: u8) -> bool {
-        Layer::of(column, y, width, height).size() <= KEEP_END - KEEP
+        Layer::of(column, y, width, height).lines_size() <= KEEP_END - KEEP
     }
 
     pub fn close(self) {
@@ -251,13 +255,42 @@ impl Layer {
         unsafe { KEPT = at };
     }
 
+    /// What it keeps: its lines in RAM; whole rows of cells in an expansion, one copy for each.
     fn size(&self) -> u16 {
+        if keep::mover().is_some() {
+            let (_, rows) = self.cell_rows();
+            return rows as u16 * ((self.width as u16) << 3);
+        }
+        self.lines_size()
+    }
+
+    fn lines_size(&self) -> u16 {
         self.width as u16 * self.height as u16
+    }
+
+    /// The rows of cells it touches: the first one and how many.
+    fn cell_rows(&self) -> (u8, u8) {
+        if self.height == 0 {
+            return (0, 0);
+        }
+        let first = self.y >> 3;
+        // `y + height` is at most 200.
+        (first, ((self.y + self.height - 1) >> 3) + 1 - first)
     }
 
     /// Some lines at once, up to 200 bytes: switching the memory takes as long as copying 30. Interrupts wait meanwhile, for
     /// 7,500 cycles at most (200 x 34, and 80 for each line): a third of a picture.
-    fn copy(&self, mut at: u16, keep: bool) {
+    fn copy(&self, mut at: u16, into: bool) {
+        if let Some(go) = keep::mover() {
+            // A row of cells is one piece of the picture: `width` × 8 bytes.
+            let (first, rows) = self.cell_rows();
+            let len = (self.width as u16) << 3;
+            for row in first..first + rows {
+                go(at as u32, place(self.column, row << 3), len, if into { 0 } else { keep::BACK });
+                at += len;
+            }
+            return;
+        }
         let mut dots = place(self.column, self.y.min(199));
         let some = if self.width > 25 { 4 } else { 8 };
         let mut left = self.height;
@@ -268,7 +301,7 @@ impl Layer {
                 for _ in 0..lines {
                     // SAFETY: from the picture to the RAM behind the colours, or back; both inside of their areas.
                     unsafe {
-                        if keep { c64_ui_in(dots as *const u8, at as *mut u8, self.width) } else { c64_ui_out(at as *const u8, dots as *mut u8, self.width, 0) }
+                        if into { c64_ui_in(dots as *const u8, at as *mut u8, self.width) } else { c64_ui_out(at as *const u8, dots as *mut u8, self.width, 0) }
                     }
                     at += self.width as u16;
                     dots = next_line(dots);
@@ -281,5 +314,5 @@ impl Layer {
 /// Nothing is covered: for a new desk.
 pub(crate) fn forget_layers() {
     // SAFETY: see `Layer::open`.
-    unsafe { KEPT = KEEP };
+    unsafe { KEPT = if keep::mover().is_some() { 0 } else { KEEP } };
 }

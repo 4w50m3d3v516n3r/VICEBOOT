@@ -235,8 +235,14 @@ pub(crate) fn copy(from: u16, to: u16, n: u16, read: u8, write: u8) {
 }
 
 /// `n` bytes of the screen at `place`, read and written with `how` in `$01`, to `at` in the RAM under the I/O chips
-/// (`keep`), or back.
+/// (`keep`), or back. With an expansion, `at` is the offset in it ([`keep::mover`](crate::keep::mover)).
 pub(crate) fn keep_bytes(place: u16, at: u16, n: u16, how: u8, keep: bool) {
+    if let Some(go) = crate::keep::mover() {
+        let back = if keep { 0 } else { crate::keep::BACK };
+        // The colour RAM is reached as the processor sees it; the rest is RAM.
+        go(at as u32, place, n, back | if how == AS_NOW { crate::keep::SEEN } else { 0 });
+        return;
+    }
     if keep {
         copy(place, at, n, how, RAM);
     } else {
@@ -244,8 +250,17 @@ pub(crate) fn keep_bytes(place: u16, at: u16, n: u16, how: u8, keep: bool) {
     }
 }
 
+/// The whole screen, for [`Terminal::keep`](crate::Terminal::keep): the characters and the colour RAM in 40 columns,
+/// the desk's picture in 80.
+#[inline(never)]
+pub(crate) fn whole() -> [(u16, u16, u8); 2] {
+    if wide() { crate::desk::DESK_SCREEN } else { [(SCREEN, 1000, 0), (COLORS, 1000, crate::keep::SEEN)] }
+}
+
 /// Where what boxes cover is kept: the RAM under the I/O chips, behind where the desk keeps its colours. 3 KB, the
-/// same as for the desk: there is never a desk and a terminal at the same time.
+/// same as for the desk: there is never a desk and a terminal at the same time. With an expansion
+/// ([`Terminal::use_expansion`](crate::Terminal::use_expansion)): the offset in it, from 0 to
+/// [`keep::LAYERS`](crate::keep::LAYERS).
 const KEEP: u16 = 0xD400;
 const KEEP_END: u16 = 0xE000;
 static KEPT: Shared<Cell<u16>> = Shared(Cell::new(KEEP));
@@ -269,7 +284,7 @@ impl Covered {
         let at = KEPT.get();
         // At most 25 * 40 * 9 = 9000 bytes, so no sum here can overflow.
         let end = at.wrapping_add(c.size());
-        if end > KEEP_END {
+        if end > if crate::keep::mover().is_some() { crate::keep::LAYERS } else { KEEP_END } {
             too_many();
         }
         c.copy(at, true);
@@ -328,5 +343,5 @@ fn too_many() -> ! {
 
 /// Nothing is covered: for a new terminal.
 pub(crate) fn forget_covered() {
-    KEPT.set(KEEP);
+    KEPT.set(if crate::keep::mover().is_some() { 0 } else { KEEP });
 }

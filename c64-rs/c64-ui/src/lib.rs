@@ -26,6 +26,7 @@
 //! | or to the terminal, in its colours | [`Terminal::open`], [`Theme`] |
 //! | the terminal in 80 columns | [`Terminal::open_wide`], [`Terminal::columns`] |
 //! | a program that runs in either look | [`Screen`] |
+//! | keep what boxes cover in an REU or a GeoRAM, and switch between whole screens kept there | [`Desk::use_expansion`], [`Desk::keep`], [`Desk::show`] |
 //! | panels, notes, messages in the terminal | [`Terminal::window`], [`Terminal::text`], [`Terminal::note`], [`Terminal::say`] |
 //! | a window with lines of text | [`Desk::window`], [`Desk::text`] |
 //! | menus in the bar at the top | [`Menu`], [`Entry`], [`Desk::choose`] |
@@ -52,7 +53,8 @@
 //! widths, 9 lines high. The picture lies where it costs your program no memory: its dots at `$E000`–`$FF3F`, in the RAM under the KERNAL's
 //! ROM, and its colours at `$D000`–`$D3E7`, in the RAM under the I/O chips. The VIC sees RAM there, the processor sees
 //! the ROM and the chips. While a menu or a box is open, what it covers is kept at `$D400`–`$DFFF`, 3 KB, and put back
-//! when it closes.
+//! when it closes. With an REU or a GeoRAM ([`Desk::use_expansion`]) it is kept there instead, with room for many boxes
+//! on each other, and whole pictures can wait there to be shown again in a moment ([`Desk::keep`], [`Desk::show`]).
 //!
 //! People use the keyboard, a joystick in port 2, or a 1351 mouse in port 1. The pointer is made of the sprites 0
 //! and 1; it appears as soon as somebody moves the joystick or the mouse, and fire or the left button clicks.
@@ -76,6 +78,7 @@
 
 mod browse;
 mod desk;
+mod keep;
 mod look;
 mod dialog;
 mod form;
