@@ -75,6 +75,7 @@ Sie verwenden ein Crate, `c64`, und `use c64::prelude::*;` gibt Ihnen den Rest u
 | [`drive`] | [`c64_iec`](../../../c64-rs/c64-iec/src/lib.rs) | Mehr aus Diskettenlaufwerken: Verzeichnisse, relative Dateien, einzelne Blöcke, Programme im Laufwerk. |
 | [`data`] | [`c64_data`](../../../c64-rs/c64-data/src/lib.rs) | Datenbanken: Datensätze, Indizes, sicher gegen Stromausfälle, Import und Export. |
 | [`ui`] | [`c64_ui`](../../../c64-rs/c64-ui/src/lib.rs) | Ein Desktop: Menüs, Fragen, Formulare, Listen; Tastatur, Joystick und Maus. |
+| [`expansion`] | [`c64_expansion`](../../../c64-rs/c64-expansion/src/lib.rs) | Eine REU oder eine GeoRAM: bis zu 16 MB mehr, nach Namen geteilt, in Bänken eingeblendet. |
 
 Auf Ihrem PC erstellt, baut, startet, debuggt, testet und packt das Werkzeug [`cargo c64`](start.md).
 

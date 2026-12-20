@@ -41,7 +41,24 @@ fn limit_cycles(program: &str) -> &'static str {
     if program == "sys_mem" && !SMALL.load(Relaxed) {
         return LIMIT_CYCLES_SYS_MEM;
     }
-    if has_disks(program) || ["gfx_", "sound_", "ui_", "crunch_", "fx_"].iter().any(|p| program.starts_with(p)) { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
+    if has_disks(program) || ["gfx_", "sound_", "ui_", "crunch_", "fx_", "expansion_"].iter().any(|p| program.starts_with(p)) { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
+}
+
+/// The expansion a program gets in x64sc, by its name (ADR 0081): a part `reu` or `georam`, with the size in KB
+/// after it (`reu128`, `reu256`, `reu16m` for 16 MB, `georam4m`), 512 KB without one. Other programs get none.
+pub fn expansion_args(name: &str) -> Vec<String> {
+    for part in name.split('_') {
+        for (kind, flag, size_flag) in [("georam", "-georam", "-georamsize"), ("reu", "-reu", "-reusize")] {
+            if let Some(size) = part.strip_prefix(kind) {
+                let kb = match size {
+                    "" => 512,
+                    s => s.strip_suffix('m').and_then(|m| m.parse::<u32>().ok()).map(|m| m * 1024).or_else(|| s.parse().ok()).unwrap_or(512),
+                };
+                return vec![flag.into(), size_flag.into(), kb.to_string()];
+            }
+        }
+    }
+    Vec::new()
 }
 
 /// Programs with disk drives.
@@ -346,6 +363,7 @@ pub fn run_with(vice: &Vice, prg: &Path, name: &str, video: &[&str]) -> R<Run> {
         .args(["-limitcycles", limit_cycles(name)])
         .args(video)
         .args(&disk_args)
+        .args(expansion_args(name))
         // `C64RS_VICE=<options>`: more for x64sc, such as `-moncommands <file>` with `trace exec 8:<address>`: watching
         // without stopping keeps every timing.
         .args(std::env::var("C64RS_VICE").unwrap_or_default().split_whitespace())

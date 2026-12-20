@@ -1193,6 +1193,44 @@ no pictures, English only. Phases (each ends with its tests passing):
   and a tool page are installed (33 MiB, 1,049 files). README.txt, README.md/.de.md and `c64-rs/README.md` point to
   `doc/index.html`.
 
+## Expansion memory, terminal look, RAM disk (owner request 2026-12-20, ADRs 0081–0083), started 2026-12-20
+
+The owner asked for three things:
+- a second look for the UI, like a 3270/ISPF terminal;
+- bank switching for REUs and GeoRAMs, used especially by the UI;
+- a RAM disk.
+
+Owner's choices:
+- the terminal look in 40 and 80 columns, the app chooses;
+- the RAM disk both as an SDK API and as a KERNAL drive;
+- the UIs use an expansion for all four things offered: what windows cover, panels kept ready, data for lists, code
+  overlays.
+
+Phases (each ends with its tests passing, its docs in English and German, and its site pages):
+
+- [x] **X1 `c64-expansion`** (`c64::expansion`, ADR 0081 addendum 1):
+  - `find` (REU, GeoRAM, size, contents kept) and the catalogue (`claim` by name, `release`, `free`);
+  - `Region` (stash, fetch, swap, verify, write, read, stash_io/fetch_io, fill, part, window) and `Banks`;
+  - 6502 in `asm/move.s` with cycle counts; speeds measured: REU 1.1 cycles a byte + 720 to start (was 1,230 until
+    a `#[cold]` split, c64-notes), GeoRAM 15.8 a byte (26 under the chips) + 1,460;
+  - the runner's `expansion_reu*` / `expansion_georam*` options; example `screens` (REU);
+  - tests on REU 128 K, 256 K, 512 K and 16 M, on GeoRAM 512 K and 4 M, with none, and a positive control
+    (`expansion_reu_beyond_fail`): 8 of 8 pass;
+  - docs English and German, on the site.
+  - Not yet: a UI fast path for the REU start (Rust now; assembly if U1 needs it).
+- [ ] **T1 `ui::Terminal`, 40 columns**:
+  - text mode at `$D000`/`$F800`, the ROM font copied, plus our own shapes;
+  - action bar, panel title, labels with dot leaders, fields, options, command line, key bar, themes;
+  - form, menus, message, confirm, browse;
+  - pictures and tests.
+- [ ] **T2 80 columns**: our own 4 × 8 font, rows drawn in assembly, the colour cells.
+- [ ] **T3 `ui::Screen`**: the trait both looks share; examples that run in either; the shop in the terminal look.
+- [ ] **U1 UIs with an expansion**: layers 16 deep, `keep`/`show`, `expansion::Records<T>` in `browse`.
+- [ ] **R1 `RamDisk`**: the format, the file API, load/save, copying to and from drives.
+- [ ] **R2 The KERNAL drive**: a resident driver; tested with BASIC's LOAD, SAVE, OPEN, `$`, channel 15.
+- [ ] **R3 `c64-data` on the RAM disk.**
+- [ ] **O1 Code overlays**: `#[c64::overlay(n)]`, `cargo c64 build`, `overlay!`.
+
 ## Input check against SPEC §1 (2026-11-30)
 
 | SPEC expects | Found | Status |

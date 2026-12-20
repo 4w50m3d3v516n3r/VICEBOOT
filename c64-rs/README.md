@@ -105,6 +105,7 @@ drives. Go into one and type `cargo c64 run`.
 | [`c64-crunch`](c64-crunch/src/lib.rs) | Data packed on the PC with `cargo c64 pack`, often to half its size, and unpacked by the C64 when it is needed (`crunch`). |
 | [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures, FLD and line crunch, VSP and AGSP, DYCP, DYSP, a sine scroller, tech-tech, plasma, a rotozoomer, and lines and 3D for vectors (`fx`). |
 | [`c64-loader`](c64-loader/src/lib.rs) | Files from a 1541, 1570 or 1571 more than twice as fast as the ROM, while interrupts go on (`loader`). |
+| [`c64-expansion`](c64-expansion/src/lib.rs) | An REU or a GeoRAM: up to 16 MB more memory, found by itself, shared by name, and switched in by banks (`expansion`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |
 

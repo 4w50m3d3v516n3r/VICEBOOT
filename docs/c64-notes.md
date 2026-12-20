@@ -303,11 +303,6 @@ real C64 yet.
   measurements on the chip). A data sheet's decay or release time is the whole way from 255 to 0. Attack 1, decay 1,
   sustain 0 take 32,352 cycles: the sum of reSID's own periods. Its comment says "756*32" for the same; the steps add
   up to 1,011 periods, not 756. Count it yourself. *Counted* (`docs/sdk/assets/tools.test.js`, ADR 0080 addendum 2).
-- **The envelope falls in six straight pieces, not along a curve**: going down, each step of the counter takes 1 rate
-  period above level 93, then 2 above 54, 4 above 26, 8 above 14, 16 above 6 and 30 below (reSID's `envelope.cc`, from
-  measurements on the chip). A data sheet's decay or release time is the whole way from 255 to 0. Attack 1, decay 1,
-  sustain 0 take 32,352 cycles: the sum of reSID's own periods. Its comment says "756*32" for the same; the steps add
-  up to 1,011 periods, not 756. Count it yourself. *Counted* (`docs/sdk/assets/tools.test.js`, ADR 0080 addendum 2).
 - **Logging takes time in which music goes on**: 56 values of `expect_sid_writes` take 26 frames. A comparison of "now" looked at
   the wrong moments and missed an error. Announce later moments. *Measured*.
 
@@ -908,6 +903,41 @@ real C64 yet.
   so the toolchain needs no other program. Git for Windows' `tar` must not be the one: it can't read 7z and takes `C:` for
   the name of another computer. `cargo-c64/src/toolchain.rs` calls them by their full path. *Tested* (install from
   nothing in 133 s).
+- **A rare case inside a hot function costs on every call: give it a `#[cold]` function of its own.** `reu::moved`
+  called itself for the rare transfer across a 512 KB border and kept `u32` values over that call, so llvm-mos saved
+  `__rc20`–`__rc29` and built a soft-stack frame on *every* call, also for one byte: about 400 cycles. With the split in
+  a `#[cold] #[inline(never)] fn split`, and the panics of `Region::go` in two `#[cold] fn ... -> !`, a 1-byte REU stash
+  went from 1,230 to 722 cycles; writing the registers by hand takes 44. Look at a function's prologue in
+  `llvm-objdump` before tuning its body. *Measured* (`expansion_reu` test `speed`; cycles per function from `chis`).
+- **Cycles per function from VICE's CPU history**: `-moncommands` with `break <address>` and `command 1 "chis 700"`
+  (via `C64RS_VICE`), then add up the clock differences of each line by the symbol its address falls in (`llvm-nm -n`
+  of the `.elf`). Interrupts show up as one long step: leave those out. *Used* (X1, a scratch script).
+
+## REU and GeoRAM
+
+- **Finding an REU**: `$DF02`–`$DF05` keep what is written to them (address and length registers); without an REU
+  the I/O area reads open bus. Write two different patterns and read them back. A **GeoRAM**: write two patterns to
+  `$DE00`/`$DE01` with page 0, then page 1, and see both kept. *Tested* (`expansion_none`, `_reu*`, `_georam*`).
+- **The size, without destroying anything**: save two bytes at banks (16K blocks for a GeoRAM) 0, 1, 3, 7, 15, ... 255,
+  write a different pair to each from the highest down, then read from the lowest up: the first one that doesn't
+  match was overwritten by a wrap, and the size ends there. Put the saved bytes back afterwards. *Tested* (128 KB,
+  256 KB, 512 KB, 16 MB REU; 512 KB and 4 MB GeoRAM).
+- **VICE's REUs are like the real ones at their edges**: a 1700 (128 KB) wraps at 128 KB; a 1764 (256 KB) has no
+  memory in banks 4–7 (what is written there doesn't stay); above 512 KB the REU's address counter carries only
+  19 bits, so a transfer that crosses a 512 KB border wraps inside its 512 KB. Split such
+  transfers (`reu::moved`). *Tested* (`borders` on every size, VICE `reu.c`, read only).
+- **REU DMA sees the memory as `$01` shows it**: a transfer to `$D000` goes to the VIC's registers unless the RAM is
+  switched in. To reach RAM under the I/O, set the command *without* bit 4 ("now"): it then waits for a write to
+  `$FF00`. Switch to all-RAM, `lda $FF00 / sta $FF00`, switch back. With the KERNAL off, point `$FFFA`/`$FFFE` at
+  handlers in RAM first. *Tested* (`moves`: `$D000`, `$E000`, `$DF00`).
+- **REU status bits 7–5 clear when read**: read `$DF00` once before a transfer, so that the FAULT bit (5) afterwards
+  belongs to it. A VERIFY sets FAULT at the first difference and stops there. *Tested* (`reu_registers`).
+- **GeoRAM's `$DFFE` (page) and `$DFFF` (block) are write-only**: keep a copy of what you wrote. The block number
+  wraps at the size. *Tested* (`georam_registers`).
+- **What moving costs**, 4 KB at a time, screen off: REU 1.1 cycles a byte (stash, fetch, also under the chips), swap
+  2.2, fill 1.3, plus 720 to start, which is mostly Rust; GeoRAM through the processor 15.8 a byte, 26 under the chips
+  (`$01` switched for each byte), swap 29, fill 11.2, plus 1,460. *Measured* (`expansion_reu`, `expansion_georam`).
+  With the screen on, the VIC takes some cycles of the REU's DMA too.
 
 ## The screen
 
@@ -936,16 +966,6 @@ real C64 yet.
   picture through the DevTools protocol differ when it moves, but take them at uneven times: `fld`'s bouncing logo
   was the same after exactly 1.5 s once, a whole number of bounces. Lazily loaded pictures must be scrolled to first.
   *Happened* (the suite failed on it); *tested* (29 animations, three runs; a still picture in their place failed).
-
-## The documentation site in a browser
-
-- **WSL can run Windows' Node and Chrome**: `/mnt/c/Program Files/nodejs/node.exe` with a script path from `wslpath -w`,
-  and Chrome opens a page on WSL's disk as `file://wsl.localhost/<distribution>/...` (Node's `pathToFileURL` makes that
-  from the `\\wsl.localhost\...` path). Chrome holds its profile folder a moment after it is killed: wait for its exit
-  before deleting it. *Tested* (`c64rs-site-browser`, 57 pages).
-- **Headless Chrome plays an APNG in real time only**: `--virtual-time-budget` didn't advance it. Two screenshots of
-  the picture 1.5 s apart through the DevTools protocol differ when it moves; lazily loaded pictures must be scrolled
-  to first. *Tested* (29 animations; a still picture in their place failed).
 
 ## VICE by remote control (binary monitor)
 

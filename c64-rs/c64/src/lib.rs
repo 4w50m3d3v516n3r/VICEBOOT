@@ -38,6 +38,7 @@
 //! | measure time | [`clock`] |
 //! | wait, so that things don't happen too fast | [`vic::wait_frames`] |
 //! | get more memory, put a picture or a character set somewhere | [`mem`] |
+//! | use an REU or a GeoRAM: much more memory, switched in when needed | [`expansion`] |
 //! | draw characters of your own | [`shape`] |
 //! | load quickly while music plays and the screen moves (demos, games) | [`loader`] |
 //! | sprites in the border, and the other tricks of demos | [`fx`] |
@@ -82,6 +83,8 @@ pub mod screen;
 pub use c64_crunch as crunch;
 #[doc(inline)]
 pub use c64_data as data;
+#[doc(inline)]
+pub use c64_expansion as expansion;
 #[doc(inline)]
 pub use c64_fx as fx;
 #[doc(inline)]
@@ -145,7 +148,7 @@ pub use c64lib_text::tiles;
 /// println!("{} bytes free", mem::free_low());
 /// ```
 pub mod prelude {
-    pub use crate::{cia, clock, color_ram, copper, crunch, data, demo, disk, drive, file, fx, gfx, irq, joystick, kernal, keyboard, loader, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
+    pub use crate::{cia, clock, color_ram, copper, crunch, data, demo, disk, drive, expansion, file, fx, gfx, irq, joystick, kernal, keyboard, loader, mem, rle, screen, shape, sid, sound, tiles, ui, vic};
     pub use crate::{breakpoint, print, println};
     pub use c64_crunch::Packed;
     pub use c64_data::{Database, Date, Id, Money, Text};

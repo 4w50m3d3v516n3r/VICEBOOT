@@ -103,6 +103,9 @@ Der Bildschirm rollt nach oben, Zeile für Zeile, und kein Byte davon bewegt sic
 <!-- example: rotozoomer en:37eb45b75e2b7fa4 -->
 Ein Rotozoomer: ein Boden aus Kacheln, der sich dreht und auf Sie zu und wieder davon schwingt, 25 Bilder in der Sekunde. Die Kachel ist 16 × 16 Texel groß: ein Schachbrett aus Blau und Hellblau mit einem weißen Ring. fx::Rotozoomer schreibt eine Routine für 40 × 18 Zellen, die für jede Zelle das Texel darunter liest, gedreht und skaliert: 33 Takte je Zelle. Das dauert länger als ein Bild, also zeichnet sie in einen von zwei Bildschirmen, während der VIC den anderen zeigt, und das Hauptprogramm zeigt den neuen, wenn der Strahl unter dem Bildschirm ist. Jede Zelle ist ein Zeichen eines winzigen Zeichensatzes: vier volle Blöcke in den vier Farben des Multicolor-Modus.
 
+<!-- example: screens en:1f429d7a88ca0fd4 -->
+Vier Bildschirme, aufbewahrt in einer REU oder einer GeoRAM und reihum gezeigt: Jeder ist im Nu wieder da.
+
 <!-- example: scroll_text en:0d9dd58503788cdc -->
 Eine Textzeile, die weich von rechts nach links läuft, unter einem Titel, der stillsteht.
 

@@ -168,3 +168,12 @@ never copied: we write our own from understanding (SPEC §6).
 | Pepto, "Calculating the color palette of the VIC II" (v1, Feb 2017) | https://www.pepto.de/projects/colorvic/ (200) | none stated | Read for ADR 0074: luminance levels of the 16 colours, first and later VIC revisions (`demo::darker`) |
 | Sparkle 2, Sparta | https://github.com/spartaomg/Sparkle2 (200) | **none stated** | Reading only |
 | Krill's loader | CSDb releases, latest seen: https://csdb.dk/release/?id=226124 (v194, 2022) | **none stated** on the release page | Not used |
+
+## Expansion memory: REU and GeoRAM (ADR 0081), checked 2026-12-20
+
+| What | Source | License | Use |
+|---|---|---|---|
+| "Programming the Commodore REUs", Richard Hable, C=Hacking #8 (copy on the ReplayResources wiki) | https://ar.c64.org/wiki/Programming_the_Commodore_REUs_C%3DHacking_Issue_8.txt (200, checked 2026-12-20) | **none stated** | Facts only: registers `$DF00`–`$DF0A`, the `$FF00` trigger, one byte per cycle, detection through `$DF02`–`$DF05`, size found by trying banks |
+| REU register chart (zimmers.net archive, mirror) | https://mirrors.archeobits.com/commodore/www.zimmers.net/anonftp/pub/cbm/documents/chipdata/reu.registers (200, checked 2026-12-20) | **none stated** | Facts only: status bits 7–5 clear when read; command bit 4 = `$FF00` decode off |
+| GeoRAM, C64-Wiki | https://www.c64-wiki.com/wiki/GeoRAM (200, checked 2026-12-20) | GFDL (text) | Facts only: `$DFFF` selects the 16 KB block, `$DFFE` the page in it, both write-only; sizes 512 KB to 4 MB; no text taken |
+| VICE's REU and GeoRAM emulation | `vice/src/c64/cart/reu.c`, `georam.c` (in this repository) | GPL-2.0 | Reading only: how sizes wrap (1700 at 128 KB, 1764 without memory in banks 4–7, 512 KB, larger ones at their size), GeoRAM's block register modulo the size; options `-reu -reusize`, `-georam -georamsize` for the tests |

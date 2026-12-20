@@ -21,6 +21,7 @@ version = "0.1.0"
 dependencies = [
  "c64-crunch",
  "c64-data",
+ "c64-expansion",
  "c64-fx",
  "c64-gfx",
  "c64-iec",
@@ -46,6 +47,14 @@ version = "0.1.0"
 dependencies = [
  "c64-iec",
  "c64-kernal",
+]
+
+[[package]]
+name = "c64-expansion"
+version = "0.1.0"
+dependencies = [
+ "c64-mem",
+ "c64-sys",
 ]
 
 [[package]]

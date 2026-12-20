@@ -73,6 +73,9 @@ const TEMPLATE_KEYS: &[(&str, &str)] = &[("hello", "ada\\x0dx"), ("app", "amilk\
 /// The templates start from a disk in a real 1541's time, at 400 bytes per second.
 const TEMPLATE_CYCLES: &[(&str, u32)] = &[("hello", 60_000_000), ("demo", 14_000_000), ("game", 4_200_000), ("app", 130_000_000)];
 /// Examples with a disk in drive 8, and its files.
+/// Examples that run with an expansion: the name of a test program that would get it (`c64rs::expansion_args`).
+const WITH_EXPANSION: &[(&str, &str)] = &[("screens", "reu")];
+
 const WITH_DISK: &[(&str, &[(&str, d64::Kind, usize)])] = &[
     ("start_counter", &[("other", d64::Kind::Prg, 3)]),
     ("address_book", &[]),
@@ -231,6 +234,9 @@ fn run_vice_env(name: &str, speed: &[&str], cycles: u32, env: &[(&str, String)])
     let mut more: Vec<String> = speed.iter().map(|s| s.to_string()).collect();
     if let Some((_, keys)) = TYPED.iter().find(|(n, _)| *n == name) {
         more.extend(["-keybuf".into(), keys.to_string()]);
+    }
+    if let Some((_, like)) = WITH_EXPANSION.iter().find(|(n, _)| *n == name) {
+        more.extend(crate::c64rs::expansion_args(like));
     }
     if let Some((_, files)) = WITH_DISK.iter().find(|(n, _)| *n == name) {
         let disk = dir.join(format!("example-{name}.d64"));
@@ -716,7 +722,7 @@ fn snippet_crate(dir: &Path, sources: &[Generated]) -> R<()> {
     let ws = std::fs::read_to_string(rs.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let profile = &ws[ws.find("[profile.release]").ok_or("c64-rs/Cargo.toml has no [profile.release]")?..];
     let manifest = format!(
-        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{profile}",
+        "[package]\nname = \"c64-snippets\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{profile}",
         dep("c64"),
         dep("c64-sys"),
         dep("c64-mem"),
@@ -728,6 +734,7 @@ fn snippet_crate(dir: &Path, sources: &[Generated]) -> R<()> {
         dep("c64-loader"),
         dep("c64-fx"),
         dep("c64-data"),
+        dep("c64-expansion"),
         dep("c64-ui"),
         dep("c64-kernal"),
         dep("c64lib-common"),
@@ -1208,7 +1215,7 @@ fn without_sample(api: &serde_json::Value, source: &dyn Fn(&str, usize) -> Optio
 
 fn check_docs() -> Result<String, String> {
     let doc = build_docs()?;
-    const CRATES: [&str; 16] = ["c64", "c64_crunch", "c64_loader", "c64_fx", "c64_data", "c64_ui", "c64_gfx", "c64_iec", "c64_sound", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
+    const CRATES: [&str; 17] = ["c64", "c64_crunch", "c64_expansion", "c64_loader", "c64_fx", "c64_data", "c64_ui", "c64_gfx", "c64_iec", "c64_sound", "c64_sys", "c64_mem", "c64_irq", "c64_kernal", "c64lib_common", "c64lib_copper64", "c64lib_text"];
     for c in CRATES {
         if !doc.join(c).join("index.html").exists() {
             return Err(format!("no page for {c}"));

@@ -74,6 +74,7 @@ You use one crate, `c64`, and `use c64::prelude::*;` gives you the rest under sh
 | [`drive`] | [`c64_iec`](../../../c64-rs/c64-iec/src/lib.rs) | More from disk drives: directories, relative files, single blocks, programs inside the drive. |
 | [`data`] | [`c64_data`](../../../c64-rs/c64-data/src/lib.rs) | Databases: records, indexes, safe against power cuts, import and export. |
 | [`ui`] | [`c64_ui`](../../../c64-rs/c64-ui/src/lib.rs) | A desktop: menus, questions, forms, lists; keyboard, joystick and mouse. |
+| [`expansion`] | [`c64_expansion`](../../../c64-rs/c64-expansion/src/lib.rs) | An REU or a GeoRAM: up to 16 MB more, shared by name, switched in by banks. |
 
 On your PC, the tool [`cargo c64`](start.md) makes, builds, starts, debugs, tests and packs.
 

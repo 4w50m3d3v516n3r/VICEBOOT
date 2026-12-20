@@ -266,6 +266,7 @@ fn describe(who: &str, program: &str) -> String {
         "c64lib_common" => "shapes, unpacking",
         "c64_gfx" => "pictures",
         "c64_data" => "databases",
+        "c64_expansion" => "REU and GeoRAM",
         "c64_ui" => "the desk",
         "c64_iec" => "disk drives",
         "c64_sound" => "tunes and sound effects",

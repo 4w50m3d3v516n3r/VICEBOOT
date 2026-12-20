@@ -11,6 +11,7 @@ repository.workspace = true
 c64-crunch.workspace = true
 c64-fx.workspace = true
 c64-data.workspace = true
+c64-expansion.workspace = true
 c64-gfx.workspace = true
 c64-iec.workspace = true
 c64-irq.workspace = true
