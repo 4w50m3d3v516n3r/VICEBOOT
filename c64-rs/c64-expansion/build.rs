@@ -52,46 +52,72 @@ fn assemble(src: &Path, obj: &Path) {
 }
 
 /// The RAM disk's KERNAL drive (ADR 0083, addendum 2): `asm/ramdisk.s` and `asm/drive/*.s` linked for their fixed
-/// places with `asm/drive/drive.ld`, into two images (`drive-work.bin`, `drive-resident.bin`), and the addresses the
-/// installer needs as Rust constants (`drive_syms.rs`: each global symbol, in capitals).
+/// places with `asm/drive/drive.ld`, once with each `kind_<kind>.s` (the resident part's code for an REU, a GeoRAM).
+/// Into `OUT_DIR`: the work area's image (`drive-work.bin`, the same in both links: checked), the resident part's
+/// (`drive-resident-reu.bin`, `drive-resident-geo.bin`), and the addresses the installer needs as Rust constants
+/// (`drive_syms.rs`: each global symbol of the REU's link, in capitals; everything but the kind's code has the same
+/// address in both).
 fn drive(out: &Path) {
     let dir = out.join("drive");
     std::fs::create_dir_all(&dir).unwrap();
-    let mut objs = vec![dir.join("ramdisk.o")];
-    assemble(Path::new("asm/ramdisk.s"), &objs[0]);
+    let mut common = vec![dir.join("ramdisk.o")];
+    assemble(Path::new("asm/ramdisk.s"), &common[0]);
+    let mut kinds = Vec::new();
     let mut srcs: Vec<PathBuf> = std::fs::read_dir("asm/drive").unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "s")).collect();
     srcs.sort();
     for src in srcs {
-        let obj = dir.join(src.file_stem().unwrap()).with_extension("o");
+        let stem = src.file_stem().unwrap().to_string_lossy().into_owned();
+        let obj = dir.join(&stem).with_extension("o");
         assemble(&src, &obj);
-        objs.push(obj);
+        match stem.strip_prefix("kind_") {
+            Some(kind) => kinds.push((kind.to_string(), obj)),
+            None => common.push(obj),
+        }
     }
-    let elf = dir.join("drive.elf");
-    run(Command::new(mos_tool("ld.lld")).arg("-T").arg("asm/drive/drive.ld").arg("-o").arg(&elf).args(&objs));
-    for (section, file) in [(".work", "drive-work.bin"), (".resident", "drive-resident.bin")] {
-        run(Command::new(mos_tool("llvm-objcopy")).args(["-O", "binary", "--only-section", section]).arg(&elf).arg(out.join(file)));
+    assert!(kinds.iter().map(|(k, _)| k.as_str()).eq(["geo", "reu"]), "asm/drive: kind_geo.s and kind_reu.s");
+    let mut work: Option<Vec<u8>> = None;
+    for (kind, obj) in &kinds {
+        let elf = dir.join(format!("drive-{kind}.elf"));
+        run(Command::new(mos_tool("ld.lld")).arg("-T").arg("asm/drive/drive.ld").arg("-o").arg(&elf).args(&common).arg(obj));
+        let image = dir.join(format!("work-{kind}.bin"));
+        run(Command::new(mos_tool("llvm-objcopy")).args(["-O", "binary", "--only-section", ".work"]).arg(&elf).arg(&image));
+        let resident = out.join(format!("drive-resident-{kind}.bin"));
+        run(Command::new(mos_tool("llvm-objcopy")).args(["-O", "binary", "--only-section", ".resident"]).arg(&elf).arg(&resident));
+        let image = std::fs::read(&image).unwrap();
+        match &work {
+            Some(first) => assert!(*first == image, "the drive's work area differs between the links with kind_*.s: is code of a kind before the common part?"),
+            None => work = Some(image),
+        }
+        if kind == "reu" {
+            symbols(&elf, &out.join("drive_syms.rs"));
+        }
     }
-    let nm = Command::new(mos_tool("llvm-nm")).arg(&elf).output().unwrap_or_else(|e| panic!("llvm-nm: {e} (is the llvm-mos SDK on PATH?)"));
+    std::fs::write(out.join("drive-work.bin"), work.unwrap()).unwrap();
+    println!("cargo:rerun-if-changed=asm/drive");
+}
+
+/// The global symbols of `elf` as Rust constants, in capitals: code, data, and what the link script sets (`A`).
+fn symbols(elf: &Path, to: &Path) {
+    let nm = Command::new(mos_tool("llvm-nm")).arg(elf).output().unwrap_or_else(|e| panic!("llvm-nm: {e} (is the llvm-mos SDK on PATH?)"));
     assert!(nm.status.success(), "llvm-nm {}: {}", elf.display(), String::from_utf8_lossy(&nm.stderr));
     let mut rs = String::from("// Made by build.rs from the drive's link: the addresses of its global symbols.\n");
     for line in String::from_utf8_lossy(&nm.stdout).lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         if let [address, kind, name] = f[..] {
-            if matches!(kind, "T" | "B" | "D") && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            if matches!(kind, "T" | "B" | "D" | "A") && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
                 let address = u32::from_str_radix(address, 16).unwrap();
                 rs += &format!("pub const {}: u16 = 0x{address:04X};\n", name.to_uppercase());
             }
         }
     }
-    std::fs::write(out.join("drive_syms.rs"), rs).unwrap();
-    println!("cargo:rerun-if-changed=asm/drive");
+    std::fs::write(to, rs).unwrap();
 }
 
 /// The assembler takes some modes that the 6502 doesn't have (`sty abs,x`) and writes another
 /// opcode, which the processor then runs (c64-notes, 6502). Code it can't decode again is such a
 /// case. Without llvm-objdump (not on PATH) there is no check.
 fn check_opcodes(obj: &std::path::Path, src: &std::path::Path) {
-    let Ok(out) = Command::new("llvm-objdump").arg("-d").arg(obj).output() else {
+    let Ok(out) = Command::new(mos_tool("llvm-objdump")).arg("-d").arg(obj).output() else {
         println!("cargo:warning=llvm-objdump not found: {} not checked for opcodes the 6502 doesn't have", src.display());
         return;
     };

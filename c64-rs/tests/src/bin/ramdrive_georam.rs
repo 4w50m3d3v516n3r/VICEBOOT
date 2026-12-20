@@ -1,4 +1,5 @@
-//! The RAM disk as a KERNAL drive, with a 512 KB GeoRAM: see ramdrive_common.rs. With an REU: ramdrive_reu.
+//! The RAM disk as a KERNAL drive, with a 512 KB GeoRAM: LOAD, VERIFY and SAVE (see ramdrive_common.rs). Files through
+//! OPEN: ramdrive_files_georam; with an REU: ramdrive_reu.
 #![no_std]
 #![no_main]
 
@@ -6,12 +7,13 @@
 #[allow(dead_code)]
 mod common;
 #[path = "../ramdrive_common.rs"]
+#[allow(dead_code)]
 mod drive;
 
-use drive::{loads_and_saves, work_area};
+use drive::{errors, loads_and_saves, work_area};
 
 fn speed() {
-    drive::speed(555_000, 670_000);
+    drive::speed(500_000, 625_000);
 }
 
-c64_test::tests_small!(stack_top = 0xCE00; loads_and_saves, work_area, speed);
+c64_test::tests_small!(stack_top = 0xCE00; loads_and_saves, work_area, errors, speed);

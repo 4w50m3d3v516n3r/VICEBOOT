@@ -180,3 +180,24 @@ would overwrite `$CE00`–`$CFFF` gives ?OUT OF MEMORY. *Measured* (`ramdrive_re
 bytes takes 61,100 cycles with an REU and 503,500 with a GeoRAM, of which 331,776 are the two swaps (27 cycles a byte,
 counted); a SAVE 113,800 and 608,100. For the GeoRAM a smaller swapped part pays: the swap is two thirds of its LOAD.
 OPEN, the directory and channel 15 follow (R2b, R2c); until then they still go to the serial bus.
+
+**Third step built** (2026-12-20): files through OPEN, CHKIN, CHKOUT, CHRIN, GETIN, CHROUT, CLRCHN and CLOSE. The
+resident part now holds four *hot channels*: for each, the secondary address, the mode, the block's place in the
+expansion, the offset in the block and where the block ends. A byte inside a block goes straight between the
+expansion and the program (an REU moves one byte by DMA, a GeoRAM reads it through its window); only the first byte of
+a block, OPEN and CLOSE swap the work area in, where the core moves to the next block and keeps its 17-byte channel in
+step (`sync` before, `refresh` after). The resident part is built twice, as `kind_reu.s` and `kind_geo.s` are linked
+with the common code (465 and 497 of 512 bytes); the work area is the same for both (4,847 bytes, up to `$9B00`), and
+`build.rs` checks that. OPEN follows the 1541's rules (`1541-rom-src/open.s`): SA 0 reads and 1 writes a program, 2 to
+14 take the mode (`R`, `W`, `A`, `M`) and type (`S`, `P`, `U`) after the name, a new file is SEQ, `@` replaces, a file
+that is there isn't written over (63), a file being written can't be read (60) and a type must match (64). Until
+channel 15 exists (R2c) these errors show only as a file that reads nothing: status 66 and 13 at the first GET#.
+CLALL isn't hooked: the KERNAL's own only empties its table, and the drive finishes a file that is still open when its
+secondary address is opened again. *Measured*: a byte through CHROUT and CHRIN takes 439 and 529 cycles with an REU,
+1,518 and 1,595 with a GeoRAM (213 of each are the call from Rust and the drive's least work, measured as CHROUT to a
+file without a channel; `ramdrive_speed_reu`, `ramdrive_speed_georam`); LOAD and SAVE of 8,000 bytes 57,400 and 110,500 with an REU, 455,300 and 565,900 with a GeoRAM, a little faster than R2a
+because the work area is smaller. For the GeoRAM the swaps at block starts are most of a byte's cost; a path for them in
+the resident part is the next thing to try if that matters. Tests: `ramdrive_files_reu` and `_georam` (lengths at
+block edges, reading past the end, `,A`, `@0:`, types, SA 0 and 1, two files written at once, a fifth file, CLALL),
+`ramdrive_names_reu` and `_georam` (a name and a LOAD inside the swapped memory), `ramdrive_reu` (all 13 vectors back
+after `remove_drive`, OPEN's own errors 6 and 2).

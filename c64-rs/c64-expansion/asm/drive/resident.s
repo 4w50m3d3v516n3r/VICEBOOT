@@ -1,19 +1,30 @@
-; c64-expansion: the RAM disk's KERNAL drive, its resident part at $CE00-$CFFF (ADR 0083, addendum 2).
+; c64-expansion: the RAM disk's KERNAL drive, its resident part at $CE00-$CFFF (ADR 0083, addendum 2): what both kinds
+; of expansion share. kind_reu.s or kind_geo.s follows it (the byte path and the swap); build.rs links each, and the
+; installer (drive.rs) copies the one for the expansion it has.
 ;
-; Hooked into the KERNAL's vectors. A call for another device goes on to the routine that was there before; one for
-; ours swaps the work area ($8800-$9FFF) in from the expansion, calls it, and swaps it out again: the program's bytes
-; there are kept in the expansion meanwhile, and come back. Interrupts are off for that time, because the program's
-; interrupt routine may be in the work area. The file name is copied here first: BASIC keeps its strings at the top
-; of its memory, in the work area.
+; Hooked into the KERNAL's vectors. A call for another device goes on to the routine that was there before. For ours:
+; - CHRIN, GETIN and CHROUT move one byte between the expansion and the program right here, without swapping, as
+;   long as it is inside the block where the channel is (`h_off` not 0); the file's end is where `h_lim` says in the
+;   last block;
+; - CHKIN, CHKOUT and CLRCHN only choose and let go of channels, also right here;
+; - OPEN, CLOSE, LOAD, SAVE, and a byte at the start of a block, swap the work area ($8800 to drv_work_top) in from the
+;   expansion, call it, and swap it out again: the program's bytes there wait in the expansion meanwhile. Interrupts
+;   are off for that time, because the program's interrupt routine may be in the work area.
+; CLALL isn't hooked: as with a 1541, the drive's files stay open (a file being written stays unfinished) until the
+; same secondary address is opened again.
 ;
-; The installer (drive.rs) fills in the device, the kind and where the work area is kept, and the old vectors. The
-; signature tells it, and SDK programs, that the drive is here. Cycle counts: 6502, without page crossings.
+; The installer fills in the device, the swap's places, and the old vectors. The signature tells it, and SDK programs,
+; that the drive is here. Cycle counts: 6502, without page crossings.
 
-        .set    fnlen, $b7              ; the KERNAL's variables
+        .set    status, $90             ; the KERNAL's variables
+        .set    ldtnd, $98
+        .set    dfltn, $99
+        .set    dflto, $9a
         .set    fa, $ba
-        .set    fnadr, $bb
+        .set    lat, $0259
+        .set    fat, $0263
+        .set    sat, $026d
         .set    WORK, $8800
-        .set    WORK_END, $a0           ; its last page + 1
 
         .section .data.resident,"aw",@progbits
         .globl  drv_resident
@@ -22,173 +33,275 @@ drv_resident:
         .globl  r_device
 r_device:
         .byte   12
-        .globl  r_kind
-r_kind:
-        .byte   0                       ; 0 REU, 1 GeoRAM
-; An REU's registers $DF02-$DF0A for the swap: C64 address $8800; the expansion's address (0, its page low, its page
-; high: so r_swap+3 is also the GeoRAM's page of the work image); $1800 bytes; no interrupts; both addresses counting.
+; The swap. REU: its registers $DF02-$DF0A: C64 address $8800; the expansion's address (0, the work image's first page
+; low, high); the length (drv_work_top - $8800); no interrupts; both addresses counting. GeoRAM: +3 and +4 the values
+; of $DFFE and $DFFF for the work image's first page, +7 the page after the work area, +0 a counter.
         .globl  r_swap
 r_swap:
         .byte   $00, $88, 0, 0, 0, $00, $18, 0, 0
+; The KERNAL's vectors as they were, of those hooked: OPEN, CLOSE, CHKIN, CKOUT, CLRCHN, BASIN, BSOUT, GETIN, LOAD,
+; SAVE (the installer copies them in this order: drv_hooks in drive.s).
         .globl  r_old
 r_old:
-        .space  26                      ; the KERNAL's vectors $031A-$0333 as they were
-r_zp:
-        .space  2                       ; the program's $FB/$FC
-r_a:
-        .byte   0
-r_x:
-        .byte   0
-r_y:
-        .byte   0
-r_c:
-        .byte   0
-r_page:
-        .space  2
-r_fnadr:
-        .space  2                       ; the program's file name: where it was, its length
-r_fnlen:
-        .space  1
-r_name:
-        .space  32                      ; the copy of it
+        .space  20
+        .set    OLD_OPEN, r_old+0
+        .set    OLD_CLOSE, r_old+2
+        .set    OLD_CHKIN, r_old+4
+        .set    OLD_CKOUT, r_old+6
+        .set    OLD_CLRCHN, r_old+8
+        .set    OLD_BASIN, r_old+10
+        .set    OLD_BSOUT, r_old+12
+        .set    OLD_GETIN, r_old+14
+        .set    OLD_LOAD, r_old+16
+        .set    OLD_SAVE, r_old+18
+        .globl  r_byte
+r_byte:
+        .byte   0                       ; the byte that CHRIN or CHROUT moves
+; The open channels, 4 of them; the work area keeps the rest of each (the core's 17 bytes) and fills these in.
+        .globl  r_in, r_out, h_mode, h_sa, h_off, h_plo, h_phi, h_lim
+r_in:
+        .byte   $ff                     ; the channel of CHKIN, $FF: none
+r_out:
+        .byte   $ff                     ; of CHKOUT
+h_mode:
+        .byte   0, 0, 0, 0              ; $80 reading, $40 writing; | $20 h_plo/h_phi are valid (for the work area),
+                                        ; | $10 the file's last block (h_lim counts)
+h_sa:
+        .byte   $ff, $ff, $ff, $ff      ; its secondary address 0-14, $FF when free
+h_off:
+        .byte   0, 0, 0, 0              ; where the next byte is in the block; 0: at a block's start, the work area's job
+h_plo:
+        .byte   0, 0, 0, 0              ; the block: REU its page's low byte, GeoRAM the value for $DFFE
+h_phi:
+        .byte   0, 0, 0, 0              ;            REU its page's high byte, GeoRAM the value for $DFFF
+h_lim:
+        .byte   0, 0, 0, 0              ; reading: where the file ends in its last block (0: at the block's end); 0 in
+                                        ; the others
 
         .section .text.resident,"ax",@progbits
 
-; ILOAD ($0330): A = 0 load, 1 verify; MEMUSS, FA, SA and the name are set.
-        .globl  drv_load_hook
+; IOPEN ($031A): LA, FA, SA and the name are set. ILOAD ($0330): A = 0 load, 1 verify; MEMUSS, FA, SA and the name.
+; ISAVE ($0332): STAL/STAH the first address, EAL/EAH the one after the last; FA and the name. For ours, the work
+; area's operation X (2, 0, 1); the KERNAL has kept X and Y where it needs them.
+        .globl  drv_open_hook, drv_load_hook, drv_save_hook
+drv_open_hook:
+        ldx     #2                      ; 2
+        .byte   $2c                     ; 4  bit abs: skips the next two bytes
 drv_load_hook:
-        ldx     fa                      ; 3
-        cpx     r_device                ; 4
-        beq     .Lload                  ; 2/3
-        jmp     (r_old+22)              ; 5  on to the KERNAL
-.Lload:
-        ldx     #0                      ; 2  the work area's LOAD
-        beq     slow                    ; 3
-
-; ISAVE ($0332): STAL/STAH the first address, EAL/EAH the one after the last; FA and the name are set.
-        .globl  drv_save_hook
+        ldx     #0                      ; 2
+        .byte   $2c                     ; 4
 drv_save_hook:
-        ldx     fa                      ; 3
-        cpx     r_device                ; 4
-        beq     .Lsave                  ; 2/3
-        jmp     (r_old+24)              ; 5
-.Lsave:
         ldx     #1                      ; 2
+        ldy     fa                      ; 3
+        cpy     r_device                ; 4
+        beq     slow                    ; 2/3
+        cpx     #1                      ; 2  not ours: on to the routine that was there
+        beq     .Lold_save              ; 2/3
+        bcs     .Lold_open              ; 2/3
+        jmp     (OLD_LOAD)              ; 5
+.Lold_save:
+        jmp     (OLD_SAVE)              ; 5
+.Lold_open:
+        jmp     (OLD_OPEN)              ; 5
 
-; slow: X = the work area's operation, A its argument. Gives A, X, Y and C as the operation left them; the I flag as
-; before; the file name where it was. Two swaps of 6 KB: about 25,000 cycles with an REU, 330,000 with a GeoRAM.
+; slow: X = the work area's operation, A its argument. Gives A, X, Y as the operation left them, and the flags as they
+; were with the operation's C: the work area puts it into the flags this pushes first (dispatch in drive.s). Two swaps:
+; with an REU 2 cycles a byte, with a GeoRAM 30 (kind_*.s).
 slow:
-        php                             ; 3
+        php                             ; 3  the caller's flags: 3 above the stack pointer in the work area
         sei                             ; 2
         pha                             ; 3
-        stx     r_x                     ; 4
-        lda     $fb                     ; 3
-        sta     r_zp                    ; 4
-        lda     $fc                     ; 3
-        sta     r_zp+1                  ; 4
-        lda     fnadr                   ; 3  the name into r_name (at most 32 bytes)
-        sta     r_fnadr                 ; 4
-        lda     fnadr+1                 ; 3
-        sta     r_fnadr+1               ; 4
-        ldy     fnlen                   ; 3
-        sty     r_fnlen                 ; 4
-        cpy     #33                     ; 2
-        bcc     .Lname                  ; 2/3
-        ldy     #32                     ; 2
-        sty     fnlen                   ; 3
-.Lname:
-        dey                             ; 2
-        bmi     .Lnamed                 ; 2/3
-        lda     (fnadr),y               ; 5
-        sta     r_name,y                ; 5
-        jmp     .Lname                  ; 3 = 17 a byte
-.Lnamed:
-        lda     #mos16lo(r_name)        ; 2
-        sta     fnadr                   ; 3
-        lda     #mos16hi(r_name)        ; 2
-        sta     fnadr+1                 ; 3
+        txa                             ; 2
+        pha                             ; 3
         jsr     swap                    ; 6
         pla                             ; 4
-        ldx     r_x                     ; 4
+        tax                             ; 2
+        pla                             ; 4
         jsr     WORK                    ; 6  the work area's entry
-        sta     r_a                     ; 4
-        stx     r_x                     ; 4
-        sty     r_y                     ; 4
-        lda     #0                      ; 2
-        rol     a                       ; 2  C
-        sta     r_c                     ; 4
+        pha                             ; 3
+        txa                             ; 2
+        pha                             ; 3
+        tya                             ; 2
+        pha                             ; 3
         jsr     swap                    ; 6
-        lda     r_zp                    ; 4
-        sta     $fb                     ; 3
-        lda     r_zp+1                  ; 4
-        sta     $fc                     ; 3
-        lda     r_fnadr                 ; 4
-        sta     fnadr                   ; 3
-        lda     r_fnadr+1               ; 4
-        sta     fnadr+1                 ; 3
-        lda     r_fnlen                 ; 4
-        sta     fnlen                   ; 3
-        plp                             ; 4  I as before
-        lda     r_c                     ; 4
-        lsr     a                       ; 2  C as the operation gave it
-        lda     r_a                     ; 4
-        ldx     r_x                     ; 4
-        ldy     r_y                     ; 4
+        pla                             ; 4
+        tay                             ; 2
+        pla                             ; 4
+        tax                             ; 2
+        pla                             ; 4
+        plp                             ; 4  I as before, C from the operation
         rts                             ; 6
 
-; swap: exchanges $8800-$9FFF with the work image in the expansion. Changes A, X, Y.
-swap:
-        lda     r_kind                  ; 4
-        bne     .Lgeo                   ; 2/3
-        ldx     #8                      ; 2
-.Lreg:
-        lda     r_swap,x                ; 4
-        sta     $df02,x                 ; 5
+; ICLOSE ($031C): A = the logical file.
+        .globl  drv_close_hook
+drv_close_hook:
+        pha                             ; 3
+        jsr     lookup                  ; 6
+        beq     .Lclose                 ; 2/3
+        pla                             ; 4
+        jmp     (OLD_CLOSE)             ; 5
+.Lclose:
+        pla                             ; 4
+        ldx     #3                      ; 2
+        bne     slow                    ; 3
+
+; lookup: A = a logical file. Z set if it is open on our device (X its place in the KERNAL's tables), clear if not.
+lookup:
+        ldx     ldtnd                   ; 3
+.Llk:
         dex                             ; 2
-        bpl     .Lreg                   ; 3
-        lda     #$92                    ; 2  execute now, swap
-        sta     $df01                   ; 4  the REU swaps 6,144 bytes here, 2 cycles each
+        bmi     .Llk_no                 ; 2/3  Z clear
+        cmp     lat,x                   ; 4
+        bne     .Llk                    ; 2/3
+        lda     fat,x                   ; 4
+        cmp     r_device                ; 4
+.Llk_no:
         rts                             ; 6
-.Lgeo:
-        lda     r_swap+3                ; 4  24 pages through the window, from the work image's first
-        sta     r_page                  ; 4
-        lda     r_swap+4                ; 4
-        sta     r_page+1                ; 4
-        lda     #mos16hi(WORK)          ; 2
-        sta     .Lg_ram1+2              ; 4
-        sta     .Lg_ram2+2              ; 4
-.Lg_page:
-        lda     r_page                  ; 4  $DFFE: the page in its block, $DFFF: the block (page >> 6)
-        and     #63                     ; 2
-        sta     $dffe                   ; 4
-        lda     r_page+1                ; 4
-        sta     r_a                     ; 4
-        lda     r_page                  ; 4
-        asl     a                       ; 2
-        rol     r_a                     ; 6
-        asl     a                       ; 2
-        rol     r_a                     ; 6
-        lda     r_a                     ; 4
-        sta     $dfff                   ; 4
-        ldy     #0                      ; 2
-.Lg_byte:
-        lda     $de00,y                 ; 4
-        tax                             ; 2
-.Lg_ram1:
-        lda     $c000,y                 ; 4  patched: this page of the work area
-        sta     $de00,y                 ; 5
+
+; ICHKIN ($031E), ICKOUT ($0320): X = the logical file. Ours: its channel (by the secondary address) for CHRIN or
+; CHROUT, and the status 0, as the KERNAL's CHKIN does.
+        .globl  drv_chkin_hook, drv_ckout_hook
+drv_chkin_hook:
+        ldy     #0                      ; 2  input
+        .byte   $2c                     ; 4  bit abs: skips the next two bytes
+drv_ckout_hook:
+        ldy     #1                      ; 2  output
         txa                             ; 2
-.Lg_ram2:
-        sta     $c000,y                 ; 5  patched
-        iny                             ; 2
-        bne     .Lg_byte                ; 3 = 27 a byte
-        inc     r_page                  ; 6
-        bne     .Lg_next                ; 2/3
-        inc     r_page+1                ; 6
-.Lg_next:
-        inc     .Lg_ram1+2              ; 6
-        inc     .Lg_ram2+2              ; 6
-        lda     .Lg_ram1+2              ; 4
-        cmp     #WORK_END               ; 2
-        bne     .Lg_page                ; 2/3
+        pha                             ; 3
+        jsr     lookup                  ; 6
+        bne     .Lch_old                ; 2/3
+        pla                             ; 4
+        lda     sat,x                   ; 4
+        and     #$0f                    ; 2
+        ldx     #3                      ; 2
+.Lch_find:
+        cmp     h_sa,x                  ; 4
+        beq     .Lch_found              ; 2/3
+        dex                             ; 2
+        bpl     .Lch_find               ; 2/3  X = $FF: no channel (reading gives the end at once)
+.Lch_found:
+        txa                             ; 2
+        sta     r_in,y                  ; 5
+        lda     r_device                ; 4
+        sta     dfltn,y                 ; 5
+        lda     #0                      ; 2
+        sta     status                  ; 3
+        clc                             ; 2
         rts                             ; 6
+.Lch_old:
+        pla                             ; 4
+        tax                             ; 2
+        tya                             ; 2
+        bne     .Lch_out                ; 2/3
+        jmp     (OLD_CHKIN)             ; 5
+.Lch_out:
+        jmp     (OLD_CKOUT)             ; 5
+
+; ICLRCH ($0322): our device is let go here; the KERNAL's CLRCHN then needn't send it UNTALK or UNLISTEN.
+        .globl  drv_clrchn_hook
+drv_clrchn_hook:
+        lda     r_device                ; 4
+        cmp     dflto                   ; 3
+        bne     .Lcc_in                 ; 2/3
+        ldx     #3                      ; 2  the screen
+        stx     dflto                   ; 3
+.Lcc_in:
+        cmp     dfltn                   ; 3
+        bne     .Lcc_old                ; 2/3
+        ldx     #0                      ; 2  the keyboard
+        stx     dfltn                   ; 3
+.Lcc_old:
+        jmp     (OLD_CLRCHN)            ; 5
+
+; IGETIN ($032A), IBASIN ($0324): from our device the same, one byte of the file. Gives the byte in A (with N and Z
+; set by it), C clear; X and Y as they were. As the KERNAL's: 13 while the status isn't 0. The status gets $40 with
+; the last byte; a read after it (once CHKIN has set the status to 0 again) gives 13 and $42.
+        .globl  drv_getin_hook, drv_basin_hook
+drv_getin_hook:
+        lda     dfltn                   ; 3
+        cmp     r_device                ; 4
+        beq     read                    ; 2/3
+        jmp     (OLD_GETIN)             ; 5
+drv_basin_hook:
+        lda     dfltn                   ; 3
+        cmp     r_device                ; 4
+        beq     read                    ; 2/3
+        jmp     (OLD_BASIN)             ; 5
+read:
+        txa                             ; 2
+        pha                             ; 3
+        tya                             ; 2
+        pha                             ; 3
+        lda     #13                     ; 2
+        sta     r_byte                  ; 4
+        lda     status                  ; 3
+        bne     done                    ; 2/3
+        ldx     r_in                    ; 4
+        bmi     .Lrd_end                ; 2/3
+        lda     h_mode,x                ; 4
+        bpl     .Lrd_end                ; 2/3  not reading
+        lda     h_off,x                 ; 4
+        beq     .Lrd_slow               ; 2/3  a block's first byte
+        cmp     h_lim,x                 ; 4
+        beq     .Lrd_end                ; 2/3  past the last byte
+        jsr     byte_read               ; 6
+        sta     r_byte                  ; 4
+        inc     h_off,x                 ; 7
+        lda     h_off,x                 ; 4
+        cmp     h_lim,x                 ; 4
+        bne     done                    ; 2/3
+        lda     h_mode,x                ; 4  at the limit of the last block: that was the last byte
+        and     #$10                    ; 2
+        beq     done                    ; 2/3
+        lda     #$40                    ; 2
+        bne     .Lrd_status             ; 3
+.Lrd_end:
+        lda     #$42                    ; 2  the end, and nothing came
+.Lrd_status:
+        ora     status                  ; 3
+        sta     status                  ; 3
+        bne     done                    ; 3
+.Lrd_slow:
+        ldx     #4                      ; 2
+        jsr     slow                    ; 6
+        sta     r_byte                  ; 4
+done:
+        pla                             ; 4
+        tay                             ; 2
+        pla                             ; 4
+        tax                             ; 2
+        lda     r_byte                  ; 4
+        clc                             ; 2
+        rts                             ; 6
+
+; IBSOUT ($0326): A = a byte for our device's file; A, X and Y stay, C clear.
+        .globl  drv_bsout_hook
+drv_bsout_hook:
+        pha                             ; 3
+        lda     dflto                   ; 3
+        cmp     r_device                ; 4
+        beq     .Lwr                    ; 2/3
+        pla                             ; 4
+        jmp     (OLD_BSOUT)             ; 5
+.Lwr:
+        pla                             ; 4
+        sta     r_byte                  ; 4
+        txa                             ; 2
+        pha                             ; 3
+        tya                             ; 2
+        pha                             ; 3
+        ldx     r_out                   ; 4
+        bmi     done                    ; 2/3
+        lda     h_mode,x                ; 4
+        asl     a                       ; 2  bit 6: writing
+        bpl     done                    ; 2/3
+        lda     h_off,x                 ; 4
+        beq     .Lwr_slow               ; 2/3  a block's first byte
+        jsr     byte_write              ; 6
+        inc     h_off,x                 ; 7
+        jmp     done                    ; 3
+.Lwr_slow:
+        lda     r_byte                  ; 4
+        ldx     #5                      ; 2
+        jsr     slow                    ; 6
+        bcc     done                    ; 3  the work area's byte operations give C clear

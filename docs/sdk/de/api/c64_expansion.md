@@ -757,7 +757,7 @@ c64::expansion::georam::PAGE.write(63); // the last page of the block
 let first = unsafe { core::ptr::read_volatile(c64::expansion::georam::WINDOW as *const u8) };
 ```
 
-<!-- entry: c64_expansion::ramdisk en:411f82b0e393f4b4 -->
+<!-- entry: c64_expansion::ramdisk en:1cc5102833072db2 -->
 Eine RAM-Disk in der Erweiterung: Dateien mit Namen wie auf einer Diskette, zweihundertmal so schnell (ADR 0083).
 
 **Neu beim C64?** Ein Diskettenlaufwerk ist langsam: Eine 1541 liest etwa 400 Bytes in der Sekunde. Eine REU oder ein
@@ -784,7 +784,7 @@ ram.load("picture")?;
 | sehen, was darauf ist | [`RamDisk::directory`], [`RamDisk::free_blocks`] |
 | löschen und umbenennen | [`RamDisk::delete`], [`RamDisk::rename`] |
 | Dateien von einem Diskettenlaufwerk und auf eines kopieren | [`RamDisk::copy_from_drive`], [`RamDisk::copy_to_drive`] |
-| `LOAD"NAME",12` und `SAVE"NAME",12`: die RAM-Disk als Laufwerk des KERNAL | [`RamDisk::install_drive`], [`remove_drive`] |
+| `LOAD"NAME",12`, `SAVE"NAME",12`, `OPEN 2,12,2`: die RAM-Disk als Laufwerk des KERNAL | [`RamDisk::install_drive`], [`remove_drive`] |
 
 # Wie sie gespeichert ist {#how-it-is-stored}
 
@@ -1146,9 +1146,10 @@ if ram.free_blocks() < 32 {
 }
 ```
 
-<!-- entry: c64_expansion::ramdisk::RamDisk::install_drive en:ca46b05eaf18fb37 -->
+<!-- entry: c64_expansion::ramdisk::RamDisk::install_drive en:a3f9c54e0af32358 -->
 Macht die RAM-Disk zu einem Laufwerk des KERNAL mit der Nummer `device`: `LOAD"GAME",12` und `SAVE"GAME",12` laden und
-speichern dann aus BASIC auf ihr, und ebenso jedes Programm, das über den KERNAL lädt.
+speichern dann aus BASIC auf ihr, `OPEN`, `PRINT#` und `GET#` schreiben und lesen ihre Dateien, und ebenso jedes
+Programm, das für seine Dateien den KERNAL benutzt.
 
 ```ignore
 # #![no_std]
@@ -1166,19 +1167,25 @@ fn start() {
 
 Das Laufwerk bleibt, wenn das Programm geendet hat, bis der C64 zurückgesetzt oder [`remove_drive`] aufgerufen wird;
 ein zweites Installieren ersetzt es. Es braucht `$CE00`–`$CFFF` für sich (ein Programm, das dorthin schreibt, bringt den
-C64 beim nächsten LOAD oder SAVE zum Absturz) und 6,5 KB der Erweiterung (unter dem Namen `ramdrive` beansprucht). Jedes
-LOAD und SAVE tauscht `$8800`–`$9FFF` mit dem Code des Laufwerks in der Erweiterung und danach zurück; Interrupts warten
-so lange.
+C64 zum Absturz, sobald es das Laufwerk das nächste Mal benutzt) und 6,5 KB der Erweiterung (unter dem Namen `ramdrive`
+beansprucht). Jedes LOAD, SAVE, OPEN und CLOSE und jedes 256. Byte einer Datei tauscht die 4,8 KB Code des Laufwerks bei
+`$8800` mit dem, was dort steht, und danach zurück; Interrupts warten so lange. Die anderen Bytes gehen direkt zwischen
+der Erweiterung und dem Programm hin und her.
 
 Das Laufwerk lädt und speichert, was eine 1541 kann: `LOAD"NAME",12,1` an die eigene Adresse der Datei, `,12` (oder
 `,12,0`) an die von BASIC, VERIFY, `@:` vor einem Namen, um eine Datei zu ersetzen, `*` und `?` in Namen. Ein LOAD, das
-`$CE00`–`$CFFF` überschreiben würde, hält mit ?OUT OF MEMORY an. Bisher nur das: OPEN mit dieser Gerätenummer, das
-Inhaltsverzeichnis (`LOAD"$",12`) und die Befehle des Laufwerks gehen weiter zum seriellen Bus, an dem es kein Laufwerk
-12 gibt.
+`$CE00`–`$CFFF` überschreiben würde, hält mit ?OUT OF MEMORY an. Seine Dateien öffnen sich wie die einer 1541:
+Sekundäradresse 0 liest ein Programm, 1 schreibt eines, 2 bis 14 eine Datei mit dem Typ und der Art nach dem Namen
+(`,S,W` eine neue sequentielle Datei, `,A` schreibt an ihrem Ende weiter, `,P,R` liest ein Programm); vier zugleich. Der
+Status ist 64 mit dem letzten Byte einer Datei. Bisher erkennt man eine Datei, die es nicht gibt, oder eine fünfte nur am
+Status 66 beim ersten GET#; der Fehlerkanal 15, das Inhaltsverzeichnis (`LOAD"$",12`) und die Befehle des Laufwerks
+gehen weiter zum seriellen Bus, an dem es kein Laufwerk 12 gibt. CLALL (und CLR und RUN von BASIC) lässt die Dateien des
+Laufwerks offen: Schließen Sie sie mit CLOSE, oder öffnen Sie ihre Sekundäradresse noch einmal.
 
-Ein LOAD von 8.000 Bytes dauert mit einer REU 61.100 Takte (eine sechzehntel Sekunde) und mit einer GeoRAM 503.500,
-davon zwei Drittel für das Hinein- und Hinaustauschen der 6 KB des Laufwerks; ein SAVE 113.800 und 608.100 (gemessen in
-`ramdrive_reu` und `ramdrive_georam`).
+Ein LOAD von 8.000 Bytes dauert mit einer REU 57.400 Takte (eine siebzehntel Sekunde) und mit einer GeoRAM 455.300,
+das meiste davon für das Hinein- und Hinaustauschen des Codes des Laufwerks; ein SAVE 110.500 und 565.900. Ein Byte durch
+CHROUT und CHRIN braucht mit einer REU 439 und 529 Takte, mit einer GeoRAM 1.518 und 1.595, davon 213 für den Aufruf
+selbst (gemessen in `ramdrive_reu`, `ramdrive_georam`, `ramdrive_speed_reu` und `ramdrive_speed_georam`).
 
 Bricht ab, wenn `device` nicht 8 bis 30 ist oder wenn der Stack oder der Code dieses Programms über `$CE00` hinausreicht.
 [`crate::Error::Full`], wenn die Erweiterung keinen Platz für das Laufwerk hat.

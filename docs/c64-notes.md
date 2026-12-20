@@ -1052,6 +1052,29 @@ real C64 yet.
   two writes, `tax`/`txa`), against 2 for an REU's SWAP. The RAM drive's LOAD of 8,000 bytes takes 503,500 cycles with a
   GeoRAM, two thirds of it the swap in and out; with an REU 61,100. *Measured* (R2, `ramdrive_georam`, `ramdrive_reu`;
   the swap counted from the loop).
+- **A drive in the KERNAL's vectors must answer CHRIN as the serial bus does**: the KERNAL's CHRIN for a serial device
+  gives 13 (carry clear) without reading while the status isn't 0 (`bn30`, `c64-rom-src/kernal/channelio.s`), and
+  CHKIN sets the status to 0 (`lookup` in `close.s`). BASIC's GET# calls CHKIN, CHRIN and CLRCHN for each byte, so after
+  a file's last byte (status 64) the next GET# reads again and must get 13 with the status 66 (64 + 2, a read past the
+  end), not a byte of whatever comes next. A program that calls CHRIN in a loop after one CHKIN keeps getting 13 with
+  the status unchanged. *Tested* (R2b, `ramdrive_files_reu`, `sequential`: lengths 1, 255, 256, 257, 600).
+- **A test that checks one error code can pass by chance**: the RAM drive's GeoRAM swap used the byte where the
+  resident part kept A as its scratch, so a LOAD's error code was what the swap left there; the test for error 16
+  passed because the last byte it moved happened to give 16 (1,048 >> 6). The fix keeps A on the stack across the swap.
+  Run every error test on every kind of expansion, and check more than one error. *Happened* (R2a, found in R2b's
+  rewrite; `ramdrive_georam` now runs `errors` too).
+- **512 bytes of resident code: what made the RAM drive's fit** (from 580 with an REU and 635 with a GeoRAM to 465 and
+  497): one entry for OPEN, LOAD and SAVE (`ldx #2` / `.byte $2c` / `ldx #0` / `.byte $2c` / `ldx #1`, the `BIT abs`
+  skipping the next `ldx`); A, X and P on the stack across the swap instead of in variables; the bytes left in a block
+  as an offset and a limit (two bytes a channel) with "last block" a bit of the mode, instead of a 3-byte count; the old
+  vectors packed (only the hooked ones, 20 bytes instead of 26); CLALL left alone (the KERNAL's own just forgets the
+  table, which the drive notices at the next OPEN of the secondary address); the GeoRAM's swap variables inside the
+  REU's register image, which the GeoRAM doesn't need. *Measured* (R2b, `llvm-size` of the two links).
+- **A GeoRAM is slow for byte files when each block start swaps code**: the RAM drive swaps its 4.8 KB work area in for
+  every 256th byte, about 146,000 cycles each way through the GeoRAM's window (30 cycles a byte), so a byte through
+  CHROUT costs 1,518 cycles on average against 439 with an REU, most of it the swaps. A GeoRAM-only path for block
+  starts in the resident part is the way to make it faster (not tried). *Measured* (R2b, `ramdrive_speed_georam`,
+  `ramdrive_speed_reu`; the swap counted from its loop).
 - **A linker overflow leaves no ELF**, even with `-Wl,--noinhibit-exec` (rustc drops the output when the linker
   fails): to see what is big, build a smaller program with one test and read its symbols (`llvm-nm -S --size-sort`).
   *Tried* (R1).

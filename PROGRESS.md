@@ -1289,7 +1289,12 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     fit `$CF00` + `$C000`), hooks of LOAD and SAVE and the swap, 354 of 512 bytes; the swapped part at
     `$8800`–`$9FFF`, LOAD, VERIFY, SAVE, 3,661 of 6,144 bytes; `RamDisk::install_drive`, `ramdisk::remove_drive`;
     tests `ramdrive_reu`, `ramdrive_georam`: LOAD 8,000 bytes 61,100 / 503,500 cycles, SAVE 113,800 / 608,100;
-  - [ ] R2b: OPEN, CLOSE, CHKIN/CHKOUT, CHRIN/GETIN/CHROUT (fast, resident), CLRCHN, CLALL;
+  - [x] R2b: OPEN, CLOSE, CHKIN/CHKOUT, CHRIN/GETIN/CHROUT (fast, resident: four hot channels), CLRCHN; CLALL not
+    hooked (the drive finishes a file when its secondary address is opened again); resident 465 (REU) / 497 (GeoRAM)
+    of 512 bytes, work area 4,847 bytes to `$9B00`; a byte through CHROUT / CHRIN 439 / 529 cycles (REU), 1,518 / 1,595
+    (GeoRAM, mostly the swap at block starts); tests `ramdrive_files_*`, `ramdrive_names_*`, `ramdrive_speed_*`; fixed
+    R2a's GeoRAM error code (the swap used A's byte as scratch);
+  - [ ] R2b+: a GeoRAM path for block starts without the swap (if byte files on a GeoRAM must be faster);
   - [ ] R2c: the directory (`LOAD"$",12`, OPEN `$`), channel 15 (`S:`, `R:`, `I`, `N:`, the status);
   - [ ] R2e: tests with c64-kernal's file API on device 12, an SDK program running with it, BASIC through the monitor;
     do other SDK programs unhook the drive at their start?
