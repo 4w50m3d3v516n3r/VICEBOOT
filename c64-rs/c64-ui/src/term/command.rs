@@ -6,13 +6,16 @@ use super::theme;
 use crate::line;
 
 const LABEL: &[u8] = b"Command ===>";
-/// Where the typing begins, and how many characters fit: one column stays for the cursor behind them.
+/// Where the typing begins, and how many characters fit: one column stays for the cursor behind them. 26, or 66 in
+/// 80 columns.
 const AT: u8 = 13;
-const MOST: u8 = 26;
+fn most() -> u8 {
+    screen::columns() - AT - 1
+}
 
 /// An empty command line, without the cursor.
 pub(crate) fn begin() {
-    line::begin(MOST);
+    line::begin(most());
     line::ready();
     draw(false);
 }
@@ -22,8 +25,9 @@ pub(crate) fn begin() {
 pub(crate) fn draw(cursor: bool) {
     let t = theme();
     screen::line(COMMAND, 0, LABEL, AT, t.label as u8);
-    let n = screen::put(COMMAND, AT, line::text().as_bytes(), MOST, t.field as u8);
-    screen::fill(COMMAND, AT + n, code::UNDERSCORE, MOST + 1 - n, t.field as u8);
+    let most = most();
+    let n = screen::put(COMMAND, AT, line::text().as_bytes(), most, t.field as u8);
+    screen::fill(COMMAND, AT + n, code::UNDERSCORE, most + 1 - n, t.field as u8);
     if cursor {
         screen::turn(COMMAND, AT + line::cursor(), 1);
     }

@@ -4,7 +4,7 @@
 use c64_data::{Database, Error, Id, List, Table};
 
 use super::menu::{self as term_menu, Got, Page};
-use super::screen::{self, COLUMNS, PANEL, TURNED};
+use super::screen::{self, MOST_COLUMNS, PANEL, TURNED, columns};
 use super::{Terminal, panel, theme};
 use crate::browse::{self, Look, Row};
 use crate::input::Input;
@@ -16,7 +16,7 @@ const FIRST: u8 = PANEL + 1;
 
 /// A row is put together here first, as screen codes, while the program writes into its [`Row`]: then it goes to the
 /// screen in one step.
-static STAGE: Shared<[core::cell::Cell<u8>; COLUMNS as usize]> = Shared([const { core::cell::Cell::new(0x20) }; COLUMNS as usize]);
+static STAGE: Shared<[core::cell::Cell<u8>; MOST_COLUMNS as usize]> = Shared([const { core::cell::Cell::new(0x20) }; MOST_COLUMNS as usize]);
 
 unsafe extern "C" {
     /// The screen code of each ASCII character, in `asm/term.s`.
@@ -34,21 +34,12 @@ impl Look for Rows {
         }
     }
 
-    #[inline(never)]
     fn put(row: u8, dark: bool) {
-        let row = FIRST + row;
-        let turned = if dark { TURNED } else { 0 };
-        let at = 0x0400 + row as u16 * COLUMNS as u16;
-        for (i, c) in STAGE.iter().enumerate() {
-            // SAFETY: a row of the screen, inside of it.
-            unsafe { core::ptr::write_volatile((at + i as u16) as *mut u8, c.get() | turned) };
-        }
-        // SAFETY: the same row of the colour RAM.
-        unsafe { core::ptr::write_bytes((at + 0xD400) as *mut u8, theme().text as u8, COLUMNS as usize) };
+        screen::codes(FIRST + row, 0, &STAGE.0, theme().text as u8 | if dark { TURNED } else { 0 });
     }
 
     fn turn(row: u8) {
-        screen::turn(FIRST + row, 0, COLUMNS);
+        screen::turn(FIRST + row, 0, columns());
     }
 
     fn scroll_up(rows: u8) {
@@ -75,12 +66,13 @@ impl Look for Rows {
         }
     }
 
-    /// `x` in dots, as on the desk: a column is 8. Column 0 stays empty.
+    /// `x` in dots, as on the desk: a column is 8, or 4 in 80 columns. Column 0 stays empty.
     #[inline(never)]
     fn write(x: u16, text: &[u8]) {
-        let mut column = 1 + (x >> 3).min(COLUMNS as u16) as usize;
+        let columns = columns() as usize;
+        let mut column = 1 + (x >> if screen::wide() { 2 } else { 3 }).min(columns as u16) as usize;
         let mut i = 0;
-        while i < text.len() && column < COLUMNS as usize - 1 {
+        while i < text.len() && column < columns - 1 {
             let b = text[i];
             i += 1;
             let code = if b < 0x80 {
@@ -121,7 +113,7 @@ impl Terminal {
     /// It works as [`Desk::browse`](crate::Desk::browse), with the same `show` and [`Row`]: the panel shows each
     /// record as soon as it is read, 18 rows of them; the cursor keys up and down move the reversed row, and further on
     /// the list moves and one more record is read; a click chooses a row. In a [`Row`], `x` is in dots as on the desk:
-    /// a column is 8 of them, and the rows begin in column 1, so `x = 160` is column 21.
+    /// a column is 8 of them (4 in 80 columns), and the rows begin in column 1, so `x = 160` is column 21 (41).
     ///
     /// The menus work as with [`choose`](Terminal::choose), and the command line knows four more commands:
     /// `UP` and `DOWN` move the list by a page, `TOP` and `BOTTOM` to its beginning and end.

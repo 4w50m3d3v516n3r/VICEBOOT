@@ -1230,7 +1230,22 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   - docs English and German, on the site.
   - Open: the terminal's menus and boxes are still big for what they do (`menu_input` 2 KB, `run_command` 1 KB,
     `Covered::copy` 0.9 KB, `key_bar` 0.8 KB): soft-stack frames and closures; assembly would help (c64-notes).
-- [ ] **T2 80 columns**: our own 4 × 8 font, rows drawn in assembly, the colour cells.
+- [x] **T2 80 columns** (ADR 0082 addendum 2):
+  - `Terminal::open_wide` and `columns`; bitmap at the desk's places, our own 4 × 8 font (`font/term80.txt`, 512
+    bytes, unpacked to `$0400`), two characters to a colour cell, boxes 48 columns wide;
+  - all of a draw in assembly (`asm/term80.s`): 26,000 cycles for a row of 80, 470 for a call (2,000 more while it
+    was Rust with `mem::with`). It lets interrupts in after each cell, so the KERNAL's clock loses no tick;
+  - `c64_term_copy` (`asm/term.s`) keeps what boxes cover in both widths: the 40-column terminal got 899 bytes
+    smaller (22,752), `data_term_list` 748 (46,675);
+  - test `ui_term80` (text, menus, boxes, form, clicks, speed, pauses; the pauses checked with a version without them);
+    example `terminal_wide` with its picture;
+  - docs English and German, on the site.
+  - **Open: lists with a database in 80 columns have no test.** A test program with 80 columns, `c64-data` and the
+    harness is 3.2 KB too big (it ends at `$D8A6`, the limit is `$CC00`). Comes with O1, or with a database made on
+    the PC.
+  - **Open, older than T2: `c64-data`'s `show_text` puts a text with a comma, or a space at an end, in quotes**
+    (CSV). Forms show the quotes on the desk and in the terminal, and an edited field keeps them in its value. To be
+    fixed separately; the shop has to be measured after the fix.
 - [ ] **T3 `ui::Screen`**: the trait both looks share; examples that run in either; the shop in the terminal look.
 - [ ] **U1 UIs with an expansion**: layers 16 deep, `keep`/`show`, `expansion::Records<T>` in `browse`.
 - [ ] **R1 `RamDisk`**: the format, the file API, load/save, copying to and from drives.

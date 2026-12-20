@@ -4,7 +4,7 @@ use core::cell::Cell;
 
 use c64_kernal::petscii;
 
-use super::screen::{self, BAR, COLUMNS, Covered, KEYS, TURNED};
+use super::screen::{self, BAR, Covered, KEYS, TURNED, columns};
 use super::{NAME_AT, Terminal, command, keys, say, theme};
 use crate::input::{self, Input, code};
 use crate::line::{Byte, Shared, byte};
@@ -136,7 +136,7 @@ fn key_bar() {
         // A space between two, then `Fn=` and the word.
         let at = if end == 0 { 0 } else { end.wrapping_add(1) };
         let width = screen::width(word);
-        if at as u16 + 3 + width as u16 > COLUMNS as u16 {
+        if at as u16 + 3 + width as u16 > columns() as u16 {
             break;
         }
         screen::put(KEYS, at, &[b'F', b'0'.wrapping_add(f), b'='], 3, color);
@@ -176,7 +176,7 @@ pub(crate) fn menu_input(input: Input, list: bool) -> Got {
             }
         }
         Input::Click(column, y) => {
-            let row = y >> 3;
+            let (column, row) = (super::clicked(column), y >> 3);
             if row == KEYS {
                 return clicked_key(column);
             }
@@ -256,7 +256,7 @@ fn run_command(list: bool) -> Got {
         const UNKNOWN: &[u8] = b"Unknown command: ";
         say(UNKNOWN, true);
         let at = 1 + UNKNOWN.len() as u8;
-        screen::put(screen::MESSAGE, at, typed, COLUMNS - at, theme().error as u8);
+        screen::put(screen::MESSAGE, at, typed, columns() - at, theme().error as u8);
     } else {
         say(b"", false);
         command::begin();
@@ -310,7 +310,7 @@ fn mark(menu: u8) {
 fn show_entry(n: u8, chosen: bool) {
     let Some(e) = menu::entry(MENU.get(), n) else { return };
     let color = theme().bar as u8 | if chosen { TURNED } else { 0 };
-    // At most 22 entries, 40 columns: no sum here can overflow.
+    // At most 22 entries, 80 columns: no sum here can overflow.
     let (row, left, inside) = ((TOP + 1).wrapping_add(n), LEFT.get().wrapping_add(1), INSIDE.get());
     screen::line(row, left, b"", inside, color);
     if n < 9 {
@@ -337,10 +337,10 @@ fn pull_down(m: u8) -> Answer {
     // ` 1. ` before the text, two spaces and the key behind it, one more space: and the frame. Texts and keys have at
     // most 255 characters: in 16 bits no sum overflows.
     let gap = if key == 0 { 0 } else { 2 };
-    let inside = (5 + text as u16 + gap + key as u16).min(COLUMNS as u16 - 2) as u8;
+    let inside = (5 + text as u16 + gap + key as u16).min(columns() as u16 - 2) as u8;
     let text = inside.saturating_sub(5 + gap as u8).saturating_sub(key);
     let width = inside + 2;
-    let left = start_of(m).saturating_sub(2).min(COLUMNS - width);
+    let left = start_of(m).saturating_sub(2).min(columns() - width);
     MENU.set(m);
     LEFT.set(left);
     INSIDE.set(inside);
@@ -357,7 +357,7 @@ fn pull_down(m: u8) -> Answer {
         let key = match input::wait() {
             Input::Key(key) => key,
             Input::Click(column, y) => {
-                let row = y >> 3;
+                let (column, row) = (super::clicked(column), y >> 3);
                 if column > left && column < left + width - 1 && row > TOP && row <= TOP + count {
                     break Answer::Chosen(row.wrapping_sub(TOP + 1));
                 }

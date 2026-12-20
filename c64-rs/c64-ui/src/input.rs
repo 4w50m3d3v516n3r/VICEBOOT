@@ -224,6 +224,11 @@ pub(crate) fn waiting() -> bool {
 }
 const WAITING: u16 = 0xC6;
 
+/// Where the pointer's tip is, in dots from the left: for the terminal's 80 columns, which are 4 dots wide.
+pub(crate) fn pointer_x() -> u16 {
+    X.get()
+}
+
 /// Waits for a key or a click.
 pub(crate) fn wait() -> Input {
     let mut clock = kernal(CLOCK);

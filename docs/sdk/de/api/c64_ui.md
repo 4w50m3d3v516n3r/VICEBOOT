@@ -1,5 +1,5 @@
 <!-- c64_ui: deutsch -->
-<!-- entry: c64_ui en:2e12f0b741855b1a -->
+<!-- entry: c64_ui en:ed34229639a3f4d2 -->
 Zwei Oberflächen für Geschäftsprogramme: ein **Schreibtisch** mit Fenstern, aus Punkten gezeichnet, und ein
 **Terminal** mit Panels aus Text, wie auf den großen Rechnern. Beide haben Menüs, Formulare und Listen.
 
@@ -127,6 +127,7 @@ Ein Programm verwendet jeweils eine der beiden. Die Menüs ([`Menu`], [`Entry`])
 |---|---|
 | vom Textbildschirm zum Schreibtisch wechseln | [`Desk::open`] |
 | oder zum Terminal, in seinen Farben | [`Terminal::open`], [`Theme`] |
+| das Terminal mit 80 Spalten | [`Terminal::open_wide`], [`Terminal::columns`] |
 | Panels, Hinweise, Meldungen im Terminal | [`Terminal::window`], [`Terminal::text`], [`Terminal::note`], [`Terminal::say`] |
 | ein Fenster mit Textzeilen | [`Desk::window`], [`Desk::text`] |
 | Menüs in der Leiste oben | [`Menu`], [`Entry`], [`Desk::choose`] |
@@ -140,7 +141,14 @@ Ein Programm verwendet jeweils eine der beiden. Die Menüs ([`Menu`], [`Entry`])
 **Das Terminal** ist der eigene Textbildschirm des C64 bei `$0400`, mit den Kleinbuchstaben aus seinem ROM, mit Linien
 und Ecken für die Menüs und Kästen und mit einem Strich unten in jedem leeren Platz eines Feldes. Jedes Zeichen hat
 seine eigene Farbe. Es kostet Ihr Programm keinen Speicher; was ein Menü oder ein Kasten verdeckt, wird im RAM unter
-den I/O-Chips aufbewahrt, wie beim Schreibtisch. Der Rest dieses Abschnitts handelt vom Schreibtisch.
+den I/O-Chips aufbewahrt, wie beim Schreibtisch.
+
+**Mit 80 Spalten** ([`Terminal::open_wide`]) wird das Terminal stattdessen in das Bild des Schreibtischs gezeichnet
+(siehe unten), mit eigenen Buchstaben, 4 Punkte breit. Zwei Zeichen teilen sich eine Zelle aus 8 × 8 Punkten und damit
+ihre Farbe. Seine Buchstaben liegen solange im Textbildschirm. Ein Zeichen zu zeichnen dauert etwa 330 Takte, eine
+ganze Zeile mit 80 etwa 26.000, und 80 Spalten machen das Programm etwa 3,4 KB größer als 40.
+
+Der Rest dieses Abschnitts handelt vom Schreibtisch.
 
 Der Schreibtisch ist ein Bild aus 320 × 200 Punkten im Bitmap-Modus des VIC, schwarze Punkte auf Weiß, mit Buchstaben
 unterschiedlicher Breite, 9 Punktzeilen hoch. Das Bild liegt dort, wo es Ihr Programm keinen Speicher kostet: seine
@@ -163,10 +171,12 @@ während ein Menü, ein Kasten, ein Formular oder eine Liste auf die Leute warte
   [`Desk::text_memory`] gibt ihn stattdessen einer Datenbank.
 - **Das Terminal ist der Textbildschirm**: `println!` würde über sein Panel schreiben, schreiben Sie also mit
   [`Terminal::text`]. Eine Datenbank braucht dort eigenen Speicher: Ein `static mut`
-  [`data::Memory`](c64_data::Memory) mit 4 Blöcken ist 1 KB groß.
+  [`data::Memory`](c64_data::Memory) mit 4 Blöcken ist 1 KB groß. Mit 80 Spalten bewahrt der Textbildschirm die
+  Buchstaben des Terminals auf: `println!` würde sie verderben.
 - **Texte sind ASCII**, und die Schrift hat zusätzlich `£`. Jedes andere Zeichen erscheint als `?`.
-- Der Schreibtisch lässt sich nicht zusammen mit einem Bild von `c64-gfx` an dessen üblichem Platz zeigen, auch nicht
-  mit einer SID-Musik oder einem Teil Ihres Programms unter dem KERNAL: siehe [`Desk::open`].
+- Der Schreibtisch, und das Terminal mit 80 Spalten, lassen sich nicht zusammen mit einem Bild von `c64-gfx` an dessen
+  üblichem Platz zeigen, auch nicht mit einer SID-Musik oder einem Teil Ihres Programms unter dem KERNAL: siehe
+  [`Desk::open`].
 
 <!-- entry: c64_ui::Desk en:d80433987a869a40 -->
 Der Schreibtisch: die Menüleiste oben und ein Fenster darauf.
@@ -544,8 +554,8 @@ fn row(item: &Item, row: &mut ui::Row) {
 }
 ```
 
-<!-- entry: c64_ui::Terminal en:c7c22e7e3e4d3c74 -->
-Das Terminal: der Bildschirm eines Programms im Stil der Terminals der großen Rechner, in 40 Spalten.
+<!-- entry: c64_ui::Terminal en:b4e77688824a6989 -->
+Das Terminal: der Bildschirm eines Programms im Stil der Terminals der großen Rechner, mit 40 oder 80 Spalten.
 
 ```ignore
 let mut terminal = ui::Terminal::open("Inventory");
@@ -566,21 +576,23 @@ Der Bildschirm hat immer dieselben Teile, von oben nach unten:
 - die **Befehlszeile**, `Command ===>`, in die die Leute den Namen eines Menüeintrags tippen, statt ihn zu wählen;
 - die **Funktionstasten**, die gerade wirken: `F1=New F3=Change F7=End`.
 
-Es ist der eigene Textbildschirm des C64 bei `$0400`, mit den Buchstaben aus seinem ROM, und kostet Ihr Programm
-deshalb keinen Speicher: Das RAM unter dem KERNAL bleibt frei für Bilder, Musik und Code. Jedes Zeichen hat seine
-eigene Farbe, aus dem Farbschema ([`Theme`]). Die Menüs, Formulare und Listen sind dieselben wie auf dem
+Mit 40 Spalten ([`open`](Terminal::open)) ist es der eigene Textbildschirm des C64 bei `$0400`, mit den Buchstaben
+aus seinem ROM, und kostet Ihr Programm deshalb keinen Speicher: Das RAM unter dem KERNAL bleibt frei für Bilder,
+Musik und Code. Jedes Zeichen hat seine eigene Farbe, aus dem Farbschema ([`Theme`]). Mit 80 Spalten
+([`open_wide`](Terminal::open_wide)) ist es ein Bild aus Punkten, mit Buchstaben, die 4 Punkte breit sind, wie auf
+den großen Terminals. Die Menüs, Formulare und Listen sind dieselben wie auf dem
 [`Desk`](crate::Desk): [`Menu`](crate::Menu), [`field`](crate::field), [`Row`](crate::Row). Ein Programm kann jede
 der beiden Oberflächen verwenden, aber nur eine zur Zeit.
 
-<!-- entry: c64_ui::Terminal::browse en:1ab5e9954633ad93 -->
+<!-- entry: c64_ui::Terminal::browse en:660cbc7c92dfb7a4 -->
 Zeigt eine Liste von Datensätzen im Panel und wartet, bis jemand etwas aus den Menüs wählt. Gibt zurück, was zu dem
 Eintrag gehört, und die [`Id`] des Datensatzes in der invertierten Zeile (`None`: Die Liste ist leer).
 
 Es funktioniert wie [`Desk::browse`](crate::Desk::browse), mit demselben `show` und derselben [`Row`]: Das Panel
 zeigt jeden Datensatz, sobald er gelesen ist, 18 Zeilen davon; die Cursortasten nach oben und unten bewegen die
 invertierte Zeile, und geht es darüber hinaus, rückt die Liste weiter, und ein weiterer Datensatz wird gelesen; ein
-Klick wählt eine Zeile. In einer [`Row`] zählt `x` in Punkten wie auf dem Schreibtisch: Eine Spalte sind 8 davon,
-und die Zeilen beginnen in Spalte 1: `x = 160` ist also Spalte 21.
+Klick wählt eine Zeile. In einer [`Row`] zählt `x` in Punkten wie auf dem Schreibtisch: Eine Spalte sind 8 davon
+(4 mit 80 Spalten), und die Zeilen beginnen in Spalte 1: `x = 160` ist also Spalte 21 (41).
 
 Die Menüs funktionieren wie bei [`choose`](Terminal::choose), und die Befehlszeile kennt vier Befehle mehr: `UP` und
 `DOWN` bewegen die Liste um eine Seite, `TOP` und `BOTTOM` an ihren Anfang und ihr Ende.
@@ -662,6 +674,16 @@ Währenddessen laufen nur die Menüs: Ihr Programm geht weiter, wenn etwas gewä
 als etwa 250 Bytes hat (nehmen Sie eine Zahl oder ein `enum`) oder wenn ein Menü, das sich öffnet, mehr als 22
 Einträge hat.
 
+<!-- entry: c64_ui::Terminal::columns en:9110a6d2d653aa53 -->
+Wie viele Spalten es gibt: 40, oder 80 nach [`open_wide`](Terminal::open_wide). Für Texte, die von rechts aus oder
+in die Mitte gesetzt werden.
+
+```ignore
+let mut terminal = ui::Terminal::open_wide("Inventory");
+let right = terminal.columns() - 10;
+terminal.text(0, right, "Page 1");
+```
+
 <!-- entry: c64_ui::Terminal::confirm en:05a84432fcdcb0c9 -->
 Stellt eine Frage mit zwei Möglichkeiten: `yes`, dessen Text Sie angeben, und „Cancel“. `true`: Jemand hat `yes`
 gewählt.
@@ -677,7 +699,7 @@ if terminal.confirm("Delete", "Really delete \"Disk drive 1541-II\"?", "Delete")
 }
 ```
 
-<!-- entry: c64_ui::Terminal::form en:46964503eaece0dc -->
+<!-- entry: c64_ui::Terminal::form en:64e72963dd86ba44 -->
 Ein Formular im Panel: Die Leute füllen Ihre Variablen aus. `true`: Es wurde F1 gedrückt. `false`: F3 oder RUN/STOP.
 
 Jedes Feld hat eine Zeile: seine Beschriftung, Punkte bis zum Feld und das Feld, in dem jeder leere Platz unten einen
@@ -692,7 +714,7 @@ Die Tastenleiste zeigt `F1=OK F3=Cancel`.
 
 Bis zu 16 Felder passen hinein. Die Felder, [`field`](crate::field), [`checked`](crate::checked) und
 [`choice`](crate::choice), sind dieselben wie bei [`Desk::form`](crate::Desk::form), ebenso die Werte, die sie
-annehmen, und ihre Prüfungen; eine Beschriftung hat hier bis zu 14 Zeichen, ein Feld bis zu 23.
+annehmen, und ihre Prüfungen; eine Beschriftung hat hier bis zu 14 Zeichen, ein Feld bis zu 23 (63 mit 80 Spalten).
 
 ```ignore
 let (mut name, mut price, mut offer) = (Text::<24>::new("Disk drive 1541-II"), Money::new(34900), true);
@@ -707,10 +729,11 @@ let ok = terminal.form("Change an article", &mut [
 Nach „Cancel“ können manche der Variablen schon neue Werte haben. Lassen Sie die Leute also eine Kopie ändern, und
 verwenden Sie sie erst nach `true`. Bricht ab, wenn `fields` leer ist oder mehr als 16 hat.
 
-<!-- entry: c64_ui::Terminal::message en:68767f123181a289 -->
+<!-- entry: c64_ui::Terminal::message en:8db5d9f2790a0de2 -->
 Zeigt einen Kasten mit einem Text, bis jemand RETURN drückt (oder RUN/STOP, die Leertaste, `←`) oder auf „OK“ klickt.
 
-Der Kasten ist 32 Spalten breit, steht in der Mitte des Bildschirms, mit dem Titel in seinem Rahmen, und ist so hoch,
+Der Kasten ist 32 Spalten breit (48 mit 80 Spalten), steht in der Mitte des Bildschirms, mit dem Titel in seinem
+Rahmen, und ist so hoch,
 wie der Text es braucht: bis zu 6 Zeilen, etwa 170 Zeichen; der Rest wird nicht gezeigt. Zeilen werden zwischen
 Wörtern umbrochen. Danach sieht alles aus wie vorher.
 
@@ -746,6 +769,35 @@ die Maus bewegt) und schaltet den Bildschirm wieder ein.
 
 Geben Sie nichts mit `println!` aus, solange das Terminal offen ist: Das schreibt in denselben Bildschirm.
 
+<!-- entry: c64_ui::Terminal::open_wide en:c7c963717e39d8b4 -->
+Dasselbe mit 80 Spalten: doppelt so viel in jeder Zeile, mit Buchstaben, die 4 Punkte breit sind, wie auf den großen
+Terminals. Alles andere funktioniert wie mit 40 Spalten; nur gehen die Spalten bis 79.
+
+```ignore
+let mut terminal = ui::Terminal::open_wide("Inventory");
+terminal.window("Articles - 80 columns");
+terminal.text(1, 2, "Floppy disks, box of ten . . . . . . . . . . . . . . 12.90");
+keyboard::wait_key();
+```
+
+**Was es tut:** Der Bildschirm ist ein Bild aus 320 × 200 Punkten im Bitmap-Modus des VIC, an den Stellen des
+[`Desk`](crate::Desk): seine Punkte bei `$E000`–`$FF3F`, im RAM unter dem KERNAL, und die Farben bei `$D000`–`$D3E7`,
+unter den I/O-Chips. Die Buchstaben, 4 × 8 Punkte, für dieses Crate gezeichnet, werden aus 512 Bytes des Programms in
+den Textbildschirm bei `$0400` ausgepackt, den der VIC jetzt nicht zeigt. Was Menüs und Kästen verdecken, wird bei
+`$D400`–`$DFFF` aufbewahrt, 9 Bytes für je zwei Zeichen.
+
+**Geschwindigkeit:** Ein Zeichen dauert etwa 330 Takte, eine ganze Zeile mit 80 etwa 26.000, mehr als ein Bild. Zum
+Zeichnen wird der KERNAL ausgeblendet, aber nach je zwei Zeichen kommen Interrupts dran, sodass Musik und die Uhr des
+KERNAL weiterlaufen.
+
+**Farben:** Zwei benachbarte Zeichen teilen sich eine Zelle aus 8 × 8 Punkten und damit ihre Farbe: Ein Zeichen in
+einer anderen Farbe färbt seinen Nachbarn mit. Beginnen Sie Wörter in anderen Farben deshalb in einer geraden Spalte,
+wie es das Terminal selbst tut, und lassen Sie davor ein Leerzeichen.
+
+Bricht ab wie [`Desk::open`](crate::Desk::open): wenn eine SID-Musik von `c64-sound` ab `$E000` spielt, wenn ein Teil
+Ihres Programms unter dem KERNAL liegt oder wenn Ihr Programm diesen Speicher belegt hat. Geben Sie nichts mit
+`println!` aus, solange es offen ist: Das würde in die Buchstaben schreiben.
+
 <!-- entry: c64_ui::Terminal::say en:a1a1ec54ca637b4f -->
 Eine Meldung in der Zeile unter dem Panel, sofort, ohne zu warten. Sie bleibt bis zur nächsten oder bis sich das Panel
 ändert. `say("")` leert die Zeile.
@@ -764,8 +816,8 @@ let mut terminal = ui::Terminal::open("Inventory");
 terminal.set_theme(ui::Theme::GREEN);
 ```
 
-<!-- entry: c64_ui::Terminal::text en:24e34f546089529f -->
-Text im Panel, in der Farbe für Text: seine Zeile (0 bis 18) und Spalte (0 bis 39). Was sonst in dieser Zeile stand,
+<!-- entry: c64_ui::Terminal::text en:022cd4269ed19306 -->
+Text im Panel, in der Farbe für Text: seine Zeile (0 bis 18) und Spalte (0 bis 39, oder 79). Was sonst in dieser Zeile stand,
 verschwindet; `text(row, 0, "")` leert also eine Zeile. Was nicht in die Zeile passt, wird weggelassen, ebenso eine
 Zeile jenseits von 18.
 

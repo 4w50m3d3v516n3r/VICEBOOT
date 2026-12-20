@@ -151,18 +151,20 @@ pub fn run_term(terminal: &mut ui::Terminal, fields: &mut [ui::Field], steps: &'
 
 /// Does the terminal's screen show this ASCII text at this place? Reversed or not.
 pub fn shows(row: u8, column: u8, text: &str) -> bool {
-    text.bytes().enumerate().all(|(i, c)| {
-        let code = match c {
-            b'@' => 0,
-            b'a'..=b'z' => c - 0x60,
-            b'_' => 100,
-            _ => c,
-        };
-        screen(row, column + i as u8) & 0x7F == code
-    })
+    text.bytes().enumerate().all(|(i, c)| screen(row, column + i as u8) & 0x7F == code_of(c))
 }
 
-/// The screen code at this place, and its colour.
+/// The screen code of an ASCII character in the lower-case set.
+fn code_of(c: u8) -> u8 {
+    match c {
+        b'@' => 0,
+        b'a'..=b'z' => c - 0x60,
+        b'_' => 100,
+        _ => c,
+    }
+}
+
+/// The screen code at this place, with bit 7 for reversed.
 pub fn screen(row: u8, column: u8) -> u8 {
     // SAFETY: the text screen.
     unsafe { core::ptr::read_volatile((0x0400 + row as u16 * 40 + column as u16) as *const u8) }
@@ -173,7 +175,55 @@ pub fn color_at(row: u8, column: u8) -> u8 {
     unsafe { core::ptr::read_volatile((0xD800 + row as u16 * 40 + column as u16) as *const u8) & 0x0F }
 }
 
+// ---- The same for 80 columns: functions of their own, which programs without them leave out ----
+
+/// As `shows`, in 80 columns.
+pub fn shows80(row: u8, column: u8, text: &str) -> bool {
+    text.bytes().enumerate().all(|(i, c)| screen80(row, column + i as u8) & 0x7F == code_of(c))
+}
+
+/// The colour of the cell this place is in.
+pub fn color80(row: u8, column: u8) -> u8 {
+    mem::ram_read(0xD000 + row as u16 * 40 + (column >> 1) as u16) >> 4
+}
+
+/// In 80 columns: the screen code whose letter is drawn at this place, from the letters the terminal has unpacked at
+/// `$0400` (line k of the code c at `$0400 + 128 k + c`), with bit 7 for reversed. `0xFF`: none of them.
+pub fn screen80(row: u8, column: u8) -> u8 {
+    let at = 0xE000 + row as u16 * 320 + (column as u16 >> 1) * 8;
+    let dots: [u8; 8] = core::array::from_fn(|k| {
+        let b = mem::ram_read(at + k as u16);
+        if column & 1 == 0 { b >> 4 } else { b & 0x0F }
+    });
+    for code in 0..128u16 {
+        // SAFETY: the unpacked letters.
+        let line = |k: usize| unsafe { core::ptr::read_volatile((0x0400 + k as u16 * 128 + code) as *const u8) } & 0x0F;
+        if (0..8).all(|k| dots[k] == line(k)) {
+            return code as u8;
+        }
+        if (0..8).all(|k| dots[k] == line(k) ^ 0x0F) {
+            return code as u8 | 0x80;
+        }
+    }
+    0xFF
+}
+
 /// Where the pointer clicks for a column and row of the terminal: the middle of the character.
 pub const fn at(column: u8, row: u8) -> Do {
     Click(column * 8 + 4, row * 8 + 4)
+}
+
+/// The same in 80 columns, up to column 63: the characters are 4 dots wide.
+pub const fn at80(column: u8, row: u8) -> Do {
+    Click(column * 4 + 2, row * 8 + 4)
+}
+
+/// The same terminal in 80 columns.
+pub fn new_wide_terminal() -> ui::Terminal {
+    play_lines(None);
+    let terminal = ui::Terminal::open_wide("Test");
+    POINTER.set((160, 100));
+    MOUSE.set((position(c64::sid::POTX.read()), position(c64::sid::POTY.read())));
+    play_lines(Some(somebody));
+    terminal
 }

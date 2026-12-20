@@ -115,3 +115,56 @@ Why this is better than `$D000`/`$F800`:
 
 The cost: `$0400` is in use, so there is no `text_memory` for a database as on the desk. And `println!` must not be
 used while the terminal is open. The 80 columns (T2) stay as planned, in bitmap mode.
+
+## Addendum 2 (2026-12-20): 80 columns
+
+**The call.** `Terminal::open_wide(name)` next to `Terminal::open(name)`, not `open(name, Columns)`:
+- a program that never calls `open_wide` gets none of its code (the font, the drawing routines);
+- every other function is the same for both widths, with columns up to 79;
+- `Terminal::columns()` says which width is open.
+
+**The screen.** As planned:
+- the desk's places: dots at `$E000`, cell colours at `$D000`, the pointer's sprites at `$FF40`/`$FF80`;
+- what boxes cover is kept at `$D400`–`$DFFF`, 9 bytes for each cell of two characters. Boxes are 48 columns wide
+  instead of 32.
+
+**The font.**
+- Our own, `font/term80.txt`: 4 × 8 dots, drawn as text. `build.rs` packs it into 512 bytes.
+- Its letters are indexed by the screen codes of the ROM's lower-case set, so both widths share their tables of codes.
+- `open_wide` unpacks it into the text screen at `$0400`, which the VIC doesn't show in bitmap mode. It goes line by
+  line, with the dots in both halves of each byte, so one load serves a character in either half of a cell.
+
+**The drawing.** All of a call is assembly: `asm/term80.s`, `c64_t80_draw`, with its arguments in a block of 9 bytes
+at a fixed address.
+- The first version did the switching of `$01` with `mem::with` and a closure in Rust. That cost 2,000 cycles a call
+  around 311 cycles a character; now it is 470 a call.
+- A whole row of 80 takes 26,000 cycles. The routine lets interrupts in after every cell, unless the caller keeps
+  them out. Without that pause, the KERNAL's clock lost every other tick.
+- What boxes cover, and the rows a list moves, are copied by `c64_term_copy` (`asm/term.s`) in both widths, switching
+  `$01` itself. The 40-column terminal got 899 bytes smaller by it.
+
+**Keeping 40 columns small.** A flag `WIDE`, set only by `open_wide`, is folded to false by fat LTO only after rustc
+has decided what c64-ui inlines. So the inlined code of 40 columns has no `if wide()`:
+- the column count is a stored byte;
+- `Covered` keeps character columns;
+- the conversions sit in functions marked `#[inline(never)]` (`term::clicked`, `Covered::size`).
+
+**Measured** (fat LTO, opt-level "s"):
+
+| | 40 columns | 80 columns |
+|---|---|---|
+| the example (`terminal` / `terminal_wide`) | 22,752 bytes | 26,205 bytes |
+| a whole row of text | 2,888 cycles | 26,152 cycles |
+| an empty row | 2,195 cycles | 9,963 cycles |
+
+**Not done: a list with a database in 80 columns has no test yet.**
+- A test program with 80 columns, `c64-data` and the test harness ends at `$D8A6`. The room below the stack ends at
+  `$CC00`, so it is 3.2 KB too big.
+- The 80-column parts of lists are the same calls as the rest of the terminal (`screen::codes`, `turn`, the click
+  column `x / 4`), which `ui_term80` tests only for text.
+- To be tested when code can wait in an expansion (O1), or with a database made on the PC and put on the test's disk,
+  so that the program needs no code to write records.
+
+**A finding along the way.** `c64-data` shows a text with a comma, or with a space at either end, in quotes, as CSV
+does (`show_text`). Forms show it that way on the desk and in the terminal, and when such a field is changed, the
+quotes become part of the value. This is older than the terminal and is fixed separately.

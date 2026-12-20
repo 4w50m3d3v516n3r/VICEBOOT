@@ -2,7 +2,7 @@
 
 use core::cell::Cell;
 
-use super::screen::{self, COLUMNS, KEYS, PANEL, TURNED, code};
+use super::screen::{self, KEYS, PANEL, TURNED, code};
 use super::{Terminal, keys, panel, say, theme};
 use crate::form::{BOOL, CHOICE, Field, TEXT, about, letter};
 use crate::input::{self, Input, code as key};
@@ -29,7 +29,7 @@ impl Terminal {
     ///
     /// Up to 16 fields fit. The fields, [`field`](crate::field), [`checked`](crate::checked) and
     /// [`choice`](crate::choice), are the same as for [`Desk::form`](crate::Desk::form), and so are the values they
-    /// accept and their checks; a label has up to 14 characters here, and a field up to 23.
+    /// accept and their checks; a label has up to 14 characters here, and a field up to 23 (63 in 80 columns).
     ///
     /// ```ignore
     /// let (mut name, mut price, mut offer) = (Text::<24>::new("Disk drive 1541-II"), Money::new(34900), true);
@@ -67,7 +67,7 @@ fn nth(n: u8) -> Option<&'static mut Field<'static>> {
 
 /// How many columns the field has.
 fn columns(f: &Field) -> u8 {
-    let room = COLUMNS - FIELD;
+    let room = screen::columns() - FIELD;
     match f.kind() {
         BOOL => 1,
         CHOICE => f.names.iter().map(|n| screen::width(n.as_bytes())).max().unwrap_or(1).clamp(1, room),
@@ -137,7 +137,7 @@ fn run() -> bool {
     loop {
         match input::wait() {
             Input::Click(column, y) => {
-                let row = y >> 3;
+                let (column, row) = (super::clicked(column), y >> 3);
                 if row == KEYS {
                     // `F1=OK  F3=Cancel`: columns 0 to 4, and 7 to 15.
                     if column < 5 && finish() {

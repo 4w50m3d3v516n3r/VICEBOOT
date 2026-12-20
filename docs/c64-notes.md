@@ -929,6 +929,29 @@ real C64 yet.
 - **Cycles per function from VICE's CPU history**: `-moncommands` with `break <address>` and `command 1 "chis 700"`
   (via `C64RS_VICE`), then add up the clock differences of each line by the symbol its address falls in (`llvm-nm -n`
   of the `.elf`). Interrupts show up as one long step: leave those out. *Used* (X1, a scratch script).
+- **A flag that only one function sets is folded late, after the library's inlining**: rustc optimises c64-ui before
+  the link, on its own, and decides there what it inlines; fat LTO finds out only at the end that `WIDE` (set only by
+  `Terminal::open_wide`) stays false in a program without 80 columns. By then the 80-column branches were copied into
+  every inlined 40-column path, and the 40-column programs grew. Keep `if wide()` out of code that gets inlined: store
+  the number (the column count is a byte), keep both kinds of value in one form (`Covered` keeps character columns),
+  and convert in one function marked `#[inline(never)]` (`term::clicked`, `Covered::size`). *Measured* (T2: terminal
+  22,752 bytes, 899 fewer than before 80 columns existed).
+- **`mem::with` and a closure cost about 2,000 cycles a call in a function with many arguments**: the closure reads
+  every captured value through a pointer (`lda ($18),y` at many offsets), and the copy of `with` saves `__rc20`–`__rc31`.
+  `mem::with(AllRam, || ())` alone takes 165. An empty 80-column `write` took 2,275 cycles; with the arguments in a
+  9-byte block at a fixed address and the switching of `$01` in the assembly (`c64_t80_draw`), 472. Where a whole call
+  can be assembly, let it switch the memory itself; `mem::with` once beforehand puts the NMI vector under the KERNAL.
+  *Measured* (`ui_term80` test `speed`).
+- **Copying with `$01` in a routine of its own is smaller than `mem::with` with copies in it**: `c64_term_copy(from, to,
+  n, read, write)` replaced three closures, and a 40-byte buffer for the colours, which can now go straight from the
+  colour RAM to the RAM under it (`$01` switched for each byte, 33 cycles). The list test with the terminal and a
+  database became 748 bytes smaller, the terminal example 899. *Measured*.
+- **Function pointers in a test helper cost about 300 bytes**: `ui_hands` with `fn` arguments for the 40- and
+  80-column readers made the 40-column list test 68 bytes too big; two plain functions each fit. *Measured*
+  (`data_term_list`).
+- **The `.s` files of a crate are checked for opcodes the 6502 lacks**: c64-ui's `build.rs` disassembles them, so a
+  table in `.text` fails the build as `<unknown>` code. Put tables into a `.rodata.*` section. And a `.L` label is
+  known in the whole file: two routines in one `.s` file can't both have `.Ldone`. *Happened* (T2).
 
 ## REU and GeoRAM
 
@@ -964,9 +987,28 @@ real C64 yet.
   `A`–`Z` 65–90. `$0291 = $80` keeps SHIFT + C= from switching to the other set. *Tested* (`terminal.png`,
   `ui_term_menu`).
 - **The colour RAM is gone while the I/O chips are switched off**: to keep what a box covers in the RAM under them
-  (`$D400`–`$DFFF`), copy each row's colours into a buffer first, then switch to all RAM for the characters and the
-  buffer; back the other way round. *Tested* (`ui_term_menu`: the sum of the screen and its colours is the same after
-  a message and three questions).
+  (`$D400`–`$DFFF`), switch `$01` for each byte: read the colour with the chips, write it without them (`asm/term.s`,
+  `c64_term_copy`, 33 cycles a byte; a buffer in between took more code). *Tested* (`ui_term_menu`: the sum of the
+  screen and its colours is the same after a message and three questions).
+- **80 columns of text in the bitmap, 4 × 8 dots a character**: the dots at `$E000` (under the KERNAL), the colours of
+  the cells at `$D000` (under the I/O chips), where the desk has its picture. Two characters share a cell and so its
+  colour: writing one colours the whole cell. The font (`font/term80.txt`, 512 bytes packed) is unpacked to `$0400`
+  line by line, `$0400 + 128 × line + screen code`, with the 4 dots in *both* halves of the byte: one `lda
+  $0400+k*128,x` then serves the left and the right character, and the mask `$F0`/`$0F` picks the half (`eor` the old
+  byte, `and` mask, `eor` the old byte again: 26 cycles a line, 226 a character). A whole row of 80 takes 26,152
+  cycles, a row of spaces 9,963; in 40 columns, 2,888 and 2,195. *Measured* (`ui_term80`, `speed`).
+- **Let interrupts in between, not with the KERNAL switched out**: the IRQ vector in the RAM under the KERNAL
+  (`c64-mem`'s stub) only acknowledges an interrupt and drops it. A whole row of 80 kept them out for 26,000 cycles,
+  and the KERNAL's clock lost every other tick (10 instead of 17 for ten rows). After each cell of two characters,
+  `c64_t80_draw` now puts `$01` back, lets a waiting interrupt in with `cli / nop / sei` (one that waits is taken
+  after the instruction behind `cli`), and switches again: 28 cycles a cell, and only if the caller hadn't set I
+  (`php / pla / and #4` at the start). *Tested* (`ui_term80` test `pauses`; without the pauses it counts 10 ticks
+  and fails).
+- **80 columns cost about 3.4 KB more than 40** (the terminal example 22,752 bytes, `terminal_wide` 26,205), all of
+  it below `$D000`: the text screen, `$D000`–`$DFFF` and the RAM under the KERNAL are taken by the picture, its
+  letters and what boxes cover. A list test with 80 columns, a database and the test harness ends at `$D8A6`, 3.2 KB above what the stack
+  leaves free (`$CC00`). *Measured* (built once with the linker's `ram` region made longer: `-C link-arg=-T<copy of
+  link.ld>`).
 
 - **`screen::print` is too slow for moving text**: 40 characters took longer than a frame, and
   the demo lost one in eight (674 ticks for 500 frames, with `ram_copy_in` 597). Copy screen

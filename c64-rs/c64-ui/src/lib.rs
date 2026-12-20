@@ -24,6 +24,7 @@
 //! |---|---|
 //! | switch from the text screen to the desk | [`Desk::open`] |
 //! | or to the terminal, in its colours | [`Terminal::open`], [`Theme`] |
+//! | the terminal in 80 columns | [`Terminal::open_wide`], [`Terminal::columns`] |
 //! | panels, notes, messages in the terminal | [`Terminal::window`], [`Terminal::text`], [`Terminal::note`], [`Terminal::say`] |
 //! | a window with lines of text | [`Desk::window`], [`Desk::text`] |
 //! | menus in the bar at the top | [`Menu`], [`Entry`], [`Desk::choose`] |
@@ -37,7 +38,14 @@
 //! **The terminal** is the C64's own text screen at `$0400`, with the lower-case letters of its ROM, lines and corners
 //! for the menus and boxes, and a line at the bottom of each empty place of a field. Each character has its own
 //! colour. It costs your program no memory; what a menu or box covers is kept in the RAM under the I/O chips, as on
-//! the desk. The rest of this section is about the desk.
+//! the desk.
+//!
+//! **In 80 columns** ([`Terminal::open_wide`]) the terminal is drawn into the desk's picture instead (see below), with
+//! letters of its own, 4 dots wide. Two characters share a cell of 8 × 8 dots, and so its colour. Its letters are kept
+//! in the text screen meanwhile. A character takes about 330 cycles to draw, a whole row of 80 about 26,000, and 80
+//! columns make the program about 3.4 KB bigger than 40.
+//!
+//! The rest of this section is about the desk.
 //!
 //! The desk is a picture of 320 × 200 dots in the VIC's bitmap mode, black dots on white, with letters of different
 //! widths, 9 lines high. The picture lies where it costs your program no memory: its dots at `$E000`–`$FF3F`, in the RAM under the KERNAL's
@@ -59,9 +67,10 @@
 //!   gives it to a database instead.
 //! - **The terminal is the text screen**: `println!` would write over its panel, so write with [`Terminal::text`].
 //!   A database needs memory of its own there: a `static mut` [`data::Memory`](c64_data::Memory) of 4 blocks is 1 KB.
+//!   In 80 columns, the text screen keeps the terminal's letters: `println!` would spoil them.
 //! - **Texts are ASCII**, and the font also has `£`. Every other character is shown as `?`.
-//! - The desk can't be shown together with a picture of `c64-gfx` at its usual place, nor with a SID tune or a part of
-//!   your program under the KERNAL: see [`Desk::open`].
+//! - The desk, and the terminal in 80 columns, can't be shown together with a picture of `c64-gfx` at its usual place,
+//!   nor with a SID tune or a part of your program under the KERNAL: see [`Desk::open`].
 #![no_std]
 
 mod browse;

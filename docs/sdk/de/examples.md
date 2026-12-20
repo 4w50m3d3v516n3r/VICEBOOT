@@ -173,6 +173,9 @@ Das Hauptpanel eines Programms im Stil eines Terminals: Menüs in der Aktionslei
 <!-- example: terminal_form en:47da6adb879e3504 -->
 Ein Formular im Stil eines Terminals: Beschriftungen mit Punkten, Felder zum Hineintippen und Meldungen für das, was nicht stimmen kann.
 
+<!-- example: terminal_wide en:d951e05d7eeb6b50 -->
+Das Terminal mit 80 Spalten: dasselbe Panel wie in `terminal`, mit Platz für zwei Spalten mit Werten.
+
 <!-- example: title_screen en:78a5b30006633b60 -->
 Ein Titelbildschirm: oben ein Bild aus einzelnen Punkten, unten Text. Drei Einträge in einer Copper-Liste erledigen das.
 

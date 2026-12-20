@@ -137,3 +137,66 @@ c64_term_codes:
         .byte   $50, $51, $52, $53, $54, $55, $56, $57, $58, $59, $5a, $1b, $3f, $1d, $1e, $64
         .byte   $27, $01, $02, $03, $04, $05, $06, $07, $08, $09, $0a, $0b, $0c, $0d, $0e, $0f
         .byte   $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $1a, $3f, $5d, $3f, $3f, $3f
+
+        .section .text.c64_term_copy,"ax",@progbits
+        .globl  c64_term_copy
+; void c64_term_copy(const u8 *from, u8 *to, u16 n, u8 read, u8 write)
+; Copies `n` bytes, reading them with `read` in $01 and writing them with `write`; 0 means the value $01 has now, with
+; the I/O chips. For what menus and boxes cover, kept in the RAM under the I/O chips, and for the rows of the 80
+; columns, under the KERNAL. Interrupts wait meanwhile.
+; The NMI vector at $FFFA in the RAM under the KERNAL must be there: the terminal puts it there when it opens.
+c64_term_copy:
+        sta     __rc8           ; 3  n
+        stx     __rc9           ; 3
+        php                     ; 3
+        sei                     ; 2
+        lda     $01             ; 3
+        pha                     ; 3
+        ldx     __rc6           ; 3  0: as now
+        bne     .Lcopy_read     ; 2/3
+        sta     __rc6           ; 3
+.Lcopy_read:
+        ldx     __rc7           ; 3
+        bne     .Lcopy_write    ; 2/3
+        sta     __rc7           ; 3
+.Lcopy_write:
+        ldy     #0              ; 2
+        lda     __rc6           ; 3
+        cmp     __rc7           ; 3
+        bne     .Lcopy_slow     ; 2/3
+        sta     $01             ; 3  the same for both: switched once
+        ldx     __rc9           ; 3  whole pages first
+        beq     .Lcopy_rest     ; 2/3
+.Lcopy_page:
+        lda     (__rc2),y       ; 5, 6 across a page
+        sta     (__rc4),y       ; 6
+        iny                     ; 2
+        bne     .Lcopy_page     ; 3 = 16 for a byte (17 when the reads cross a page)
+        inc     __rc3           ; 5
+        inc     __rc5           ; 5
+        dex                     ; 2
+        bne     .Lcopy_page     ; 3
+.Lcopy_rest:
+        cpy     __rc8           ; 3
+        beq     .Lcopy_done     ; 2/3
+        lda     (__rc2),y       ; 5, 6 across a page
+        sta     (__rc4),y       ; 6
+        iny                     ; 2
+        bne     .Lcopy_rest     ; 3 = 19 for a byte; always: Y stops at n, below 256
+.Lcopy_slow:
+        ; Switched for each byte: the colour RAM and the RAM under it. At most 40 bytes (a row of colours).
+        cpy     __rc8           ; 3
+        beq     .Lcopy_done     ; 2/3
+        lda     __rc6           ; 3
+        sta     $01             ; 3
+        lda     (__rc2),y       ; 5, 6 across a page
+        ldx     __rc7           ; 3
+        stx     $01             ; 3
+        sta     (__rc4),y       ; 6
+        iny                     ; 2
+        bne     .Lcopy_slow     ; 3 = 33 for a byte; always: below 256
+.Lcopy_done:
+        pla                     ; 4
+        sta     $01             ; 3
+        plp                     ; 4
+        rts                     ; 6
