@@ -704,9 +704,10 @@ assert!(Money::parse("595.00") == Some(Money::new(59500)));
 assert!(Money::parse("cheap").is_none());
 ```
 
-<!-- entry: c64_data::Field::show en:a2ec63a5692338ff -->
-Schreibt den Wert als Text: für [`export`](crate::Database::export) und für die Formulare und Listen von `c64-ui`. Was
-[`parse`](Field::parse) liest, sollte das sein, was dies schreibt.
+<!-- entry: c64_data::Field::show en:7f5284279f05f0a6 -->
+Schreibt den Wert als Text: für die Formulare und Listen von `c64-ui` und für [`export`](crate::Database::export), das
+einen [`Text`] in Anführungszeichen setzt, wo eine Datei sie braucht. Was [`parse`](Field::parse) liest, sollte das
+sein, was dies schreibt.
 
 ```ignore
 use c64::data::Field;

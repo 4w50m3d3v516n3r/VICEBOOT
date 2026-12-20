@@ -1243,9 +1243,10 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   - **Open: lists with a database in 80 columns have no test.** A test program with 80 columns, `c64-data` and the
     harness is 3.2 KB too big (it ends at `$D8A6`, the limit is `$CC00`). Comes with O1, or with a database made on
     the PC.
-  - **Open, older than T2: `c64-data`'s `show_text` puts a text with a comma, or a space at an end, in quotes**
-    (CSV). Forms show the quotes on the desk and in the terminal, and an edited field keeps them in its value. To be
-    fixed separately; the shop has to be measured after the fix.
+  - Found along the way, older than T2, **fixed**: `Text::show` put a text with a comma, or a space at an end, in
+    quotes (CSV), so forms showed them and an edited field kept them. Now only `export` quotes (a hidden
+    `Field::show_in_file`); `host-c64-data` checks both, `ui_term80`'s form has a comma again. The shop example
+    became 288 bytes smaller (47,843).
 - [ ] **T3 `ui::Screen`**: the trait both looks share; examples that run in either; the shop in the terminal look.
 - [ ] **U1 UIs with an expansion**: layers 16 deep, `keep`/`show`, `expansion::Records<T>` in `browse`.
 - [ ] **R1 `RamDisk`**: the format, the file API, load/save, copying to and from drives.

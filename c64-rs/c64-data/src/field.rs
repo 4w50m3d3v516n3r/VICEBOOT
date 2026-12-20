@@ -109,14 +109,21 @@ pub trait Field: Sized {
     /// assert!(b == *b"Ada\0");
     /// ```
     fn store_key(key: Self::Key<'_>, to: &mut [u8]);
-    /// Writes the value as text: for [`export`](crate::Database::export), and for `c64-ui`'s forms and lists. What
-    /// [`parse`](Field::parse) reads should be what this writes.
+    /// Writes the value as text: for `c64-ui`'s forms and lists, and for [`export`](crate::Database::export), which
+    /// puts a [`Text`] in quotation marks where a file needs them. What [`parse`](Field::parse) reads should be what
+    /// this writes.
     ///
     /// ```ignore
     /// use c64::data::Field;
     /// Money::new(59500).show(&mut screen::Screen).ok(); // 595.00
     /// ```
     fn show(&self, out: &mut dyn Write) -> fmt::Result;
+    /// The value in a line of a text file: as [`show`](Field::show) writes it; a [`Text`] in quotation marks where it
+    /// has a comma, a quotation mark or a space at an end.
+    #[doc(hidden)]
+    fn show_in_file(&self, out: &mut dyn Write) -> fmt::Result {
+        self.show(out)
+    }
     /// Reads a value from a text: for [`import`](crate::Database::import), and for what people type into a field of a
     /// `c64-ui` form. `None`: it can't be read; `import` then says [`Error::BadLine`](crate::Error::BadLine), and a
     /// form asks again.
@@ -323,7 +330,8 @@ fn write_text(text: &str, to: &mut [u8]) {
     }
 }
 
-/// Writes a text for a line of a text file.
+/// Writes a text for a line of a text file. Not for forms and lists: there the quotation marks would be part of what
+/// people change.
 #[inline(never)]
 fn show_text(text: &[u8], out: &mut dyn Write) -> fmt::Result {
     // With a comma in it, it needs quotation marks, and those inside have to be doubled. Spaces at the edges would get lost
@@ -475,6 +483,9 @@ impl<const N: usize> Field for Text<N> {
         write_text(key, to);
     }
     fn show(&self, out: &mut dyn Write) -> fmt::Result {
+        out.write_str(self.as_str())
+    }
+    fn show_in_file(&self, out: &mut dyn Write) -> fmt::Result {
         show_text(until_zero(&self.0), out)
     }
     fn parse(text: &str) -> Option<Self> {

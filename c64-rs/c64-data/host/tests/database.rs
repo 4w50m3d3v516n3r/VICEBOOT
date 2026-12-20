@@ -897,6 +897,13 @@ fn fields() {
         assert!(<Date as Field>::parse(wrong).is_none(), "{wrong}");
     }
     assert!(Date::new(2000, 2, 29).is_some() && Date::new(1900, 2, 29).is_none() && Date::new(1982, 11, 31).is_none());
+    // A form shows a text as it is; a file has quotation marks around it where it needs them.
+    let t = Text::<24>::new("Babbage, \"Charles\" ");
+    let (mut shown, mut in_file) = (String::new(), String::new());
+    t.show(&mut shown).unwrap();
+    t.show_in_file(&mut in_file).unwrap();
+    assert!(shown == "Babbage, \"Charles\" " && in_file == "\"Babbage, \"\"Charles\"\" \"", "{shown} {in_file}");
+    assert!(Text::<24>::parse(&shown) == Some(t));
     let t = Text::<8>::new("K\u{f6}ln \u{20ac} and more");
     assert!(t == "K?ln ? a" && t.len() == 8 && Text::<3>::default().is_empty());
     assert!(format!("{t:?}|{:>5}|", Text::<5>::new("ab")) == "K?ln ? a|   ab|");

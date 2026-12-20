@@ -946,6 +946,9 @@ real C64 yet.
   n, read, write)` replaced three closures, and a 40-byte buffer for the colours, which can now go straight from the
   colour RAM to the RAM under it (`$01` switched for each byte, 33 cycles). The list test with the terminal and a
   database became 748 bytes smaller, the terminal example 899. *Measured*.
+- **What a form shows is not what a file needs**: `Text::show` once wrote the CSV form, with quotation marks around
+  a text with a comma; forms showed them, and an edited field kept them in its value. The quoting belongs to the
+  export alone (`Field::show_in_file`). *Happened* (T2, `ui_term80`'s form); *tested* (`host-c64-data` `fields`).
 - **Function pointers in a test helper cost about 300 bytes**: `ui_hands` with `fn` arguments for the 40- and
   80-column readers made the 40-column list test 68 bytes too big; two plain functions each fit. *Measured*
   (`data_term_list`).

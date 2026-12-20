@@ -125,15 +125,15 @@ fn boxes() {
 
 fn form() {
     let mut terminal = new_wide_terminal();
-    let (mut name, mut pieces, mut offer) = (Text::<60>::new("Disk"), 5u8, false);
+    let (mut name, mut pieces, mut offer) = (Text::<60>::new("Disk, new"), 5u8, false);
     static STEPS: [Do; 5] = [Press(&[RIGHT]), Type(" drive 1541-II with a long note that needs more than forty columns"), Press(&[DOWN, DOWN]), Type("/"), Press(&[F3])];
     let ok = run_term(&mut terminal, &mut [ui::field("Name", &mut name), ui::field("Pieces", &mut pieces), ui::field("Offer", &mut offer)], &STEPS);
-    // Cancelled; only 60 letters fit into the text, and it was taken when the cursor left it. (No comma: a text with
-    // one is shown in quotation marks, as in a text file; see PROGRESS.)
+    // Cancelled; only 60 letters fit into the text, and it was taken when the cursor left it. The comma is just a
+    // letter: no quotation marks as in a text file, neither shown nor kept.
     is(!ok && offer && pieces == 5);
-    is(name == *"Disk drive 1541-II with a long note that needs more than for");
+    is(name == *"Disk, new drive 1541-II with a long note that needs more tha");
     is(shows80(2, 38, "Form"));
-    is(shows80(4, 1, "Name  . . . . . Disk drive 1541-II with a long note that needs more than for"));
+    is(shows80(4, 1, "Name  . . . . . Disk, new drive 1541-II with a long note that needs more tha"));
     is(shows80(5, 1, "Pieces  . . . . 5__"));
     is(shows80(6, 1, "Offer . . . . . /"));
     let t = Theme::TERMINAL;

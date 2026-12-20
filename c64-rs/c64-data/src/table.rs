@@ -209,7 +209,7 @@ pub struct Column {
 }
 
 fn show<F: Field>(at: u8, out: &mut dyn Write) -> fmt::Result {
-    load::<F>(at).show(out)
+    load::<F>(at).show_in_file(out)
 }
 
 fn parse<F: Field>(at: u8, text: &str) -> bool {
