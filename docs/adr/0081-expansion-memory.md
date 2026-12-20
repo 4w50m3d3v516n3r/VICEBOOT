@@ -186,3 +186,29 @@ there. Without `use_expansion` the same test fails at the pattern (tried). Two p
 `ui_screen` checks that `keep` and `show` are `false` without an expansion.
 
 **Still to come in U1:** `expansion::Records<T>`, lists from the expansion in `browse`.
+
+## Addendum 3 (2026-12-20): lists from the expansion, `Records<T>` (U1, second part)
+
+**As built.** `expansion::Records<T: Copy>`: values of one type in a region, by number (`push`, `get`, `set`, `len`,
+`room`, `clear`). `Desk::browse_records`, `Terminal::browse_records` and `ui::Screen::browse_records` show them as
+`browse` shows a database's list, with the same keys, clicks, menus and commands, and give the number of the chosen
+record.
+
+**Decisions inside it.**
+- **A list starts empty in each program**, also if its region still holds records from before a reset. Those could be
+  of another type, and Rust must never see a value made of bytes that aren't one. Data that outlives a program goes
+  to a disk or the RAM disk (R1).
+- **No slice of a value's bytes**: `push` and `set` copy with `stash` from the value's address, so the unwritten bytes
+  between fields are never read through a Rust slice; `get` reads into a zeroed `MaybeUninit<T>`.
+- **The list machinery of `browse` is shared**: a record's number travels as an `Id` (24 bits, hidden
+  `Id::of_number` and `as_number` in c64-data), and a step goes through a function pointer that only `browse_records`
+  sets, for as long as its list runs. The records' step is a function of its own: inside `step`, the restructured
+  branches made the database's path 11 bytes longer even with the pointer folded away; apart, the database programs
+  became a few bytes smaller than before (shop 48,021, shop_terminal 47,385).
+
+**Tests.** `expansion_reu` and `expansion_georam`, test `records`: 204 records of 5 bytes fill 1 KB to the last place,
+read back, one changed between its neighbours, emptied. `ui_reu_records_desk` and `_term`: 1,000 records, 20 steps
+down beyond the window and back, an empty list; in the terminal the rows are read, also a row drawn after a longer
+one (a version without emptying the row first fails there, tried).
+
+U1 is complete with this.

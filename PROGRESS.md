@@ -1259,7 +1259,7 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     typed (`Row::value` emptied the shared line). The first picture of `shop_terminal` showed it;
   - tests `ui_screen` (desk, terminal, `memory`) and `ui_screen80`, the same steps in each look;
   - docs English and German.
-- [ ] **U1 UIs with an expansion** (ADR 0081 addendum 2):
+- [x] **U1 UIs with an expansion** (ADR 0081 addenda 2 and 3):
   - [x] `use_expansion(&mut expansion, panels)` on the desk, the terminal and `ui::Screen`: what boxes cover goes to
     52 KB of the expansion; `keep(n)`/`show(n)` for up to 16 whole screens. Opt-in through a function pointer: programs
     without it kept their sizes (terminal 22,752, terminal_wide 26,205, shop_terminal 47,390; shop 10 smaller);
@@ -1267,7 +1267,9 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     (40 columns); with a GeoRAM 166,000 and 40,000;
   - [x] tests `ui_reu_desk`, `ui_reu_term`, `ui_reu_term80`, `ui_georam_desk`, `ui_georam_term` (the RAM under the I/O
     chips stays untouched: checked with a version without `use_expansion`, which fails there);
-  - [ ] `expansion::Records<T>` in `browse`.
+  - [x] `expansion::Records<T>` (by number; starts empty in each program, for soundness) and `browse_records` on the
+    desk, the terminal and `ui::Screen`; the database's lists unchanged (a few bytes smaller); tests `records` in
+    `expansion_reu`/`_georam`, `ui_reu_records_desk`, `ui_reu_records_term`.
 - [ ] **R1 `RamDisk`**: the format, the file API, load/save, copying to and from drives.
 - [ ] **R2 The KERNAL drive**: a resident driver; tested with BASIC's LOAD, SAVE, OPEN, `$`, channel 15.
 - [ ] **R3 `c64-data` on the RAM disk.**

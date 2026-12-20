@@ -1,4 +1,4 @@
-<!-- entry: c64_expansion en:f565bdd0657d6979 -->
+<!-- entry: c64_expansion en:64ff249b859b872e -->
 Mehr Speicher für den C64: eine REU oder eine GeoRAM, gefunden, über Namen geteilt und eingeblendet.
 
 **Neu beim C64?** Ein C64 hat 64 KB, mehr nicht, und Ihr Programm, seine Daten und der Bildschirm teilen sie sich.
@@ -88,6 +88,7 @@ fn draw(n: u8, found: &expansion::Expansion) {
 | einen Teil davon für Ihr Programm bekommen, über einen Namen | [`Expansion::claim`], [`Region`] |
 | Speicher hinein- und herauskopieren | [`Region::stash`], [`Region::fetch`], [`Region::swap`] |
 | Rust-Daten dort ablegen und zurückholen | [`Region::write`], [`Region::read`] |
+| viele Werte eines Typs dort aufbewahren, über ihre Nummer: Zeilen einer Liste, eine Tabelle | [`Records`] |
 | Teile der Erweiterung in ein Fenster im Speicher des C64 einblenden | [`Banks`] |
 | die Seite einer GeoRAM direkt benutzen | [`Region::window`] |
 | die Chips selbst programmieren | [`reu`], [`georam`] |
@@ -352,6 +353,126 @@ Eine GeoRAM oder ein Nachbau (NeoRAM, ...): 512 KB bis 4 MB, eine Seite auf einm
 
 <!-- entry: c64_expansion::Kind::Reu en:a13b9e99c565073e -->
 Eine RAM Expansion Unit: Commodore 1700, 1764, 1750 und Nachbauten bis zu 16 MB. Kopiert per DMA.
+
+<!-- entry: c64_expansion::Records en:ad56871c00372421 -->
+Eine Liste von Werten eines Typs in einer Erweiterung: angehängt, gelesen und geändert über ihre Nummer, ab 0. Tausende
+Zeilen für eine Liste, die Einträge einer Bestenliste, die Wörter eines Wörterbuchs: Nichts davon belegt den eigenen
+Speicher des C64.
+
+```ignore
+#[derive(Clone, Copy)]
+struct Score {
+    name: [u8; 8],
+    points: u32,
+}
+
+let mut found = expansion::find().expect("an expansion");
+let mut scores: expansion::Records<Score> = expansion::Records::new(found.claim("scores", 64 * 1024)?);
+scores.push(&Score { name: *b"HAL     ", points: 9000 });
+let best = scores.get(0);
+# Ok::<(), expansion::Error>(())
+```
+
+Ein Datensatz sind die Bytes des Werts, `size_of::<T>()` davon, einer nach dem anderen in der Region: Datensatz `n` liegt
+bei `n * size_of::<T>()`. Einen zu lesen ist also eine einzige Kopie: mit einer REU etwa 720 Takte plus einen pro Byte,
+mit einem GeoRAM 1.460 plus 16 pro Byte ([wie lange es dauert](Region#how-long-it-takes)).
+
+**Die Liste beginnt in jedem Programm leer**, auch wenn die Region noch Datensätze von vor einem Reset enthält: Die
+könnten von einem anderen Typ sein, und Rust darf nie einen Wert sehen, der aus Bytes besteht, die keiner sind. Für Daten,
+die das Programm überdauern, schreiben Sie sie auf eine Diskette (oder die RAM-Disk).
+
+`T` sind einfache Daten: Zahlen, Arrays, `Copy`-Strukturen daraus. Eine Referenz oder ein Zeiger darin käme als dieselbe
+Adresse zurück, und die stimmt nur, solange das Programm läuft.
+
+<!-- entry: c64_expansion::Records::clear en:38bf0ac1ed79ee74 -->
+Vergisst alle Datensätze: Die Liste ist wieder leer.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let mut numbers: expansion::Records<u16> = expansion::Records::new(found.claim("numbers", 1024)?);
+numbers.push(&64);
+numbers.clear();
+assert!(numbers.is_empty());
+# Ok::<(), expansion::Error>(())
+```
+
+<!-- entry: c64_expansion::Records::get en:15e20c863dee68c2 -->
+Datensatz `n`; `None`, wenn es keinen mit dieser Nummer gibt.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let mut numbers: expansion::Records<u16> = expansion::Records::new(found.claim("numbers", 1024)?);
+numbers.push(&1541);
+assert_eq!(numbers.get(0), Some(1541));
+assert_eq!(numbers.get(1), None);
+# Ok::<(), expansion::Error>(())
+```
+
+<!-- entry: c64_expansion::Records::is_empty en:4e13d0caeb10dd3d -->
+Ob es keine gibt.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let numbers: expansion::Records<u16> = expansion::Records::new(found.claim("numbers", 1024)?);
+assert!(numbers.is_empty());
+# Ok::<(), expansion::Error>(())
+```
+
+<!-- entry: c64_expansion::Records::len en:363ef67c4e1e6c80 -->
+Wie viele Datensätze es gibt.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let mut numbers: expansion::Records<u16> = expansion::Records::new(found.claim("numbers", 1024)?);
+numbers.push(&64);
+assert_eq!(numbers.len(), 1);
+# Ok::<(), expansion::Error>(())
+```
+
+<!-- entry: c64_expansion::Records::new en:a7e99b0f25c971ea -->
+Eine leere Liste in `region`, mit Platz für `region.len() / size_of::<T>()` Datensätze.
+
+```ignore
+let mut found = expansion::find().expect("an expansion");
+let words: expansion::Records<[u8; 16]> = expansion::Records::new(found.claim("words", 256 * 1024)?);
+assert_eq!(words.room(), 16384);
+# Ok::<(), expansion::Error>(())
+```
+
+Panik, wenn `T` keine Bytes hat oder mehr als 65.535.
+
+<!-- entry: c64_expansion::Records::push en:2d678ef4c395a404 -->
+Hängt einen Datensatz an und gibt seine Nummer zurück. `None`, wenn die Region voll ist.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let mut numbers: expansion::Records<u16> = expansion::Records::new(found.claim("numbers", 1024)?);
+assert_eq!(numbers.push(&1541), Some(0));
+assert_eq!(numbers.push(&1571), Some(1));
+# Ok::<(), expansion::Error>(())
+```
+
+<!-- entry: c64_expansion::Records::room en:cb1afba4d4214c10 -->
+Wie viele Datensätze die Region fasst.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let numbers: expansion::Records<u16> = expansion::Records::new(found.claim("numbers", 1024)?);
+assert_eq!(numbers.room(), 512);
+# Ok::<(), expansion::Error>(())
+```
+
+<!-- entry: c64_expansion::Records::set en:4664eb063ccb2117 -->
+Ändert Datensatz `n`. `false`, wenn es keinen mit dieser Nummer gibt.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let mut numbers: expansion::Records<u16> = expansion::Records::new(found.claim("numbers", 1024)?);
+numbers.push(&1540);
+numbers.set(0, &1541);
+assert_eq!(numbers.get(0), Some(1541));
+# Ok::<(), expansion::Error>(())
+```
 
 <!-- entry: c64_expansion::Region en:66536be9522b0527 -->
 Ein Teil des Speichers der Erweiterung: von [`Expansion::claim`](crate::Expansion::claim), oder ein Teil eines anderen

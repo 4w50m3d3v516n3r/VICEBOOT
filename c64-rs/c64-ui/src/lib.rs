@@ -26,6 +26,7 @@
 //! | or to the terminal, in its colours | [`Terminal::open`], [`Theme`] |
 //! | the terminal in 80 columns | [`Terminal::open_wide`], [`Terminal::columns`] |
 //! | a program that runs in either look | [`Screen`] |
+//! | a list of thousands of rows from an REU or a GeoRAM | [`Desk::browse_records`], [`Terminal::browse_records`] |
 //! | keep what boxes cover in an REU or a GeoRAM, and switch between whole screens kept there | [`Desk::use_expansion`], [`Desk::keep`], [`Desk::show`] |
 //! | panels, notes, messages in the terminal | [`Terminal::window`], [`Terminal::text`], [`Terminal::note`], [`Terminal::say`] |
 //! | a window with lines of text | [`Desk::window`], [`Desk::text`] |

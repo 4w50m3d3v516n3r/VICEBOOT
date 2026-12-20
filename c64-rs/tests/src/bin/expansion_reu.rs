@@ -22,6 +22,6 @@ fn speed() {
     common::speed(800, 22, 14);
 }
 
-use common::{banks, borders, claims, contents_kept, moves, reu_registers};
+use common::{banks, borders, claims, contents_kept, moves, records, reu_registers};
 
-c64_test::tests_small!(found, contents_kept, claims, moves, borders, parts_and_window, banks, reu_registers, speed);
+c64_test::tests_small!(found, contents_kept, claims, moves, borders, parts_and_window, banks, records, reu_registers, speed);

@@ -2,7 +2,7 @@
 //! (`c64rs::expansion_args` gives it by the program's name).
 
 use c64::cia::{CIA2, ControlA, ControlB};
-use c64::expansion::{self, Banks, Error, Kind, Region};
+use c64::expansion::{self, Banks, Error, Kind, Records, Region};
 use c64::prelude::*;
 use c64_test::{Log, log};
 
@@ -217,6 +217,37 @@ pub fn parts_and_window(kind: Kind) {
         }
     }
     e.release("w");
+}
+
+/// A value of 5 bytes, as a program's records are: plain data.
+#[derive(Clone, Copy, PartialEq)]
+struct Pair {
+    small: u8,
+    big: u32,
+}
+
+/// `Records`: filled to the last place, read, changed, emptied.
+pub fn records() {
+    let mut e = expansion::find().expect("an expansion");
+    e.release("all");
+    e.release("records");
+    let region = e.claim("records", 1024).ok().expect("records");
+    let mut r: Records<Pair> = Records::new(region);
+    // 1024 / 5.
+    check(r.is_empty() && r.len() == 0 && r.room() == 204);
+    for n in 0..204u32 {
+        check(r.push(&Pair { small: n as u8, big: n * 100_000 }) == Some(n));
+    }
+    check(r.push(&Pair { small: 0, big: 0 }).is_none() && r.len() == 204);
+    check(r.get(0) == Some(Pair { small: 0, big: 0 }) && r.get(203) == Some(Pair { small: 203, big: 20_300_000 }));
+    check(r.get(204).is_none());
+    check(r.set(7, &Pair { small: 64, big: 1541 }) && r.get(7) == Some(Pair { small: 64, big: 1541 }));
+    // Its neighbours stay.
+    check(r.get(6) == Some(Pair { small: 6, big: 600_000 }) && r.get(8) == Some(Pair { small: 8, big: 800_000 }));
+    check(!r.set(204, &Pair { small: 0, big: 0 }));
+    r.clear();
+    check(r.is_empty() && r.get(0).is_none());
+    e.release("records");
 }
 
 pub fn banks() {

@@ -7,6 +7,7 @@
 use core::cell::Cell;
 
 use c64_data::{Database, Error, Field as Value, Id, List, Table, Untyped};
+use c64_expansion::Records;
 
 use crate::Desk;
 use crate::desk::{LEFT, TITLE, TOP, WIDE};
@@ -152,6 +153,40 @@ impl Desk {
         }
         Ok((menu::action(menus, chosen), chosen_id().map(Id::cast::<T>)))
     }
+
+    /// A list of [`Records`] from an REU or a GeoRAM, as [`browse`](Desk::browse) shows a database's: in the window,
+    /// with the menus, until somebody chooses an entry. Gives what belongs to the entry, and the number of the record
+    /// in the dark row (`None`: the list is empty).
+    ///
+    /// ```ignore
+    /// #[derive(Clone, Copy)]
+    /// struct Score {
+    ///     name: [u8; 8],
+    ///     points: u32,
+    /// }
+    ///
+    /// const MENUS: &[ui::Menu<()>] = &[ui::Menu::new("Scores", &[ui::Entry::new("End", Key::F(7), ())])];
+    ///
+    /// fn scores(desk: &mut ui::Desk, scores: &expansion::Records<Score>) {
+    ///     desk.browse_records("High scores", scores, MENUS, |score, row| {
+    ///         row.text(0, core::str::from_utf8(&score.name).unwrap_or("?"));
+    ///         row.value(200, &score.points);
+    ///     });
+    /// }
+    /// ```
+    ///
+    /// The list can be long: thousands of rows cost the C64's memory nothing, and each new row is one copy from the
+    /// expansion, not a read from a disk. Cursor keys, clicks and menus work as in [`browse`](Desk::browse).
+    pub fn browse_records<T: Copy, A: Copy, S: FnMut(&T, &mut Row)>(&mut self, title: &str, records: &Records<T>, menus: &[Menu<A>], show: S) -> (A, Option<u32>) {
+        self.window(title);
+        menu::use_menus(menus);
+        let mut shown = Shown { records, show };
+        begin_records(records.len(), draw_record::<T, S, DeskRows>, &raw mut shown as *mut ());
+        menu::bar();
+        let chosen = run::<DeskRows>();
+        let number = end_records();
+        (menu::action(menus, chosen), number)
+    }
 }
 
 /// How a look draws a list. Rows are counted from 0, the top one.
@@ -247,6 +282,88 @@ static SHOW: Shared<Cell<*mut ()>> = Shared(Cell::new(core::ptr::null_mut()));
 static COUNT: Byte = byte();
 static NOW: Byte = byte();
 
+// A list of `Records` (`browse_records`): the numbers of the records at the top and the bottom row, `u32::MAX` before
+// the first one, as a list of a database stands before its first step; and how many there are.
+static TOP_N: Shared<Cell<u32>> = Shared(Cell::new(u32::MAX));
+static BOTTOM_N: Shared<Cell<u32>> = Shared(Cell::new(u32::MAX));
+static LEN: Shared<Cell<u32>> = Shared(Cell::new(0));
+/// Set by `browse_records` only, while its list runs: a program that never calls it has the database's way alone.
+static GO: Shared<Cell<Option<fn(bool, bool) -> bool>>> = Shared(Cell::new(None));
+
+/// One step of a list of `Records`, as `Untyped::go` is for a database's: the bottom or the top row's place moves on or
+/// back. `false`: there is none, and it stays.
+fn records_go(bottom: bool, forward: bool) -> bool {
+    let place = if bottom { &BOTTOM_N } else { &TOP_N };
+    let n = place.get();
+    let next = if forward {
+        n.wrapping_add(1)
+    } else if n == 0 || n == u32::MAX {
+        return false;
+    } else {
+        n - 1
+    };
+    if next >= LEN.get() {
+        return false;
+    }
+    place.set(next);
+    true
+}
+
+/// [`step`] for a list of `Records`: the same, with numbers instead of a database's list. Apart, so that the database's
+/// way stays as it was in programs without `Records` (with it inside `step`, `step` was 11 bytes longer there).
+#[inline(never)]
+fn records_step<L: Look>(go: fn(bool, bool) -> bool, bottom: bool, forward: bool, draw: bool) -> bool {
+    let found = go(bottom, forward);
+    if found && draw {
+        NEW.set(Some(Id::of_number(if bottom { BOTTOM_N.get() } else { TOP_N.get() })));
+        L::clear_row();
+        if let Some(draw) = DRAW.get() {
+            // SAFETY: `begin_records` got both from `browse_records`, which is still running.
+            unsafe { draw(SHOW.get()) };
+        }
+    }
+    found
+}
+
+/// What `browse_records` hands to [`draw_record`]: the records, and the program's function for a row.
+pub(crate) struct Shown<'a, T: Copy, S> {
+    pub(crate) records: &'a Records<T>,
+    pub(crate) show: S,
+}
+
+/// Reads the record of the last step and lets the program write it into the row.
+///
+/// SAFETY: `shown` points to a `Shown<T, S>`, and `browse_records` hasn't ended yet.
+pub(crate) unsafe fn draw_record<T: Copy, S: FnMut(&T, &mut Row), L: Look>(shown: *mut ()) {
+    let shown = unsafe { &mut *(shown as *mut Shown<T, S>) };
+    if let Some(value) = NEW.get().and_then(|id| shown.records.get(id.as_number())) {
+        (shown.show)(&value, &mut Row(L::write));
+    }
+}
+
+/// A list of `len` records begins.
+#[inline(never)]
+pub(crate) fn begin_records(len: u32, draw: unsafe fn(*mut ()), show: *mut ()) {
+    TOP_N.set(u32::MAX);
+    BOTTOM_N.set(u32::MAX);
+    LEN.set(len);
+    GO.set(Some(records_go));
+    for id in IDS.iter() {
+        id.set(None);
+    }
+    ERROR.set(None);
+    DRAW.set(Some(draw));
+    SHOW.set(show);
+    COUNT.set(0);
+    NOW.set(0);
+}
+
+/// The list of `Records` has ended: the record in the dark row, and the database's way again for the next list.
+pub(crate) fn end_records() -> Option<u32> {
+    GO.set(None);
+    chosen_id().map(Id::as_number)
+}
+
 /// The desk's list begins, and its menu bar. In this order: the arguments are used up before `bar`, so they need no
 /// saving (Rust 1.100: 67 instructions fewer).
 #[inline(never)]
@@ -282,6 +399,9 @@ fn chosen_id() -> Option<Id<()>> {
 fn step<L: Look>(bottom: bool, forward: bool, draw: bool) -> bool {
     if ERROR.get().is_some() {
         return false;
+    }
+    if let Some(go) = GO.get() {
+        return records_step::<L>(go, bottom, forward, draw);
     }
     let place = if bottom { &AT_BOTTOM } else { &AT_TOP };
     // SAFETY: only `start`, `more` and this function use the two places, one after the other, and none keeps a reference.
@@ -354,6 +474,7 @@ fn more<L: Look>() -> Option<bool> {
     } else {
         if count == 0 {
             AT_TOP.set(AT_BOTTOM.get());
+            TOP_N.set(BOTTOM_N.get());
         }
         COUNT.set(count.wrapping_add(1));
     }

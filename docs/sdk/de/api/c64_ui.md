@@ -1,5 +1,5 @@
 <!-- c64_ui: deutsch -->
-<!-- entry: c64_ui en:6da514b4bbd2af50 -->
+<!-- entry: c64_ui en:90eec1b927a70184 -->
 Zwei Oberflächen für Geschäftsprogramme: ein **Schreibtisch** mit Fenstern, aus Punkten gezeichnet, und ein
 **Terminal** mit Panels aus Text, wie auf den großen Rechnern. Beide haben Menüs, Formulare und Listen.
 
@@ -129,6 +129,7 @@ Ein Programm verwendet jeweils eine der beiden. Die Menüs ([`Menu`], [`Entry`])
 | oder zum Terminal, in seinen Farben | [`Terminal::open`], [`Theme`] |
 | das Terminal mit 80 Spalten | [`Terminal::open_wide`], [`Terminal::columns`] |
 | ein Programm, das auf beiden Oberflächen läuft | [`Screen`] |
+| eine Liste von Tausenden Zeilen aus einer REU oder einem GeoRAM | [`Desk::browse_records`], [`Terminal::browse_records`] |
 | in einer REU oder einem GeoRAM aufbewahren, was Kästen verdecken, und zwischen dort aufbewahrten ganzen Bildschirmen wechseln | [`Desk::use_expansion`], [`Desk::keep`], [`Desk::show`] |
 | Panels, Hinweise, Meldungen im Terminal | [`Terminal::window`], [`Terminal::text`], [`Terminal::note`], [`Terminal::say`] |
 | ein Fenster mit Textzeilen | [`Desk::window`], [`Desk::text`] |
@@ -256,6 +257,31 @@ fn stock(desk: &mut ui::Desk, shop: &mut Database) -> Result<(), data::Error> {
     }
 }
 ```
+
+<!-- entry: c64_ui::Desk::browse_records en:64db443a02a11ced -->
+Eine Liste von [`Records`] aus einer REU oder einem GeoRAM, so wie [`browse`](Desk::browse) die einer Datenbank zeigt:
+im Fenster, mit den Menüs, bis jemand einen Eintrag wählt. Gibt zurück, was zu dem Eintrag gehört, und die Nummer des
+Datensatzes in der dunklen Zeile (`None`: Die Liste ist leer).
+
+```ignore
+#[derive(Clone, Copy)]
+struct Score {
+    name: [u8; 8],
+    points: u32,
+}
+
+const MENUS: &[ui::Menu<()>] = &[ui::Menu::new("Scores", &[ui::Entry::new("End", Key::F(7), ())])];
+
+fn scores(desk: &mut ui::Desk, scores: &expansion::Records<Score>) {
+    desk.browse_records("High scores", scores, MENUS, |score, row| {
+        row.text(0, core::str::from_utf8(&score.name).unwrap_or("?"));
+        row.value(200, &score.points);
+    });
+}
+```
+
+Die Liste darf lang sein: Tausende Zeilen kosten den Speicher des C64 nichts, und jede neue Zeile ist eine Kopie aus der
+Erweiterung, kein Lesen von einer Diskette. Cursortasten, Klicks und Menüs funktionieren wie bei [`browse`](Desk::browse).
 
 <!-- entry: c64_ui::Desk::choose en:8b7339b5e56a6a30 -->
 Wartet, bis jemand etwas aus den Menüs wählt, und gibt zurück, was dazugehört.
@@ -661,6 +687,18 @@ fn items(ui: &mut impl ui::Screen, shop: &mut Database) -> Result<(), data::Erro
 }
 ```
 
+<!-- entry: c64_ui::Screen::browse_records en:b35563f58031b0b8 -->
+Eine Liste von [`Records`](c64_expansion::Records) aus einer Erweiterung, mit Menüs: [`Desk::browse_records`],
+[`Terminal::browse_records`].
+
+```ignore
+fn numbers(ui: &mut impl ui::Screen, numbers: &expansion::Records<u16>) -> Option<u32> {
+    const MENUS: &[ui::Menu<()>] = &[ui::Menu::new("Numbers", &[ui::Entry::new("End", Key::F(7), ())])];
+    let (_, chosen) = ui.browse_records("Numbers", numbers, MENUS, |n, row| row.value(0, n));
+    chosen
+}
+```
+
 <!-- entry: c64_ui::Screen::choose en:7ab01798a7e666da -->
 Die Menüs, bis jemand einen Eintrag wählt: [`Desk::choose`], [`Terminal::choose`].
 
@@ -854,6 +892,29 @@ fn stock(terminal: &mut ui::Terminal, shop: &mut Database) -> Result<(), data::E
 
 `Err`: Die Datenbank hatte beim Lesen ein Problem; die Liste hört sofort auf und gibt es zurück. Bricht ab, wenn eine
 Aktion der Menüs mehr als etwa 250 Bytes hat; nehmen Sie eine Zahl oder ein `enum`.
+
+<!-- entry: c64_ui::Terminal::browse_records en:e5765583c51b63d6 -->
+Eine Liste von [`Records`](c64_expansion::Records) aus einer REU oder einem GeoRAM, so wie [`browse`](Terminal::browse)
+die einer Datenbank zeigt: im Panel, mit den Menüs und den Befehlen `UP`, `DOWN`, `TOP` und `BOTTOM`, bis jemand einen
+Eintrag wählt. Gibt zurück, was zu dem Eintrag gehört, und die Nummer des Datensatzes in der umgekehrten Zeile (`None`:
+Die Liste ist leer).
+
+```ignore
+#[derive(Clone, Copy)]
+struct Score {
+    name: [u8; 8],
+    points: u32,
+}
+
+const MENUS: &[ui::Menu<()>] = &[ui::Menu::new("Scores", &[ui::Entry::new("End", Key::F(7), ())])];
+
+fn scores(terminal: &mut ui::Terminal, scores: &expansion::Records<Score>) {
+    terminal.browse_records("High scores", scores, MENUS, |score, row| {
+        row.text(0, core::str::from_utf8(&score.name).unwrap_or("?"));
+        row.value(200, &score.points);
+    });
+}
+```
 
 <!-- entry: c64_ui::Terminal::choose en:e44159133598051d -->
 Wartet, bis jemand etwas aus den Menüs wählt, und gibt zurück, was dazugehört.

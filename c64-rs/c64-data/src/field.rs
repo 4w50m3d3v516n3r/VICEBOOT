@@ -852,6 +852,19 @@ impl<T> Id<T> {
     pub fn cast<U>(self) -> Id<U> {
         Id { page: self.page, number: self.number, of: PhantomData }
     }
+
+    /// A number of up to 24 bits in the shape of an `Id`: for lists that aren't in a database (`c64-ui`'s lists of
+    /// `expansion::Records`).
+    #[doc(hidden)]
+    pub fn of_number(n: u32) -> Self {
+        Id { page: (n >> 8) as u16, number: n as u8, of: PhantomData }
+    }
+
+    /// The number of [`of_number`](Id::of_number).
+    #[doc(hidden)]
+    pub fn as_number(self) -> u32 {
+        (self.page as u32) << 8 | self.number as u32
+    }
 }
 
 // By hand: `derive` would ask for a `T` that can be copied.

@@ -1001,6 +1001,14 @@ real C64 yet.
   RAM, two transfers) 6,500–7,700, mostly the two starts. A GeoRAM: 166,000 and 40,000. Few large transfers beat many
   small ones: the desk keeps whole rows of cells of a box (at most 25 transfers), not its lines (up to 200).
   *Measured* (`ui_reu_*`, `ui_georam_*`, U1).
+- **Put the opt-in path into a function of its own, at the top**: `if let Some(go) = GO.get() { return
+  records_step(..) }` before the database's code left `browse::step` as it was in programs without `Records`;
+  folding the same branch into the middle of `step` (`let found = if let Some(go) = .. else { .. }`) made it 11 bytes
+  longer, although `GO` was folded away. *Measured* (U1: shop, shop_terminal).
+- **Reading Rust values back from an expansion, soundly**: read into `MaybeUninit::<T>::zeroed()` (all its bytes
+  are then written, so a `&mut [u8]` over them is allowed), write from the value's address with `stash` (a `&[u8]`
+  over a value would include the unwritten padding), and only trust records this program wrote: `Records` starts
+  empty in each program. *Used* (U1, `expansion::Records`).
 - **Code that only an opt-in call reaches costs the others nothing**: the UIs copy through a function pointer that only
   `use_expansion` sets; fat LTO sees that no other store exists and folds it away. Programs without an expansion kept
   their sizes to the byte. *Measured* (U1: `terminal`, `terminal_wide`, `shop_terminal`).

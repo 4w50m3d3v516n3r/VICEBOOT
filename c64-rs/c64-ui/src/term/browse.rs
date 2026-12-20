@@ -167,4 +167,36 @@ impl Terminal {
         let chosen = browse::run::<Rows>();
         browse::finish(menus, chosen)
     }
+
+    /// A list of [`Records`](c64_expansion::Records) from an REU or a GeoRAM, as [`browse`](Terminal::browse) shows a
+    /// database's: in the panel, with the menus and the commands `UP`, `DOWN`, `TOP` and `BOTTOM`, until somebody
+    /// chooses an entry. Gives what belongs to the entry, and the number of the record in the reversed row (`None`:
+    /// the list is empty).
+    ///
+    /// ```ignore
+    /// #[derive(Clone, Copy)]
+    /// struct Score {
+    ///     name: [u8; 8],
+    ///     points: u32,
+    /// }
+    ///
+    /// const MENUS: &[ui::Menu<()>] = &[ui::Menu::new("Scores", &[ui::Entry::new("End", Key::F(7), ())])];
+    ///
+    /// fn scores(terminal: &mut ui::Terminal, scores: &expansion::Records<Score>) {
+    ///     terminal.browse_records("High scores", scores, MENUS, |score, row| {
+    ///         row.text(0, core::str::from_utf8(&score.name).unwrap_or("?"));
+    ///         row.value(200, &score.points);
+    ///     });
+    /// }
+    /// ```
+    pub fn browse_records<T: Copy, A: Copy, S: FnMut(&T, &mut Row)>(&mut self, title: &str, records: &c64_expansion::Records<T>, menus: &[Menu<A>], show: S) -> (A, Option<u32>) {
+        panel(title.as_bytes());
+        menu::use_menus(menus);
+        term_menu::begin();
+        let mut shown = browse::Shown { records, show };
+        browse::begin_records(records.len(), browse::draw_record::<T, S, Rows>, &raw mut shown as *mut ());
+        let chosen = browse::run::<Rows>();
+        let number = browse::end_records();
+        (menu::action(menus, chosen), number)
+    }
 }

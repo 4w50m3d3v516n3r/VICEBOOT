@@ -132,6 +132,18 @@ pub trait Screen {
     /// ```
     fn memory(&mut self) -> Option<&'static mut Memory<4>>;
 
+    /// A list of [`Records`](c64_expansion::Records) from an expansion, with menus: [`Desk::browse_records`],
+    /// [`Terminal::browse_records`].
+    ///
+    /// ```ignore
+    /// fn numbers(ui: &mut impl ui::Screen, numbers: &expansion::Records<u16>) -> Option<u32> {
+    ///     const MENUS: &[ui::Menu<()>] = &[ui::Menu::new("Numbers", &[ui::Entry::new("End", Key::F(7), ())])];
+    ///     let (_, chosen) = ui.browse_records("Numbers", numbers, MENUS, |n, row| row.value(0, n));
+    ///     chosen
+    /// }
+    /// ```
+    fn browse_records<T: Copy, A: Copy, S: FnMut(&T, &mut Row)>(&mut self, title: &str, records: &c64_expansion::Records<T>, menus: &[Menu<A>], show: S) -> (A, Option<u32>);
+
     /// What boxes cover, and `panels` whole screens, kept in an REU or a GeoRAM: [`Desk::use_expansion`],
     /// [`Terminal::use_expansion`].
     ///
@@ -205,6 +217,9 @@ impl Screen for Desk {
     fn use_expansion(&mut self, expansion: &mut Expansion, panels: u8) -> Result<(), c64_expansion::Error> {
         Desk::use_expansion(self, expansion, panels)
     }
+    fn browse_records<T: Copy, A: Copy, S: FnMut(&T, &mut Row)>(&mut self, title: &str, records: &c64_expansion::Records<T>, menus: &[Menu<A>], show: S) -> (A, Option<u32>) {
+        Desk::browse_records(self, title, records, menus, show)
+    }
     fn keep(&mut self, panel: u8) -> bool {
         Desk::keep(self, panel)
     }
@@ -250,6 +265,9 @@ impl Screen for Terminal {
     }
     fn use_expansion(&mut self, expansion: &mut Expansion, panels: u8) -> Result<(), c64_expansion::Error> {
         Terminal::use_expansion(self, expansion, panels)
+    }
+    fn browse_records<T: Copy, A: Copy, S: FnMut(&T, &mut Row)>(&mut self, title: &str, records: &c64_expansion::Records<T>, menus: &[Menu<A>], show: S) -> (A, Option<u32>) {
+        Terminal::browse_records(self, title, records, menus, show)
     }
     fn keep(&mut self, panel: u8) -> bool {
         Terminal::keep(self, panel)

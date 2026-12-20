@@ -18,6 +18,7 @@
 //! | get a part of it for your program, by name | [`Expansion::claim`], [`Region`] |
 //! | copy memory in and out | [`Region::stash`], [`Region::fetch`], [`Region::swap`] |
 //! | put Rust data there and get it back | [`Region::write`], [`Region::read`] |
+//! | keep many values of one type there, by number: rows of a list, a table | [`Records`] |
 //! | switch parts of the expansion into a window of the C64's memory | [`Banks`] |
 //! | use a GeoRAM's page directly | [`Region::window`] |
 //! | program the chips yourself | [`reu`], [`georam`] |
@@ -54,10 +55,12 @@ mod banks;
 mod catalog;
 mod find;
 pub mod georam;
+mod records;
 mod region;
 pub mod reu;
 
 pub use banks::Banks;
+pub use records::Records;
 pub use region::Region;
 
 use core::fmt;
