@@ -1296,7 +1296,7 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     R2a's GeoRAM error code (the swap used A's byte as scratch);
   - [ ] R2b+: a GeoRAM path for block starts without the swap (if byte files on a GeoRAM must be faster; R2c made
     them 12 % faster by swapping only the common part);
-  - [ ] R2d: the GeoRAM's own tests for what is still only tested with an REU (`ramdrive_errors_reu`), and sizes;
+  - [x] R2d: every RAM drive test on both kinds (`ramdrive_errors_georam`: the errors and `remove_drive` with a GeoRAM);
   - [x] R2c: channel 15 (the status in the 1541's words; `S`, `R`, `C`, `N`, `I`, `V`, `U`; CLOSE 15 closes all) and
     the directory (`LOAD"$",12`, `$:pattern`, OPEN `$` a page at a time); the work area as a common part
     (`$8800`–`$97FF`, 3,909 bytes, swapped by the resident part) and three overlays at `$9800`–`$9FFF` (LOAD/SAVE
