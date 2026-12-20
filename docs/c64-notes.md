@@ -1095,6 +1095,33 @@ real C64 yet.
 - **The directory of a 1541 shows an unfinished file with 0 blocks** and `*` before its type: the drive writes the block
   count into the entry only when it closes the file (`1541-rom-src/close.s`). The RAM drive does the same. *Tested*
   (`ramdrive_dir_*`).
+- **llvm-mos passes the first two byte arguments in A and X, also when a pointer comes between them**: for
+  `f(u8 device, *mut u8 buffer, u8 name, u8 most)`, `name` arrives in X and `most` in `__rc4`, while the pointer takes
+  `__rc2`/`__rc3`. The assembly read `name` from `__rc4` and `most` from `__rc5`, and `file::save` on the RAM drive
+  failed. Order such signatures as A, X, pointers, the rest, or read the compiler's choice from a call in the
+  disassembly. *Happened* (R2e, `c64_kernal_15`).
+- **`with_kernal_here` around a few KERNAL calls is big in Rust**: OPEN, CHKIN, CHRIN and CLRCHN through `raw` in one
+  closure came to 1,391 bytes (the function and its closure), the same as `File::begin` (1,388); the closure around one
+  assembly call still 312. Logic for an existing assembly routine that a wrapper already calls costs nothing but its
+  own bytes: the RAM drive's command channel as a jump from `c64_kernal_in`/`_out` grew programs with files by 130 to
+  200 bytes instead of 1,570. And a short Rust function full of `raw` calls is worth moving into such a routine:
+  `disk::answers` (LISTEN, SECOND, a wait, UNLSN) was 181 bytes in a `--small` build and more without; as 39 bytes of
+  assembly behind one wrapper, the disk programs got 340 bytes smaller. *Measured* (R2e, `llvm-nm -S --size-sort` of
+  `kernal_disk` and `shop_terminal`, their sizes before and after).
+- **A drive that hooks the KERNAL's vectors is invisible to code that uses the serial bus directly**: LISTEN, TALK,
+  SECOND and ACPTR aren't vectored. c64-kernal asked the bus for a drive's message and found no device 12. It now goes
+  through OPEN with secondary address 15 when the bus says nothing and OPEN points into RAM. *Happened* (R2e).
+- **A program can leave the KERNAL's vectors pointing into memory the next one overwrites**: the RAM drive's resident
+  part at `$CE00` under the next SDK program's stack. RESTOR's own code tells where its table of the ROM's routines is
+  (`LDX #<table`, `LDY #>table` at the address `$FF8A` jumps to; `$FD30` in 901227-03), and with HIRAM set in `$01`
+  under SEI the table can be read from any memory configuration. Every SDK program copies it at its start when a
+  vector points into its memory. *Tested* (`ramdrive_errors_*`, `vectors_released`).
+- **RESTOR writes into the RAM under the KERNAL, and doesn't stop interrupts**: its loop (`movos1`, shared with
+  VECTOR) does `lda (tmp2),y`, `sta (tmp2),y`, `sta cinv,y`, so the 32 bytes of its table land in the RAM at
+  `$FD30`-`$FD4F` as well, over whatever a program keeps there. It writes from `$0333` down to `$0314`, the IRQ
+  vector last, high byte before low byte: an interrupt between the two jumps to half an address. Copy the table
+  yourself under SEI when a program may live under the KERNAL (`c64_kernal_release` does). *Read* (c64-rom-src,
+  `kernal/init.s`, `restor` and `vector`).
 - **A linker overflow leaves no ELF**, even with `-Wl,--noinhibit-exec` (rustc drops the output when the linker
   fails): to see what is big, build a smaller program with one test and read its symbols (`llvm-nm -S --size-sort`).
   *Tried* (R1).

@@ -691,7 +691,7 @@ mod tests {
                 bad.extend(b);
             }
         }
-        assert_eq!((uses, bad), (9, Vec::new()));
+        assert_eq!((uses, bad), (10, Vec::new()));
         // Control.
         let (good, missing) = ("#[inline(never)]\nfn a() {\nwith_kernal_here(|| 1)\n}\n", "/// Text.\npub fn b() {\nwith_kernal_here(|| 1)\n}\n");
         assert_eq!(unsafe_switches(&format!("{good}{missing}")), (2, vec!["pub fn b() {".to_string()]));

@@ -350,6 +350,9 @@ pub fn breakpoint() {
 #[doc(hidden)]
 pub fn run(start: fn()) {
     assert!(mem::program_end() < mem::stack_top() - mem::stack_reserve(), "the program is too big: it reaches into the stack's room (1 KB below its top, or c64::main!'s stack_reserve)");
+    // A vector into this program's memory is left over from a program before it (a RAM drive at $CE00 under a program
+    // whose stack begins at $D000): the next KERNAL call would jump into this program's bytes.
+    kernal::vectors::release(mem::stack_top());
     start();
     mem::run_exit_hook();
     let own_screen = mem::VideoLayout::current().screen() != mem::VideoLayout::START.screen();

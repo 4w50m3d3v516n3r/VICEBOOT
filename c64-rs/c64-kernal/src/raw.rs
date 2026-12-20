@@ -194,6 +194,10 @@ pub unsafe fn ramtas() {
 /// [vectors](crate::vectors) at `$0314`–`$0333`, as after switching on. Whatever a fast
 /// loader or your own code had hooked in there is gone.
 ///
+/// It also writes its table into the RAM under the KERNAL, at `$FD30`–`$FD4F` (the same
+/// bytes as in the ROM): a program that keeps something there with `mem::under_kernal!`
+/// loses those 32 bytes.
+///
 /// ```ignore
 /// raw::restor();
 /// ```

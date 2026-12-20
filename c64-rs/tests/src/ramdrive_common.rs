@@ -736,3 +736,61 @@ pub fn listing() {
     check(get(2, 0, 1000).0 == 2 + 30 + 2 * 32);
     check(raw::close(2) == Ok(()));
 }
+
+// ---- the SDK's own file API on the drive, and the next program (R2e) ---------------------------------------------
+
+/// c64-kernal's files and disk functions on device 12: `File` goes through the KERNAL's OPEN and CHRIN, which the drive
+/// hooks; the drive's message and commands, which c64-kernal reads and sends over the serial bus for a real drive, go
+/// through the KERNAL too, as nothing on the bus answers for 12. Nothing is left in the KERNAL's table of files.
+pub fn kernal_api() {
+    use c64::kernal::disk::{self, Error};
+    use c64::kernal::file::{self, File};
+    let _d = installed();
+    disk::select(12);
+    check(disk::is_there(12));
+    let free = disk::free_blocks();
+    let mut b = [0u8; 300];
+    fill(&mut b, 1);
+    check(file::save("data", &b) == Ok(()));
+    check(file::save("data", &b) == Err(Error::FileExists));
+    check(disk::free_blocks().is_ok_and(|n| Ok(n + 2) == free));
+    b.fill(0);
+    check(file::load("data", &mut b) == Ok(300) && holds(&b, 1));
+    check(file::load("nope", &mut b) == Err(Error::NotFound));
+    let mut f = File::create("log").ok().expect("the file");
+    check(f.write(b"HELLO\r") == Ok(()) && f.close() == Ok(()));
+    check(disk::rename("log", "text") == Ok(()));
+    let mut f = File::open("text").ok().expect("the file");
+    check(f.read(&mut b) == Ok(6) && b[..6] == *b"HELLO\r" && f.close() == Ok(()));
+    check(disk::rename("data", "text") == Err(Error::FileExists));
+    check(disk::delete("text") == Ok(()) && disk::delete("text") == Err(Error::NotFound));
+    let mut m = [0u8; 40];
+    check(disk::command("n:fresh") == Ok(()) && disk::message(&mut m) == Ok("00, OK,00,00"));
+    check(disk::free_blocks() == free && file::load("data", &mut b) == Err(Error::NotFound));
+    // SAFETY: reading the KERNAL's count of open files.
+    check(unsafe { core::ptr::read_volatile(0x98 as *const u8) } == 0);
+}
+
+/// What the start of the next program does (`c64::main!`, `vectors::release`): the drive's vectors point into
+/// `$CE00`–`$CFFF`, which a program whose stack begins at `$D000` overwrites; such a program puts the ROM's routines
+/// back, and device 12 is gone. A program that keeps below `$CE00` leaves them.
+pub fn vectors_released() {
+    use c64::kernal::vectors::{self, Vector};
+    let _d = installed();
+    let hooked = [Vector::Open, Vector::Close, Vector::Chkin, Vector::Chkout, Vector::Clrchn, Vector::Chrin, Vector::Chrout,
+        Vector::Getin, Vector::Load, Vector::Save];
+    check(hooked.iter().all(|&v| vectors::get(v) >= 0xCE00 && vectors::get(v) != vectors::rom(v)));
+    // Commodore's KERNAL (901227-03): RESTOR's table at $FD30.
+    check(vectors::rom(Vector::Irq) == 0xEA31 && vectors::rom(Vector::Open) == 0xF34A && vectors::rom(Vector::Save) == 0xF5ED);
+    check(vectors::rom(Vector::Clall) == vectors::get(Vector::Clall));
+    check(!vectors::release(0xCE00));
+    // Not through RESTOR, which writes its table into the RAM under the KERNAL too ($FD30, where a program may keep
+    // its bytes).
+    c64::mem::ram_write(0xFD30, 0x5A);
+    c64::mem::ram_write(0xFD4F, 0xA5);
+    check(vectors::release(0xD000));
+    check(c64::mem::ram_read(0xFD30) == 0x5A && c64::mem::ram_read(0xFD4F) == 0xA5);
+    check(hooked.iter().all(|&v| vectors::get(v) == vectors::rom(v)));
+    check(load(b"X", 1, 0) == Err(raw::Error(5)));
+    check(!c64::kernal::disk::is_there(12));
+}

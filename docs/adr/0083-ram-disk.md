@@ -237,3 +237,29 @@ errors, PRINT# with and without a return, too long, OPEN's name), `ramdrive_cfil
 15), `ramdrive_dir_*` (the listing's bytes for 0, 1, 2 and 3 digits, a 16-character name, an unfinished file,
 patterns, `$` and `$0`, SA 1 to `$0401`, OPEN with its address, one at a time), `ramdrive_names_*` (names in both
 parts of the work area), `ramdrive_errors_reu`, `ramdrive_chans_*` (split off: the programs had grown too big).
+
+**Fifth step built** (2026-12-20, R2e's first part): the SDK's own file API on the drive, and the next program.
+*c64-kernal on device 12*: `File`, `file::save` and `load` go through the KERNAL's OPEN, CHKIN and CHRIN, which the
+drive hooks, but c64-kernal reads a drive's message and sends its commands over the serial bus itself (LISTEN, TALK:
+not vectored), and first asks the bus whether the drive is there (`answers`): for device 12, `NoDrive` at once. Now a
+device that doesn't answer on the bus while the OPEN vector points below `$E000` (into RAM: no KERNAL keeps its own
+routines there) gets its command channel through the KERNAL: OPEN of logical file 127 with secondary address 15 and
+the command as its name, CHKIN, CHRIN up to the RETURN, and the file taken out of the KERNAL's table again (one less in
+`$98`: OPEN put it at the end) without CLOSE, which would close every file of the drive. It is in the assembly that the
+bus path already calls (`c64_kernal_in` with `until` `$81` and `c64_kernal_out` with `second` `$0F` ask the bus
+themselves and go on to `c64_kernal_15` if nobody answers), 83 bytes; a Rust version cost 500 to 1,570. The bus probe
+(`answers`) moved into the same assembly (39 bytes instead of 181 and more in Rust), and the message's PETSCII is
+turned into ASCII by a simpler rule, so programs with files are now 130 to 350 bytes *smaller* than before
+(`kernal_disk` 37,800 to 37,450, `data_term_list` 45,957 to 45,829; `shop_terminal`, which has its shared code in
+subroutines, 26 bytes bigger). Not only for our drive: any drive in the KERNAL's routines works so.
+*The next program*: an SDK program whose stack begins at `$D000` overwrites the resident part, and the first KERNAL
+call (a `println!` through CHROUT) would jump into its bytes. `c64::main!` now gives every vector that points into
+`$0800` up to the program's stack top back to the ROM: if one does, all of them get the ROM's routines from the
+table RESTOR copies (found through RESTOR's own code, `$FD30` in Commodore's KERNAL), with the KERNAL ROM switched
+in and interrupts waiting (`vectors::release`, hidden: 65 bytes of assembly in every program, 287 cycles when nothing
+is to do; `vectors::rom`, public, reads the same table). Not RESTOR itself, which was shorter: it writes the table
+into the RAM under the KERNAL too, where a program may keep its bytes. A first version that compared and put back
+each vector needed 95 bytes, and two of the biggest examples no longer fit. The drive is then gone until installed again; the RAM disk stays. The first plan, unhooking at the start and
+hooking in again at the end, would need the drive's place to survive the program, which it doesn't. Tests:
+`ramdrive_kernal_*` (save, load, `File`, rename, delete, free blocks, a command, the message; the KERNAL's table empty
+afterwards), `ramdrive_errors_*` (`vectors_released`: none below `$CE00`, all ten at `$D000`, device 12 gone).

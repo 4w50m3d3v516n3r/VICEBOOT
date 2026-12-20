@@ -21,6 +21,11 @@
 //! look into the directory ([`free_blocks`], [`delete`]). Interrupts stop again and again
 //! meanwhile, as for files: see "Good to know" in [`file`](crate::file).
 //!
+//! A drive inside the C64 works the same way: a RAM drive that has hooked the KERNAL's
+//! routines, such as the one `c64::expansion::RamDisk::install_drive` makes. Nothing on the
+//! bus answers for its number, so the functions here talk to it through the KERNAL instead,
+//! as BASIC's `OPEN 15,12,15` does.
+//!
 //! ```ignore
 //! disk::select(9);
 //! disk::delete("old level")?;
@@ -45,6 +50,7 @@ use crate::{petscii, raw, read, with_kernal_here, write};
 unsafe extern "C" {
     fn c64_kernal_out(device: u8, second: u8, from: *const u8, count: u8);
     fn c64_kernal_in(device: u8, second: u8, to: *mut u8, most: u8, until: u8) -> u16;
+    fn c64_kernal_answers(device: u8) -> bool;
 }
 
 /// Why something with a file or a disk didn't work: the error of everything in
@@ -269,47 +275,32 @@ pub fn message(buffer: &mut [u8]) -> Result<&str, Error> {
     message_of(selected(), buffer)
 }
 
-/// Does this drive answer? (The KERNAL in.)
-///
-/// The KERNAL itself can't tell when there is more than one drive: all of them
-/// acknowledge what it sends with the line ATN, also to others. Then TKSA waits forever for a
-/// drive to talk that isn't there. But after "listen", with ATN released again, only the
-/// drive that was meant holds the DATA line low: it is ready for a byte. The others have let
-/// go of it after less than a millisecond.
+/// Does this drive answer on the serial bus? (`c64_kernal_answers` in `asm/serial.s` tells how it finds out.)
 #[doc(hidden)]
 #[inline(never)]
 pub fn answers(device: u8) -> bool {
-    with_kernal_here(|| {
-        write(0x90, 0);
-        raw::listen(device);
-        raw::second(0x6F);
-        for _ in 0..200 {
-            // More than 2 milliseconds.
-            read(0xDD00);
-        }
-        // CIA 2, port A, bit 7: DATA in.
-        let there = read(0x90) & 0x80 == 0 && read(0xDD00) & 0x80 == 0;
-        raw::unlsn();
-        there
-    })
+    // SAFETY: assembly that talks to the bus and changes only the KERNAL's status.
+    with_kernal_here(|| unsafe { c64_kernal_answers(device) })
 }
 
 #[doc(hidden)]
 #[inline(never)]
 pub fn message_of(device: u8, buffer: &mut [u8]) -> Result<&str, Error> {
-    if !answers(device) {
-        return Err(Error::NoDrive);
-    }
     let n = buffer.len().min(255);
-    let (n, status) = bytes_in(device, 0x6F, buffer.get_mut(..n).unwrap_or(&mut []), Until::Return);
+    // Nobody on the bus: maybe a drive in the KERNAL's routines (`c64_kernal_15` in `asm/serial.s`), else `NoDrive`.
+    let (n, status) = bytes_in(device, 0x6F, buffer.get_mut(..n).unwrap_or(&mut []), Until::Message);
     if status & 0x80 != 0 {
         return Err(Error::NoDrive);
     }
     for b in buffer.iter_mut().take(n as usize) {
-        // "00, OK,00,00": as small letters it would look odd.
-        *b = petscii::to_ascii(*b).unwrap_or(b'?').to_ascii_uppercase();
+        // A drive's letters are PETSCII's $41-$5A, which are ASCII's capitals ("00, OK,00,00": as small letters it
+        // would look odd); other drives send $C1-$DA or $61-$7A for them. Cheaper than `petscii::to_ascii` (by 90
+        // bytes), and the same for every message.
+        let c = *b & 0x7F;
+        let c = if (0x61..0x7B).contains(&c) { c - 0x20 } else { c };
+        *b = if (0x20..0x60).contains(&c) { c } else { b'?' };
     }
-    // SAFETY: `to_ascii` gives nothing but ASCII. (Checking it would cost 1 KB.)
+    // SAFETY: nothing but ASCII, $20 to $5F. (Checking it would cost 1 KB.)
     Ok(unsafe { core::str::from_utf8_unchecked(buffer.get(..n as usize).unwrap_or(&[])) })
 }
 
@@ -328,7 +319,9 @@ pub fn numbers(device: u8) -> Result<[u8; 3], Error> {
     // "62, FILE NOT FOUND,00,00": each part gets its number, also the text. (The text has digits only in "CBM DOS V2.6".)
     let (mut parts, mut part) = ([99, 0, 0, 0], 0);
     let mut number = 0u8;
-    for c in message_of(device, &mut buffer)?.bytes() {
+    // The bytes, not the `&str`: 12 bytes smaller.
+    let n = message_of(device, &mut buffer)?.len();
+    for &c in buffer.iter().take(n) {
         if c == b',' {
             part += 1;
             number = 0;
@@ -412,7 +405,10 @@ fn send(parts: &[&str]) -> Result<u8, Error> {
             }
         }
     }
-    send_bytes(device, command.get(..n).unwrap_or(&[]));
+    // `$0F`: channel 15 of the drive on the bus if it answers, else the command channel of a drive in the KERNAL's
+    // routines, as a RAM drive is (c64-expansion's `RamDisk::install_drive`, Commodore's RAMDOS), through OPEN
+    // (`c64_kernal_out` and `c64_kernal_15` in `asm/serial.s`; nothing while OPEN's vector points into the ROM).
+    bytes_out(device, 0x0F, command.get(..n).unwrap_or(&[]));
     status_of(device)
 }
 
@@ -429,6 +425,10 @@ pub enum Until {
     Full = 0,
     Return = 1,
     End = 2,
+    /// `Return`, from the drive on the bus if it answers ([`answers`]), else from a drive in the KERNAL's routines (a
+    /// RAM drive): through OPEN with secondary address 15, CHKIN and CHRIN, the file then taken out of the KERNAL's
+    /// table without CLOSE, which would close all of the drive's files. (`second` `0x0F` in [`bytes_out`] likewise.)
+    Message = 0x81,
 }
 
 /// Up to 256 bytes to a channel of the drive: `second` is `0x60` + its number. They can lie under the KERNAL.

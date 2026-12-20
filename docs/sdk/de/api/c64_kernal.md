@@ -543,7 +543,7 @@ nachdem, was [`is_pal`] sagt. Für CIA-Timer und SID-Töne, die auf beiden stimm
 let tone = sid::frequency(440, kernal::clock_hz()); // an A everywhere
 ```
 
-<!-- entry: c64_kernal::disk en:6d775a567ba123af -->
+<!-- entry: c64_kernal::disk en:b651d8908ec05e28 -->
 Das Diskettenlaufwerk: welches benutzt wird, was schiefging, Dateien löschen und
 umbenennen.
 
@@ -569,6 +569,11 @@ Jede davon spricht über den seriellen Bus mit dem Laufwerk, und das dauert, vor
 ein Blick ins Inhaltsverzeichnis ([`free_blocks`], [`delete`]). Interrupts setzen
 währenddessen immer wieder aus, wie bei Dateien: siehe "Gut zu wissen" in
 [`file`](crate::file).
+
+Ein Laufwerk im C64 selbst geht genauso: ein RAM-Laufwerk, das sich in die Routinen des
+KERNAL eingehängt hat, wie das, welches `c64::expansion::RamDisk::install_drive` macht. Am
+Bus antwortet niemand für seine Nummer, also sprechen die Funktionen hier stattdessen über
+den KERNAL mit ihm, so wie `OPEN 15,12,15` in BASIC.
 
 ```ignore
 disk::select(9);
@@ -1758,10 +1763,14 @@ let byte = raw::acptr();
 let last = raw::readst() & 0x40 != 0;
 ```
 
-<!-- entry: c64_kernal::raw::restor en:2d2a3b65c2d26d59 -->
+<!-- entry: c64_kernal::raw::restor en:2d209327735c64a7 -->
 RESTOR, `$FF8A`: schreibt die eigenen Adressen des KERNAL zurück in alle 16
 [Vektoren](crate::vectors) bei `$0314`–`$0333`, wie nach dem Einschalten. Was ein
 Schnelllader oder Ihr eigener Code dort eingehängt hatte, ist weg.
+
+Es schreibt seine Tabelle auch ins RAM unter dem KERNAL, bei `$FD30`–`$FD4F` (dieselben
+Bytes wie im ROM): Ein Programm, das dort mit `mem::under_kernal!` etwas aufbewahrt,
+verliert diese 32 Bytes.
 
 ```ignore
 raw::restor();
@@ -1991,7 +2000,7 @@ let before = raw::vector();
 println!("CHROUT goes to ${:04X}", before[9]);
 ```
 
-<!-- entry: c64_kernal::vectors en:765e964d77820fde -->
+<!-- entry: c64_kernal::vectors en:ec07d0a0d8bed9f4 -->
 Die Vektoren des KERNAL: Adressen im RAM, über die er seine eigenen Routinen aufruft,
 damit Programme ihre dazwischenschalten können.
 
@@ -2004,9 +2013,29 @@ Druckertreiber und BASIC-Erweiterungen in den C64 ein.
 Für Interrupts brauchen Sie das nicht: Das erledigt der Crate `c64-irq`, und er sichert
 die Register so, wie Rust es braucht.
 
+Ein Programm, das mit `c64::main!` gemacht ist, sieht sich vor allem anderen die Vektoren an:
+Einer, der in den Speicher zeigt, den das Programm gleich füllt (von `$0800` bis zur Spitze
+seines Stacks), ist von einem Programm davor übrig, etwa ein RAM-Laufwerk bei `$CE00` unter
+einem Programm, dessen Stack bei `$D000` beginnt. Dann bekommen alle die Routinen des ROM
+zurück ([`rom`] sagt, welche), damit der nächste Aufruf des KERNAL nicht in die Bytes des
+neuen Programms springt.
+
 ```ignore
 use c64::kernal::vectors::{self, Vector};
 println!("CHROUT goes to ${:04X}", vectors::get(Vector::Chrout));
+```
+
+<!-- entry: c64_kernal::vectors::rom en:cdf0e1b909b29559 -->
+Die Adresse der eigenen Routine des ROM für einen Vektor: was der Vektor beim Einschalten
+des C64 enthielt und was [`raw::restor`](crate::raw::restor) zurückschreibt. Sie wird aus
+dem ROM gelesen, aus der Tabelle, die RESTOR kopiert (bei `$FD30` im KERNAL von Commodore;
+ein anderer KERNAL hat sie vielleicht woanders, und der Code von RESTOR sagt, wo).
+
+```ignore
+use c64::kernal::vectors::{self, Vector};
+if vectors::get(Vector::Open) != vectors::rom(Vector::Open) {
+    println!("Something has hooked OPEN: a fast loader, a RAM drive, a printer driver?");
+}
 ```
 
 <!-- entry: c64_kernal::vectors::Vector en:1aba4abe33019c6e -->

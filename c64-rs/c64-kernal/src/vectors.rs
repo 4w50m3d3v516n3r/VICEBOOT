@@ -9,6 +9,12 @@
 //! For interrupts you don't need it: the crate `c64-irq` does that, and saves the registers
 //! as Rust needs it.
 //!
+//! A program made with `c64::main!` looks at the vectors before anything else: one that points
+//! into the memory the program is about to fill (from `$0800` up to its stack's top) is left
+//! over from a program before it, such as a RAM drive at `$CE00` under a program whose stack
+//! begins at `$D000`. Then all of them get the ROM's routines back ([`rom`] tells which), so
+//! that the next KERNAL call doesn't jump into the new program's bytes.
+//!
 //! ```ignore
 //! use c64::kernal::vectors::{self, Vector};
 //! println!("CHROUT goes to ${:04X}", vectors::get(Vector::Chrout));
@@ -120,4 +126,46 @@ pub fn get(v: Vector) -> u16 {
 /// ```
 pub unsafe fn set(v: Vector, address: u16) {
     without_irqs(|| crate::write16(v as u16, address));
+}
+
+/// The address of the ROM's own routine for a vector: what the vector held when the C64 was
+/// switched on, and what [`raw::restor`](crate::raw::restor) puts back. It is read from the
+/// ROM, from the table RESTOR copies (at `$FD30` in Commodore's KERNAL; another KERNAL may
+/// keep it elsewhere, and RESTOR's own code says where).
+///
+/// ```ignore
+/// use c64::kernal::vectors::{self, Vector};
+/// if vectors::get(Vector::Open) != vectors::rom(Vector::Open) {
+///     println!("Something has hooked OPEN: a fast loader, a RAM drive, a printer driver?");
+/// }
+/// ```
+#[inline(never)]
+pub fn rom(v: Vector) -> u16 {
+    crate::with_kernal_here(|| crate::read16(table() + (v as u16 - Vector::Irq as u16)))
+}
+
+/// RESTOR's table: RESTOR, where `$FF8A` jumps, begins with `LDX #<table` and `LDY #>table`
+/// (`init.s`).
+fn table() -> u16 {
+    let restor = crate::read16(0xFF8B);
+    if crate::read(restor) == 0xA2 && crate::read(restor + 2) == 0xA0 {
+        u16::from_le_bytes([crate::read(restor + 1), crate::read(restor + 3)])
+    } else {
+        0xFD30
+    }
+}
+
+/// For a program's start (`c64::main!`): if a vector points into `$0800` up to `to` (the start of a page), the
+/// memory the program is about to fill with its code, data and stack, all of them get the ROM's routines back
+/// ([`rom`]), with interrupts waiting. Such a vector is left over from a program before (a RAM drive at `$CE00`, an interrupt
+/// handler), and the next KERNAL call, the next interrupt would jump into the new program's bytes. Not through
+/// [`raw::restor`](crate::raw::restor), which writes into the RAM under the KERNAL too. Gives whether it did.
+/// Hand-written 6502 (`asm/vectors.s`): every program carries it.
+#[doc(hidden)]
+pub fn release(to: u16) -> bool {
+    unsafe extern "C" {
+        fn c64_kernal_release(top: u8) -> u8;
+    }
+    // SAFETY: assembly that writes only the vectors, with interrupts waiting.
+    unsafe { c64_kernal_release((to >> 8) as u8) != 0 }
 }

@@ -1146,7 +1146,7 @@ if ram.free_blocks() < 32 {
 }
 ```
 
-<!-- entry: c64_expansion::ramdisk::RamDisk::install_drive en:3d574289fd6473a8 -->
+<!-- entry: c64_expansion::ramdisk::RamDisk::install_drive en:ba40b77577a92800 -->
 Macht die RAM-Disk zu einem Laufwerk des KERNAL mit der Nummer `device`: `LOAD"GAME",12` und `SAVE"GAME",12` laden und
 speichern dann aus BASIC auf ihr, `OPEN`, `PRINT#` und `GET#` schreiben und lesen ihre Dateien, und ebenso jedes
 Programm, das für seine Dateien den KERNAL benutzt.
@@ -1188,6 +1188,12 @@ schließt, schließt alle Dateien des Laufwerks. `LOAD"$",12` lädt das Inhaltsv
 (`$:A*` nur die Dateien, die passen), und `OPEN 1,12,0,"$"` liest es, ein Verzeichnis zur Zeit (auf jeder
 Sekundäradresse: eine 1541 gibt auf den anderen ihre rohen Blöcke des Verzeichnisses). CLALL (und CLR und RUN von BASIC)
 lässt die Dateien des Laufwerks offen: Schließen Sie sie mit CLOSE, oder öffnen Sie ihre Sekundäradresse noch einmal.
+Die eigenen [`file`](c64_kernal::file) und [`disk`](c64_kernal::disk) des SDK gehen auch mit ihm, nach
+`disk::select(12)`.
+
+Ein Programm, das danach startet und `$CE00`–`$CFFF` nicht frei lässt (sein Stack beginnt bei `$D000`, wie ohne
+`stack_top`), nimmt das Laufwerk bei seinem Start weg, denn `c64::main!` gibt die Vektoren des KERNAL dem ROM zurück:
+Installieren Sie es dann noch einmal. Die RAM-Disk und ihre Dateien bleiben.
 
 Ein LOAD von 8.000 Bytes dauert mit einer REU 64.700 Takte (eine fünfzehntel Sekunde) und mit einer GeoRAM 512.400,
 das meiste davon für das Hinein- und Hinaustauschen des Codes des Laufwerks; ein SAVE 117.800 und 623.000. Ein Byte durch

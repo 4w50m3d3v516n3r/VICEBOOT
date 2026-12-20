@@ -82,7 +82,12 @@ impl RamDisk {
     /// the drive's files. `LOAD"$",12` loads the directory as a 1541 lists it (`$:A*` only the files that fit), and
     /// `OPEN 1,12,0,"$"` reads it, one listing at a time (on every secondary address: a 1541 gives its raw directory
     /// blocks on the others). CLALL (and BASIC's CLR and RUN) leaves the drive's files open: CLOSE them, or open their
-    /// secondary address again.
+    /// secondary address again. The SDK's own [`file`](c64_kernal::file) and [`disk`](c64_kernal::disk) work with it
+    /// too, after `disk::select(12)`.
+    ///
+    /// A program started afterwards that doesn't keep `$CE00`–`$CFFF` free (its stack begins at `$D000`, as without
+    /// `stack_top`) takes the drive away at its start, as `c64::main!` gives the KERNAL's vectors back to the ROM:
+    /// install it again then. The RAM disk and its files stay.
     ///
     /// A LOAD of 8,000 bytes takes 64,700 cycles with an REU (a fifteenth of a second) and 512,400 with a GeoRAM,
     /// most of which is swapping the drive's code in and out; a SAVE 117,800 and 623,000. A byte through CHROUT and
