@@ -1,6 +1,6 @@
 [package]
 name = "c64-ui"
-description = "A desktop for the Commodore 64: windows, menus, forms and lists for business programs"
+description = "Business programs on the Commodore 64: a desktop of windows or a terminal of text panels, with menus, forms and lists"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

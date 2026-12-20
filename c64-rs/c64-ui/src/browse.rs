@@ -1,6 +1,7 @@
-//! Lists of records in the window: [`Desk::browse`].
+//! Lists of records in the window: [`Desk::browse`], and in the terminal's panel: [`Terminal::browse`](crate::Terminal::browse).
 //!
-//! The picture itself keeps the rows. In memory there are only their `Id`s and two places in the list, at the top row and at
+//! How a list is drawn is a [`Look`]; the rest exists once for both, and in a program only for the look it uses. The
+//! screen itself keeps the rows. In memory there are only their `Id`s and two places in the list, at the top row and at
 //! the bottom one: so going further reads one new record, and the rows that are there already move.
 
 use core::cell::Cell;
@@ -10,13 +11,15 @@ use c64_data::{Database, Error, Field as Value, Id, List, Table, Untyped};
 use crate::Desk;
 use crate::desk::{LEFT, TITLE, TOP, WIDE};
 use crate::input::{self, Input, code};
+use crate::menu::action;
 use crate::line::{self, Byte, LONGEST, Shared, byte};
 use crate::menu::{self, Menu};
 use crate::paint::{self, HEIGHT, TURNED};
 
 /// The rows of the window: 14 of 11 lines, as for [`Desk::text`].
-const ROWS: u8 = 14;
 const ROW: u8 = 11;
+/// The most rows of any look: the terminal's.
+const MOST_ROWS: usize = 18;
 const FIRST: u8 = TOP + TITLE;
 /// Text in a row may reach this many dots.
 const DOTS: u16 = (WIDE - 2) as u16 * 8;
@@ -33,7 +36,7 @@ const DOTS: u16 = (WIDE - 2) as u16 * 8;
 ///     row.value(200, &item.price);
 /// }
 /// ```
-pub struct Row(());
+pub struct Row(fn(u16, &[u8]));
 
 impl Row {
     /// Text, `x` dots from the left of the row (0 to 279). What doesn't fit is left out: a letter that would go beyond
@@ -47,7 +50,7 @@ impl Row {
     /// }
     /// ```
     pub fn text(&mut self, x: u16, text: &str) {
-        paint::text(x.saturating_add(4), DOTS, text.as_bytes());
+        (self.0)(x, text.as_bytes());
     }
 
     /// A value, as a form shows it: a number, an amount of money, a day. It is written with the type's
@@ -134,8 +137,8 @@ impl Desk {
         self.window(title);
         menu::use_menus(menus);
         // The only part for each table: the rest exists once, and keeps what it needs at fixed places.
-        start(list.untyped(), draw::<T, S>, &raw mut show as *mut ());
-        let chosen = run();
+        start(list.untyped(), draw::<T, S, DeskRows>, &raw mut show as *mut ());
+        let chosen = run::<DeskRows>();
         if let Some(e) = ERROR.get() {
             return Err(e);
         }
@@ -143,18 +146,89 @@ impl Desk {
     }
 }
 
+/// How a look draws a list. Rows are counted from 0, the top one.
+pub(crate) trait Look {
+    /// How many rows the list has.
+    const ROWS: u8;
+    /// Empties the row that a record is written into.
+    fn clear_row();
+    /// That row onto the screen, as row `row`; `dark`: it is the chosen one.
+    fn put(row: u8, dark: bool);
+    /// A row becomes dark, or light again.
+    fn turn(row: u8);
+    /// The rows 1 to `rows - 1` move up by one.
+    fn scroll_up(rows: u8);
+    /// The rows 0 to `rows - 1` move down by one.
+    fn scroll_down(rows: u8);
+    /// The row at this place of a click.
+    fn row_at(column: u8, y: u8) -> Option<u8>;
+    /// What the menus make of it: `Some` is an entry.
+    fn menu_input(input: Input) -> Option<(u8, u8)>;
+    /// Text into the row of [`clear_row`](Look::clear_row), `x` dots from its left: [`Row::text`].
+    fn write(x: u16, text: &[u8]);
+}
+
+/// The desk's window.
+pub(crate) struct DeskRows;
+
+impl Look for DeskRows {
+    const ROWS: u8 = 14;
+
+    fn clear_row() {
+        paint::clear();
+    }
+
+    #[inline(never)]
+    fn put(row: u8, dark: bool) {
+        paint::show(LEFT + 1, y_of(row), WIDE - 2, 1, ROW - HEIGHT - 1, if dark { TURNED } else { 0 });
+    }
+
+    #[inline(never)]
+    fn turn(row: u8) {
+        paint::copy_lines(LEFT + 1, WIDE - 2, y_of(row), y_of(row), ROW, TURNED);
+    }
+
+    fn scroll_up(rows: u8) {
+        paint::copy_lines(LEFT + 1, WIDE - 2, y_of(1), y_of(0), (rows - 1) * ROW, 0);
+    }
+
+    fn scroll_down(rows: u8) {
+        paint::copy_lines(LEFT + 1, WIDE - 2, y_of(0), y_of(1), rows.wrapping_mul(ROW), 0);
+    }
+
+    fn row_at(column: u8, y: u8) -> Option<u8> {
+        (y >= FIRST && column > LEFT && column < LEFT + WIDE - 1).then(|| y.wrapping_sub(FIRST) / ROW)
+    }
+
+    fn menu_input(input: Input) -> Option<(u8, u8)> {
+        menu::menu_input(input, false)
+    }
+
+    fn write(x: u16, text: &[u8]) {
+        paint::text(x.saturating_add(4), DOTS, text);
+    }
+}
+
+/// What `browse` gives at its end.
+pub(crate) fn finish<T, A: Copy>(menus: &[Menu<A>], chosen: (u8, u8)) -> Result<(A, Option<Id<T>>), Error> {
+    if let Some(e) = ERROR.get() {
+        return Err(e);
+    }
+    Ok((action(menus, chosen), chosen_id().map(Id::cast::<T>)))
+}
+
 /// Loads the record of the last step and lets the program write it into the row.
 ///
 /// SAFETY: `show` points to an `S`, and `browse` hasn't ended yet.
-unsafe fn draw<T: Table, S: FnMut(&T, &mut Row)>(show: *mut ()) {
-    unsafe { (*(show as *mut S))(&T::load(), &mut Row(())) }
+pub(crate) unsafe fn draw<T: Table, S: FnMut(&T, &mut Row), L: Look>(show: *mut ()) {
+    unsafe { (*(show as *mut S))(&T::load(), &mut Row(L::write)) }
 }
 
 // The list that is shown. There is only one at a time, and the 6502 reaches fixed places with short instructions.
 static AT_TOP: Shared<Cell<Option<Untyped>>> = Shared(Cell::new(None));
 static AT_BOTTOM: Shared<Cell<Option<Untyped>>> = Shared(Cell::new(None));
 /// The `Id`s of the rows.
-static IDS: Shared<[Cell<Option<Id<()>>>; ROWS as usize]> = Shared([const { Cell::new(None) }; ROWS as usize]);
+static IDS: Shared<[Cell<Option<Id<()>>>; MOST_ROWS]> = Shared([const { Cell::new(None) }; MOST_ROWS]);
 /// Of the record that was drawn last.
 static NEW: Shared<Cell<Option<Id<()>>>> = Shared(Cell::new(None));
 /// After an error, nothing happens any more: `run` ends, and `browse` gives it.
@@ -165,9 +239,17 @@ static SHOW: Shared<Cell<*mut ()>> = Shared(Cell::new(core::ptr::null_mut()));
 static COUNT: Byte = byte();
 static NOW: Byte = byte();
 
+/// The desk's list begins, and its menu bar. In this order: the arguments are used up before `bar`, so they need no
+/// saving (Rust 1.100: 67 instructions fewer).
 #[inline(never)]
 fn start(list: Untyped, draw: unsafe fn(*mut ()), show: *mut ()) {
+    begin(list, draw, show);
     menu::bar();
+}
+
+/// A list begins.
+#[inline(never)]
+pub(crate) fn begin(list: Untyped, draw: unsafe fn(*mut ()), show: *mut ()) {
     AT_TOP.set(Some(list));
     AT_BOTTOM.set(Some(list));
     for id in IDS.iter() {
@@ -189,7 +271,7 @@ fn chosen_id() -> Option<Id<()>> {
 /// Moves the bottom or the top one record on or back. `draw`: the record goes into the strip, its `Id` is kept for `keep`.
 /// `false`: there is none, and it stays where it was.
 #[inline(never)]
-fn step(bottom: bool, forward: bool, draw: bool) -> bool {
+fn step<L: Look>(bottom: bool, forward: bool, draw: bool) -> bool {
     if ERROR.get().is_some() {
         return false;
     }
@@ -205,7 +287,7 @@ fn step(bottom: bool, forward: bool, draw: bool) -> bool {
     ERROR.set(error);
     if found && draw {
         NEW.set(Some(Id::last()));
-        paint::clear();
+        L::clear_row();
         if let Some(draw) = DRAW.get() {
             // SAFETY: `start` got both from `browse`, which is still running.
             unsafe { draw(SHOW.get()) };
@@ -214,21 +296,24 @@ fn step(bottom: bool, forward: bool, draw: bool) -> bool {
     found
 }
 
-/// The `Id`s move one row up or down.
-fn shift(up: bool) {
-    // SAFETY: `Cell` has the layout of what is in it, and nobody else uses the `Id`s meanwhile.
-    let ids = unsafe { &mut *(IDS.as_ptr() as *mut [Option<Id<()>>; ROWS as usize]) };
-    // By one place, with a copy: `rotate_left`/`right` bring `core`'s rotation for any distance
-    // (230 bytes with Rust 1.100).
-    let last = ROWS as usize - 1;
-    if up {
-        let first = ids[0];
-        ids.copy_within(1.., 0);
-        ids[last] = first;
-    } else {
-        let end = ids[last];
-        ids.copy_within(..last, 1);
-        ids[0] = end;
+/// The `Id`s of the first `rows` rows (2 to 18) move one row up or down; the one that falls out comes in at the other end.
+fn shift(up: bool, rows: u8) {
+    // By one place, with a copy: `rotate_left`/`right` bring `core`'s rotation for any distance (230 bytes with
+    // Rust 1.100), a loop over the cells 310 bytes, and indexing that could panic Rust's formatting.
+    let ids = IDS.as_ptr() as *mut Option<Id<()>>;
+    let last = (rows as usize).clamp(1, MOST_ROWS) - 1;
+    // SAFETY: `Cell` has the layout of what is in it, the first `last + 1` of them exist, and nobody else uses the `Id`s
+    // meanwhile.
+    unsafe {
+        if up {
+            let first = *ids;
+            core::ptr::copy(ids.add(1), ids, last);
+            *ids.add(last) = first;
+        } else {
+            let end = *ids.add(last);
+            core::ptr::copy(ids, ids.add(1), last);
+            *ids = end;
+        }
     }
 }
 
@@ -244,32 +329,20 @@ fn y_of(row: u8) -> u8 {
     FIRST.wrapping_add(row.wrapping_mul(ROW))
 }
 
-/// The strip into a row.
-#[inline(never)]
-fn put(row: u8, dark: bool) {
-    paint::show(LEFT + 1, y_of(row), WIDE - 2, 1, ROW - HEIGHT - 1, if dark { TURNED } else { 0 });
-}
-
-/// A row becomes dark, or light again.
-#[inline(never)]
-fn turn(row: u8) {
-    paint::copy_lines(LEFT + 1, WIDE - 2, y_of(row), y_of(row), ROW, TURNED);
-}
-
 /// One more record at the bottom: into an empty row, or all rows move up. `None`: there is none. `Some(true)`: the rows have
 /// moved.
 #[inline(never)]
-fn more() -> Option<bool> {
-    if !step(true, true, true) {
+fn more<L: Look>() -> Option<bool> {
+    if !step::<L>(true, true, true) {
         return None;
     }
-    // Counts and rows are at most 14, so they need no checks for overflow: each would cost 20 bytes.
+    // Counts and rows are at most 18, so they need no checks for overflow: each would cost 20 bytes.
     let count = COUNT.get();
-    let full = count == ROWS;
+    let full = count == L::ROWS;
     if full {
-        step(false, true, false);
-        paint::copy_lines(LEFT + 1, WIDE - 2, y_of(1), y_of(0), (ROWS - 1) * ROW, 0);
-        shift(true);
+        step::<L>(false, true, false);
+        L::scroll_up(L::ROWS);
+        shift(true, L::ROWS);
     } else {
         if count == 0 {
             AT_TOP.set(AT_BOTTOM.get());
@@ -278,84 +351,93 @@ fn more() -> Option<bool> {
     }
     let last = COUNT.get().wrapping_sub(1);
     keep(last);
-    put(last, false);
+    L::put(last, false);
     Some(full)
 }
 
 /// The dark row goes to another one.
 #[inline(never)]
-fn go(row: u8) {
-    turn(NOW.get());
+fn go<L: Look>(row: u8) {
+    L::turn(NOW.get());
     NOW.set(row);
-    turn(row);
+    L::turn(row);
 }
 
-fn down() {
+/// The dark row one further down. `false`: it is at the end of the list.
+pub(crate) fn down<L: Look>() -> bool {
     let (now, count) = (NOW.get(), COUNT.get());
     let next = now.wrapping_add(1);
     if next < count {
-        return go(next);
+        go::<L>(next);
+        return true;
     }
-    if let Some(moved) = more() {
-        if count == 0 {
-            turn(0);
-        } else {
-            // The dark row has moved up with the others.
-            NOW.set(now.wrapping_sub(moved as u8));
-            go(COUNT.get().wrapping_sub(1));
-        }
+    let Some(moved) = more::<L>() else { return false };
+    if count == 0 {
+        L::turn(0);
+    } else {
+        // The dark row has moved up with the others.
+        NOW.set(now.wrapping_sub(moved as u8));
+        go::<L>(COUNT.get().wrapping_sub(1));
     }
+    true
 }
 
-fn up() {
+/// The dark row one further up. `false`: it is at the beginning of the list.
+pub(crate) fn up<L: Look>() -> bool {
     let (now, count) = (NOW.get(), COUNT.get());
     if now != 0 {
-        return go(now.wrapping_sub(1));
+        go::<L>(now.wrapping_sub(1));
+        return true;
     }
-    if count == 0 || !step(false, false, true) {
-        return;
+    if count == 0 || !step::<L>(false, false, true) {
+        return false;
     }
     // All rows move down. If there is no room for the last one, it goes, and the bottom goes back with it.
-    let moving = count.min(ROWS - 1);
-    if count == ROWS {
-        step(true, false, false);
+    let moving = count.min(L::ROWS - 1);
+    if count == L::ROWS {
+        step::<L>(true, false, false);
     } else {
         COUNT.set(count.wrapping_add(1));
     }
-    paint::copy_lines(LEFT + 1, WIDE - 2, y_of(0), y_of(1), moving.wrapping_mul(ROW), 0);
-    shift(false);
+    L::scroll_down(moving);
+    shift(false, L::ROWS);
     keep(0);
     // The dark row is row 1 now: light again, and the new one dark.
-    turn(1);
-    put(0, true);
+    L::turn(1);
+    L::put(0, true);
+    true
 }
 
-/// Fills the window, and waits for a menu's entry. Gives it; the dark row stays in `NOW`.
+/// Fills the list's rows, and waits for a menu's entry. Gives it; the dark row stays in `NOW`.
 #[inline(never)]
-fn run() -> (u8, u8) {
+pub(crate) fn run<L: Look>() -> (u8, u8) {
     let mut end = false;
     while ERROR.get().is_none() {
         // Between two records, a key comes first.
-        if !end && COUNT.get() < ROWS && !input::waiting() {
-            match more() {
+        if !end && COUNT.get() < L::ROWS && !input::waiting() {
+            match more::<L>() {
                 None => end = true,
-                Some(_) if COUNT.get() == 1 => turn(0),
+                Some(_) if COUNT.get() == 1 => L::turn(0),
                 Some(_) => {}
             }
             continue;
         }
         let input = input::wait();
-        match input {
-            Input::Key(code::DOWN) => down(),
-            Input::Key(code::UP) => up(),
-            Input::Click(column, y) if y >= FIRST && column > LEFT && column < LEFT + WIDE - 1 => {
-                let row = y.wrapping_sub(FIRST) / ROW;
-                if row < COUNT.get() && row != NOW.get() {
-                    go(row);
-                }
+        let clicked = match input {
+            Input::Click(column, y) => L::row_at(column, y),
+            _ => None,
+        };
+        if let Some(row) = clicked {
+            if row < COUNT.get() && row != NOW.get() {
+                go::<L>(row);
             }
+            continue;
+        }
+        match input {
+            Input::Key(code::DOWN) => _ = down::<L>(),
+            Input::Key(code::UP) => _ = up::<L>(),
             _ => {
-                if let Some(chosen) = menu::menu_input(input, false) {
+                if let Some(chosen) = L::menu_input(input) {
                     return chosen;
                 }
             }

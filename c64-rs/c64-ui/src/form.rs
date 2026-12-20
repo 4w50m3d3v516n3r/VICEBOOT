@@ -20,16 +20,16 @@ use crate::paint::{self, HEIGHT, TURNED};
 /// It borrows the variable until the form is done; the form writes into it directly. The label stands to the left of
 /// the field's box, in 12 columns: a longer one is cut off.
 pub struct Field<'a> {
-    label: &'a str,
+    pub(crate) label: &'a str,
     /// The variable, of the type that `how` is for.
     value: *mut (),
     how: &'static How,
     /// Is this value allowed? It gets a pointer to it.
     check: Option<unsafe fn(*const ()) -> bool>,
     /// What to say if not.
-    message: &'a str,
+    pub(crate) message: &'a str,
     /// For a choice.
-    names: &'a [&'a str],
+    pub(crate) names: &'a [&'a str],
     of: PhantomData<&'a mut ()>,
 }
 
@@ -99,10 +99,10 @@ unsafe fn take(new: *const u8, value: *mut u8, size: u8, check: Option<unsafe fn
 }
 
 /// The kind of `bool`, and one for `choice` that no type has.
-const BOOL: u8 = 7;
-const TEXT: u8 = 8;
+pub(crate) const BOOL: u8 = 7;
+pub(crate) const TEXT: u8 = 8;
 const DATE: u8 = 9;
-const CHOICE: u8 = 255;
+pub(crate) const CHOICE: u8 = 255;
 
 /// A field for a variable. Its type decides what people see and what they can type:
 ///
@@ -185,7 +185,7 @@ pub fn choice<'a>(label: &'a str, value: &'a mut u8, names: &'a [&'a str]) -> Fi
 }
 
 /// Can somebody type this character into this kind of field?
-fn letter(kind: u8, c: u8) -> bool {
+pub(crate) fn letter(kind: u8, c: u8) -> bool {
     match c {
         b'0'..=b'9' => true,
         b'-' => kind < 1 || kind > 3,
@@ -195,7 +195,7 @@ fn letter(kind: u8, c: u8) -> bool {
 }
 
 /// How many letters fit, and what to say if it can't be read.
-fn about(kind: u8) -> (u8, &'static str) {
+pub(crate) fn about(kind: u8) -> (u8, &'static str) {
     match kind {
         1 => (3, "A number from 0 to 255, please."),
         2 => (5, "A number from 0 to 65535, please."),
@@ -223,7 +223,16 @@ const CANCEL: u8 = 22;
 static TICK: [u8; 9] = [0x01, 0x02, 0x02, 0x04, 0x84, 0x48, 0x50, 0x20, 0];
 
 impl Field<'_> {
-    fn switch(&self) -> bool {
+    /// Its kind (`BOOL`, `TEXT`, `CHOICE`, or that of a number) and the most characters of a text.
+    pub(crate) fn kind(&self) -> u8 {
+        self.how.kind
+    }
+
+    pub(crate) fn size(&self) -> u8 {
+        self.how.size
+    }
+
+    pub(crate) fn switch(&self) -> bool {
         self.how.kind == BOOL || self.how.kind == CHOICE
     }
 
@@ -239,13 +248,13 @@ impl Field<'_> {
     }
 
     /// The byte of a `bool` or a choice.
-    fn byte(&self) -> u8 {
+    pub(crate) fn byte(&self) -> u8 {
         // SAFETY: only these two kinds ask, and both are one byte.
         unsafe { *(self.value as *const u8) }
     }
 
     /// The other value, or the next or last name.
-    fn step(&mut self, forward: bool) {
+    pub(crate) fn step(&mut self, forward: bool) {
         // In u16: a variable can hold 255, and there can be 256 names (`choice` allows no more).
         let n = if self.how.kind == BOOL { 2 } else { self.names.len() as u16 };
         let now = self.byte() as u16;
@@ -261,7 +270,7 @@ impl Field<'_> {
     }
 
     /// Its text into the line, for a field that can be edited.
-    fn load(&self) {
+    pub(crate) fn load(&self) {
         line::begin(if self.how.kind == TEXT { self.how.size } else { about(self.how.kind).0 });
         // SAFETY: `how` is for this value.
         unsafe { (self.how.show)(self.value) };
@@ -297,7 +306,7 @@ impl Field<'_> {
     }
 
     /// Takes over what somebody has typed. `None`: well done.
-    fn store(&mut self) -> Option<&str> {
+    pub(crate) fn store(&mut self) -> Option<&str> {
         if !line::changed() {
             return None;
         }
@@ -310,7 +319,7 @@ impl Field<'_> {
     }
 
     /// The value as it is now, perhaps since the beginning: is it allowed?
-    fn allowed(&self) -> bool {
+    pub(crate) fn allowed(&self) -> bool {
         // SAFETY: as above.
         self.check.is_none_or(|check| unsafe { check(self.value) })
     }

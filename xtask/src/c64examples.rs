@@ -698,9 +698,18 @@ fn all_snippets() -> R<(Vec<Snippet>, usize)> {
     for dir in ["docs/sdk/en", "docs/sdk/en/effects", "docs/sdk/en/tools", "docs/sdk/de", "docs/sdk/de/effects", "docs/sdk/de/tools"] {
         files.extend(std::fs::read_dir(root().join(dir)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "md")));
     }
-    // c64-test has no examples of its own, but its documentation has.
+    // c64-test has no examples of its own, but its documentation has. With the modules in folders (c64-ui's `term/`).
     for c in crates().into_iter().chain([rs.join("c64-test")]) {
-        files.extend(std::fs::read_dir(c.join("src")).map_err(|e| e.to_string())?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")));
+        let mut folders = vec![c.join("src")];
+        while let Some(d) = folders.pop() {
+            for p in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?.flatten().map(|e| e.path()) {
+                if p.is_dir() {
+                    folders.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    files.push(p);
+                }
+            }
+        }
     }
     files.sort();
     let mut all = Vec::new();

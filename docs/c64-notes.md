@@ -909,6 +909,23 @@ real C64 yet.
   a `#[cold] #[inline(never)] fn split`, and the panics of `Region::go` in two `#[cold] fn ... -> !`, a 1-byte REU stash
   went from 1,230 to 722 cycles; writing the registers by hand takes 44. Look at a function's prologue in
   `llvm-objdump` before tuning its body. *Measured* (`expansion_reu` test `speed`; cycles per function from `chis`).
+- **A change in a library moves the code of every program that uses it** (fat LTO, one module): the shop example had
+  5 bytes left with `--small`. c64-ui's lists got a generic helper `finish(menus, chosen)` for the error and the
+  action, which LLVM inlined as before, yet `main` of the shop grew by 117 instructions (230 bytes): the error path was no
+  longer one block shared by both lists. Written in place again, it was gone. Neither `#[inline(never)]` on
+  `Desk::browse` (+557 bytes) nor on the example's own functions (+265) helped. Build the programs at the edge (`shop`,
+  `acceptance/shop`) after every change of a library they use, and compare `.s` files (`out/<name>.s` beside the
+  `.elf` in the build folder) before the shrink pass, function by function. *Measured* (T1).
+- **A function that keeps its arguments across a call saves registers on the soft stack**: `start(list, draw, show)`
+  calling `menu::bar()` first and then `begin(list, draw, show)` kept 6 bytes over the call, so llvm-mos saved
+  `__rc20`–`__rc31` and made a frame: 67 instructions more than `begin(..); menu::bar()`, where nothing is needed after
+  the call. Call what uses the arguments first. *Measured* (T1, c64-ui `browse::start`).
+- **Overflow checks in UI code that counts columns**: the release profile checks every `+` and `-`; in the terminal's
+  menus, sums of columns and rows that can't be large went to `wrapping_add` (a wrong sum only lands outside the screen,
+  where nothing is written), and a 40-byte buffer that a line was put together in went away: the key bar is written
+  straight onto the screen, piece by piece. `Covered::copy` went from 1,449 to 907 bytes, `key_bar` from 873 to 816,
+  and the list test with the terminal and a database fits again (it was 498 bytes too big). What is left is mostly
+  soft-stack frames and closures' captured state: candidates for assembly. *Measured* (`data_term_list`).
 - **Cycles per function from VICE's CPU history**: `-moncommands` with `break <address>` and `command 1 "chis 700"`
   (via `C64RS_VICE`), then add up the clock differences of each line by the symbol its address falls in (`llvm-nm -n`
   of the `.elf`). Interrupts show up as one long step: leave those out. *Used* (X1, a scratch script).
@@ -940,6 +957,16 @@ real C64 yet.
   With the screen on, the VIC takes some cycles of the REU's DMA too.
 
 ## The screen
+
+- **The ROM's lower-case set has what a terminal needs**: with `$D018` pointing at it (VideoLayout's text at `$0400`
+  and font `$1800`), the screen codes are ─ 64, │ 93, ┌ 112, ┐ 110, └ 109, ┘ 125, ├ 107, ┤ 115, a line at the bottom
+  of the cell 100 (an empty place of a field, as the underscores of a 3270), ✓ 122 and £ `$1C`; `a`–`z` are 1–26,
+  `A`–`Z` 65–90. `$0291 = $80` keeps SHIFT + C= from switching to the other set. *Tested* (`terminal.png`,
+  `ui_term_menu`).
+- **The colour RAM is gone while the I/O chips are switched off**: to keep what a box covers in the RAM under them
+  (`$D400`–`$DFFF`), copy each row's colours into a buffer first, then switch to all RAM for the characters and the
+  buffer; back the other way round. *Tested* (`ui_term_menu`: the sum of the screen and its colours is the same after
+  a message and three questions).
 
 - **`screen::print` is too slow for moving text**: 40 characters took longer than a frame, and
   the demo lost one in eight (674 ticks for 500 frames, with `ram_copy_in` 597). Copy screen

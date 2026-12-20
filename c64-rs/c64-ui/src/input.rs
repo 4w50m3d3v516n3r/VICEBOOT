@@ -8,6 +8,8 @@ use c64_sys::cia::CIA1;
 use c64_sys::sid;
 use c64_sys::vic::{self, Color, Sprite, Sprites};
 
+use c64_mem::VideoLayout;
+
 use crate::paint::PLACE;
 
 /// Keys as the KERNAL calls them. One byte is much less code than a `Key`.
@@ -22,6 +24,7 @@ pub(crate) mod code {
     /// The key `←` at the top left.
     pub const ARROW: u8 = 0x5F;
     pub const F1: u8 = 0x85;
+    pub const F3: u8 = 0x86;
     pub const UP: u8 = 0x91;
     pub const CLEAR: u8 = 0x93;
     pub const INSERT: u8 = 0x94;
@@ -48,6 +51,9 @@ pub(crate) enum Input {
 /// The two sprites of the pointer lie behind the dots of the picture.
 const EDGE_AT: u16 = 0xFF40;
 const INSIDE_AT: u16 = 0xFF80;
+/// For the terminal: in the tape buffer, where the VIC sees them with the text screen. `$0340` stays for the program.
+pub(crate) const TAPE_EDGE: u16 = 0x0380;
+pub(crate) const TAPE_INSIDE: u16 = 0x03C0;
 const EDGE: [u16; 12] = [0x8000, 0xC000, 0xA000, 0x9000, 0x8800, 0x8400, 0x8200, 0x8F00, 0xA800, 0xD800, 0x9400, 0x0C00];
 const INSIDE: [u16; 12] = [0, 0, 0x4000, 0x6000, 0x7000, 0x7800, 0x7C00, 0x7000, 0x5000, 0x0000, 0x0800, 0];
 
@@ -120,8 +126,15 @@ fn ports() -> (u8, u8) {
 
 /// For a new desk: the pointer is in the middle, and hidden until somebody moves it.
 pub(crate) fn start() {
-    mem::ram_copy_in(EDGE_AT, &EDGE_SHAPE);
-    mem::ram_copy_in(INSIDE_AT, &INSIDE_SHAPE);
+    start_at(PLACE, EDGE_AT, INSIDE_AT);
+}
+
+/// The same, with the sprites' shapes at these places, for the screen of `layout`. Inlined: with the constants of
+/// each look, its code is as small as with fixed places.
+#[inline(always)]
+pub(crate) fn start_at(layout: VideoLayout, edge_at: u16, inside_at: u16) {
+    mem::ram_copy_in(edge_at, &EDGE_SHAPE);
+    mem::ram_copy_in(inside_at, &INSIDE_SHAPE);
     let both = Sprites::S0 | Sprites::S1;
     vic::SPRITE_ENABLE.modify(|s| s - both);
     for register in [vic::SPRITE_MULTICOLOR, vic::SPRITE_EXPAND_X, vic::SPRITE_EXPAND_Y, vic::SPRITE_PRIORITY] {
@@ -130,8 +143,8 @@ pub(crate) fn start() {
     // Blue: black gets lost above text.
     vic::set_sprite_color(Sprite::S0, Color::Blue);
     vic::set_sprite_color(Sprite::S1, Color::White);
-    PLACE.set_sprite_data(Sprite::S0, EDGE_AT);
-    PLACE.set_sprite_data(Sprite::S1, INSIDE_AT);
+    layout.set_sprite_data(Sprite::S0, edge_at);
+    layout.set_sprite_data(Sprite::S1, inside_at);
     X.set(160);
     Y.set(100);
     let now = lines();

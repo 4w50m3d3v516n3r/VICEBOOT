@@ -116,3 +116,64 @@ pub fn run(desk: &mut Desk, fields: &mut [ui::Field], steps: &'static [Do]) -> b
     STEPS.set(&[]);
     ok
 }
+
+// ---- The same for the terminal ----
+
+pub fn new_terminal() -> ui::Terminal {
+    play_lines(None);
+    let terminal = ui::Terminal::open("Test");
+    POINTER.set((160, 100));
+    MOUSE.set((position(c64::sid::POTX.read()), position(c64::sid::POTY.read())));
+    play_lines(Some(somebody));
+    terminal
+}
+
+/// These steps, for what comes next: a form, the menus, a box.
+pub fn play(steps: &'static [Do]) {
+    STEPS.set(steps);
+    AT.set(0);
+}
+
+/// All steps were needed. (After the last key or click, the step itself may still be there.)
+#[track_caller]
+pub fn played() {
+    is(STEPS.get().len() <= 1);
+    STEPS.set(&[]);
+}
+
+#[track_caller]
+pub fn run_term(terminal: &mut ui::Terminal, fields: &mut [ui::Field], steps: &'static [Do]) -> bool {
+    play(steps);
+    let ok = terminal.form("Form", fields);
+    played();
+    ok
+}
+
+/// Does the terminal's screen show this ASCII text at this place? Reversed or not.
+pub fn shows(row: u8, column: u8, text: &str) -> bool {
+    text.bytes().enumerate().all(|(i, c)| {
+        let code = match c {
+            b'@' => 0,
+            b'a'..=b'z' => c - 0x60,
+            b'_' => 100,
+            _ => c,
+        };
+        screen(row, column + i as u8) & 0x7F == code
+    })
+}
+
+/// The screen code at this place, and its colour.
+pub fn screen(row: u8, column: u8) -> u8 {
+    // SAFETY: the text screen.
+    unsafe { core::ptr::read_volatile((0x0400 + row as u16 * 40 + column as u16) as *const u8) }
+}
+
+pub fn color_at(row: u8, column: u8) -> u8 {
+    // SAFETY: the colour RAM; its upper four bits mean nothing.
+    unsafe { core::ptr::read_volatile((0xD800 + row as u16 * 40 + column as u16) as *const u8) & 0x0F }
+}
+
+/// Where the pointer clicks for a column and row of the terminal: the middle of the character.
+pub const fn at(column: u8, row: u8) -> Do {
+    Click(column * 8 + 4, row * 8 + 4)
+}

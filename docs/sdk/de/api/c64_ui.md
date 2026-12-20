@@ -1,9 +1,12 @@
 <!-- c64_ui: deutsch -->
-<!-- entry: c64_ui en:53f032f8de048b60 -->
-Ein Schreibtisch für Geschäftsprogramme: Fenster, Menüs, Formulare und Listen, aus Punkten gezeichnet, klar und ruhig.
+<!-- entry: c64_ui en:2e12f0b741855b1a -->
+Zwei Oberflächen für Geschäftsprogramme: ein **Schreibtisch** mit Fenstern, aus Punkten gezeichnet, und ein
+**Terminal** mit Panels aus Text, wie auf den großen Rechnern. Beide haben Menüs, Formulare und Listen.
 
 **Neu beim C64?** Beginnen Sie mit dem Crate `c64`: Dort steht das erste Programm, und alles von hier finden Sie dort
 als `ui`.
+
+Der Schreibtisch, klar und ruhig, mit Buchstaben unterschiedlicher Breite:
 
 ```ignore
 // A desk with menus and a window, and a question before something gets lost.
@@ -55,11 +58,76 @@ fn start() {
 }
 ```
 
+Das Terminal, farbig auf Schwarz, mit einer Aktionsleiste, einer Befehlszeile und den Funktionstasten unten:
+
+```ignore
+// A program's main panel in the terminal look: menus in the action bar, a panel, the command line and the keys.
+#![no_std]
+#![no_main]
+
+use c64::prelude::*;
+use c64::ui::{self, Terminal};
+
+c64::main!(start);
+
+#[derive(Clone, Copy)]
+enum Action {
+    Help,
+    End,
+    New,
+    Change,
+    Print,
+}
+
+const MENUS: &[ui::Menu<Action>] = &[
+    ui::Menu::new("Stock", &[
+        ui::Entry::new("New article", Key::F(5), Action::New),
+        ui::Entry::new("Change ...", Key::F(7), Action::Change),
+        ui::Entry::new("End", Key::F(3), Action::End),
+    ]),
+    ui::Menu::new("Print", &[ui::Entry::new("Print the list", Key::F(6), Action::Print)]),
+    ui::Menu::new("Help", &[ui::Entry::new("Help", Key::F(1), Action::Help)]),
+];
+
+/// A label with its dots, and a value behind it.
+fn line(terminal: &mut Terminal, row: u8, label: &str, value: &str) {
+    terminal.write(row, 1, label, Color::Cyan);
+    terminal.write(row, 22, value, Color::White);
+}
+
+fn start() {
+    let mut terminal = Terminal::open("STOCK 1.0");
+    terminal.window("Inventory - Main Panel");
+    line(&mut terminal, 1, "Shop . . . . . . . .", "Commodore Corner");
+    line(&mut terminal, 2, "Articles . . . . . .", "1,284");
+    line(&mut terminal, 3, "Value  . . . . . . .", "38,410.50");
+    line(&mut terminal, 4, "Ordered  . . . . . .", "12, due Friday");
+    terminal.note(6, 1, "Choose with a function key, from the");
+    terminal.note(7, 1, "menus (RETURN), or type a command:");
+    terminal.write(9, 3, "NEW     a new article", Color::Yellow);
+    terminal.write(10, 3, "CHANGE  change one", Color::Yellow);
+    terminal.write(11, 3, "PRINT   the whole list", Color::Yellow);
+    terminal.write(12, 3, "END     leave the program", Color::Yellow);
+    loop {
+        match terminal.choose(MENUS) {
+            Action::Help => terminal.message("Help", "Each panel says what you can do. F3 or END always goes back."),
+            Action::End => break,
+            Action::New | Action::Change | Action::Print => terminal.say("Not in this example."),
+        }
+    }
+}
+```
+
+Ein Programm verwendet jeweils eine der beiden. Die Menüs ([`Menu`], [`Entry`]), die Felder der Formulare ([`field`],
+[`checked`], [`choice`]) und die Zeilen der Listen ([`Row`]) sind in beiden dieselben.
+
 # Wo Sie was finden {#where-to-find-what}
 
 | Sie wollen | Sehen Sie hier nach |
 |---|---|
 | vom Textbildschirm zum Schreibtisch wechseln | [`Desk::open`] |
+| oder zum Terminal, in seinen Farben | [`Terminal::open`], [`Theme`] |
+| Panels, Hinweise, Meldungen im Terminal | [`Terminal::window`], [`Terminal::text`], [`Terminal::note`], [`Terminal::say`] |
 | ein Fenster mit Textzeilen | [`Desk::window`], [`Desk::text`] |
 | Menüs in der Leiste oben | [`Menu`], [`Entry`], [`Desk::choose`] |
 | eine Meldung, oder eine Frage, bevor etwas verloren geht | [`Desk::message`], [`Desk::confirm`] |
@@ -68,6 +136,11 @@ fn start() {
 | Speicher für die Datenbank, der nichts kostet | [`Desk::text_memory`] |
 
 # So funktioniert es {#how-it-works}
+
+**Das Terminal** ist der eigene Textbildschirm des C64 bei `$0400`, mit den Kleinbuchstaben aus seinem ROM, mit Linien
+und Ecken für die Menüs und Kästen und mit einem Strich unten in jedem leeren Platz eines Feldes. Jedes Zeichen hat
+seine eigene Farbe. Es kostet Ihr Programm keinen Speicher; was ein Menü oder ein Kasten verdeckt, wird im RAM unter
+den I/O-Chips aufbewahrt, wie beim Schreibtisch. Der Rest dieses Abschnitts handelt vom Schreibtisch.
 
 Der Schreibtisch ist ein Bild aus 320 × 200 Punkten im Bitmap-Modus des VIC, schwarze Punkte auf Weiß, mit Buchstaben
 unterschiedlicher Breite, 9 Punktzeilen hoch. Das Bild liegt dort, wo es Ihr Programm keinen Speicher kostet: seine
@@ -88,6 +161,9 @@ während ein Menü, ein Kasten, ein Formular oder eine Liste auf die Leute warte
   brauchen, an festen Stellen im Speicher auf: Das macht den Code auf dem 6502 viel kleiner.
 - **Der Textbildschirm ist nicht zu sehen**, solange der Schreibtisch offen ist. `println!` schreibt trotzdem hinein;
   [`Desk::text_memory`] gibt ihn stattdessen einer Datenbank.
+- **Das Terminal ist der Textbildschirm**: `println!` würde über sein Panel schreiben, schreiben Sie also mit
+  [`Terminal::text`]. Eine Datenbank braucht dort eigenen Speicher: Ein `static mut`
+  [`data::Memory`](c64_data::Memory) mit 4 Blöcken ist 1 KB groß.
 - **Texte sind ASCII**, und die Schrift hat zusätzlich `£`. Jedes andere Zeichen erscheint als `?`.
 - Der Schreibtisch lässt sich nicht zusammen mit einem Bild von `c64-gfx` an dessen üblichem Platz zeigen, auch nicht
   mit einer SID-Musik oder einem Teil Ihres Programms unter dem KERNAL: siehe [`Desk::open`].
@@ -466,6 +542,388 @@ fn row(item: &Item, row: &mut ui::Row) {
     row.value(180, &item.pieces);
     row.value(220, &item.price);
 }
+```
+
+<!-- entry: c64_ui::Terminal en:c7c22e7e3e4d3c74 -->
+Das Terminal: der Bildschirm eines Programms im Stil der Terminals der großen Rechner, in 40 Spalten.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.window("Articles");
+terminal.text(1, 2, "Floppy disks, box of ten");
+terminal.note(3, 2, "Press any key.");
+keyboard::wait_key();
+```
+
+Der Bildschirm hat immer dieselben Teile, von oben nach unten:
+- die **Aktionsleiste** mit den Titeln der Menüs ([`choose`](Terminal::choose)) und rechts dem Namen des
+  Programms;
+- eine gestrichelte Linie;
+- der **Titel des Panels** ([`window`](Terminal::window));
+- das **Panel**: 19 Zeilen für Ihren Text ([`text`](Terminal::text)), ein Formular ([`form`](Terminal::form)) oder
+  eine Liste ([`browse`](Terminal::browse));
+- eine Zeile für **Meldungen** ([`say`](Terminal::say));
+- die **Befehlszeile**, `Command ===>`, in die die Leute den Namen eines Menüeintrags tippen, statt ihn zu wählen;
+- die **Funktionstasten**, die gerade wirken: `F1=New F3=Change F7=End`.
+
+Es ist der eigene Textbildschirm des C64 bei `$0400`, mit den Buchstaben aus seinem ROM, und kostet Ihr Programm
+deshalb keinen Speicher: Das RAM unter dem KERNAL bleibt frei für Bilder, Musik und Code. Jedes Zeichen hat seine
+eigene Farbe, aus dem Farbschema ([`Theme`]). Die Menüs, Formulare und Listen sind dieselben wie auf dem
+[`Desk`](crate::Desk): [`Menu`](crate::Menu), [`field`](crate::field), [`Row`](crate::Row). Ein Programm kann jede
+der beiden Oberflächen verwenden, aber nur eine zur Zeit.
+
+<!-- entry: c64_ui::Terminal::browse en:1ab5e9954633ad93 -->
+Zeigt eine Liste von Datensätzen im Panel und wartet, bis jemand etwas aus den Menüs wählt. Gibt zurück, was zu dem
+Eintrag gehört, und die [`Id`] des Datensatzes in der invertierten Zeile (`None`: Die Liste ist leer).
+
+Es funktioniert wie [`Desk::browse`](crate::Desk::browse), mit demselben `show` und derselben [`Row`]: Das Panel
+zeigt jeden Datensatz, sobald er gelesen ist, 18 Zeilen davon; die Cursortasten nach oben und unten bewegen die
+invertierte Zeile, und geht es darüber hinaus, rückt die Liste weiter, und ein weiterer Datensatz wird gelesen; ein
+Klick wählt eine Zeile. In einer [`Row`] zählt `x` in Punkten wie auf dem Schreibtisch: Eine Spalte sind 8 davon,
+und die Zeilen beginnen in Spalte 1: `x = 160` ist also Spalte 21.
+
+Die Menüs funktionieren wie bei [`choose`](Terminal::choose), und die Befehlszeile kennt vier Befehle mehr: `UP` und
+`DOWN` bewegen die Liste um eine Seite, `TOP` und `BOTTOM` an ihren Anfang und ihr Ende.
+
+```ignore
+data::table! {
+    struct Item in "items" {
+        #[index] name: Text<24>,
+        price: Money,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Action { Delete, End }
+
+const MENUS: &[ui::Menu<Action>] = &[ui::Menu::new("Stock", &[
+    ui::Entry::new("Delete", Key::F(5), Action::Delete),
+    ui::Entry::new("End", Key::F(7), Action::End),
+])];
+
+fn stock(terminal: &mut ui::Terminal, shop: &mut Database) -> Result<(), data::Error> {
+    loop {
+        let list = shop.all(Item::name);
+        let (action, item) = terminal.browse("Articles", shop, list, MENUS, |item, row| {
+            row.text(0, &item.name);
+            row.value(220, &item.price);
+        })?;
+        match (action, item) {
+            (Action::Delete, Some(id)) => _ = shop.remove(id)?,
+            (Action::End, _) => return Ok(()),
+            _ => {}
+        }
+    }
+}
+```
+
+`Err`: Die Datenbank hatte beim Lesen ein Problem; die Liste hört sofort auf und gibt es zurück. Bricht ab, wenn eine
+Aktion der Menüs mehr als etwa 250 Bytes hat; nehmen Sie eine Zahl oder ein `enum`.
+
+<!-- entry: c64_ui::Terminal::choose en:e44159133598051d -->
+Wartet, bis jemand etwas aus den Menüs wählt, und gibt zurück, was dazugehört.
+
+Die Titel der Menüs stehen oben in der Aktionsleiste. Es gibt drei Wege zu wählen:
+- **eine Funktionstaste**: Die Tastenleiste unten zeigt die Einträge, die eine haben, `F1=New F7=End`;
+- **die Menüs**: `←`, Cursor nach oben oder RETURN bei leerer Befehlszeile öffnet das erste (oder das zuletzt
+  geöffnete, solange dieses `choose` wartet); die Cursortasten gehen hindurch und zu den anderen, RETURN oder die
+  Nummer des Eintrags wählt, RUN/STOP schließt;
+- **ein Befehl**: Die Leute tippen das erste Wort eines Eintrags in die Befehlszeile, `new` oder `END`, und drücken
+  RETURN. Ein Wort, das kein Eintrag hat, ergibt eine Meldung, und nichts geschieht.
+
+Der Zeiger kann das auch, mit einem Joystick in Port 2 oder einer 1351-Maus in Port 1: Ein Klick auf einen Titel
+öffnet sein Menü, ein Klick auf einen Eintrag wählt ihn, ein Klick auf `F1=New` in der Tastenleiste tut, was F1 tut.
+
+Die Buchstaben und die Cursortasten nach links und rechts gehören hier der Befehlszeile. Ein Eintrag, dessen Taste ein
+Buchstabe ist, lässt sich also nur in seinem Menü oder mit seinem Befehl wählen; geben Sie Ihren Einträgen
+Funktionstasten.
+
+```ignore
+#[derive(Clone, Copy)]
+enum Action { New, Delete, End }
+
+const MENUS: &[ui::Menu<Action>] = &[ui::Menu::new("Stock", &[
+    ui::Entry::new("New ...", Key::F(1), Action::New),
+    ui::Entry::new("Delete", Key::F(5), Action::Delete),
+    ui::Entry::new("End", Key::F(7), Action::End),
+])];
+
+let mut terminal = ui::Terminal::open("Inventory");
+loop {
+    match terminal.choose(MENUS) {
+        Action::New => { /* ... */ }
+        Action::Delete => { /* ... */ }
+        Action::End => break,
+    }
+}
+```
+
+Währenddessen laufen nur die Menüs: Ihr Programm geht weiter, wenn etwas gewählt ist. Bricht ab, wenn eine Aktion mehr
+als etwa 250 Bytes hat (nehmen Sie eine Zahl oder ein `enum`) oder wenn ein Menü, das sich öffnet, mehr als 22
+Einträge hat.
+
+<!-- entry: c64_ui::Terminal::confirm en:05a84432fcdcb0c9 -->
+Stellt eine Frage mit zwei Möglichkeiten: `yes`, dessen Text Sie angeben, und „Cancel“. `true`: Jemand hat `yes`
+gewählt.
+
+Anfangs ist „Cancel“ gewählt, damit niemand etwas löscht, nur weil er einmal zu oft RETURN gedrückt hat. Die
+Cursortasten gehen zur anderen Möglichkeit, RETURN oder die Leertaste nimmt die gewählte, und RUN/STOP oder `←`
+bedeuten „Cancel“. Oder jemand klickt auf eine. Der Kasten sieht aus wie der von [`message`](Terminal::message).
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+if terminal.confirm("Delete", "Really delete \"Disk drive 1541-II\"?", "Delete") {
+    // ... delete it ...
+}
+```
+
+<!-- entry: c64_ui::Terminal::form en:46964503eaece0dc -->
+Ein Formular im Panel: Die Leute füllen Ihre Variablen aus. `true`: Es wurde F1 gedrückt. `false`: F3 oder RUN/STOP.
+
+Jedes Feld hat eine Zeile: seine Beschriftung, Punkte bis zum Feld und das Feld, in dem jeder leere Platz unten einen
+Strich hat, wie einen Unterstrich: `Price . . . . . 349.00______`. Ein Feld für ein `bool` ist ein einziger Platz: `/` für ja, `_` für
+nein.
+
+RETURN und die Cursortasten nach oben und unten gehen von Feld zu Feld; RETURN im letzten Feld ist dasselbe wie F1.
+Buchstaben ersetzen den alten Text, oder erst Cursor nach links, um nur einen Teil zu ändern; die Leertaste ändert ein
+`bool` oder eine [`choice`](crate::choice), ebenso die Cursortasten nach links und rechts. Mit dem Zeiger klickt man
+auf ein Feld. Was nicht stimmen kann, bekommt eine Meldung in der Zeile unter dem Panel, und der Cursor bleibt dort.
+Die Tastenleiste zeigt `F1=OK F3=Cancel`.
+
+Bis zu 16 Felder passen hinein. Die Felder, [`field`](crate::field), [`checked`](crate::checked) und
+[`choice`](crate::choice), sind dieselben wie bei [`Desk::form`](crate::Desk::form), ebenso die Werte, die sie
+annehmen, und ihre Prüfungen; eine Beschriftung hat hier bis zu 14 Zeichen, ein Feld bis zu 23.
+
+```ignore
+let (mut name, mut price, mut offer) = (Text::<24>::new("Disk drive 1541-II"), Money::new(34900), true);
+let mut terminal = ui::Terminal::open("Inventory");
+let ok = terminal.form("Change an article", &mut [
+    ui::checked("Name", &mut name, |n| !n.is_empty(), "Every article needs a name."),
+    ui::field("Price", &mut price),
+    ui::field("Special offer", &mut offer),
+]);
+```
+
+Nach „Cancel“ können manche der Variablen schon neue Werte haben. Lassen Sie die Leute also eine Kopie ändern, und
+verwenden Sie sie erst nach `true`. Bricht ab, wenn `fields` leer ist oder mehr als 16 hat.
+
+<!-- entry: c64_ui::Terminal::message en:68767f123181a289 -->
+Zeigt einen Kasten mit einem Text, bis jemand RETURN drückt (oder RUN/STOP, die Leertaste, `←`) oder auf „OK“ klickt.
+
+Der Kasten ist 32 Spalten breit, steht in der Mitte des Bildschirms, mit dem Titel in seinem Rahmen, und ist so hoch,
+wie der Text es braucht: bis zu 6 Zeilen, etwa 170 Zeichen; der Rest wird nicht gezeigt. Zeilen werden zwischen
+Wörtern umbrochen. Danach sieht alles aus wie vorher.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.message("Drive 8", "There is no disk in the drive. Please put one in and try again.");
+```
+
+<!-- entry: c64_ui::Terminal::note en:5f6164512f7623de -->
+Ein Hinweis im Panel, in der Farbe für Hinweise: wie [`write`](Terminal::write), für Tipps an die Leute an der
+Tastatur.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.window("Articles");
+terminal.note(17, 2, "Type END on the command line to stop.");
+```
+
+<!-- entry: c64_ui::Terminal::open en:9be6c566ee7dbf07 -->
+Wechselt zum Terminal, mit dem Namen des Programms rechts in der Aktionsleiste und einem leeren Panel.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+keyboard::wait_key();
+```
+
+**Was es tut:** Es wartet, bis der Rasterstrahl unter dem Bildschirm ist, und schaltet den Bildschirm aus, damit
+niemand sieht, wie er gezeichnet wird. Es schaltet den VIC auf Text mit den Kleinbuchstaben (`$0400`, und der Satz mit
+Kleinbuchstaben aus dem ROM, den der VIC bei `$1800` sieht), und SHIFT + C= des KERNAL wechselt die Schrift nicht mehr. Es zeichnet die Leiste, die Linie, die
+Befehlszeile und die leere Tastenleiste in den Farben des [`Theme`] (anfangs [`Theme::TERMINAL`]), bereitet die
+beiden Sprites des Zeigers im Kassettenpuffer bei `$0380` und `$03C0` vor (versteckt, bis jemand den Joystick oder
+die Maus bewegt) und schaltet den Bildschirm wieder ein.
+
+Geben Sie nichts mit `println!` aus, solange das Terminal offen ist: Das schreibt in denselben Bildschirm.
+
+<!-- entry: c64_ui::Terminal::say en:a1a1ec54ca637b4f -->
+Eine Meldung in der Zeile unter dem Panel, sofort, ohne zu warten. Sie bleibt bis zur nächsten oder bis sich das Panel
+ändert. `say("")` leert die Zeile.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.say("12 articles read.");
+```
+
+<!-- entry: c64_ui::Terminal::set_theme en:9774b749c74db59a -->
+Andere Farben, für alles, was von jetzt an gezeichnet wird. Es zeichnet die Leiste, die Linie, die Befehlszeile und
+die Tastenleiste neu und leert das Panel: Rufen Sie es also gleich nach [`open`](Terminal::open) auf.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme::GREEN);
+```
+
+<!-- entry: c64_ui::Terminal::text en:24e34f546089529f -->
+Text im Panel, in der Farbe für Text: seine Zeile (0 bis 18) und Spalte (0 bis 39). Was sonst in dieser Zeile stand,
+verschwindet; `text(row, 0, "")` leert also eine Zeile. Was nicht in die Zeile passt, wird weggelassen, ebenso eine
+Zeile jenseits von 18.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.window("Articles");
+terminal.text(0, 2, "Floppy disks");
+terminal.text(1, 2, "Joysticks");
+```
+
+<!-- entry: c64_ui::Terminal::window en:0738d356b09f78b2 -->
+Ein leeres Panel mit diesem Titel, mittig in seiner Zeile. Was vorher im Panel war, verschwindet, und die Meldung
+ebenso.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.window("Articles");
+```
+
+[`form`](Terminal::form) und [`browse`](Terminal::browse) zeichnen das Panel selbst, mit ihrem Titel.
+
+<!-- entry: c64_ui::Terminal::write en:4e7bc73390b49761 -->
+Text im Panel in einer Farbe Ihrer Wahl, über das geschrieben, was dort steht: Der Rest der Zeile bleibt. Für ein Wort
+in einer anderen Farbe hinter einem [`text`](Terminal::text).
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.window("Articles");
+terminal.text(0, 2, "Floppy disks:");
+terminal.write(0, 16, "sold out", Color::Red);
+```
+
+<!-- entry: c64_ui::Theme en:6b33d70c3a40a30e -->
+Die Farben eines [`Terminal`]: eine für jede Art von Inhalt auf dem Bildschirm.
+
+Nehmen Sie eines der drei fertigen Farbschemas, oder machen Sie daraus Ihr eigenes:
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { field: Color::Yellow, ..ui::Theme::TERMINAL });
+```
+
+<!-- entry: c64_ui::Theme::AMBER en:9436fabc680619ce -->
+Bernstein auf Schwarz, wie auf den Monitoren der frühen Achtziger: Orange, und Gelb für das, worauf es ankommt.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme::AMBER);
+```
+
+<!-- entry: c64_ui::Theme::GREEN en:2fc89fdb2ec593cf -->
+Ein grüner Bildschirm: alles grün auf Schwarz, das, worauf es ankommt, in Hellgrün.
+
+```ignore
+let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme::GREEN);
+```
+
+<!-- entry: c64_ui::Theme::TERMINAL en:af00b7946d237893 -->
+Das übliche: Weiß, Cyan und Hellrot auf Schwarz, mit blauen Linien.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+// Back to it after another one.
+terminal.set_theme(ui::Theme::TERMINAL);
+```
+
+<!-- entry: c64_ui::Theme::background en:f6e6a56ab9d97e74 -->
+Der Bildschirm und sein Rahmen.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+// Dark blue behind everything.
+terminal.set_theme(ui::Theme { background: Color::Blue, ..ui::Theme::TERMINAL });
+```
+
+<!-- entry: c64_ui::Theme::bar en:5fcd3da12213df1d -->
+Die Titel der Menüs oben in der Aktionsleiste, die Menüs und der Name des Programms.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { bar: Color::Yellow, ..ui::Theme::TERMINAL });
+```
+
+<!-- entry: c64_ui::Theme::error en:69476f6bfb1eff53 -->
+Was falsch ist: ein Wert, der sich nicht annehmen lässt, ein Befehl, den es nicht gibt.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { error: Color::Red, ..ui::Theme::TERMINAL });
+```
+
+<!-- entry: c64_ui::Theme::field en:b8bc0e5ab3438d6b -->
+Wo die Leute tippen: Felder und die Befehlszeile.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { field: Color::Yellow, ..ui::Theme::TERMINAL });
+```
+
+<!-- entry: c64_ui::Theme::keys en:c79a6f5d1c80a48e -->
+Die Funktionstasten unten.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { keys: Color::Cyan, ..ui::Theme::TERMINAL });
+```
+
+<!-- entry: c64_ui::Theme::label en:6cf3b07af3a1bb9f -->
+Die Beschriftungen der Felder, mit ihren Punkten, und `Command ===>`.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { label: Color::White, ..ui::Theme::TERMINAL });
+```
+
+<!-- entry: c64_ui::Theme::line en:18fe1adee75f3682 -->
+Die gestrichelte Linie unter der Leiste und die Rahmen von Menüs und Kästen.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { line: Color::DarkGray, ..ui::Theme::TERMINAL });
+```
+
+<!-- entry: c64_ui::Theme::message en:600772bfb7c1c8c8 -->
+Was [`Terminal::say`] meldet.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { message: Color::LightGreen, ..ui::Theme::TERMINAL });
+terminal.say("Saved.");
+```
+
+<!-- entry: c64_ui::Theme::note en:a5bf58c4703ab188 -->
+Was [`Terminal::note`] schreibt: Tipps für die Leute an der Tastatur.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { note: Color::LightGreen, ..ui::Theme::TERMINAL });
+terminal.note(3, 1, "Press F1 for help.");
+```
+
+<!-- entry: c64_ui::Theme::text en:55570e76c505ed27 -->
+Was [`Terminal::text`] schreibt, und der Text in Kästen.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { text: Color::LightGray, ..ui::Theme::TERMINAL });
+terminal.text(0, 1, "Articles . . . 1,284");
+```
+
+<!-- entry: c64_ui::Theme::title en:8d59fc9ca13f500f -->
+Der Titel des Panels.
+
+```ignore
+# let mut terminal = ui::Terminal::open("Inventory");
+terminal.set_theme(ui::Theme { title: Color::White, ..ui::Theme::TERMINAL });
+terminal.window("Inventory - Main Panel");
 ```
 
 <!-- entry: c64_ui::checked en:e35cc187364592d1 -->

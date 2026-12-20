@@ -1218,11 +1218,18 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     (`expansion_reu_beyond_fail`): 8 of 8 pass;
   - docs English and German, on the site.
   - Not yet: a UI fast path for the REU start (Rust now; assembly if U1 needs it).
-- [ ] **T1 `ui::Terminal`, 40 columns**:
-  - text mode at `$D000`/`$F800`, the ROM font copied, plus our own shapes;
-  - action bar, panel title, labels with dot leaders, fields, options, command line, key bar, themes;
-  - form, menus, message, confirm, browse;
-  - pictures and tests.
+- [x] **T1 `ui::Terminal`, 40 columns** (ADR 0082 addendum 1: the text screen at `$0400` with the ROM's lower-case
+  set, no font of our own):
+  - action bar, dashed line, panel title, labels with dot leaders, fields with the bottom line, `/` options, command
+    line `Command ===>`, key bar from the entries' F keys, themes `TERMINAL`, `GREEN`, `AMBER`;
+  - `choose` (keys, menus, commands, pointer), `form`, `message`, `confirm`, `browse` (18 rows, `UP`/`DOWN`/`TOP`/
+    `BOTTOM`); what boxes cover kept under the I/O chips; `asm/term.s` for putting text (UTF-8, £) and colours;
+  - c64-ui's list logic shared by both looks (`browse::Look`); the desk's code no bigger (shop 48,131 bytes, 18 fewer);
+  - tests `ui_term_form`, `ui_term_menu`, `data_term_list`; examples `terminal`, `terminal_form` with pictures;
+  - the doc-snippet check now reads modules in folders too (it skipped `term/`);
+  - docs English and German, on the site.
+  - Open: the terminal's menus and boxes are still big for what they do (`menu_input` 2 KB, `run_command` 1 KB,
+    `Covered::copy` 0.9 KB, `key_bar` 0.8 KB): soft-stack frames and closures; assembly would help (c64-notes).
 - [ ] **T2 80 columns**: our own 4 × 8 font, rows drawn in assembly, the colour cells.
 - [ ] **T3 `ui::Screen`**: the trait both looks share; examples that run in either; the shop in the terminal look.
 - [ ] **U1 UIs with an expansion**: layers 16 deep, `keep`/`show`, `expansion::Records<T>` in `browse`.

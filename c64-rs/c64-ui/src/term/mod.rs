@@ -1,0 +1,516 @@
+//! The terminal: panels of text, in the style of the terminals of the big computers. See [`Terminal`].
+
+mod browse;
+mod command;
+mod form;
+mod menu;
+pub(crate) mod screen;
+
+use core::cell::Cell;
+
+use c64_mem::VideoLayout;
+use c64_sys::vic::{self, Color, Control1, Mode};
+
+use crate::input::{self, Input, code};
+use crate::line::{Byte, Shared, byte};
+use screen::{BAR, COLUMNS, COMMAND, KEYS, LINE, MESSAGE, PANEL, PANEL_ROWS, TITLE, TURNED, code as screen_code};
+
+/// The colours of a [`Terminal`]: one for each kind of thing on the screen.
+///
+/// Take one of the three ready-made ones, or make your own from them:
+///
+/// ```ignore
+/// let mut terminal = ui::Terminal::open("Inventory");
+/// terminal.set_theme(ui::Theme { field: Color::Yellow, ..ui::Theme::TERMINAL });
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Theme {
+    /// The screen and its border.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// // Dark blue behind everything.
+    /// terminal.set_theme(ui::Theme { background: Color::Blue, ..ui::Theme::TERMINAL });
+    /// ```
+    pub background: Color,
+    /// The menus' titles in the action bar at the top, the menus, and the program's name.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { bar: Color::Yellow, ..ui::Theme::TERMINAL });
+    /// ```
+    pub bar: Color,
+    /// The dashed line below the bar, and the frames of menus and boxes.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { line: Color::DarkGray, ..ui::Theme::TERMINAL });
+    /// ```
+    pub line: Color,
+    /// The panel's title.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { title: Color::White, ..ui::Theme::TERMINAL });
+    /// terminal.window("Inventory - Main Panel");
+    /// ```
+    pub title: Color,
+    /// What [`Terminal::text`] writes, and the text in boxes.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { text: Color::LightGray, ..ui::Theme::TERMINAL });
+    /// terminal.text(0, 1, "Articles . . . 1,284");
+    /// ```
+    pub text: Color,
+    /// What [`Terminal::note`] writes: hints for the people at the keyboard.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { note: Color::LightGreen, ..ui::Theme::TERMINAL });
+    /// terminal.note(3, 1, "Press F1 for help.");
+    /// ```
+    pub note: Color,
+    /// The labels of fields, with their dots, and `Command ===>`.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { label: Color::White, ..ui::Theme::TERMINAL });
+    /// ```
+    pub label: Color,
+    /// Where people type: fields and the command line.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { field: Color::Yellow, ..ui::Theme::TERMINAL });
+    /// ```
+    pub field: Color,
+    /// The function keys at the bottom.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { keys: Color::Cyan, ..ui::Theme::TERMINAL });
+    /// ```
+    pub keys: Color,
+    /// What [`Terminal::say`] says.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { message: Color::LightGreen, ..ui::Theme::TERMINAL });
+    /// terminal.say("Saved.");
+    /// ```
+    pub message: Color,
+    /// What is wrong: a value that can't be taken, a command that doesn't exist.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme { error: Color::Red, ..ui::Theme::TERMINAL });
+    /// ```
+    pub error: Color,
+}
+
+impl Theme {
+    /// The usual one: white, cyan and light red on black, with blue lines.
+    ///
+    /// ```ignore
+    /// # let mut terminal = ui::Terminal::open("Inventory");
+    /// // Back to it after another one.
+    /// terminal.set_theme(ui::Theme::TERMINAL);
+    /// ```
+    pub const TERMINAL: Theme = Theme {
+        background: Color::Black,
+        bar: Color::White,
+        line: Color::Blue,
+        title: Color::LightBlue,
+        text: Color::White,
+        note: Color::Green,
+        label: Color::Cyan,
+        field: Color::LightRed,
+        keys: Color::LightBlue,
+        message: Color::Yellow,
+        error: Color::Orange,
+    };
+
+    /// A green screen: everything green on black, what matters in light green.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme::GREEN);
+    /// ```
+    pub const GREEN: Theme = Theme {
+        background: Color::Black,
+        bar: Color::LightGreen,
+        line: Color::Green,
+        title: Color::LightGreen,
+        text: Color::Green,
+        note: Color::Green,
+        label: Color::Green,
+        field: Color::LightGreen,
+        keys: Color::Green,
+        message: Color::LightGreen,
+        error: Color::LightGreen,
+    };
+
+    /// Amber on black, as on the monitors of the early eighties: orange, and yellow for what matters.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme::AMBER);
+    /// ```
+    pub const AMBER: Theme = Theme {
+        background: Color::Black,
+        bar: Color::Yellow,
+        line: Color::Brown,
+        title: Color::Yellow,
+        text: Color::Orange,
+        note: Color::Orange,
+        label: Color::Orange,
+        field: Color::Yellow,
+        keys: Color::Orange,
+        message: Color::Yellow,
+        error: Color::Yellow,
+    };
+}
+
+static THEME: Shared<Cell<Theme>> = Shared(Cell::new(Theme::TERMINAL));
+/// Where the program's name begins in the bar: the menus' titles end before it.
+static NAME_AT: Byte = byte();
+
+pub(crate) fn theme() -> Theme {
+    THEME.get()
+}
+
+/// The terminal: the screen of a program in the style of the terminals of the big computers, in 40 columns.
+///
+/// ```ignore
+/// let mut terminal = ui::Terminal::open("Inventory");
+/// terminal.window("Articles");
+/// terminal.text(1, 2, "Floppy disks, box of ten");
+/// terminal.note(3, 2, "Press any key.");
+/// keyboard::wait_key();
+/// ```
+///
+/// The screen has the same parts all the time, from the top:
+/// - the **action bar** with the titles of the menus ([`choose`](Terminal::choose)), and the program's name at the
+///   right;
+/// - a dashed line;
+/// - the **panel's title** ([`window`](Terminal::window));
+/// - the **panel**: 19 rows for your text ([`text`](Terminal::text)), a form ([`form`](Terminal::form)) or a list
+///   ([`browse`](Terminal::browse));
+/// - a row for **messages** ([`say`](Terminal::say));
+/// - the **command line**, `Command ===>`, where people type the name of a menu's entry instead of choosing it;
+/// - the **function keys** that work now: `F1=New F3=Change F7=End`.
+///
+/// It is the C64's own text screen at `$0400`, with the letters of its ROM, so it costs your program no memory: the
+/// RAM under the KERNAL stays free for pictures, music and code. Each character has its own colour, from the
+/// [`Theme`]. The menus, forms and lists are the same as on the [`Desk`](crate::Desk): [`Menu`](crate::Menu),
+/// [`field`](crate::field), [`Row`](crate::Row). A program can use either look, but only one at a time.
+pub struct Terminal(());
+
+impl Terminal {
+    /// Switches to the terminal, with the program's name at the right of the action bar, and an empty panel.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// keyboard::wait_key();
+    /// ```
+    ///
+    /// **What it does:** it waits until the raster beam is below the screen and switches the screen off, so nobody
+    /// sees it being drawn. It switches the VIC to text with the lower-case letters (`$0400`, and the ROM's
+    /// lower-case set, which the VIC sees at `$1800`), and the KERNAL's SHIFT + C= no longer switches the font. It
+    /// draws the bar, the line, the command line and the empty key bar, in the colours of the [`Theme`] ([`Theme::TERMINAL`] at first), prepares the two sprites
+    /// of the pointer in the tape buffer at `$0380` and `$03C0` (hidden until somebody moves the joystick or the
+    /// mouse), and switches the screen on again.
+    ///
+    /// Don't print with `println!` while the terminal is open: it writes into the same screen.
+    pub fn open(name: &str) -> Terminal {
+        vic::wait_line(vic::LAST_LINE + 1);
+        c64_irq::modify_control1(|c| c - Control1::DISPLAY_ON);
+        c64_irq::set_mode(Mode::Text);
+        VideoLayout::START.apply();
+        // SAFETY: the KERNAL's switch for SHIFT + C=: with bit 7 the keys don't change the font.
+        unsafe { core::ptr::write_volatile(0x0291 as *mut u8, 0x80) };
+        screen::forget_covered();
+        frame(name.as_bytes());
+        input::start_at(VideoLayout::START, input::TAPE_EDGE, input::TAPE_INSIDE);
+        c64_irq::modify_control1(|c| c | Control1::DISPLAY_ON);
+        Terminal(())
+    }
+
+    /// Other colours, for all that is drawn from now on. It draws the bar, the line, the command line and the key bar
+    /// again, and empties the panel: so call it right after [`open`](Terminal::open).
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.set_theme(ui::Theme::GREEN);
+    /// ```
+    pub fn set_theme(&mut self, theme: Theme) {
+        THEME.set(theme);
+        recolor();
+    }
+
+    /// An empty panel with this title, in the middle of its row. What was in the panel before disappears, and so
+    /// does the message.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.window("Articles");
+    /// ```
+    ///
+    /// [`form`](Terminal::form) and [`browse`](Terminal::browse) draw the panel themselves, with their title.
+    pub fn window(&mut self, title: &str) {
+        panel(title.as_bytes());
+    }
+
+    /// Text in the panel, in the colour for text: its row (0 to 18) and column (0 to 39). What else was in this row
+    /// disappears, so `text(row, 0, "")` empties a row. What doesn't fit into the row is left out, and so is a row
+    /// beyond 18.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.window("Articles");
+    /// terminal.text(0, 2, "Floppy disks");
+    /// terminal.text(1, 2, "Joysticks");
+    /// ```
+    pub fn text(&mut self, row: u8, column: u8, text: &str) {
+        if row < PANEL_ROWS {
+            let color = theme().text as u8;
+            screen::line(PANEL + row, 0, b"", COLUMNS, color);
+            screen::put(PANEL + row, column, text.as_bytes(), COLUMNS, color);
+        }
+    }
+
+    /// Text in the panel in a colour of your choice, written over what is there: the rest of the row stays. For a
+    /// word in another colour behind a [`text`](Terminal::text).
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.window("Articles");
+    /// terminal.text(0, 2, "Floppy disks:");
+    /// terminal.write(0, 16, "sold out", Color::Red);
+    /// ```
+    pub fn write(&mut self, row: u8, column: u8, text: &str, color: Color) {
+        if row < PANEL_ROWS {
+            screen::put(PANEL + row, column, text.as_bytes(), COLUMNS, color as u8);
+        }
+    }
+
+    /// A note in the panel, in the colour for notes: as [`write`](Terminal::write), for hints to the people at the
+    /// keyboard.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.window("Articles");
+    /// terminal.note(17, 2, "Type END on the command line to stop.");
+    /// ```
+    pub fn note(&mut self, row: u8, column: u8, text: &str) {
+        self.write(row, column, text, theme().note);
+    }
+
+    /// A message in the row below the panel, at once, without waiting. It stays until the next one, or until the
+    /// panel changes. `say("")` empties the row.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.say("12 articles read.");
+    /// ```
+    pub fn say(&mut self, text: &str) {
+        say(text.as_bytes(), false);
+    }
+
+    /// Shows a box with a text until somebody presses RETURN (or RUN/STOP, the space bar, `←`), or clicks at "OK".
+    ///
+    /// The box is 32 columns wide, in the middle of the screen, with the title in its frame, and as high as the text
+    /// needs: up to 6 lines, about 170 characters; the rest isn't shown. Lines are broken between words. Afterwards
+    /// everything looks as before.
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// terminal.message("Drive 8", "There is no disk in the drive. Please put one in and try again.");
+    /// ```
+    pub fn message(&mut self, title: &str, text: &str) {
+        ask(title.as_bytes(), text.as_bytes(), b"OK", 0);
+    }
+
+    /// Asks a question with two choices: `yes`, for which you give the text, and "Cancel". `true`: somebody has chosen
+    /// `yes`.
+    ///
+    /// At first "Cancel" is chosen, so nobody deletes something by pressing RETURN once too often. The cursor keys go
+    /// to the other one, RETURN or the space bar takes the chosen one, and RUN/STOP or `←` mean "Cancel". Or somebody
+    /// clicks at one. The box looks like that of [`message`](Terminal::message).
+    ///
+    /// ```ignore
+    /// let mut terminal = ui::Terminal::open("Inventory");
+    /// if terminal.confirm("Delete", "Really delete \"Disk drive 1541-II\"?", "Delete") {
+    ///     // ... delete it ...
+    /// }
+    /// ```
+    pub fn confirm(&mut self, title: &str, text: &str, yes: &str) -> bool {
+        ask(title.as_bytes(), text.as_bytes(), yes.as_bytes(), 1) == 0
+    }
+}
+
+/// Everything, empty, with the name at the right of the bar.
+fn frame(name: &[u8]) {
+    let t = theme();
+    vic::BORDER.write(t.background);
+    vic::BACKGROUND0.write(t.background);
+    for row in 0..screen::ROWS {
+        screen::line(row, 0, b"", COLUMNS, t.text as u8);
+    }
+    let width = screen::width(name).min(20);
+    let at = COLUMNS - 1 - width;
+    NAME_AT.set(at);
+    screen::put(BAR, at, name, width, t.bar as u8);
+    lines();
+}
+
+/// The parts that are always there: the dashed line, the command line, the key bar; and an empty panel.
+fn lines() {
+    let t = theme();
+    screen::fill(LINE, 0, screen_code::DASH, COLUMNS, t.line as u8);
+    screen::line(KEYS, 0, b"", COLUMNS, t.keys as u8);
+    command::begin();
+    panel(b"");
+}
+
+/// The same in other colours: the name stays where it is.
+fn recolor() {
+    let t = theme();
+    vic::BORDER.write(t.background);
+    vic::BACKGROUND0.write(t.background);
+    let at = NAME_AT.get();
+    screen::line(BAR, 0, b"", at, t.bar as u8);
+    // SAFETY: the name's colours in the colour RAM, in row 0 from `at`; at most 20 columns.
+    unsafe { core::ptr::write_bytes((0xD800 + at as u16) as *mut u8, t.bar as u8, (COLUMNS - at) as usize) };
+    lines();
+}
+
+/// An empty panel with this title, and no message.
+fn panel(title: &[u8]) {
+    let t = theme();
+    let mut row = TITLE;
+    while row <= MESSAGE {
+        screen::line(row, 0, b"", COLUMNS, t.text as u8);
+        row += 1;
+    }
+    let width = screen::width(title).min(COLUMNS);
+    screen::put(TITLE, (COLUMNS - width) / 2, title, width, t.title as u8);
+}
+
+/// Into the message row; `wrong`: in the colour for errors.
+pub(crate) fn say(text: &[u8], wrong: bool) {
+    let t = theme();
+    screen::line(MESSAGE, 1, text, COLUMNS - 1, if wrong { t.error } else { t.message } as u8);
+}
+
+/// The text of the key bar.
+pub(crate) fn keys(text: &[u8]) {
+    screen::line(KEYS, 0, text, COLUMNS, theme().keys as u8);
+}
+
+/// The box of `message` and `confirm`: its columns and where the first one is.
+const BOX_WIDTH: u8 = 32;
+const BOX_LEFT: u8 = 4;
+/// The text inside, with a space at both sides.
+const BOX_TEXT: u8 = BOX_WIDTH - 4;
+const BOX_LINES: u8 = 6;
+const CANCEL: &[u8] = b"Cancel";
+
+/// Shows the box and gives the number of the choice: 0 for `first`, and `last` is 0 or 1. "Cancel" has the number 1. The
+/// last one is chosen at first, and is the answer to RUN/STOP.
+#[inline(never)]
+fn ask(title: &[u8], text: &[u8], first: &[u8], last: u8) -> u8 {
+    let lines = wrap(text, None);
+    let height = lines + 4;
+    let top = (screen::ROWS - height) / 2;
+    let covered = screen::Covered::open(top, BOX_LEFT, BOX_WIDTH, height);
+    let t = theme();
+    screen::frame(top, BOX_LEFT, BOX_WIDTH, height, title, t.line as u8);
+    screen::put(top, BOX_LEFT + 2 + 1, title, BOX_TEXT, t.title as u8);
+    wrap(text, Some(top + 1));
+    let row = top + height - 2;
+    // One choice in the middle, or two at the left and right.
+    let first_at = if last == 0 { BOX_LEFT + (BOX_WIDTH - screen::width(first) - 2) / 2 } else { BOX_LEFT + 3 };
+    let second_at = BOX_LEFT + BOX_WIDTH - 3 - CANCEL.len() as u8 - 2;
+    let mut now = last;
+    let answer = 'answer: loop {
+        choice(row, first_at, first, now == 0);
+        if last != 0 {
+            choice(row, second_at, CANCEL, now != 0);
+        }
+        let before = now;
+        while now == before {
+            match input::wait() {
+                Input::Key(code::RETURN | code::SPACE) => break 'answer now,
+                Input::Key(code::STOP | code::ARROW) => break 'answer last,
+                Input::Key(code::LEFT | code::RIGHT | code::UP | code::DOWN) => now = last - now,
+                Input::Key(_) => {}
+                Input::Click(column, y) => {
+                    if y >> 3 == row {
+                        if column >= first_at && column < first_at + screen::width(first) + 2 {
+                            break 'answer 0;
+                        }
+                        if last != 0 && column >= second_at && column < second_at + CANCEL.len() as u8 + 2 {
+                            break 'answer 1;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    covered.close();
+    answer
+}
+
+/// A choice of a box: its text with a space at both sides, reversed while it is chosen.
+fn choice(row: u8, column: u8, text: &[u8], chosen: bool) {
+    let color = theme().bar as u8 | if chosen { TURNED } else { 0 };
+    screen::fill(row, column, screen_code::SPACE, 1, color);
+    let n = screen::put(row, column + 1, text, BOX_TEXT / 2, color);
+    screen::fill(row, column + 1 + n, screen_code::SPACE, 1, color);
+}
+
+/// Cuts the text of a box into lines, up to `BOX_LINES`, and gives how many there are. With a row, they are written too,
+/// the first one there.
+#[inline(never)]
+fn wrap(text: &[u8], row: Option<u8>) -> u8 {
+    let mut rest = text;
+    let mut lines = 0;
+    while !rest.is_empty() && lines < BOX_LINES {
+        let (end, next) = cut(rest, BOX_TEXT);
+        if let Some(row) = row {
+            screen::put(row + lines, BOX_LEFT + 2, rest.get(..end).unwrap_or(rest), BOX_TEXT, theme().text as u8);
+        }
+        rest = rest.get(next..).unwrap_or(&[]);
+        lines += 1;
+    }
+    lines
+}
+
+/// Where to cut a text for a line of `room` characters: how many bytes go into the line, and where the rest begins
+/// (behind the space that disappears). At the last space that fits, or inside of a word that is longer than the line.
+pub(crate) fn cut(text: &[u8], room: u8) -> (usize, usize) {
+    let (mut chars, mut space, mut i) = (0u8, None, 0);
+    while i < text.len() {
+        let b = text[i];
+        if b & 0xC0 != 0x80 {
+            if chars == room {
+                // The line is full just before a space: that one disappears.
+                if b == b' ' {
+                    return (i, i + 1);
+                }
+                return match space {
+                    Some(s) => (s, s + 1),
+                    None => (i, i),
+                };
+            }
+            chars += 1;
+            if b == b' ' {
+                space = Some(i);
+            }
+        }
+        i += 1;
+    }
+    (text.len(), text.len())
+}

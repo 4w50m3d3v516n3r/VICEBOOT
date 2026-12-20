@@ -1,0 +1,240 @@
+//! The terminal's screen: characters and their colours at a row and column, boxes, and what a box covers.
+//!
+//! The usual text screen at `$0400`, with the C64's lower-case font from its ROM. Rows 0 to 24, columns 0 to 39;
+//! what lies outside isn't written.
+//!
+//! Sums of rows and columns here and in the other parts of the terminal are `wrapping_add` and `wrapping_sub`: they
+//! are small, and what would wrap lands outside the screen, where nothing is written. A check for overflow costs about
+//! 10 bytes each, and the release profile makes one for every `+`.
+
+use core::cell::Cell;
+
+use c64_mem as mem;
+
+use crate::line::Shared;
+
+pub(crate) const COLUMNS: u8 = 40;
+pub(crate) const ROWS: u8 = 25;
+const SCREEN: u16 = 0x0400;
+const COLORS: u16 = 0xD800;
+
+/// The rows of the frame: the action bar, the dashed line, the panel's title, the panel's 19 rows, the message, the
+/// command line and the keys.
+pub(crate) const BAR: u8 = 0;
+pub(crate) const LINE: u8 = 1;
+pub(crate) const TITLE: u8 = 2;
+pub(crate) const PANEL: u8 = 3;
+pub(crate) const PANEL_ROWS: u8 = 19;
+pub(crate) const MESSAGE: u8 = 22;
+pub(crate) const COMMAND: u8 = 23;
+pub(crate) const KEYS: u8 = 24;
+
+/// Together with a colour: reversed, dark on light.
+pub(crate) const TURNED: u8 = 0x80;
+
+/// Screen codes of the lower-case font.
+pub(crate) mod code {
+    pub const SPACE: u8 = 0x20;
+    /// A line at the bottom of the field: where people can type.
+    pub const UNDERSCORE: u8 = 100;
+    pub const DASH: u8 = 0x2D;
+    pub const ACROSS: u8 = 64;
+    pub const DOWN: u8 = 93;
+    pub const TOP_LEFT: u8 = 112;
+    pub const TOP_RIGHT: u8 = 110;
+    pub const BOTTOM_LEFT: u8 = 109;
+    pub const BOTTOM_RIGHT: u8 = 125;
+}
+
+unsafe extern "C" {
+    fn c64_term_put(to: *mut u8, text: *const u8, len: u8, room: u8, color: u8) -> u8;
+    fn c64_term_fill(to: *mut u8, code: u8, n: u8, color: u8);
+    fn c64_term_turn(to: *mut u8, n: u8);
+}
+
+fn offset(row: u8, column: u8) -> u16 {
+    row as u16 * COLUMNS as u16 + column as u16
+}
+
+/// How many columns are left from this place to the end of its row, at most `room`. 0 outside of the screen.
+fn clip(row: u8, column: u8, room: u8) -> u8 {
+    if row >= ROWS || column >= COLUMNS { 0 } else { room.min(COLUMNS - column) }
+}
+
+/// Writes a text, in at most `room` columns. `color` is a `Color`, perhaps with [`TURNED`]. Gives how many columns it
+/// took: one for each character.
+#[inline(never)]
+pub(crate) fn put(row: u8, column: u8, text: &[u8], room: u8, color: u8) -> u8 {
+    let room = clip(row, column, room);
+    if room == 0 {
+        return 0;
+    }
+    // SAFETY: `room` columns from there are on the screen; the text has at least `len` bytes.
+    unsafe { c64_term_put((SCREEN + offset(row, column)) as *mut u8, text.as_ptr(), text.len().min(255) as u8, room, color) }
+}
+
+/// `n` times the same screen code.
+#[inline(never)]
+pub(crate) fn fill(row: u8, column: u8, code: u8, n: u8, color: u8) {
+    let n = clip(row, column, n);
+    if n != 0 {
+        // SAFETY: as above.
+        unsafe { c64_term_fill((SCREEN + offset(row, column)) as *mut u8, code | (color & TURNED), n, color) }
+    }
+}
+
+/// A text, and spaces behind it up to `room` columns.
+#[inline(never)]
+pub(crate) fn line(row: u8, column: u8, text: &[u8], room: u8, color: u8) {
+    let n = put(row, column, text, room, color);
+    fill(row, column.wrapping_add(n), code::SPACE, room.saturating_sub(n), color);
+}
+
+/// Reverses `n` characters: light on dark becomes dark on light, and back.
+pub(crate) fn turn(row: u8, column: u8, n: u8) {
+    let n = clip(row, column, n);
+    if n != 0 {
+        // SAFETY: as above.
+        unsafe { c64_term_turn((SCREEN + offset(row, column)) as *mut u8, n) }
+    }
+}
+
+/// How many characters a text has: the bytes of UTF-8 that begin one.
+pub(crate) fn width(text: &[u8]) -> u8 {
+    text.iter().filter(|b| **b & 0xC0 != 0x80).count().min(255) as u8
+}
+
+/// Rows move up (`up`) or down by one, with their colours: `rows` of them, from `first` (the one that disappears is
+/// overwritten). For lists.
+pub(crate) fn shift(first: u8, rows: u8, up: bool) {
+    if rows == 0 {
+        return;
+    }
+    let len = (rows - 1) as usize * COLUMNS as usize;
+    let top = offset(first, 0);
+    for base in [SCREEN, COLORS] {
+        let at = base + top;
+        // SAFETY: rows of the screen and of the colour RAM.
+        unsafe {
+            if up {
+                core::ptr::copy((at + COLUMNS as u16) as *const u8, at as *mut u8, len);
+            } else {
+                core::ptr::copy(at as *const u8, (at + COLUMNS as u16) as *mut u8, len);
+            }
+        }
+    }
+}
+
+/// A frame of lines with a title in its top line; inside it is emptied.
+#[inline(never)]
+pub(crate) fn frame(row: u8, column: u8, width: u8, height: u8, title: &[u8], color: u8) {
+    let inside = width.saturating_sub(2);
+    let last = row.wrapping_add(height.saturating_sub(1));
+    let right = column.wrapping_add(inside).wrapping_add(1);
+    let mut r = row;
+    while r <= last && r < ROWS {
+        let (left, middle, end) = match r {
+            _ if r == row => (code::TOP_LEFT, code::ACROSS, code::TOP_RIGHT),
+            _ if r == last => (code::BOTTOM_LEFT, code::ACROSS, code::BOTTOM_RIGHT),
+            _ => (code::DOWN, code::SPACE, code::DOWN),
+        };
+        fill(r, column, left, 1, color);
+        fill(r, column.wrapping_add(1), middle, inside, color);
+        fill(r, right, end, 1, color);
+        r += 1;
+    }
+    if !title.is_empty() {
+        // ` Title ` at the left of the top line.
+        let at = column.wrapping_add(2);
+        let n = put(row, at.wrapping_add(1), title, inside.saturating_sub(4), color);
+        fill(row, at, code::SPACE, 1, color);
+        fill(row, at.wrapping_add(1).wrapping_add(n), code::SPACE, 1, color);
+    }
+}
+
+/// Where what boxes cover is kept: the RAM under the I/O chips, behind where the desk keeps its colours. 3 KB, the
+/// same as for the desk: there is never a desk and a terminal at the same time.
+const KEEP: u16 = 0xD400;
+const KEEP_END: u16 = 0xE000;
+static KEPT: Shared<Cell<u16>> = Shared(Cell::new(KEEP));
+
+/// A part of the screen that a box covers for a while. `close` puts back what was there. The one opened last is
+/// closed first.
+pub(crate) struct Covered {
+    row: u8,
+    column: u8,
+    width: u8,
+    height: u8,
+}
+
+impl Covered {
+    /// Keeps what is there now: the characters and their colours.
+    #[inline(never)]
+    pub(crate) fn open(row: u8, column: u8, width: u8, height: u8) -> Covered {
+        let width = clip(row, column, width);
+        let height = height.min(ROWS.saturating_sub(row));
+        let c = Covered { row, column, width, height };
+        let at = KEPT.get();
+        // At most 25 * 40 * 2 = 2000 bytes, so no sum here can overflow.
+        let end = at.wrapping_add(c.size());
+        if end > KEEP_END {
+            too_many();
+        }
+        c.copy(at, true);
+        KEPT.set(end);
+        c
+    }
+
+    pub(crate) fn close(self) {
+        let at = KEPT.get().wrapping_sub(self.size());
+        self.copy(at, false);
+        KEPT.set(at);
+    }
+
+    /// The characters and the colours: two bytes for each place.
+    fn size(&self) -> u16 {
+        (self.width as u16 * self.height as u16) << 1
+    }
+
+    /// Row by row: its characters, then its colours. The RAM under the I/O chips is reached with them switched off,
+    /// and then the colour RAM is gone too: so the colours go through a buffer.
+    #[inline(never)]
+    fn copy(&self, mut at: u16, keep: bool) {
+        let mut colors = [0u8; COLUMNS as usize];
+        let n = self.width as usize;
+        let mut row = self.row;
+        while row < self.row.wrapping_add(self.height) {
+            let place = offset(row, self.column);
+            let (screen, color, kept) = ((SCREEN + place) as *mut u8, (COLORS + place) as *mut u8, at as *mut u8);
+            let buffer = colors.as_mut_ptr();
+            // SAFETY: `width` columns of a row of the screen and of the colour RAM (`open` has clipped them), the
+            // buffer with 40 bytes, and as many bytes under the I/O chips as `open` has found free.
+            unsafe {
+                if keep {
+                    core::ptr::copy_nonoverlapping(color, buffer, n);
+                }
+                mem::with(mem::Config::AllRam, || {
+                    let (from, to) = if keep { (screen, kept) } else { (kept, screen) };
+                    core::ptr::copy_nonoverlapping(from, to, n);
+                    let (from, to) = if keep { (buffer, kept.add(n)) } else { (kept.add(n), buffer) };
+                    core::ptr::copy_nonoverlapping(from, to, n);
+                });
+                if !keep {
+                    core::ptr::copy_nonoverlapping(buffer, color, n);
+                }
+            }
+            at = at.wrapping_add((n as u16) << 1);
+            row += 1;
+        }
+    }
+}
+
+#[cold]
+fn too_many() -> ! {
+    panic!("ui::Terminal: too many boxes on each other, there is no room to keep what they cover")
+}
+
+/// Nothing is covered: for a new terminal.
+pub(crate) fn forget_covered() {
+    KEPT.set(KEEP);
+}

@@ -76,6 +76,11 @@ pub(crate) fn show(dots: u16, cursor: bool) {
     paint::text(4, dots, text.get(from..).unwrap_or(&[]));
 }
 
+/// Where the cursor is: before which character.
+pub(crate) fn cursor() -> u8 {
+    CURSOR.get()
+}
+
 /// The whole text is chosen: the next character replaces it.
 pub(crate) fn fresh() -> bool {
     FRESH.get()

@@ -167,6 +167,12 @@ Dieses hier hat keine Datei: Der Compiler malt es, Punkt für Punkt, während er
 <!-- example: tech_tech en:d9743550dc5ba6b4 -->
 Ein Tech-Tech: ein großes Logo, dessen Zeilen zur Seite schwingen, jede für sich, 50-mal in der Sekunde. Das Logo ist „C64“ aus den eigenen Buchstaben des C64, jeder ihrer Punkte ein Zeichen: ein Ball. fx::TechTech schreibt es in 7 Zeichensätze, jeden 8 Punkte weiter rechts, und der Eintrag fx::tech_tech wechselt den Zeichensatz und das feine Scrollen in jeder Zeile des Bands. So kann jede Zeile irgendwo zwischen 0 und 55 Punkten weiter rechts stehen, während sich kein Byte des Bildschirms bewegt: Das Hauptprogramm füllt nur 64 Plätze.
 
+<!-- example: terminal en:0688132ba8e0640a -->
+Das Hauptpanel eines Programms im Stil eines Terminals: Menüs in der Aktionsleiste, ein Panel, die Befehlszeile und die Tasten.
+
+<!-- example: terminal_form en:47da6adb879e3504 -->
+Ein Formular im Stil eines Terminals: Beschriftungen mit Punkten, Felder zum Hineintippen und Meldungen für das, was nicht stimmen kann.
+
 <!-- example: title_screen en:78a5b30006633b60 -->
 Ein Titelbildschirm: oben ein Bild aus einzelnen Punkten, unten Text. Drei Einträge in einer Copper-Liste erledigen das.
 

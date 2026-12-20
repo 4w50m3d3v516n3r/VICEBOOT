@@ -108,7 +108,7 @@ So the 40-column terminal uses no copied or own font. It also uses no RAM under 
 - What a menu or box covers is kept at `$D400`–`$DFFF`, as on the desk: 2 bytes per character (the code and its colour).
 
 Why this is better than `$D000`/`$F800`:
-- every character is written directly, without switching `$01` (about ten times faster);
+- every character is written directly, without switching `$01` for it;
 - the 2 KB of the font aren't copied;
 - the RAM under the KERNAL stays free for pictures of `c64-gfx`, SID tunes and parts of the program, which the desk
   forbids.

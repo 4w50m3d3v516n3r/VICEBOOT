@@ -20,9 +20,9 @@ use crate::paint::{self, HEIGHT, Layer, TURNED};
 /// ```
 #[repr(C)]
 pub struct Entry<A> {
-    text: &'static str,
+    pub(crate) text: &'static str,
     /// The KERNAL's code of the key.
-    key: u8,
+    pub(crate) key: u8,
     // Last, and always in this order: so the code below works with every kind of action.
     action: A,
 }
@@ -112,13 +112,13 @@ const fn code_of(key: Key) -> u8 {
 static MENUS: Shared<Cell<&[Menu<()>]>> = Shared(Cell::new(&[]));
 static STEP: Byte = byte();
 
-fn title_of(menu: u8) -> Option<&'static str> {
+pub(crate) fn title_of(menu: u8) -> Option<&'static str> {
     MENUS.get().get(menu as usize).map(|m| m.title)
 }
 
 /// The text and the key.
 #[inline(never)]
-fn entry(menu: u8, entry: u8) -> Option<&'static Entry<()>> {
+pub(crate) fn entry(menu: u8, entry: u8) -> Option<&'static Entry<()>> {
     let entries = MENUS.get().get(menu as usize)?.entries;
     if entry as usize >= entries.len() {
         return None;
@@ -191,7 +191,7 @@ pub(crate) fn action<A: Copy>(menus: &[Menu<A>], (menu, entry): (u8, u8)) -> A {
 }
 
 /// Which entry has this key.
-fn with_key(key: u8) -> Option<(u8, u8)> {
+pub(crate) fn with_key(key: u8) -> Option<(u8, u8)> {
     let mut menu = 0;
     while title_of(menu).is_some() {
         let mut n = 0;
@@ -395,7 +395,7 @@ fn pull_down(menu: u8) -> Answer {
 }
 
 /// What is printed on the key.
-fn key_name(key: u8, to: &mut [u8; 2]) -> &str {
+pub(crate) fn key_name(key: u8, to: &mut [u8; 2]) -> &str {
     *to = match key {
         code::SPACE => return "SPACE",
         code::RETURN => return "RETURN",
