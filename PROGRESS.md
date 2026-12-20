@@ -1285,11 +1285,14 @@ Phases (each ends with its tests passing, its docs in English and German, and it
 - [ ] **R2 The KERNAL drive** (ADR 0083 addendum 2):
   - [x] the 6502 core of the format (`asm/ramdisk.s`: find, create, close, delete, name, next, read, write, format;
     REU and GeoRAM), with cycle counts: 2,244 bytes, a control block of 151;
-  - [ ] the resident page at `$CF00` (the owner's second choice, ADR 0083 addendum 2: the tape buffer holds sprites): hooks,
-    channels, CHRIN/CHROUT/GETIN; SDK programs unhook it at their start and bring it back at their end;
-  - [ ] the swapped part at `$C000`: OPEN, CLOSE, LOAD, SAVE, `$`, channel 15 (`S:`, `R:`, `I`);
-  - [ ] `RamDisk::install_drive(device)`; tests with c64-kernal's file API on device 12, an SDK program running with it,
-    BASIC through the monitor;
+  - [x] R2a: the resident part at `$CE00`–`$CFFF` (the owner's third choice, ADR 0083 addendum 2: the driver didn't
+    fit `$CF00` + `$C000`), hooks of LOAD and SAVE and the swap, 354 of 512 bytes; the swapped part at
+    `$8800`–`$9FFF`, LOAD, VERIFY, SAVE, 3,661 of 6,144 bytes; `RamDisk::install_drive`, `ramdisk::remove_drive`;
+    tests `ramdrive_reu`, `ramdrive_georam`: LOAD 8,000 bytes 61,100 / 503,500 cycles, SAVE 113,800 / 608,100;
+  - [ ] R2b: OPEN, CLOSE, CHKIN/CHKOUT, CHRIN/GETIN/CHROUT (fast, resident), CLRCHN, CLALL;
+  - [ ] R2c: the directory (`LOAD"$",12`, OPEN `$`), channel 15 (`S:`, `R:`, `I`, `N:`, the status);
+  - [ ] R2e: tests with c64-kernal's file API on device 12, an SDK program running with it, BASIC through the monitor;
+    do other SDK programs unhook the drive at their start?
   - [x] R1's Rust API on the same core, sizes and speed measured again (all R1 tests unchanged and passing): programs 3.2 to
     4.9 KB smaller; REU save 8,000 bytes 105,100 cycles (was 273,800), load 48,000 (95,800), an entry 372 (1,700);
     GeoRAM 309,200 (577,300), 168,400 (245,600), 1,074 (2,900); format 16 MB slower, 293,000 (142,000), a page per

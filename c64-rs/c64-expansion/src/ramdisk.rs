@@ -23,6 +23,7 @@
 //! | see what is on it | [`RamDisk::directory`], [`RamDisk::free_blocks`] |
 //! | delete and rename | [`RamDisk::delete`], [`RamDisk::rename`] |
 //! | copy files from and to a disk drive | [`RamDisk::copy_from_drive`], [`RamDisk::copy_to_drive`] |
+//! | `LOAD"NAME",12` and `SAVE"NAME",12`: the RAM disk as a drive of the KERNAL | [`RamDisk::install_drive`], [`remove_drive`] |
 //!
 //! # How it is stored
 //!
@@ -44,6 +45,9 @@ use c64_kernal::disk::{self, Error, check_name, name_byte};
 use c64_kernal::petscii;
 
 use crate::{Expansion, Kind, Region};
+
+mod drive;
+pub use drive::remove_drive;
 
 const SIGNATURE: [u8; 8] = *b"C64RSRD\x01";
 /// The header's count of free blocks.

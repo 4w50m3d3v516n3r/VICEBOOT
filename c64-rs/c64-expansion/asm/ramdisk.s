@@ -8,9 +8,9 @@
 ; pointer to a channel: an open file's 17 bytes, which each routine copies in (ch_load) and back (ch_save). Each
 ; routine returns 0 or an error in A: 1 not found, 2 exists, 3 disk full, 4 damaged.
 ;
-; The bytes move through two routines that the program provides: c64_rd_reu_go (A: 0 into the REU, 1 out of it, with
-; its registers set) and c64_rd_geo (X_PAGE, X_OFF, X_LEN, X_ADDR, X_OP). The library's are at the end of this file
-; and reach RAM under the ROMs and the chips (rd_ram); the KERNAL driver brings its own.
+; The bytes move through two routines that the user of this code provides: c64_rd_reu_go (A: 0 into the REU, 1 out of
+; it, with its registers set) and c64_rd_geo (X_PAGE, X_OFF, X_LEN, X_ADDR, X_OP). The library's are in ramdisk_lib.s
+; and reach RAM under the ROMs and the chips (rd_ram); the KERNAL drive brings its own (drive/).
 ;
 ; A transfer never crosses a page of the expansion, so an REU's 19-bit counter never carries into another bank.
 ; Zero page: __rc14/__rc15 (the channel pointer), nothing else; the library's GeoRAM routine uses c64_xp_copy (__rc2 to
@@ -80,6 +80,8 @@ c64_rd:
 ; ---- moving bytes ------------------------------------------------------------------------------------------------
 
 ; xfer: X_LEN bytes (0 = 256) between X_ADDR and the expansion's page X_PAGE from X_OFF; X_OP 0 = into it, 1 = out.
+        .globl  c64_rd_xfer
+c64_rd_xfer:
 xfer:
         lda     rd_kind         ; 4
         bne     .Lx_geo         ; 2/3
@@ -139,8 +141,9 @@ at_block:
         sta     x_off           ; 4
         rts                     ; 6
 
-; geo_select: the GeoRAM's window shows page X_PAGE: $DFFE = page & 63, $DFFF = page >> 6.
-geo_select:
+; c64_rd_geo_select: the GeoRAM's window shows page X_PAGE: $DFFE = page & 63, $DFFF = page >> 6. For the movers too.
+        .globl  c64_rd_geo_select
+c64_rd_geo_select:
         lda     x_page          ; 4
         sta     t_g             ; 4
         lda     x_page+1        ; 4
@@ -171,7 +174,7 @@ fill:
         sta     $df0a           ; 4
         rts                     ; 6
 .Lf_geo:
-        jsr     geo_select      ; 6
+        jsr     c64_rd_geo_select ; 6
         ldy     x_off           ; 4
         ldx     x_len           ; 4  bytes left, 0 = 256
         lda     t_fill          ; 4
@@ -493,7 +496,7 @@ entry_write:
         lda     #32             ; 2
         jmp     go_stash        ; 3
 
-; matches: C set if the name in buf + 16 fits rd_name, rd_nlen.
+; matches: C set if the name in buf + 16 fits rd_name, rd_nlen. A `?` in rd_name stands for any one character.
 matches:
         lda     rd_nlen         ; 4
         and     #$7f            ; 2
@@ -504,9 +507,17 @@ matches:
         beq     .Lm_end         ; 2/3
         lda     buf+16,x        ; 4
         cmp     rd_name,x       ; 4
-        bne     .Lm_no          ; 2/3
+        bne     .Lm_any         ; 2/3
+.Lm_same:
         inx                     ; 2
         bne     .Lm_char        ; 3 = 21 a character
+.Lm_any:
+        cmp     #$a0            ; 2  the name ends here: no character for the `?`
+        beq     .Lm_no          ; 2/3
+        lda     rd_name,x       ; 4
+        cmp     #'?'            ; 2
+        beq     .Lm_same        ; 2/3
+        bne     .Lm_no          ; 3  another character
 .Lm_end:
         bit     rd_nlen         ; 4  a `*`: the rest doesn't matter
         bmi     .Lm_yes         ; 2/3
@@ -1172,72 +1183,3 @@ c64_rd_format:
         .ascii  "RAM DISK"
         .byte   $a0, $a0, $a0, $a0, $a0, $a0, $a0, $a0
 
-; ---- the library's way of moving bytes ---------------------------------------------------------------------------
-
-; c64_rd_reu_go: A = 0 into the REU, 1 out of it; with rd_ram, the C64 side is RAM also under the ROMs and the chips.
-        .section .text.c64_rd_reu_go,"ax",@progbits
-        .globl  c64_rd_reu_go
-c64_rd_reu_go:
-        ldx     rd_ram          ; 4
-        jmp     c64_xp_reu_go   ; 3
-
-; c64_rd_geo: X_LEN bytes between X_ADDR and the GeoRAM's page X_PAGE from X_OFF, by c64_xp_copy. With rd_ram, the C64
-; side is RAM: c64_xp_enter switches the ROMs out, and c64_xp_copy switches $01 for each byte where it is under the
-; chips ($D000-$DFFF), as georam::transfer does.
-        .section .text.c64_rd_geo,"ax",@progbits
-        .globl  c64_rd_geo
-c64_rd_geo:
-        jsr     geo_select      ; 6
-        lda     rd_ram          ; 4
-        jsr     c64_xp_enter    ; 6  interrupts off; A = P, X = $01 from before
-        sta     t_p             ; 4
-        stx     t_01            ; 4
-        ldx     #0              ; 2  flip: none, unless the C64 side lies under the chips
-        lda     rd_ram          ; 4
-        beq     .Lg_flip        ; 2/3
-        lda     x_addr+1        ; 4  its first byte ...
-        and     #$f0            ; 2
-        cmp     #$d0            ; 2
-        beq     .Lg_under       ; 2/3
-        lda     x_len           ; 4  ... or its last one: addr + len - 1 (len 0 is 256: 255)
-        sec                     ; 2
-        sbc     #1              ; 2
-        clc                     ; 2
-        adc     x_addr          ; 4
-        lda     x_addr+1        ; 4
-        adc     #0              ; 2
-        and     #$f0            ; 2
-        cmp     #$d0            ; 2
-        bne     .Lg_flip        ; 2/3
-.Lg_under:
-        ldx     #2              ; 2  the C64 side under the chips: 2 when it is the target ...
-        lda     x_op            ; 4
-        bne     .Lg_flip        ; 2/3
-        dex                     ; 2  ... 1 when it is the source
-.Lg_flip:
-        lda     x_op            ; 4
-        bne     .Lg_out         ; 2/3
-        lda     x_addr          ; 4  into the GeoRAM: from X_ADDR to the window
-        sta     __rc2           ; 3
-        lda     x_addr+1        ; 4
-        sta     __rc3           ; 3
-        lda     x_off           ; 4
-        sta     __rc4           ; 3
-        lda     #$de            ; 2
-        sta     __rc5           ; 3
-        jmp     .Lg_copy        ; 3
-.Lg_out:
-        lda     x_off           ; 4  out of it: from the window to X_ADDR
-        sta     __rc2           ; 3
-        lda     #$de            ; 2
-        sta     __rc3           ; 3
-        lda     x_addr          ; 4
-        sta     __rc4           ; 3
-        lda     x_addr+1        ; 4
-        sta     __rc5           ; 3
-.Lg_copy:
-        lda     x_len           ; 4
-        jsr     c64_xp_copy     ; 6
-        lda     t_p             ; 4
-        ldx     t_01            ; 4
-        jmp     c64_xp_leave    ; 3

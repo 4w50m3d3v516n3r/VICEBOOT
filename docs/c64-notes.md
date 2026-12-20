@@ -1041,6 +1041,17 @@ real C64 yet.
   drive on a question that called it free; asked again, `$CF00`).
 - **`llvm-nm -S` gives assembly labels no size** unless the source says `.size`: sums of symbol sizes leave hand-written
   code out. Compare whole programs, or read `llvm-size -A` of the object file. *Happened* (R2).
+- **The system's `ld.lld` doesn't know the 6502**: Ubuntu's `/usr/bin/ld.lld` comes before llvm-mos on PATH when the
+  site's rustdoc runs the build scripts (it puts the system's PATH first so that its cargo wins), and a build script that
+  calls `ld.lld` by name fails there. Take llvm-mos's tools from the folder of `mos-c64-clang` (`mos_tool` in
+  c64-expansion's `build.rs`). *Happened* (R2, `cargo xtask c64 --site`).
+- **lld puts an input section into the first output rule that matches it**: a `.text.resident` meant for its own place
+  lands in `*(.text .text.*)` if that rule comes first. Put the special rules first. And data in a section whose name
+  begins with `.text` makes `check_opcodes` fail (`<unknown>`): `.data.resident`. *Happened* (R2, `asm/drive/drive.ld`).
+- **Swapping 6 KB through a GeoRAM's window costs 166,000 cycles each way**: 27 cycles a byte for an exchange (two reads,
+  two writes, `tax`/`txa`), against 2 for an REU's SWAP. The RAM drive's LOAD of 8,000 bytes takes 503,500 cycles with a
+  GeoRAM, two thirds of it the swap in and out; with an REU 61,100. *Measured* (R2, `ramdrive_georam`, `ramdrive_reu`;
+  the swap counted from the loop).
 - **A linker overflow leaves no ELF**, even with `-Wl,--noinhibit-exec` (rustc drops the output when the linker
   fails): to see what is big, build a smaller program with one test and read its symbols (`llvm-nm -S --size-sort`).
   *Tried* (R1).

@@ -41,7 +41,7 @@ fn limit_cycles(program: &str) -> &'static str {
     if program == "sys_mem" && !SMALL.load(Relaxed) {
         return LIMIT_CYCLES_SYS_MEM;
     }
-    if has_disks(program) || ["gfx_", "sound_", "ui_", "crunch_", "fx_", "expansion_", "ramdisk_"].iter().any(|p| program.starts_with(p)) { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
+    if has_disks(program) || ["gfx_", "sound_", "ui_", "crunch_", "fx_", "expansion_", "ramdisk_", "ramdrive_"].iter().any(|p| program.starts_with(p)) { LIMIT_CYCLES_LONG } else if SMALL.load(Relaxed) { LIMIT_CYCLES_SMALL } else { LIMIT_CYCLES }
 }
 
 /// The expansion a program gets in x64sc, by its name (ADR 0081): a part `reu` or `georam`, with the size in KB

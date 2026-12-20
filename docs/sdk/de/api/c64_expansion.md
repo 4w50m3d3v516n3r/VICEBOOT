@@ -757,7 +757,7 @@ c64::expansion::georam::PAGE.write(63); // the last page of the block
 let first = unsafe { core::ptr::read_volatile(c64::expansion::georam::WINDOW as *const u8) };
 ```
 
-<!-- entry: c64_expansion::ramdisk en:d5fd1eec90bc2c08 -->
+<!-- entry: c64_expansion::ramdisk en:411f82b0e393f4b4 -->
 Eine RAM-Disk in der Erweiterung: Dateien mit Namen wie auf einer Diskette, zweihundertmal so schnell (ADR 0083).
 
 **Neu beim C64?** Ein Diskettenlaufwerk ist langsam: Eine 1541 liest etwa 400 Bytes in der Sekunde. Eine REU oder ein
@@ -784,6 +784,7 @@ ram.load("picture")?;
 | sehen, was darauf ist | [`RamDisk::directory`], [`RamDisk::free_blocks`] |
 | löschen und umbenennen | [`RamDisk::delete`], [`RamDisk::rename`] |
 | Dateien von einem Diskettenlaufwerk und auf eines kopieren | [`RamDisk::copy_from_drive`], [`RamDisk::copy_to_drive`] |
+| `LOAD"NAME",12` und `SAVE"NAME",12`: die RAM-Disk als Laufwerk des KERNAL | [`RamDisk::install_drive`], [`remove_drive`] |
 
 # Wie sie gespeichert ist {#how-it-is-stored}
 
@@ -1145,6 +1146,43 @@ if ram.free_blocks() < 32 {
 }
 ```
 
+<!-- entry: c64_expansion::ramdisk::RamDisk::install_drive en:ca46b05eaf18fb37 -->
+Macht die RAM-Disk zu einem Laufwerk des KERNAL mit der Nummer `device`: `LOAD"GAME",12` und `SAVE"GAME",12` laden und
+speichern dann aus BASIC auf ihr, und ebenso jedes Programm, das über den KERNAL lädt.
+
+```ignore
+# #![no_std]
+# #![no_main]
+# use c64::prelude::*;
+// The drive's 512 bytes at $CE00-$CFFF must stay free: the program's stack begins below them.
+c64::main!(start, stack_top = 0xCE00);
+
+fn start() {
+    let mut found = expansion::find().expect("an expansion");
+    let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+    ram.install_drive(&mut found, 12).expect("room for the drive");
+}
+```
+
+Das Laufwerk bleibt, wenn das Programm geendet hat, bis der C64 zurückgesetzt oder [`remove_drive`] aufgerufen wird;
+ein zweites Installieren ersetzt es. Es braucht `$CE00`–`$CFFF` für sich (ein Programm, das dorthin schreibt, bringt den
+C64 beim nächsten LOAD oder SAVE zum Absturz) und 6,5 KB der Erweiterung (unter dem Namen `ramdrive` beansprucht). Jedes
+LOAD und SAVE tauscht `$8800`–`$9FFF` mit dem Code des Laufwerks in der Erweiterung und danach zurück; Interrupts warten
+so lange.
+
+Das Laufwerk lädt und speichert, was eine 1541 kann: `LOAD"NAME",12,1` an die eigene Adresse der Datei, `,12` (oder
+`,12,0`) an die von BASIC, VERIFY, `@:` vor einem Namen, um eine Datei zu ersetzen, `*` und `?` in Namen. Ein LOAD, das
+`$CE00`–`$CFFF` überschreiben würde, hält mit ?OUT OF MEMORY an. Bisher nur das: OPEN mit dieser Gerätenummer, das
+Inhaltsverzeichnis (`LOAD"$",12`) und die Befehle des Laufwerks gehen weiter zum seriellen Bus, an dem es kein Laufwerk
+12 gibt.
+
+Ein LOAD von 8.000 Bytes dauert mit einer REU 61.100 Takte (eine sechzehntel Sekunde) und mit einer GeoRAM 503.500,
+davon zwei Drittel für das Hinein- und Hinaustauschen der 6 KB des Laufwerks; ein SAVE 113.800 und 608.100 (gemessen in
+`ramdrive_reu` und `ramdrive_georam`).
+
+Bricht ab, wenn `device` nicht 8 bis 30 ist oder wenn der Stack oder der Code dieses Programms über `$CE00` hinausreicht.
+[`crate::Error::Full`], wenn die Erweiterung keinen Platz für das Laufwerk hat.
+
 <!-- entry: c64_expansion::ramdisk::RamDisk::load en:0b4c9960890b6f7b -->
 Lädt eine Datei vom Typ PRG an die Adresse in ihren ersten zwei Bytes, wie es `LOAD "name",8,1` tut, und gibt diese
 Adresse und die Zahl der Bytes zurück. Es schreibt ins RAM, auch unter BASIC, dem KERNAL und den Chips.
@@ -1249,6 +1287,19 @@ ram.save("screen", 0x0400, 1000)?;
 [`Error::FileExists`], wenn es eine Datei mit diesem Namen gibt ([`replace`](RamDisk::replace) überschreibt);
 [`Error::DiskFull`], bevor etwas geschrieben ist, wenn sie nicht passt. Panik, wenn `address + len` über `$FFFF`
 hinausläuft.
+
+<!-- entry: c64_expansion::ramdisk::remove_drive en:461831813c902b8d -->
+Nimmt das Laufwerk von [`RamDisk::install_drive`] wieder aus den Vektoren des KERNAL: wieder die eigenen Routinen des
+KERNAL, und die Gerätenummer gehört einem echten Laufwerk, wenn es eines gibt. `false`, wenn kein Laufwerk installiert
+war.
+
+```ignore
+if expansion::ramdisk::remove_drive() {
+    println!("drive 12 is a 1541 again");
+}
+```
+
+Die RAM-Disk und ihre Dateien bleiben.
 
 <!-- entry: c64_expansion::reu en:b0ae736936087b4f -->
 Die Register der REU, für Experten: Der Rest dieses Crates benutzt sie für Sie.
