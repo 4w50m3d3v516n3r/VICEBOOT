@@ -1,7 +1,7 @@
 // The screen rolls up, line by line, and not a byte of it moves: the VIC is told to skip rows of text.
 // fx::line_crunch squeezes each of the first r rows into one line (black, above the text), and the fine
-// scrolling ($D011) moves the rest by up to 3 lines either way: so the text moves up by 7 r minus that,
-// in steps of one line. Below the last row the VIC would go on beyond the screen's 1000 characters; a
+// scrolling ($D011) moves the rest by up to 3 lines either way. Each squeezed row saves 7 lines, and the fine
+// scrolling fills the steps between: the text moves up one line at a time. Below the last row the VIC would go on beyond the screen's 1000 characters; a
 // gap of fx::fld hides that.
 #![no_std]
 #![no_main]
