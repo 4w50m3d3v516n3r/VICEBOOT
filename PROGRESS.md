@@ -1247,7 +1247,18 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     quotes (CSV), so forms showed them and an edited field kept them. Now only `export` quotes (a hidden
     `Field::show_in_file`); `host-c64-data` checks both, `ui_term80`'s form has a comma again. The shop example
     became 288 bytes smaller (47,843).
-- [ ] **T3 `ui::Screen`**: the trait both looks share; examples that run in either; the shop in the terminal look.
+- [x] **T3 `ui::Screen`** (ADR 0082 addendum 3):
+  - the trait both looks share: `window`, `text` (in dots in both), `rows`, `choose`, `form`, `message`, `confirm`,
+    `browse`, `memory` (1 KB for a database: the desk's text screen, a static in the terminal);
+  - the shop example is written for it; c64-ui's `Cargo.toml` builds the same file a second time as `shop_terminal`
+    (`CARGO_CRATE_NAME` in a `const`), with its own picture and test (xtask `SAME_FILE`);
+  - the terminal's shop had to lose 532 bytes: `screen::shift` without an array on the stack (186), `run_command` with
+    a `static` table (368); it ends at `$CCD2`, the limit is `$CD00` (47,390 bytes). The desk's shop: 48,037 bytes, 194
+    more than before;
+  - **fixed, older than T3**: in the terminal, a list that redrew a row while somebody typed a command lost what was
+    typed (`Row::value` emptied the shared line). The first picture of `shop_terminal` showed it;
+  - tests `ui_screen` (desk, terminal, `memory`) and `ui_screen80`, the same steps in each look;
+  - docs English and German.
 - [ ] **U1 UIs with an expansion**: layers 16 deep, `keep`/`show`, `expansion::Records<T>` in `browse`.
 - [ ] **R1 `RamDisk`**: the format, the file API, load/save, copying to and from drives.
 - [ ] **R2 The KERNAL drive**: a resident driver; tested with BASIC's LOAD, SAVE, OPEN, `$`, channel 15.

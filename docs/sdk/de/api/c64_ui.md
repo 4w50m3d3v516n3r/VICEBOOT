@@ -1,5 +1,5 @@
 <!-- c64_ui: deutsch -->
-<!-- entry: c64_ui en:ed34229639a3f4d2 -->
+<!-- entry: c64_ui en:a467f3ca10fe8f5b -->
 Zwei Oberflächen für Geschäftsprogramme: ein **Schreibtisch** mit Fenstern, aus Punkten gezeichnet, und ein
 **Terminal** mit Panels aus Text, wie auf den großen Rechnern. Beide haben Menüs, Formulare und Listen.
 
@@ -128,6 +128,7 @@ Ein Programm verwendet jeweils eine der beiden. Die Menüs ([`Menu`], [`Entry`])
 | vom Textbildschirm zum Schreibtisch wechseln | [`Desk::open`] |
 | oder zum Terminal, in seinen Farben | [`Terminal::open`], [`Theme`] |
 | das Terminal mit 80 Spalten | [`Terminal::open_wide`], [`Terminal::columns`] |
+| ein Programm, das auf beiden Oberflächen läuft | [`Screen`] |
 | Panels, Hinweise, Meldungen im Terminal | [`Terminal::window`], [`Terminal::text`], [`Terminal::note`], [`Terminal::say`] |
 | ein Fenster mit Textzeilen | [`Desk::window`], [`Desk::text`] |
 | Menüs in der Leiste oben | [`Menu`], [`Entry`], [`Desk::choose`] |
@@ -551,6 +552,128 @@ fn row(item: &Item, row: &mut ui::Row) {
     row.text(0, &item.name);
     row.value(180, &item.pieces);
     row.value(220, &item.price);
+}
+```
+
+<!-- entry: c64_ui::Screen en:adfb38b08b9a9998 -->
+Was der [`Desk`] und das [`Terminal`] beide können. Ein Programm, das für `&mut impl Screen` geschrieben ist, läuft auf
+beiden Oberflächen: Sein `start` öffnet eine davon und reicht sie weiter.
+
+```ignore
+/// The same panel on the desk and in the terminal.
+fn hello(ui: &mut impl ui::Screen) {
+    ui.window("Hello");
+    ui.text(0, 8, "Which look do you like?");
+    ui.message("Hello", "Both looks have boxes like this one.");
+}
+
+let mut desk = ui::Desk::open("Hello");
+hello(&mut desk);
+```
+
+Die Methoden sind die der beiden Oberflächen, mit denselben Namen, und sie arbeiten genauso. Nur
+[`text`](Screen::text) zählt in beiden in Punkten, wie eine [`Row`], und [`memory`](Screen::memory) gibt Speicher für
+eine Datenbank, wo die Oberfläche welchen hat. Was nur das Terminal hat (Hinweise, Farben, die Meldungszeile), bleibt eine
+Methode von [`Terminal`].
+
+Ein Programm benutzt eine Oberfläche, also erzeugt der Compiler nur deren Code: `impl Screen` kostet nichts.
+
+<!-- entry: c64_ui::Screen::browse en:4f7c0e4162d47aaf -->
+Eine Liste von Datensätzen, mit Menüs: [`Desk::browse`], [`Terminal::browse`]. Das `x` einer [`Row`] zählt auf beiden
+Punkte.
+
+```ignore
+data::table! { struct Item in "items" { #[index] name: Text<20>, price: Money, } }
+fn items(ui: &mut impl ui::Screen, shop: &mut Database) -> Result<(), data::Error> {
+    const MENUS: &[ui::Menu<()>] = &[ui::Menu::new("Items", &[ui::Entry::new("End", Key::F(7), ())])];
+    let list = shop.all(Item::name);
+    ui.browse("Items", shop, list, MENUS, |item, row| {
+        row.text(0, &item.name);
+        row.value(200, &item.price);
+    })?;
+    Ok(())
+}
+```
+
+<!-- entry: c64_ui::Screen::choose en:7ab01798a7e666da -->
+Die Menüs, bis jemand einen Eintrag wählt: [`Desk::choose`], [`Terminal::choose`].
+
+```ignore
+fn ask(ui: &mut impl ui::Screen) -> bool {
+    const MENUS: &[ui::Menu<bool>] = &[ui::Menu::new("Program", &[ui::Entry::new("Go on", Key::F(1), true), ui::Entry::new("End", Key::F(7), false)])];
+    ui.choose(MENUS)
+}
+```
+
+<!-- entry: c64_ui::Screen::confirm en:198bc66261658655 -->
+Eine Frage, bevor etwas verloren geht; `true`: `yes`. [`Desk::confirm`], [`Terminal::confirm`].
+
+```ignore
+fn remove(ui: &mut impl ui::Screen) -> bool {
+    ui.confirm("Remove", "Away with this article?", "Remove")
+}
+```
+
+<!-- entry: c64_ui::Screen::form en:4b2bc56c1bf6fa76 -->
+Ein Formular: Man füllt Ihre Variablen aus. `true`: OK. [`Desk::form`], [`Terminal::form`].
+
+```ignore
+fn price(ui: &mut impl ui::Screen, price: &mut Money) -> bool {
+    ui.form("The price", &mut [ui::field("Price", price)])
+}
+```
+
+<!-- entry: c64_ui::Screen::memory en:196a3b480481add8 -->
+1 KB für die Blöcke einer [`Database`]: beim ersten Mal, danach `None`. Auf dem Schreibtisch ist es der Textbildschirm
+([`Desk::text_memory`]), der nichts kostet; das Terminal zeigt den Textbildschirm (oder hält dort seine Buchstaben),
+also sind es 1 KB vom Speicher Ihres Programms, die nur ein Programm hat, das dies aufruft.
+
+```ignore
+fn open_shop(ui: &mut impl ui::Screen) -> Result<Database, data::Error> {
+    let memory = ui.memory().expect("the first time");
+    Database::open("shop", memory)
+}
+```
+
+<!-- entry: c64_ui::Screen::message en:881640bfbbb812df -->
+Ein Kasten mit einem Text, bis jemand RETURN drückt: [`Desk::message`], [`Terminal::message`].
+
+```ignore
+fn sold_out(ui: &mut impl ui::Screen) {
+    ui.message("Sold out", "There is none left of it.");
+}
+```
+
+<!-- entry: c64_ui::Screen::rows en:8bcf057c936678be -->
+Wie viele Textzeilen das Fenster hat: 14 auf dem Schreibtisch, 19 im Terminal.
+
+```ignore
+fn last_row(ui: &mut impl ui::Screen) {
+    let row = ui.rows() - 1;
+    ui.text(row, 0, "The end.");
+}
+```
+
+<!-- entry: c64_ui::Screen::text en:ce0dc38d566bc644 -->
+Text im Fenster: seine Zeile (0 bis [`rows`](Screen::rows) - 1) und `x` Punkte von links, wie in einer [`Row`]. Was
+sonst in der Zeile stand, verschwindet. Auf dem Schreibtisch wie [`Desk::text`], mit Platz für 280 Punkte; ein Text, der
+jenseits von 255 beginnen würde, bleibt weg. Im Terminal ist eine Spalte 8 Punkte breit (4 bei 80 Spalten), und der Text
+beginnt in Spalte 1, also ist `x = 160` Spalte 21 (41); die Zeile hat Platz für 312 Punkte.
+
+```ignore
+fn articles(ui: &mut impl ui::Screen) {
+    ui.window("Articles");
+    ui.text(0, 0, "Floppy disks");
+    ui.text(0, 200, "12.90");
+}
+```
+
+<!-- entry: c64_ui::Screen::window en:ffbab526b12bbda8 -->
+Ein leeres Fenster oder Panel mit diesem Titel: [`Desk::window`], [`Terminal::window`].
+
+```ignore
+fn articles(ui: &mut impl ui::Screen) {
+    ui.window("Articles");
 }
 ```
 

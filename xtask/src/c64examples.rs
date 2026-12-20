@@ -32,7 +32,7 @@ use crate::{CaseResult, Results, selected};
 /// How long an example runs before its picture is taken: 2.3 s for the start of the
 /// C64, the rest for the program. Enough for most.
 const CYCLES: u32 = 9_000_000;
-const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("fast_picture", 25_000_000), ("little_demo", 26_000_000), ("aurora", 32_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000), ("stock", 60_000_000), ("shop", 150_000_000)];
+const LONGER: &[(&str, u32)] = &[("melody", 14_000_000), ("fast_picture", 25_000_000), ("little_demo", 26_000_000), ("aurora", 32_000_000), ("start_counter", 20_000_000), ("disk_list", 25_000_000), ("address_book", 60_000_000), ("record_shelf", 100_000_000), ("stock", 60_000_000), ("shop", 150_000_000), ("shop_terminal", 150_000_000)];
 /// With `--small`, programs are slower, and these show something that moves, blinks or counts, or how much memory is free
 /// (examples, and the template `demo`): see [`another_moment`].
 const OTHER_MOMENT: &[&str] = &[
@@ -67,7 +67,7 @@ fn another_moment(want: &Image, w: u32, h: u32, rgb: &[u8]) -> Result<String, St
 }
 
 /// What somebody types (VICE's notation: `\\x0d` is RETURN).
-const TYPED: &[(&str, &str)] = &[("desk", "\\x0d\\x11"), ("your_name", "ada\\x0dx"), ("sound_board", "4"), ("record_shelf", "jarre\\x0d"), ("stock", "\\x11\\x11"), ("shop", "\\x11s"), ("address_book", "60\\x0dada lovelace\\x0dlondon\\x0d3\\x0dgrace hopper\\x0dnew york\\x0d60\\x0d")];
+const TYPED: &[(&str, &str)] = &[("desk", "\\x0d\\x11"), ("your_name", "ada\\x0dx"), ("sound_board", "4"), ("record_shelf", "jarre\\x0d"), ("stock", "\\x11\\x11"), ("shop", "\\x11s"), ("shop_terminal", "\\x11sell\\x0d"), ("address_book", "60\\x0dada lovelace\\x0dlondon\\x0d3\\x0dgrace hopper\\x0dnew york\\x0d60\\x0d")];
 /// What somebody types in the templates.
 const TEMPLATE_KEYS: &[(&str, &str)] = &[("hello", "ada\\x0dx"), ("app", "amilk\\x0dabread\\x0ds")];
 /// The templates start from a disk in a real 1541's time, at 400 bytes per second.
@@ -82,6 +82,7 @@ const WITH_DISK: &[(&str, &[(&str, d64::Kind, usize)])] = &[
     ("record_shelf", &[]),
     ("stock", &[]),
     ("shop", &[]),
+    ("shop_terminal", &[]),
     ("fast_picture", &[("sunset", d64::Kind::Prg, 10_003)]),
     ("little_demo", &[("sunset dots", d64::Kind::Prg, 8_002), ("sunset colors", d64::Kind::Prg, 2_003)]),
     ("aurora", &[("aurora", d64::Kind::Prg, 17_474)]),
@@ -122,12 +123,20 @@ pub fn examples() -> R<Vec<(String, PathBuf)>> {
             }
         }
     }
+    for (name, file) in SAME_FILE {
+        let p = v.get(*file).cloned().ok_or(format!("{name}: no example {file}"))?;
+        v.insert(name.to_string(), p);
+    }
     Ok(v.into_iter().collect())
 }
 
 /// Examples that fit into the C64 only as `cargo c64 build --small` makes them, with their crate. Its `Cargo.toml` gives them
 /// `required-features = ["small-examples"]`, so that the normal build leaves them out.
-const SMALL_ONLY: &[(&str, &str)] = &[("stock", "c64-ui"), ("shop", "c64-ui")];
+const SMALL_ONLY: &[(&str, &str)] = &[("stock", "c64-ui"), ("shop", "c64-ui"), ("shop_terminal", "c64-ui")];
+
+/// Examples made from another one's file (an `[[example]]` with a `path` in the crate's `Cargo.toml`), and that file's
+/// name. Their picture lies beside it, under their own name.
+const SAME_FILE: &[(&str, &str)] = &[("shop_terminal", "shop")];
 
 fn build() -> R<()> {
     crate::c64rs::cargo_build(&["--examples", "--workspace", "--exclude", "c64-tests"])?;
@@ -262,7 +271,7 @@ fn run_vice_env(name: &str, speed: &[&str], cycles: u32, env: &[(&str, String)])
             // A second drive, without a disk.
             more.extend(["-drive9type".into(), "1581".into(), "-drive9truedrive".into()]);
         }
-        if name == "shop" {
+        if name == "shop" || name == "shop_terminal" {
             // The database's indexes, on a second 1541.
             let second = dir.join(format!("example-{name}-9.d64"));
             std::fs::write(&second, d64::Disk::new("examples", "02")?.image()).map_err(|e| format!("{}: {e}", second.display()))?;
@@ -440,7 +449,7 @@ fn check_example(name: &str, src: &Path) -> Result<String, String> {
     // An example that a user builds should get no warning, and must not be refused as too big.
     crate::c64rs::stack_warning(&prg(name))?;
     let s = show(name)?;
-    let stored = src.with_extension("png");
+    let stored = src.with_file_name(format!("{name}.png"));
     let actual = cache().join("c64rs-runs").join(format!("example-{name}.png"));
     write_png(&actual, s.width, s.height, &s.rgb)?;
     let hint = || format!("; see {}. If it is right: cargo xtask c64 {name} --pictures", actual.display());
@@ -1376,8 +1385,9 @@ pub fn cmd(args: &[&str]) -> R<()> {
         println!("out/c64/{n}.prg ({bytes} bytes)");
         if flags.contains(&"--pictures") {
             let s = show(n)?;
-            write_png(&src.with_extension("png"), s.width, s.height, &s.rgb)?;
-            println!("  picture {}", src.with_extension("png").strip_prefix(root()).unwrap_or(src).display());
+            let picture = src.with_file_name(format!("{n}.png"));
+            write_png(&picture, s.width, s.height, &s.rgb)?;
+            println!("  picture {}", picture.strip_prefix(root()).unwrap_or(src).display());
         }
     }
     Ok(())

@@ -25,6 +25,7 @@
 //! | switch from the text screen to the desk | [`Desk::open`] |
 //! | or to the terminal, in its colours | [`Terminal::open`], [`Theme`] |
 //! | the terminal in 80 columns | [`Terminal::open_wide`], [`Terminal::columns`] |
+//! | a program that runs in either look | [`Screen`] |
 //! | panels, notes, messages in the terminal | [`Terminal::window`], [`Terminal::text`], [`Terminal::note`], [`Terminal::say`] |
 //! | a window with lines of text | [`Desk::window`], [`Desk::text`] |
 //! | menus in the bar at the top | [`Menu`], [`Entry`], [`Desk::choose`] |
@@ -75,6 +76,7 @@
 
 mod browse;
 mod desk;
+mod look;
 mod dialog;
 mod form;
 mod input;
@@ -85,6 +87,7 @@ mod term;
 
 pub use browse::Row;
 pub use desk::Desk;
+pub use look::Screen;
 pub use form::{Field, checked, choice, field};
 #[doc(hidden)]
 pub use input::{Lines, play_lines};

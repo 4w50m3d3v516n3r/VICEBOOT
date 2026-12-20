@@ -506,7 +506,8 @@ fn example_page(sources: &Sources, lang: Lang, name: &str, src: &Path, german: O
     let rel = src.strip_prefix(root()).unwrap().to_path_buf();
     // The first comment lines: what it shows (in German from `docs/sdk/de/examples.md`).
     let about = german.map_or_else(|| example_about(&code), str::to_string);
-    let picture = src.with_extension("png");
+    // Beside the source, under the example's name: `shop_terminal` is made from `shop.rs`.
+    let picture = src.with_file_name(format!("{name}.png"));
     let pic = if picture.exists() { sources.resolve(&rel, &format!("{name}.png")) } else { None };
     let krate = rel.components().nth(1).map(|c| c.as_os_str().to_string_lossy().replace('-', "_")).unwrap_or_default();
     let link = |t: &str| sources.resolve(&rel, t);

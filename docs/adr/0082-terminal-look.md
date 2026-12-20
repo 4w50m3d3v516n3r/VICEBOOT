@@ -168,3 +168,42 @@ has decided what c64-ui inlines. So the inlined code of 40 columns has no `if wi
 **A finding along the way.** `c64-data` shows a text with a comma, or with a space at either end, in quotes, as CSV
 does (`show_text`). Forms show it that way on the desk and in the terminal, and when such a field is changed, the
 quotes become part of the value. This is older than the terminal and is fixed separately.
+
+## Addendum 3 (2026-12-20): one program for both looks, `ui::Screen`
+
+**What.** A trait `ui::Screen` with what the desk and the terminal both have: `window`, `text`, `rows`, `choose`,
+`form`, `message`, `confirm`, `browse` and `memory`. A program written for `&mut impl Screen` runs in either look; its
+`start` opens one and hands it on. What only one look has stays a method of that look (the terminal's notes, colours
+and 80 columns; the desk's pointer and pictures).
+
+**Decisions inside it.**
+- `text` counts in dots in both, as a list's `Row` already did: `x / 8 + 1` is the terminal's column (`x / 4 + 1` in 80
+  columns). One number works in both looks without the program asking which one it has. On the desk, a text that
+  would begin beyond 255 dots is left out, as one beyond the terminal's row is.
+- `memory` gives 1 KB for a database's blocks once: on the desk the text screen, which the bitmap leaves free; in the
+  terminal a static of 1 KB, which only a program that calls `memory` links. The terminal shows the text screen (and in
+  80 columns keeps its letters there), so it has nothing free to give.
+- A trait with generic methods, not `dyn Screen`: a program uses one look, and the compiler makes only that one's code.
+  The desk's shop became 194 bytes bigger (48,037; 47,843 before); where exactly was not taken apart.
+
+**The shop in both looks from one file.** c64-ui's `Cargo.toml` names `examples/shop.rs` a second time, as the example
+`shop_terminal`; the file asks `env!("CARGO_CRATE_NAME")` which one it is, in a `const`, so each program has only its
+look. xtask (`SAME_FILE` in `c64examples.rs`) gives the second one its own picture and its own test.
+
+**It had to get smaller.** The terminal's shop ended 532 bytes above the room below the stack, because of the 1 KB.
+Two changes made room, measured at the end of the program's variables (`__heap_start`):
+- `screen::shift` copied the screen and the colours in `for base in [SCREEN, COLORS]`: an array on the soft stack, a
+  bounds check, a frame. Two calls of a small function: 186 bytes fewer.
+- `run_command` put its four words for moving a list (`UP`, `DOWN`, `TOP`, `BOTTOM`) together in an array on the stack
+  each time. A `static` table: 368 fewer (the function went from 748 to 444 bytes).
+
+**A bug the picture showed.** `Row::value` emptied the line of text that the command line shares, so a list that
+redrew a row while somebody typed a command lost what was typed (the first picture of `shop_terminal` showed
+`Unknown command: 599.00sell`). It now writes behind that text and puts the line back, in one function for all types
+(`value_at` with the type's `show`, which forms have anyway): 118 bytes fewer than the first version of the fix.
+
+**Tests**: `ui_screen` (desk, terminal, `memory`) and `ui_screen80` run the same steps (`tests/src/ui_steps.rs`) in
+each look, and check what `text` and `rows` put where. All three in one program were 1,328 bytes too big.
+
+**Measured**: the desk's shop 48,037 bytes, `__heap_start` `$CC9E`; the terminal's 47,390 bytes, `$CCD2`
+(the limit is `$CD00`).

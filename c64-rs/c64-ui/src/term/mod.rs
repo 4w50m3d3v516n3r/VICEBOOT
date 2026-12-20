@@ -14,7 +14,8 @@ use c64_sys::vic::{self, Color, Control1, Mode};
 
 use crate::input::{self, Input, code};
 use crate::line::{Byte, Shared, byte};
-use screen::{BAR, KEYS, LINE, MESSAGE, PANEL, PANEL_ROWS, TITLE, TURNED, code as screen_code, columns};
+pub(crate) use screen::PANEL_ROWS;
+use screen::{BAR, KEYS, LINE, MESSAGE, PANEL, TITLE, TURNED, code as screen_code, columns};
 
 /// The colours of a [`Terminal`]: one for each kind of thing on the screen.
 ///
@@ -403,6 +404,25 @@ impl Terminal {
 }
 
 /// What both widths do first: the screen off, below its last line, and SHIFT + C= no longer switches the font.
+/// The column of `x` dots, as in a [`Row`](crate::Row): from column 1, 8 dots for a column (4 in 80 columns). Not
+/// inlined, as [`clicked`].
+#[inline(never)]
+pub(crate) fn column_at(x: u16) -> u8 {
+    (x >> if screen::wide() { 2 } else { 3 }).min(254) as u8 + 1
+}
+
+/// 1 KB of the program's memory for the blocks of a database, the first time: [`Screen::memory`](crate::Screen::memory).
+/// The text screen is the terminal's.
+pub(crate) fn memory() -> Option<&'static mut c64_data::Memory<4>> {
+    static mut MEMORY: c64_data::Memory<4> = c64_data::Memory::new();
+    static GIVEN: Shared<Cell<bool>> = Shared(Cell::new(false));
+    if GIVEN.replace(true) {
+        return None;
+    }
+    // SAFETY: given out only once.
+    Some(unsafe { &mut *(&raw mut MEMORY) })
+}
+
 fn begin(wide: bool) {
     vic::wait_line(vic::LAST_LINE + 1);
     c64_irq::modify_control1(|c| c - Control1::DISPLAY_ON);

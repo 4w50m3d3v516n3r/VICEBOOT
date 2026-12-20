@@ -955,6 +955,21 @@ real C64 yet.
 - **The `.s` files of a crate are checked for opcodes the 6502 lacks**: c64-ui's `build.rs` disassembles them, so a
   table in `.text` fails the build as `<unknown>` code. Put tables into a `.rodata.*` section. And a `.L` label is
   known in the whole file: two routines in one `.s` file can't both have `.Ldone`. *Happened* (T2).
+- **An array written out in a function is put together on the soft stack each time it runs**: `for base in [SCREEN,
+  COLORS] { ptr::copy(..) }` made `term::screen::shift` 311 bytes (a frame, the array, a bounds check with `abort`);
+  two calls of a small `#[inline(never)]` function took 186 bytes off the program. `run_command`'s four words with
+  their meanings, `[(&b"UP"[..], Page::Up), ..]`, cost 304 of its 748 bytes; a `static` table of 20 bytes doesn't.
+  Tables belong in `static`s, short loops over two things become two calls. *Measured* (T3, `shop_terminal`).
+- **A generic method of a library is made again for every type it is used with**: `Row::value<F>` was one copy per
+  field type in a program. Put the work into one function that takes a `*const ()` and the type's function pointer
+  (`browse::value_at` with `form::show::<F>`, which forms have anyway), and keep only the call generic. *Measured*
+  (T3: 118 bytes fewer than a generic version).
+- **Cargo remembers a failed `rustc --print` in the target folder's `.rustc_info.json`**, keyed on the compiler alone:
+  one build by hand without `RUSTC_BOOTSTRAP=1` made every later xtask build fail with "the option `Z` is only
+  accepted on the nightly compiler". Delete the file. Build the SDK only through xtask or `cargo c64`. *Happened* (T3).
+- **One example source, two programs**: a second `[[example]]` with the same `path` (cargo warns, and builds both), and
+  `const TERMINAL: bool = same(env!("CARGO_CRATE_NAME").as_bytes(), b"shop_terminal")` with a `const fn` comparison,
+  so each program has only its own branch. *Used* (T3, `shop` and `shop_terminal`).
 
 ## REU and GeoRAM
 

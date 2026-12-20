@@ -31,3 +31,9 @@ required-features = ["small-examples"]
 [[example]]
 name = "shop"
 required-features = ["small-examples"]
+
+# The same program in the terminal look: `shop.rs` chooses it by this name.
+[[example]]
+name = "shop_terminal"
+path = "examples/shop.rs"
+required-features = ["small-examples"]

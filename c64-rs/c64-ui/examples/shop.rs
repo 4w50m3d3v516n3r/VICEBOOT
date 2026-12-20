@@ -6,11 +6,14 @@
 //
 // This is the business program of c64-rs. It fits with `cargo c64 build --small`, and with 768 bytes for its stack
 // instead of 1 KB: `cargo c64 build` finds that it gets at most 500 bytes deep, and checks it (ADR 0077).
+//
+// It is written for `ui::Screen`, so it runs on the desk and in the terminal alike. Built as `shop_terminal` (see
+// c64-ui's Cargo.toml), the same file opens the terminal; the program has only the look it uses.
 #![no_std]
 #![no_main]
 
 use c64::prelude::*;
-use c64::ui::{self, Desk, Entry, Menu};
+use c64::ui::{self, Desk, Entry, Menu, Screen, Terminal};
 
 c64::main!(start, stack_reserve = 768);
 
@@ -74,19 +77,39 @@ const CUSTOMER_MENUS: &[Menu<Action>] = &[
     ]),
 ];
 
+/// The terminal, if this program is built as `shop_terminal`: decided while compiling.
+const TERMINAL: bool = same(env!("CARGO_CRATE_NAME").as_bytes(), b"shop_terminal");
+
+const fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 fn start() {
-    let mut desk = Desk::open("Shop");
-    // The database's room in memory: the text screen, which nobody sees now.
-    let memory = desk.text_memory().expect("the first time");
-    if work(&mut desk, memory).is_err() {
-        desk.message("The database", "doesn't work. Are there disks in drives 8 and 9?");
+    if TERMINAL { shop(&mut Terminal::open("Shop")) } else { shop(&mut Desk::open("Shop")) }
+}
+
+fn shop(ui: &mut impl Screen) {
+    // The database's room in memory: on the desk the text screen, which nobody sees now.
+    let memory = ui.memory().expect("the first time");
+    if work(ui, memory).is_err() {
+        ui.message("The database", "doesn't work. Are there disks in drives 8 and 9?");
     }
 }
 
-fn work(desk: &mut Desk, memory: &mut data::Memory<4>) -> Result<(), data::Error> {
+fn work(ui: &mut impl Screen, memory: &mut data::Memory<4>) -> Result<(), data::Error> {
     let mut shop = Database::open_on(&[8, 9], "shop", memory)?;
     if shop.count::<Article>()? == 0 {
-        desk.window("Putting the first records in ...");
+        ui.window("Putting the first records in ...");
         for (name, pieces, cents) in ARTICLES {
             shop.add(&Article { name: name.into(), pieces, price: Money::new(cents) })?;
         }
@@ -97,7 +120,7 @@ fn work(desk: &mut Desk, memory: &mut data::Memory<4>) -> Result<(), data::Error
     }
     let mut customers = false;
     loop {
-        let action = if customers { customer(desk, &mut shop)? } else { article(desk, &mut shop)? };
+        let action = if customers { customer(ui, &mut shop)? } else { article(ui, &mut shop)? };
         match action {
             Action::Other => customers = !customers,
             Action::End => return shop.close(),
@@ -107,9 +130,9 @@ fn work(desk: &mut Desk, memory: &mut data::Memory<4>) -> Result<(), data::Error
 }
 
 /// The list of articles, and what is chosen there. Gives back what the list doesn't do itself.
-fn article(desk: &mut Desk, shop: &mut Database) -> Result<Action, data::Error> {
+fn article(ui: &mut impl Screen, shop: &mut Database) -> Result<Action, data::Error> {
     let list = shop.all(Article::name);
-    let (action, id) = desk.browse("Articles", shop, list, ARTICLE_MENUS, |article, row| {
+    let (action, id) = ui.browse("Articles", shop, list, ARTICLE_MENUS, |article, row| {
         row.text(0, &article.name);
         row.value(170, &article.pieces);
         row.value(220, &article.price);
@@ -121,25 +144,25 @@ fn article(desk: &mut Desk, shop: &mut Database) -> Result<Action, data::Error> 
     match (action, id, old) {
         (Action::New, _, _) => {
             let mut a = Article { name: Text::default(), pieces: 0, price: Money::new(0) };
-            if article_form(desk, "New article", &mut a) {
+            if article_form(ui, "New article", &mut a) {
                 shop.add(&a)?;
             }
         }
         (Action::Change, Some(id), Some(mut a)) => {
-            if article_form(desk, "Change the article", &mut a) {
+            if article_form(ui, "Change the article", &mut a) {
                 shop.update(id, &a)?;
             }
         }
         (Action::Sell, Some(id), Some(mut a)) => {
             if a.pieces == 0 {
-                desk.message("Sold out", "There is none left of it.");
+                ui.message("Sold out", "There is none left of it.");
             } else {
                 a.pieces -= 1;
                 shop.update(id, &a)?;
             }
         }
         (Action::Remove, Some(id), Some(_)) => {
-            if desk.confirm("Remove", "Away with this article?", "Remove") {
+            if ui.confirm("Remove", "Away with this article?", "Remove") {
                 shop.remove(id)?;
             }
         }
@@ -148,8 +171,8 @@ fn article(desk: &mut Desk, shop: &mut Database) -> Result<Action, data::Error> 
     Ok(action)
 }
 
-fn article_form(desk: &mut Desk, title: &str, a: &mut Article) -> bool {
-    desk.form(title, &mut [
+fn article_form(ui: &mut impl Screen, title: &str, a: &mut Article) -> bool {
+    ui.form(title, &mut [
         ui::checked("Name", &mut a.name, |n| !n.is_empty(), "Every article needs a name."),
         ui::checked("In stock", &mut a.pieces, |n| *n <= 9999, "The shelf has room for 9999."),
         ui::field("Price", &mut a.price),
@@ -157,9 +180,9 @@ fn article_form(desk: &mut Desk, title: &str, a: &mut Article) -> bool {
 }
 
 /// The list of customers, and what is chosen there.
-fn customer(desk: &mut Desk, shop: &mut Database) -> Result<Action, data::Error> {
+fn customer(ui: &mut impl Screen, shop: &mut Database) -> Result<Action, data::Error> {
     let list = shop.all(Customer::name);
-    let (action, id) = desk.browse("Customers", shop, list, CUSTOMER_MENUS, |customer, row| {
+    let (action, id) = ui.browse("Customers", shop, list, CUSTOMER_MENUS, |customer, row| {
         row.text(0, &customer.name);
         row.text(170, &customer.city);
     })?;
@@ -170,17 +193,17 @@ fn customer(desk: &mut Desk, shop: &mut Database) -> Result<Action, data::Error>
     match (action, id, old) {
         (Action::New, _, _) => {
             let mut c = Customer { name: Text::default(), city: Text::default() };
-            if customer_form(desk, "New customer", &mut c) {
+            if customer_form(ui, "New customer", &mut c) {
                 shop.add(&c)?;
             }
         }
         (Action::Change, Some(id), Some(mut c)) => {
-            if customer_form(desk, "Change the customer", &mut c) {
+            if customer_form(ui, "Change the customer", &mut c) {
                 shop.update(id, &c)?;
             }
         }
         (Action::Remove, Some(id), Some(_)) => {
-            if desk.confirm("Remove", "Away with this customer?", "Remove") {
+            if ui.confirm("Remove", "Away with this customer?", "Remove") {
                 shop.remove(id)?;
             }
         }
@@ -189,6 +212,6 @@ fn customer(desk: &mut Desk, shop: &mut Database) -> Result<Action, data::Error>
     Ok(action)
 }
 
-fn customer_form(desk: &mut Desk, title: &str, c: &mut Customer) -> bool {
-    desk.form(title, &mut [ui::checked("Name", &mut c.name, |n| !n.is_empty(), "Every customer needs a name."), ui::field("City", &mut c.city)])
+fn customer_form(ui: &mut impl Screen, title: &str, c: &mut Customer) -> bool {
+    ui.form(title, &mut [ui::checked("Name", &mut c.name, |n| !n.is_empty(), "Every customer needs a name."), ui::field("City", &mut c.city)])
 }

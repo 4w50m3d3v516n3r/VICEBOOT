@@ -176,19 +176,18 @@ pub(crate) fn shift(first: u8, rows: u8, up: bool) {
         wide::shift(first, rows, up);
         return;
     }
-    let len = (rows - 1) as usize * COLUMNS as usize;
-    let top = offset(first, 0);
-    for base in [SCREEN, COLORS] {
-        let at = base + top;
-        // SAFETY: rows of the screen and of the colour RAM.
-        unsafe {
-            if up {
-                core::ptr::copy((at + COLUMNS as u16) as *const u8, at as *mut u8, len);
-            } else {
-                core::ptr::copy(at as *const u8, (at + COLUMNS as u16) as *mut u8, len);
-            }
-        }
-    }
+    let (top, len) = (offset(first, 0), offset(rows - 1, 0));
+    shift_part(SCREEN.wrapping_add(top), len, up);
+    shift_part(COLORS.wrapping_add(top), len, up);
+}
+
+/// `len` bytes from `at` move up by a row, or down.
+#[inline(never)]
+fn shift_part(at: u16, len: u16, up: bool) {
+    let below = at.wrapping_add(COLUMNS as u16);
+    let (from, to) = if up { (below, at) } else { (at, below) };
+    // SAFETY: rows of the screen or of the colour RAM (`shift`'s callers keep them on the screen).
+    unsafe { core::ptr::copy(from as *const u8, to as *mut u8, len as usize) };
 }
 
 /// A frame of lines with a title in its top line; inside it is emptied.

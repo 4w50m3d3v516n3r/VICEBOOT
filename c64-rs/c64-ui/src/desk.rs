@@ -19,6 +19,8 @@ const HIGH: u8 = 170;
 pub(crate) const TITLE: u8 = 15;
 /// The lines of a row of text in the window.
 const ROW: u8 = 11;
+/// The rows of text in the window.
+pub(crate) const ROWS: u8 = 14;
 
 /// The text screen, and has it been given away (`Desk::text_memory`)?
 const TEXT_SCREEN: u16 = 0x0400;

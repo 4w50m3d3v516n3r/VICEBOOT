@@ -12,7 +12,7 @@ use crate::Desk;
 use crate::desk::{LEFT, TITLE, TOP, WIDE};
 use crate::input::{self, Input, code};
 use crate::menu::action;
-use crate::line::{self, Byte, LONGEST, Shared, byte};
+use crate::line::{self, Byte, Shared, byte};
 use crate::menu::{self, Menu};
 use crate::paint::{self, HEIGHT, TURNED};
 
@@ -66,10 +66,18 @@ impl Row {
     /// }
     /// ```
     pub fn value<F: Value>(&mut self, x: u16, value: &F) {
-        line::begin(LONGEST as u8);
-        let _ = value.show(&mut line::Old);
-        self.text(x, line::text());
+        value_at(self.0, x, value as *const F as *const (), crate::form::show::<F>);
     }
+}
+
+/// [`Row::value`], once for all types: written behind the line's text, which stays. In the terminal that is what
+/// somebody types on the command line.
+#[inline(never)]
+fn value_at(to: fn(u16, &[u8]), x: u16, value: *const (), show: unsafe fn(*const ())) {
+    line::behind_text();
+    // SAFETY: `show` is that of the value's type.
+    unsafe { show(value) };
+    line::put_back(x, to);
 }
 
 impl Desk {

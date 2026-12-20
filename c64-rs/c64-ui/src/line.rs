@@ -169,6 +169,31 @@ pub(crate) fn key(key: u8, allowed: impl Fn(u8) -> bool) -> bool {
     true
 }
 
+/// The line before a value of a list's row is written behind its text ([`behind_text`]): the terminal's command line
+/// is in it, and somebody may be typing there while a list moves. Its length, cursor and room.
+static KEPT: Shared<[Cell<u8>; 3]> = Shared([const { Cell::new(0) }; 3]);
+
+/// Room behind the text for a value of a list's row: write it with [`Old`], and hand it on with [`put_back`].
+pub(crate) fn behind_text() {
+    let len = LEN.get();
+    KEPT[0].set(len);
+    KEPT[1].set(CURSOR.get());
+    KEPT[2].set(MOST.get());
+    CURSOR.set(len);
+    MOST.set(LONGEST as u8);
+}
+
+/// Hands what was written behind the text to `to`, and puts the line back as it was before [`behind_text`]. Whether
+/// it was changed stays: only a form asks, and lists have none.
+pub(crate) fn put_back(x: u16, to: fn(u16, &[u8])) {
+    let start = KEPT[0].get();
+    // SAFETY: `LEN` bytes of `TEXT` are written, and `start` is at most `LEN`: `Old` only adds.
+    to(x, unsafe { core::slice::from_raw_parts((&raw const TEXT as *const u8).add(start as usize), LEN.get().wrapping_sub(start) as usize) });
+    LEN.set(start);
+    CURSOR.set(KEPT[1].get());
+    MOST.set(KEPT[2].get());
+}
+
 /// Writes the old value into the line, from its `Field::show`.
 pub(crate) struct Old;
 

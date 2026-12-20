@@ -61,7 +61,7 @@ impl<F: Value> Of<F> {
 static NAMES: How = How { kind: CHOICE, size: 1, show: show::<u8>, parse: parse::<u8> };
 
 /// SAFETY: `value` points to an `F`.
-unsafe fn show<F: Value>(value: *const ()) {
+pub(crate) unsafe fn show<F: Value>(value: *const ()) {
     let _ = unsafe { &*(value as *const F) }.show(&mut line::Old);
 }
 

@@ -245,9 +245,11 @@ fn run_command(list: bool) -> Got {
         m += 1;
     }
     if list && matches!(found, Got::Nothing) {
-        for (word, page) in [(&b"UP"[..], Page::Up), (b"DOWN", Page::Down), (b"TOP", Page::Top), (b"BOTTOM", Page::Bottom)] {
+        // A table in memory: an array here would be put together on the stack each time.
+        static PAGES: [(&[u8], Page); 4] = [(b"UP", Page::Up), (b"DOWN", Page::Down), (b"TOP", Page::Top), (b"BOTTOM", Page::Bottom)];
+        for (word, page) in PAGES.iter() {
             if command::is(typed, word) {
-                found = Got::Page(page);
+                found = Got::Page(*page);
             }
         }
     }
