@@ -42,3 +42,35 @@ the folder it was built in (`env!("CARGO_MANIFEST_DIR")` in `cargo-c64/src/new.r
 - **`cargo install` from crates.io**: needs a public registry release of every crate; possible later, not instead.
 - **The compiler inside the installer**: about 700 MB more per release, and twice (Linux, Windows); `cargo-c64` already
   fetches and checks it (SHA-256) on first use.
+
+## Addendum 1 (2026-12-21): the documentation is checked before every release
+
+Owner: "add a new rule, to check the documentation before each release and the quality of the documentation needs
+to be understandable by newbies from the go in english and german."
+
+**Why.** v0.2.0 went out with a complete API reference (the tests make sure of that), but its guide said nothing about
+the release's new parts: REU and GeoRAM, the RAM disk, the terminal look. They were added after the release was
+built. The tests check that the documentation exists, compiles and links. They can't check that the guide covers
+what is new, or that a newcomer understands it. A feature that isn't in the guide is one that newcomers don't find.
+
+**The check**, before `cargo xtask release`:
+
+1. **Complete.** Everything new since the last tag (`git log <last tag>..HEAD`) is described:
+   - in the API documentation, with a sample;
+   - in the guide (`docs/sdk/en/*.md`), where a reader looks for it;
+   - in the overview tables of `docs/sdk/en/index.md` and `c64-rs/README.md`.
+
+   All of it in English and in German (`docs/sdk/de/`).
+2. **Understandable from the start, in both languages.** Read every page and API entry that changed as a newcomer to
+   the C64 and to Rust would:
+   - every term is explained where it first appears, or links to where it is;
+   - a crate opens with what it is for ("New to the C64?");
+   - the first example works as it stands;
+   - sentences are short and plain;
+   - numbers are measured, not guessed.
+
+   The German says the same as the English, not less, and addresses the reader with "Sie".
+3. **Tested.** `c64rs-doc-snippets`, `c64rs-docs`, `c64rs-doc-samples`, `c64rs-doc-pictures`, `c64rs-site`,
+   `c64rs-site-js` and `c64rs-site-browser` pass. They are part of the full suite.
+4. **In the release, and recorded.** Fixes are committed before the release is built, so that the installers carry
+   them. `PROGRESS.md` records the check under the release: what was missing, and what was fixed.
