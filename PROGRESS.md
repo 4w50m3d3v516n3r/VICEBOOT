@@ -1361,6 +1361,14 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     left the firmware. Seen once; 7 of 7 since, 6 of them with all 12 cores busy. The hang report now tells a CPU
     outside 64-bit mode by EIP, ESP, CS, CR0 and HLT (`qmp::short_mode`, unit test) instead of "registers not
     readable".
+- [x] **The demo hang, hunted further** (2026-12-21): `TKSA` hangs for ever when a byte of TALK or its secondary
+  address fails (`ISOUR` → `csberr` → `dlabye` returns normally, `tkatn1` then waits for CLK low; KERNAL source
+  `serial4.0.s`); $90 at a catch tells which: $80/$83 a byte failed, $00 the drive didn't take the TALK. New test
+  `kernal_disk_ask`: 300 `drive::kind` and 30 `Loader::install` + drop (a drive reset each) against a true 1541,
+  PASS. Not reproduced outside the suites: 10 acceptance runs with all 12 cores busy, 5 polling the screen ~1,000
+  times a second, attach delay ruled out (VICE's 1.8 M cycles end before READY). The ClockCycleIDE session, stock
+  VICE 3.10 with `cargo c64 run`'s start: 210 of 210 (and ~17,000 `c64_kernal_ask` probes). Our x64sc is stock for the
+  bus (patches 0001-0006: WiC64 and binary monitor commands only). Full suite after it: 579 of 579.
 - [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
   with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with
   `debug = 2` (325 bytes over). Their reading of `cargo-c64/src/shrink.rs`: `Program::blocks()` ends a block at every
