@@ -1,5 +1,5 @@
 <!-- c64_data: deutsch -->
-<!-- entry: c64_data en:d75d82fa0a413e4d -->
+<!-- entry: c64_data en:996320e24029db8b -->
 Datenbanken auf Diskette: Kunden, ein Lager, Bestellungen, eine Plattensammlung. In ein, zwei Sekunden durchsucht und
 sortiert, auf einem bis vier Laufwerken, und sicher, wenn jemand den Stecker zieht.
 
@@ -58,7 +58,7 @@ fn work() -> Result<(), data::Error> {
 | Sie wollen | Sehen Sie hier nach |
 |---|---|
 | einen Datensatz beschreiben | [`table!`], und [`Field`] für die Typen, die seine Felder haben können |
-| eine Datenbank öffnen, auf einem Laufwerk oder mehreren | [`Database::open`], [`Database::open_on`] |
+| eine Datenbank öffnen, auf einem Laufwerk oder mehreren, oder auf einer RAM-Disk | [`Database::open`], [`Database::open_on`], [`Database::open_on_ram_disk`] |
 | hinzufügen, ändern, entfernen | [`add`](Database::add), [`update`](Database::update), [`remove`](Database::remove) |
 | suchen | [`find`](Database::find), [`from`](Database::from), [`equal`](Database::equal) |
 | eine sortierte Liste zeigen, vorwärts und rückwärts | [`all`](Database::all), [`List`] |
@@ -96,7 +96,7 @@ der Diskette steht, werden die Blöcke selbst geändert. Fällt mittendrin der S
   Datenbank kann 8 Tabellen haben.
 - Solange das Laufwerk arbeitet, ruhen die Interrupts: siehe „Gut zu wissen“ bei [`file`](c64_kernal::file).
 
-<!-- entry: c64_data::Database en:b2d3e81b5e2f9917 -->
+<!-- entry: c64_data::Database en:ef0b7d997fc4dbc6 -->
 Tabellen auf Diskette, in einer Datei pro Laufwerk. Am [Anfang dieses Moduls](crate) steht ein ganzes Programm.
 
 ```ignore
@@ -132,21 +132,23 @@ jemanden beheben lassen und es noch einmal versuchen.
 
 # Wie lange dauert es? {#how-long-does-it-take}
 
-Gemessen mit einer 1541, 60 Datensätzen von 63 Bytes mit zwei Indizes und `Memory::<12>`:
+Gemessen mit einer 1541, 60 Datensätzen von 63 Bytes mit zwei Indizes und `Memory::<12>`; und dasselbe auf einer
+RAM-Disk ([`open_on_ram_disk`](Database::open_on_ram_disk)) in einer REU und in einem GeoRAM:
 
-| | Sekunden |
-|---|---|
-| eine neue Datenbank anlegen, einmal | 27 |
-| sie später öffnen | 3 |
-| `find` | 1,5; noch einmal, aus dem Speicher: 0,03 |
-| eine Liste, für jeden Datensatz auf dem Bildschirm | 0,9 |
-| `add`, im Mittel | anfangs 0,7, etwa 3, wenn der Speicher voll ist |
-| `save` | 1,5 |
-| `close`, nach vielen Änderungen | 17 |
+| Sekunden | 1541 | REU | GeoRAM |
+|---|---|---|---|
+| eine neue Datenbank anlegen, einmal | 27 | 0,4 | 0,7 |
+| sie später öffnen | 3 | 0,04 | 0,06 |
+| `find` | 1,5; noch einmal, aus dem Speicher: 0,03 | 0,07 | 0,08 |
+| eine Liste, für jeden Datensatz auf dem Bildschirm | 0,9 | 0,04 | 0,05 |
+| `add`, im Mittel | anfangs 0,7, etwa 3, wenn der Speicher voll ist | 0,08 bis 0,15 | 0,08 bis 0,17 |
+| `save` | 1,5 | 0,02 | 0,03 |
+| `close`, nach vielen Änderungen | 17 | 0,16 | 0,23 |
 
-Sagen Sie den Leuten also, was gerade geschieht: „Die Datenbank wird angelegt, eine halbe Minute …“. Eine Suche oder
-eine neue Adresse geht schnell genug, um damit zu arbeiten. Für viele Datensätze auf einmal holen Sie sich einen
-Kaffee: 100 dauern etwa fünf Minuten.
+Mit einem Laufwerk sagen Sie den Leuten also, was gerade geschieht: „Die Datenbank wird angelegt, eine halbe Minute
+…“. Eine Suche oder eine neue Adresse geht schnell genug, um damit zu arbeiten. Für viele Datensätze auf einmal holen
+Sie sich einen Kaffee: 100 dauern etwa fünf Minuten. Auf einer RAM-Disk braucht der 6502 selbst die Zeit: Die Seiten
+kommen im Nu.
 
 Es kann nur eine Datenbank zur Zeit offen sein, sonst stoppt das Programm. Eine Datenbank kann 8 Tabellen haben.
 
@@ -394,6 +396,33 @@ let mut shop = Database::open_on(&[8, 9, 10], "shop", &mut memory)?;
 Danach ist wieder das Laufwerk [gewählt](disk::select), das vorher gewählt war.
 
 Bricht ab, wenn `drives` keines oder mehr als vier enthält, oder wenn eine andere `Database` offen ist.
+
+<!-- entry: c64_data::Database::open_on_ram_disk en:072183ab08bd1906 -->
+Öffnet eine Datenbank auf einer RAM-Disk, in einer REU oder einem GeoRAM, oder legt eine neue an: alles wie bei
+[`open`](Database::open), ohne Laufwerk, und 10- bis 100-mal so schnell (siehe
+[wie lange alles dauert](Database#how-long-does-it-take)).
+
+```ignore
+# data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+let mut found = expansion::find().expect("an REU or a GeoRAM");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut memory = data::Memory::<12>::new();
+let mut book = Database::open_on_ram_disk(&ram, "addresses", &mut memory)?;
+book.add(&Friend { name: "Ada".into() })?;
+book.close()?;
+# Ok::<(), data::Error>(())
+```
+
+Die Datenbank ist dort eine Datei vom Typ SEQ: Seite `n` der Datenbank ist ihr Block `n`, 254 Bytes und zwei, die
+zeigen, ob die Seite ganz geschrieben wurde. Hält das Programm an, während es eine schreibt, gilt die Seite als
+unlesbar, so wie ein Sektor einer 1541, wenn ihr der Strom ausgeht: Das Journal schützt die Datenbank davor wie auf
+einer Diskette. [`Error::Disk`] hat für die RAM-Disk die Nummer 0: [`disk::Error::DiskFull`], wenn sie keinen Platz
+mehr hat; [`Error::NoDatabase`] für eine Datei dieses Namens, die keine Datenbank ist.
+
+Kopieren Sie die Datei mit [`RamDisk::copy_to_drive`](c64_expansion::RamDisk::copy_to_drive) auf eine Diskette, um sie
+zu behalten: Eine REU vergisst alles, wenn der C64 ausgeschaltet wird.
+
+Bricht ab, wenn eine andere `Database` offen ist.
 
 <!-- entry: c64_data::Database::remove en:3dafb8c717a7de55 -->
 Entfernt einen Datensatz und seine Einträge in allen Indizes. Die nächsten, die hinzukommen, bekommen seinen Platz und

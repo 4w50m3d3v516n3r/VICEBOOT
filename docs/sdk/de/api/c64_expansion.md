@@ -757,7 +757,7 @@ c64::expansion::georam::PAGE.write(63); // the last page of the block
 let first = unsafe { core::ptr::read_volatile(c64::expansion::georam::WINDOW as *const u8) };
 ```
 
-<!-- entry: c64_expansion::ramdisk en:1cc5102833072db2 -->
+<!-- entry: c64_expansion::ramdisk en:4718922f7dbf3aee -->
 Eine RAM-Disk in der Erweiterung: Dateien mit Namen wie auf einer Diskette, zweihundertmal so schnell (ADR 0083).
 
 **Neu beim C64?** Ein Diskettenlaufwerk ist langsam: Eine 1541 liest etwa 400 Bytes in der Sekunde. Eine REU oder ein
@@ -782,7 +782,7 @@ ram.load("picture")?;
 | Speicher speichern und laden, wie mit LOAD und SAVE | [`RamDisk::save`], [`RamDisk::load`], [`RamDisk::load_to`] |
 | eine Datei Stück für Stück lesen und schreiben, an jeder Stelle | [`File`] ([`RamDisk::create`], [`RamDisk::open_file`]) |
 | sehen, was darauf ist | [`RamDisk::directory`], [`RamDisk::free_blocks`] |
-| löschen und umbenennen | [`RamDisk::delete`], [`RamDisk::rename`] |
+| löschen und umbenennen; eine Datei reparieren, deren Programm beim Schreiben anhielt | [`RamDisk::delete`], [`RamDisk::rename`], [`RamDisk::finish`] |
 | Dateien von einem Diskettenlaufwerk und auf eines kopieren | [`RamDisk::copy_from_drive`], [`RamDisk::copy_to_drive`] |
 | `LOAD"NAME",12`, `SAVE"NAME",12`, `OPEN 2,12,2`: die RAM-Disk als Laufwerk des KERNAL | [`RamDisk::install_drive`], [`remove_drive`] |
 
@@ -902,6 +902,21 @@ f.write(&[1, 2, 3])?;
 f.close();
 # Ok::<(), disk::Error>(())
 ```
+
+<!-- entry: c64_expansion::ramdisk::File::flush en:f5b1c4d65391f361 -->
+Schreibt die Länge der Datei jetzt ins Inhaltsverzeichnis, wie [`close`](File::close) es tut, und lässt sie offen:
+Hält das Programm später an, ist die Datei bis hierher ganz, und fertig.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let mut log = ram.append("log")?;
+log.write(b"started\r")?;
+log.flush();
+# Ok::<(), disk::Error>(())
+```
+
+Nur eine Datei, die gewachsen ist, braucht das: Wer Bytes in ihr überschreibt, lässt sie ohnehin fertig.
 
 <!-- entry: c64_expansion::ramdisk::File::is_empty en:db96ee3177f10a48 -->
 Ob die Datei keine Bytes hat.
@@ -1113,6 +1128,27 @@ ram.delete("old notes")?;
 # Ok::<(), disk::Error>(())
 ```
 
+<!-- entry: c64_expansion::ramdisk::RamDisk::finish en:b8ca601ee3291759 -->
+Macht eine Datei fertig, die unfertig blieb, weil ihr Programm anhielt, während es schrieb: Die Datei behält, was sie
+hatte, als sie zuletzt fertig war (nichts, wenn sie das nie war), und lässt sich wieder öffnen. [`Error::NotFound`],
+wenn es keine gibt; ein Name, eine Datei (kein `*`). Eine fertige Datei bleibt, wie sie ist.
+
+```ignore
+# let mut found = expansion::find().expect("an expansion");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+let log = match ram.open_file("log") {
+    Err(disk::Error::Unfinished) => {
+        ram.finish("log")?;
+        ram.open_file("log")?
+    }
+    other => other?,
+};
+# Ok::<(), disk::Error>(())
+```
+
+Was danach geschrieben wurde, ist fort, seine Blöcke aber nicht: Sie bleiben bei der Datei, und Schreiben an ihrem Ende
+verwendet sie wieder. [`delete`](RamDisk::delete) gibt sie alle frei.
+
 <!-- entry: c64_expansion::ramdisk::RamDisk::directory en:7aa84f24751eccac -->
 Die Dateien auf der Disk, in der Reihenfolge des Inhaltsverzeichnisses.
 
@@ -1264,10 +1300,10 @@ println!("{} blocks free", ram.free_blocks());
 Für eine kleinere Disk beanspruchen Sie vorher selbst einen kleineren Teil: `found.claim("ramdisk", 256 * 1024)`. Fehler
 wie bei [`Expansion::claim`]; [`Error::Full`](crate::Error::Full) auch, wenn weniger als 1 KB frei ist.
 
-<!-- entry: c64_expansion::ramdisk::RamDisk::open_file en:52f06ea3f639c6ec -->
+<!-- entry: c64_expansion::ramdisk::RamDisk::open_file en:121fe773bfea72fe -->
 Öffnet eine Datei zum Lesen, und zum Hineinschreiben, wenn Sie wollen: ab ihrem Anfang, auch über das, was dort steht.
 [`Error::NotFound`], wenn es keine gibt; `*` am Ende des Namens steht für den Rest. [`Error::Unfinished`] für eine Datei,
-die gerade geschrieben wird oder nie fertig wurde (das Programm hielt an, während es schrieb).
+die gerade wächst oder deren Programm anhielt, während sie wuchs: [`finish`](RamDisk::finish) behebt das.
 
 ```ignore
 # let mut found = expansion::find().expect("an expansion");

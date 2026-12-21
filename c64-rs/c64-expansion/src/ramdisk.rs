@@ -21,7 +21,7 @@
 //! | save and load memory, as with LOAD and SAVE | [`RamDisk::save`], [`RamDisk::load`], [`RamDisk::load_to`] |
 //! | read and write a file a piece at a time, anywhere in it | [`File`] ([`RamDisk::create`], [`RamDisk::open_file`]) |
 //! | see what is on it | [`RamDisk::directory`], [`RamDisk::free_blocks`] |
-//! | delete and rename | [`RamDisk::delete`], [`RamDisk::rename`] |
+//! | delete and rename; mend a file whose program stopped while it wrote | [`RamDisk::delete`], [`RamDisk::rename`], [`RamDisk::finish`] |
 //! | copy files from and to a disk drive | [`RamDisk::copy_from_drive`], [`RamDisk::copy_to_drive`] |
 //! | `LOAD"NAME",12`, `SAVE"NAME",12`, `OPEN 2,12,2`: the RAM disk as a drive of the KERNAL | [`RamDisk::install_drive`], [`remove_drive`] |
 //!
@@ -341,7 +341,7 @@ impl RamDisk {
 
     /// Opens a file to read it, and to write into it if you want: from its beginning, also over what is there.
     /// [`Error::NotFound`] if there is none; `*` at the end of the name stands for the rest. [`Error::Unfinished`] for a
-    /// file that is being written, or was never finished (the program stopped while it wrote).
+    /// file that is growing, or whose program stopped while it grew: [`finish`](RamDisk::finish) mends that.
     ///
     /// ```ignore
     /// # let mut found = expansion::find().expect("an expansion");
@@ -389,6 +389,33 @@ impl RamDisk {
         check_name(name, false)?;
         let mut channel = self.find(name).ok_or(Error::NotFound)?;
         self.core(&mut channel, c64_rd_delete);
+        Ok(())
+    }
+
+    /// Finishes a file that was left unfinished, because its program stopped while it wrote: the file keeps what it
+    /// had when it was finished last (nothing, if it never was), and can be opened again. [`Error::NotFound`] if
+    /// there is none; one name, one file (no `*`). A finished file stays as it is.
+    ///
+    /// ```ignore
+    /// # let mut found = expansion::find().expect("an expansion");
+    /// let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+    /// let log = match ram.open_file("log") {
+    ///     Err(disk::Error::Unfinished) => {
+    ///         ram.finish("log")?;
+    ///         ram.open_file("log")?
+    ///     }
+    ///     other => other?,
+    /// };
+    /// # Ok::<(), disk::Error>(())
+    /// ```
+    ///
+    /// What was written after that is gone, but its blocks aren't: they stay with the file, and writing at its end
+    /// uses them again. [`delete`](RamDisk::delete) frees them all.
+    pub fn finish(&self, name: &str) -> Result<(), Error> {
+        check_name(name, false)?;
+        let mut channel = self.find(name).ok_or(Error::NotFound)?;
+        channel[CH_WRITTEN] = 1;
+        self.core(&mut channel, c64_rd_close);
         Ok(())
     }
 
@@ -724,6 +751,25 @@ impl File {
     /// ```
     pub fn close(self) {}
 
+    /// Puts the file's length into the directory now, as [`close`](File::close) does, and keeps it open: if the
+    /// program stops later, the file is whole up to here, and finished.
+    ///
+    /// ```ignore
+    /// # let mut found = expansion::find().expect("an expansion");
+    /// let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+    /// let mut log = ram.append("log")?;
+    /// log.write(b"started\r")?;
+    /// log.flush();
+    /// # Ok::<(), disk::Error>(())
+    /// ```
+    ///
+    /// Only a file that has grown needs it: writing over bytes inside it leaves it finished anyway.
+    pub fn flush(&mut self) {
+        if self.channel[CH_WRITTEN] != 0 {
+            self.disk.core(&mut self.channel, c64_rd_close);
+        }
+    }
+
     /// Moves `len` bytes between the file, from its place on, and `address`; the number moved.
     #[inline(never)]
     fn copy(&mut self, address: u16, len: u16, read: bool) -> Result<u16, Error> {
@@ -749,9 +795,7 @@ impl File {
 
 impl Drop for File {
     fn drop(&mut self) {
-        if self.channel[CH_WRITTEN] != 0 {
-            self.disk.core(&mut self.channel, c64_rd_close);
-        }
+        self.flush();
     }
 }
 

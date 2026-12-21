@@ -10,6 +10,7 @@ build = "build.rs"
 links = "c64data"
 
 [dependencies]
+c64-expansion.workspace = true
 c64-iec.workspace = true
 c64-kernal.workspace = true
 

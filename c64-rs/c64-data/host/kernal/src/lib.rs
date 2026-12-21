@@ -72,6 +72,15 @@ pub enum Cut {
 
 pub struct PowerCut;
 
+/// A file of the RAM disk (`c64-expansion-host`): its bytes, also those after its length that a program wrote while it
+/// grew; the length in its directory entry; finished.
+#[derive(Clone, Debug)]
+pub struct RamFile {
+    pub bytes: Vec<u8>,
+    pub len: usize,
+    pub finished: bool,
+}
+
 pub struct World {
     pub drives: BTreeMap<u8, Drive>,
     pub selected: u8,
@@ -85,19 +94,23 @@ pub struct World {
     pub fail: Option<(usize, usize, disk::Error)>,
     /// With `fail`: writing works, and fails only afterwards.
     pub late: bool,
+    /// The RAM disk's files, and its blocks.
+    pub ram: BTreeMap<String, RamFile>,
+    pub ram_room: usize,
 }
 
 thread_local! {
-    static WORLD: RefCell<World> = const { RefCell::new(World { drives: BTreeMap::new(), selected: 8, ticks: 0, writes: 0, reads: 0, cut: None, dead: false, fail: None, late: false }) };
+    static WORLD: RefCell<World> = const { RefCell::new(World { drives: BTreeMap::new(), selected: 8, ticks: 0, writes: 0, reads: 0, cut: None, dead: false, fail: None, late: false, ram: BTreeMap::new(), ram_room: 0 }) };
 }
 
 pub fn with<R>(f: impl FnOnce(&mut World) -> R) -> R {
     WORLD.with(|w| f(&mut w.borrow_mut()))
 }
 
-/// Empty disks of this size in these drives.
+/// Empty disks of this size in these drives, and an empty RAM disk of this size.
 pub fn new_disks(drives: &[u8], room: usize) {
     with(|w| {
+        (w.ram, w.ram_room) = (BTreeMap::new(), room);
         w.drives = drives.iter().map(|d| (*d, Drive { files: BTreeMap::new(), room, there: true, protected: false, pending: None, open: 0 })).collect();
         (w.selected, w.writes, w.reads, w.cut, w.dead, w.fail, w.late) = (drives[0], 0, 0, None, false, None, false);
     });
@@ -116,6 +129,14 @@ pub fn power_on() {
 impl World {
     /// Before a write: does the power go now?
     pub fn count_write(&mut self) {
+        if self.cut_now().is_some() {
+            std::panic::panic_any(PowerCut);
+        }
+    }
+
+    /// Before a write: does the power go now? Then the drives are done with, and the caller does its part of the cut
+    /// and panics with `PowerCut`.
+    pub fn cut_now(&mut self) -> Option<Cut> {
         self.writes += 1;
         if let Some((at, how)) = self.cut
             && self.writes > at
@@ -134,8 +155,9 @@ impl World {
                 }
             }
             self.dead = true;
-            std::panic::panic_any(PowerCut);
+            return Some(how);
         }
+        None
     }
 
     /// For writing: the error that comes when it is done.

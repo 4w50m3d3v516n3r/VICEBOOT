@@ -6,7 +6,15 @@ version = 4
 name = "c64-data-host"
 version = "0.0.0"
 dependencies = [
+ "c64-expansion-host",
  "c64-iec-host",
+ "c64-kernal-host",
+]
+
+[[package]]
+name = "c64-expansion-host"
+version = "0.0.0"
+dependencies = [
  "c64-kernal-host",
 ]
 

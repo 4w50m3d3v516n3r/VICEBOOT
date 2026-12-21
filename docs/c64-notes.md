@@ -1401,3 +1401,17 @@ real C64 yet.
   takes one pattern: given twice, the last wins. *Happened* (ADR 0073).
 - **A test entry's lateness must count across the picture's end**: on NTSC an entry at line 260 plus the usual 5 lines starts
   at line 2 of the next picture, and looked "early". *Happened* (`fx_fli`).
+
+## A RAM disk under a journal: torn pages need marks (R3, 2026-12-21)
+
+- A 1541 tells a torn sector by its checksum (READ ERROR); RAM has none. A page of 254 bytes in a 256-byte block with
+  a mark in its first and its last spare byte, written in the order mark, page, mark with a new number each time,
+  gives the same: different marks are a torn page. Without the check the host power-cut test fails at once (a
+  database state that never was).
+- In Rust for the 6502, `u32` file positions and `Result<File, _>` (a 17-byte channel inside) by value are expensive:
+  the RAM disk's store was 3,350 bytes, 2,580 with one `ram_go(page, byte)` that seeks and one `ram_put` that writes.
+  Building the `File` through `if .. { open } else { create }` in one `match` made it 44 bytes bigger, not smaller.
+- Function pointers in a table set at open (not in a static's initializer) keep both kinds of code out of a program
+  that uses only one: 8.2 KB less for a RAM-disk-only program, 37-61 bytes more for a drive-only one.
+- Test programs end at `$D000` (llvm-mos's `ram` region, `$0801` + `$C7FF`); c64-data with the RAM disk and four
+  tests needed about 53 KB, so they are two programs per expansion.

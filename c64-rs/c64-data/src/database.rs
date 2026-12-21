@@ -3,6 +3,7 @@
 use core::cell::Cell;
 use core::marker::PhantomData;
 
+use c64_expansion::RamDisk;
 use c64_kernal::disk;
 use c64_kernal::file::File;
 
@@ -47,20 +48,22 @@ use crate::{Error, Field, Id, Index, Table};
 ///
 /// # How long does it take?
 ///
-/// Measured with a 1541, 60 records of 63 bytes with two indexes, and `Memory::<12>`:
+/// Measured with a 1541, 60 records of 63 bytes with two indexes, and `Memory::<12>`; and the same on a RAM disk
+/// ([`open_on_ram_disk`](Database::open_on_ram_disk)) in an REU and in a GeoRAM:
 ///
-/// | | Seconds |
-/// |---|---|
-/// | making a new database, once | 27 |
-/// | opening it later | 3 |
-/// | `find` | 1.5; again, from the memory: 0.03 |
-/// | a list, for each record on the screen | 0.9 |
-/// | `add`, on average | 0.7 at first, about 3 when the memory is full |
-/// | `save` | 1.5 |
-/// | `close`, after many changes | 17 |
+/// | Seconds | 1541 | REU | GeoRAM |
+/// |---|---|---|---|
+/// | making a new database, once | 27 | 0.4 | 0.7 |
+/// | opening it later | 3 | 0.04 | 0.06 |
+/// | `find` | 1.5; again, from the memory: 0.03 | 0.07 | 0.08 |
+/// | a list, for each record on the screen | 0.9 | 0.04 | 0.05 |
+/// | `add`, on average | 0.7 at first, about 3 when the memory is full | 0.08 to 0.15 | 0.08 to 0.17 |
+/// | `save` | 1.5 | 0.02 | 0.03 |
+/// | `close`, after many changes | 17 | 0.16 | 0.23 |
 ///
-/// So tell people what is going on: "Making the database, half a minute ...". A search or a new address is quick enough to work with.
-/// For many records at once, get a cup of coffee: 100 take about five minutes.
+/// So, with a drive, tell people what is going on: "Making the database, half a minute ...". A search or a new address
+/// is quick enough to work with. For many records at once, get a cup of coffee: 100 take about five minutes. On a RAM
+/// disk, the 6502 itself is what takes the time: the pages come in a moment.
 ///
 /// Only one database can be open at a time, otherwise the program stops. It can have 8 tables.
 ///
@@ -196,6 +199,36 @@ impl<'a> Database<'a> {
     /// Panics if `drives` has none or more than four, or if another `Database` is open.
     pub fn open_on<const N: usize>(drives: &[u8], name: &str, memory: &'a mut Memory<N>) -> Result<Database<'a>, Error> {
         good(pages::open(drives, name, &memory.0))?;
+        Ok(Database { memory: PhantomData })
+    }
+
+    /// Opens a database on a RAM disk, in an REU or a GeoRAM, or makes a new one: everything as with
+    /// [`open`](Database::open), without a drive, and 10 to 100 times as fast (see
+    /// [how long things take](Database#how-long-does-it-take)).
+    ///
+    /// ```ignore
+    /// # data::table! { struct Friend in "friends" { #[index] name: Text<20>, } }
+    /// let mut found = expansion::find().expect("an REU or a GeoRAM");
+    /// let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+    /// let mut memory = data::Memory::<12>::new();
+    /// let mut book = Database::open_on_ram_disk(&ram, "addresses", &mut memory)?;
+    /// book.add(&Friend { name: "Ada".into() })?;
+    /// book.close()?;
+    /// # Ok::<(), data::Error>(())
+    /// ```
+    ///
+    /// The database is one file there, of the type SEQ: page `n` of the database is its block `n`, 254 bytes and two
+    /// that show whether the page was written whole. If the program stops while it writes one, the page counts as
+    /// unreadable, as a sector of a 1541 does when its power goes: the journal protects the database against that as
+    /// on a disk. [`Error::Disk`] has the number 0 for the RAM disk: [`disk::Error::DiskFull`] if it has no room
+    /// any more; [`Error::NoDatabase`] for a file of this name that isn't a database.
+    ///
+    /// Copy the file to a disk with [`RamDisk::copy_to_drive`](c64_expansion::RamDisk::copy_to_drive) to keep it:
+    /// an REU forgets everything when the C64 is switched off.
+    ///
+    /// Panics if another `Database` is open.
+    pub fn open_on_ram_disk<const N: usize>(ram: &RamDisk, name: &str, memory: &'a mut Memory<N>) -> Result<Database<'a>, Error> {
+        good(pages::open_on_ram_disk(*ram, name, &memory.0))?;
         Ok(Database { memory: PhantomData })
     }
 

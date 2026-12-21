@@ -4,7 +4,20 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use c64_data::{Database, Date, Error, Id, Memory, Money, Table, Text};
+use c64_expansion::RamDisk;
 use c64_kernal::{Content, Cut, PowerCut, disk, new_disks, power_on, with};
+
+/// "Drive 0": the database on the RAM disk.
+const RAM: &[u8] = &[0];
+
+fn open_db<'a, const N: usize>(drives: &[u8], memory: &'a mut Memory<N>) -> Result<Database<'a>, Error> {
+    if drives == RAM { Database::open_on_ram_disk(&RamDisk::mock(), "shop", memory) } else { Database::open_on(drives, "shop", memory) }
+}
+
+/// The blocks a drive's disk uses, or the RAM disk's.
+fn used(drive: u8) -> usize {
+    with(|w| if drive == 0 { w.ram.values().map(|f| f.bytes.len().div_ceil(256)).sum() } else { w.drives[&drive].used() })
+}
 
 c64_data::table! {
     pub struct Customer in "customers" {
@@ -206,7 +219,7 @@ fn random_steps<const N: usize>(drives: &[u8], seed: u64, steps: usize) {
     let mut memory = Memory::<N>::new();
     let mut step = 0;
     while step < steps {
-        let mut db = Database::open_on(drives, "shop", &mut memory).unwrap();
+        let mut db = open_db(drives, &mut memory).unwrap();
         for _ in 0..r.below(400) {
             step += 1;
             change(&mut db, &mut m, &mut r, if step < steps * 2 / 3 { 6 } else { 0 }).unwrap();
@@ -229,6 +242,7 @@ fn behaves_like_the_model() {
         random_steps::<12>(&[8], seed, 3000);
         random_steps::<12>(&[8, 9], seed, 2000);
         random_steps::<32>(&[10, 8, 9], seed, 2000);
+        random_steps::<12>(RAM, seed, 3000);
     }
 }
 
@@ -277,10 +291,10 @@ fn little_memory() {
 
 fn little<const N: usize>(update: bool) {
     let mut r = Random(first() + 77);
-    for drives in [&[8][..], &[8, 9]] {
+    for drives in [&[8][..], &[8, 9], RAM] {
         new_disks(drives, 664);
         let mut memory = Memory::<N>::new();
-        let mut db = Database::open_on(drives, "shop", &mut memory).unwrap();
+        let mut db = open_db(drives, &mut memory).unwrap();
         let mut book = |number: u16| {
             let mut word = |n: usize| format!("{:05}", r.below(n));
             Book { number, title: word(100_000).as_str().into(), about: word(30).as_str().into(), author: word(1000).as_str().into() }
@@ -394,7 +408,7 @@ fn story(drives: &[u8], seed: u64, models: &mut Vec<Model>, saved: &mut usize) {
     let mut m = Model::default();
     let mut memory = Memory::<12>::new();
     models.push(m.clone());
-    let mut db = Database::open_on(drives, "shop", &mut memory).unwrap();
+    let mut db = open_db(drives, &mut memory).unwrap();
     for _ in 0..70 {
         if r.below(6) == 0 {
             // Several at once. The states in between aren't in `models`: they must never be seen.
@@ -424,7 +438,7 @@ fn story(drives: &[u8], seed: u64, models: &mut Vec<Model>, saved: &mut usize) {
 fn check_after_cut(drives: &[u8], models: &[Model], saved: usize, what: &str) {
     power_on();
     let mut memory = Memory::<12>::new();
-    let mut db = Database::open_on(drives, "shop", &mut memory).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let mut db = open_db(drives, &mut memory).unwrap_or_else(|e| panic!("{what}: {e}"));
     let found = (saved..models.len()).find(|i| equals(&mut db, &models[*i]));
     let Some(found) = found else { panic!("{what}: none of the states {saved} to {}", models.len() - 1) };
     // And it can be used.
@@ -435,7 +449,7 @@ fn check_after_cut(drives: &[u8], models: &[Model], saved: usize, what: &str) {
     }
     assert!(equals(&mut db, &m), "{what}: afterwards");
     db.close().unwrap();
-    let mut db = Database::open_on(drives, "shop", &mut memory).unwrap();
+    let mut db = open_db(drives, &mut memory).unwrap();
     assert!(equals(&mut db, &m), "{what}: opened once more");
 }
 
@@ -461,8 +475,10 @@ fn survives_power_cuts() {
         }
     }));
     let mut cuts = 0;
-    for (drives, seed) in [(&[8][..], 1), (&[8, 9], 2), (&[9, 8, 10], 3)] {
+    for (drives, seed) in [(&[8][..], 1), (&[8, 9], 2), (&[9, 8, 10], 3), (RAM, 4)] {
         let seed = first() + seed;
+        // Cuts whose database was checked afterwards: not those that tore a page.
+        let mut checked = 0;
         for how in [Cut::Lost, Cut::Written, Cut::Torn] {
             for at in 0.. {
                 new_disks(drives, 664);
@@ -478,16 +494,17 @@ fn survives_power_cuts() {
                     // A torn page that isn't the journal or the catalogue: that is the known gap.
                     continue;
                 }
-                let disks = with(|w| w.drives.clone());
+                let disks = with(|w| (w.drives.clone(), w.ram.clone()));
                 let what = format!("{drives:?} {how:?} at write {at}");
                 // The change that was cut can be there, too: redo it in the model.
                 check_after_cut(drives, &with_next(drives, seed, &models), saved, &what);
+                checked += 1;
                 if at % 7 == 0 {
                     for again in 0..40 {
-                        with(|w| w.drives = disks.clone());
+                        with(|w| (w.drives, w.ram) = disks.clone());
                         power_on();
                         let mut memory = Memory::<12>::new();
-                        if cut_at(again, how, || Database::open_on(drives, "shop", &mut memory).map(|_| ())).is_some() {
+                        if cut_at(again, how, || open_db(drives, &mut memory).map(|_| ())).is_some() {
                             break;
                         }
                         if !torn(drives) {
@@ -497,6 +514,8 @@ fn survives_power_cuts() {
                 }
             }
         }
+        println!("{drives:?}: {checked} power cuts checked");
+        assert!(checked > 100, "{drives:?}: {checked}");
     }
     let _ = std::panic::take_hook();
     println!("{cuts} power cuts");
@@ -511,11 +530,11 @@ thread_local! {
 fn with_next(drives: &[u8], seed: u64, models: &[Model]) -> Vec<Model> {
     let key = (drives.to_vec(), seed);
     let whole = WHOLE.with(|w| w.borrow().get(&key).cloned()).unwrap_or_else(|| {
-        let world = with(|w| w.drives.clone());
+        let world = with(|w| (w.drives.clone(), w.ram.clone(), w.ram_room));
         new_disks(drives, 664);
         let mut all = Vec::new();
         story(drives, seed, &mut all, &mut 0);
-        with(|w| w.drives = world);
+        with(|w| (w.drives, w.ram, w.ram_room) = world);
         WHOLE.with(|w| w.borrow_mut().insert(key, all.clone()));
         all
     });
@@ -524,6 +543,10 @@ fn with_next(drives: &[u8], seed: u64, models: &[Model]) -> Vec<Model> {
 
 /// Is a page torn that has no second copy?
 fn torn(drives: &[u8]) -> bool {
+    if drives == RAM {
+        // Its two marks differ.
+        return with(|w| w.ram.get("shop").is_some_and(|f| f.bytes.chunks(256).skip(26).any(|p| p.len() == 256 && p[254] != p[255])));
+    }
     with(|w| {
         drives.iter().enumerate().any(|(v, d)| match w.drives[d].files.get("shop") {
             Some(Content::Records { records, .. }) => records.iter().enumerate().any(|(i, r)| *r == c64_kernal::Record::Torn && (v != 0 || i >= 26)),
@@ -541,7 +564,7 @@ fn errors_change_nothing() {
         let mut r = Random(seed);
         let mut m = Model::default();
         let mut memory = Memory::<12>::new();
-        let mut db = Database::open_on(drives, "shop", &mut memory).unwrap();
+        let mut db = open_db(drives, &mut memory).unwrap();
         let mut errors = 0;
         // The states that a power cut may lead to.
         let mut since = vec![m.clone()];
@@ -586,7 +609,7 @@ fn errors_change_nothing() {
                 power_on();
                 std::mem::forget(db);
                 c64_data::power_cut();
-                db = Database::open_on(drives, "shop", &mut memory).unwrap();
+                db = open_db(drives, &mut memory).unwrap();
                 let found = since.iter().position(|m| equals(&mut db, m));
                 m = since[found.unwrap_or_else(|| panic!("seed {seed}, step {step}: none of {} states", since.len()))].clone();
                 since = vec![m.clone()];
@@ -598,7 +621,7 @@ fn errors_change_nothing() {
         }
         with(|w| w.fail = None);
         db.close().unwrap();
-        let mut db = Database::open_on(drives, "shop", &mut memory).unwrap();
+        let mut db = open_db(drives, &mut memory).unwrap();
         assert!(equals(&mut db, &m) && errors > 50, "{errors} errors");
         drop(db);
     }
@@ -607,12 +630,12 @@ fn errors_change_nothing() {
 #[test]
 fn a_full_disk_changes_nothing() {
     let _alone = alone();
-    for drives in [&[8][..], &[8, 9]] {
+    for drives in [&[8][..], &[8, 9], RAM] {
         new_disks(drives, 60);
         let mut r = Random(first());
         let mut m = Model::default();
         let mut memory = Memory::<12>::new();
-        let mut db = Database::open_on(drives, "shop", &mut memory).unwrap();
+        let mut db = open_db(drives, &mut memory).unwrap();
         let mut full = 0;
         while full < 60 {
             match change(&mut db, &mut m, &mut r, 10) {
@@ -622,13 +645,13 @@ fn a_full_disk_changes_nothing() {
             }
         }
         assert!(equals(&mut db, &m));
-        with(|w| assert!(drives.iter().all(|d| w.drives[d].used() == 60), "every block of every disk is used"));
+        assert!(drives.iter().all(|d| used(*d) == 60), "every block of every disk is used");
         while let Some((id, _)) = m.big.pop() {
             assert!(db.remove(id).unwrap());
         }
         assert!(db.add(&customer(&mut r)).is_ok() || db.save().is_ok());
         db.close().unwrap();
-        assert!(Database::open_on(drives, "shop", &mut memory).unwrap().count::<Order>().unwrap() as usize == m.orders.len());
+        assert!(open_db(drives, &mut memory).unwrap().count::<Order>().unwrap() as usize == m.orders.len());
     }
 }
 
@@ -637,17 +660,17 @@ fn a_full_disk_changes_nothing() {
 #[test]
 fn reserve_any_number() {
     let _alone = alone();
-    for drives in [&[8][..], &[8, 9]] {
+    for drives in [&[8][..], &[8, 9], RAM] {
         new_disks(drives, 664);
         let mut memory = Memory::<12>::new();
-        let mut db = Database::open_on(drives, "shop", &mut memory).unwrap();
+        let mut db = open_db(drives, &mut memory).unwrap();
         for records in [60_000, u16::MAX, u16::MAX] {
             match db.reserve::<Big>(records) {
                 Ok(()) | Err(Error::Disk(_, disk::Error::DiskFull)) => {}
                 Err(e) => panic!("{records}: {e}"),
             }
         }
-        with(|w| assert!(drives.iter().all(|d| w.drives[d].used() > 332), "more than half of each disk is reserved"));
+        assert!(drives.iter().all(|d| used(*d) > 332), "more than half of each disk is reserved");
         let id = db.add(&Customer { number: 7, ..Default::default() }).unwrap();
         assert!(db.get(id).unwrap().unwrap().number == 7);
         db.close().unwrap();

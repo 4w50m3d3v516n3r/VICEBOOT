@@ -4,7 +4,7 @@
 // The menus say what can be done; each entry also has a key. The first time, the program puts some articles and customers
 // into the database.
 //
-// This is the business program of c64-rs. It fits with `cargo c64 build --small`, and with 768 bytes for its stack
+// This is the business program of c64-rs. It fits with `cargo c64 build --small`, and with 640 bytes for its stack
 // instead of 1 KB: `cargo c64 build` finds that it gets at most 500 bytes deep, and checks it (ADR 0077).
 //
 // It is written for `ui::Screen`, so it runs on the desk and in the terminal alike. Built as `shop_terminal` (see
@@ -15,7 +15,7 @@
 use c64::prelude::*;
 use c64::ui::{self, Desk, Entry, Menu, Screen, Terminal};
 
-c64::main!(start, stack_reserve = 768);
+c64::main!(start, stack_reserve = 640);
 
 data::table! {
     /// An article on the shelf.

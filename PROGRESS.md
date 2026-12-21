@@ -1322,17 +1322,24 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     4.9 KB smaller; REU save 8,000 bytes 105,100 cycles (was 273,800), load 48,000 (95,800), an entry 372 (1,700);
     GeoRAM 309,200 (577,300), 168,400 (245,600), 1,074 (2,900); format 16 MB slower, 293,000 (142,000), a page per
     transfer;
-- [ ] **R3 `c64-data` on the RAM disk.**
+- [x] **R3 `c64-data` on the RAM disk.**
   - [x] R3a: the RAM disk's core marks a file unfinished only while a write makes it longer (`.Lrw_longer`), not at
     every write: a database's pages, written in place, leave the file whole whenever the program stops; test
     `unfinished` (writing inside, then the program "stops": finished, and the new byte there); quick suite 1 fail:
     `c64rs-acceptance-viceboot-bios`, the demo's first screen not there within 30 s under load (the second time,
     after `-linux` in R2e), alone PASS: its wait is 60 s now;
-  - [ ] R3b: c64-data's file operations through a table chosen at open (the bus's, the RAM disk's), bus programs no
-    bigger (`shop_terminal` has 3 bytes left);
-  - [ ] R3c: the RAM disk's store: one USR file of 254-byte pages, a page's first 11 bytes written last,
-    `Database::open_on_ram_disk`; a host mock of the RAM disk with power cuts; tests on REU and GeoRAM;
-  - [ ] R3d: speed against a 1541, docs, German;
+  - [x] R3a2: a block's next one is always its link (an unfinished file's blocks after its length are used again;
+    the core 41 bytes smaller); `RamDisk::finish` (an unfinished file gets the length it had) and `File::flush`;
+  - [x] R3b/c: `Database::open_on_ram_disk`: one SEQ file, page `n` its block `n` with two marks that show a torn
+    page; c64-data's file operations through a table set at open (`data_speed` +37 bytes, `data_open` +61; a RAM-disk
+    program carries no drive code: 24,399 bytes for the smallest); host mock `c64-data/host/expansion` (the RAM disk
+    in the world of the kernal mock, power cuts lost/done/half), every host test also on the RAM disk, 1,593 power
+    cuts checked there, and the test fails without the marks; C64 tests `data_ramdisk_reu`, `_georam`, `_damage`
+    (two programs each: they don't fit below `$D000` in one); `shop.rs` gets `stack_reserve = 640` (owner,
+    2026-12-21: 128 bytes of room, still 140 above the analysed 500);
+  - [x] R3d: measured: making 0.4 s (REU) / 0.7 (GeoRAM) / 27 (1541), opening 0.04 / 0.06 / 3, `close` 0.16 / 0.23
+    / 17; the table in `Database`'s docs; German; ADR 0083 seventh step; quick suite: all but `record_shelf`'s
+    picture, whose cursor now blinks off at that moment (taken again, looked at);
 - [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
   with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with
   `debug = 2` (325 bytes over). Their reading of `cargo-c64/src/shrink.rs`: `Program::blocks()` ends a block at every

@@ -263,6 +263,22 @@ pub fn unfinished() {
     check(d.append("half").err() == Some(Error::Unfinished));
     check(d.directory().next().is_some_and(|e| !e.is_finished()));
     check(d.free_blocks() == 252 - 3);
+    // Finished, it is empty: nothing of it was finished before. Its blocks stay with it, and writing uses them again.
+    check(d.finish("half") == Ok(()) && d.finish("nothing") == Err(Error::NotFound));
+    let mut f = d.open_file("half").ok().expect("finished");
+    check(f.is_empty() && d.free_blocks() == 252 - 3);
+    write_pattern(&mut f, 0, 600, 6, 100);
+    f.close();
+    check(d.free_blocks() == 252 - 3 && d.open_file("half").is_ok_and(|f| f.len() == 600));
+    check(d.finish("half") == Ok(()) && d.open_file("half").is_ok_and(|f| f.len() == 600));
+    let mut f = d.open_file("half").ok().expect("finished");
+    f.seek(600);
+    check(f.write(&[7]) == Ok(()) && d.directory().next().is_some_and(|e| !e.is_finished()));
+    f.flush();
+    check(d.directory().next().is_some_and(|e| e.is_finished() && e.len() == 601));
+    check(f.write(&[8]) == Ok(()) && d.directory().next().is_some_and(|e| !e.is_finished()));
+    core::mem::forget(f);
+    check(d.finish("half") == Ok(()) && d.open_file("half").is_ok_and(|f| f.len() == 601));
     check(d.delete("half") == Ok(()) && d.free_blocks() == 252);
     // Writing past the end of a finished file makes it unfinished until it is closed; writing inside it doesn't, and
     // the program may stop then: the file is whole.

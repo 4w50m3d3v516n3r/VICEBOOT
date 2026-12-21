@@ -45,6 +45,7 @@ version = "0.1.0"
 name = "c64-data"
 version = "0.1.0"
 dependencies = [
+ "c64-expansion",
  "c64-iec",
  "c64-kernal",
 ]

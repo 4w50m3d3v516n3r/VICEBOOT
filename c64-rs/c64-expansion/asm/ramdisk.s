@@ -1009,25 +1009,9 @@ seek_block:
         clc                     ; 2
         rts                     ; 6
 .Ls_step:
-        ; The file's last block links to nothing: a finished file has the blocks its length needs, and only writing
-        ; adds one. Its blocks: (len + 255) >> 8; this is the last if index + 1 is that many.
-        lda     c_len           ; 4
-        cmp     #1              ; 2  C: a byte in a block of its own
-        lda     c_len+1         ; 4
-        adc     #0              ; 2
-        sta     t_rest          ; 4
-        lda     c_len+2         ; 4
-        adc     #0              ; 2
-        sta     t_rest+1        ; 4
-        lda     c_index         ; 4
-        clc                     ; 2
-        adc     #1              ; 2
-        tax                     ; 2
-        lda     c_index+1       ; 4
-        adc     #0              ; 2
-        cpx     t_rest          ; 4  index + 1 >= blocks: the last
-        sbc     t_rest+1        ; 4
-        bcs     .Ls_end         ; 2/3
+        ; The next block is the link's; at the end of the chain ($FFFF) writing adds one. Reading never gets there: it
+        ; stops at the length. An unfinished file can have blocks after its length (its program stopped while it
+        ; grew): writing uses them again.
         lda     c_block         ; 4
         ldx     c_block+1       ; 4
         jsr     link_get        ; 6

@@ -56,7 +56,7 @@
 //! | You want to | Look at |
 //! |---|---|
 //! | describe a record | [`table!`], and [`Field`] for the types its fields can have |
-//! | open a database, on one drive or several | [`Database::open`], [`Database::open_on`] |
+//! | open a database, on one drive or several, or on a RAM disk | [`Database::open`], [`Database::open_on`], [`Database::open_on_ram_disk`] |
 //! | add, change, remove | [`add`](Database::add), [`update`](Database::update), [`remove`](Database::remove) |
 //! | search | [`find`](Database::find), [`from`](Database::from), [`equal`](Database::equal) |
 //! | show a sorted list, forwards and backwards | [`all`](Database::all), [`List`] |

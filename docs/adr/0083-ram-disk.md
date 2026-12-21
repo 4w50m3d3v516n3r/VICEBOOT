@@ -55,7 +55,7 @@ How:
 `Database::open_on_ram_disk(&mut ramdisk, ...)`:
 - the database's 256-byte pages become blocks of one file on the RAM disk, read and written by DMA or the window
   instead of the IEC bus;
-- the same format as on a 1541, so a database can be copied between the two;
+- the same format as on a 1541, so a database can be copied between the two (*not so*: see the seventh step);
 - the journal stays: a crash of the program must not break the data, even if a power cut loses it anyway.
 
 ## Alternatives
@@ -98,7 +98,8 @@ How:
   file leaves it finished, because its length is still right; a database that writes its pages in place would
   otherwise be unfinished after any program that stopped between a write and the close.
 - **A finished file's chain has exactly the blocks its length needs**; writing relies on it (the last block's link
-  isn't read).
+  isn't read). *Changed in R3*: writing always follows the link, and adds a block only at the chain's end ($FFFF); so
+  a file whose program stopped while it grew keeps its blocks after its length, and uses them again.
 - **`copy_from_drive` reads the drive's directory first** for the file's type and to refuse a `*` file: 302 bytes took
   4.1 s from a 1541, longer than a `file::load` would. Opening with `,P,R`, then `,S,R` would save the directory for
   PRG files but couldn't see an unfinished file. Kept simple and safe.
@@ -283,3 +284,32 @@ hook that remembers one and calls the routine before afterwards) costs about 41 
 dropping them about 22, and the resident part has 6 bytes left with a GeoRAM, 29 with an REU. Dropping would also lose
 CIA 2's NMIs, which RS-232 lives on, where today the KERNAL's routine runs, harmlessly, in the ROM. To be decided
 with the room: what the resident part can give up (R2f, open).
+
+**Seventh step built** (2026-12-21, R3): `c64-data` on the RAM disk, `Database::open_on_ram_disk(&ram, name,
+memory)`.
+- *One file of the type SEQ, page `n` its block `n`*: bytes 0-253 the page, 254 and 255 two marks. Writing a page
+  writes the first mark with a new number, then the page, then the second mark; reading finds them different if the
+  program stopped in between, and the page counts as torn, as a sector of a 1541 that lost its power does. So the
+  journal works on the RAM disk as it was made for the 1541, unchanged: the host test `survives_power_cuts` stops the
+  program at each of the RAM disk's writes, lost, done or half done (1,593 times, each checked afterwards), and fails
+  if the marks aren't checked. Not the plan's "same format as on a 1541": a 1541's database is a relative file, a
+  record of 254 bytes each; a copy between the two would be an export and import. New pages come at the end of the
+  file and are finished at once (`File::flush`): a program that stops while the file grows leaves it unfinished, and
+  opening it again gives it the length it had (`RamDisk::finish`).
+- *What touches the files goes through a table* (`pages::Store`), set when a database is opened: a program that only
+  uses drives doesn't carry the RAM disk's code (`data_speed` 37 bytes bigger, `data_open` 61), nor the other way
+  round (a program that only opens a database on the RAM disk: 32,623 bytes with the drives' code, 24,399 without).
+  The RAM disk's part is 2,580 bytes; a Rust version with `u32` places and `Result<File>` everywhere was 3,350.
+- *Two changes in the RAM disk itself*: a file is unfinished only while a write makes it longer (R3a; writing over
+  its bytes leaves it finished, so a database's pages don't make it unfinished), and a block's next one is always its
+  link, also after the length (R3a2: an unfinished file's blocks after its length are used again when it grows,
+  never lost; 41 bytes less in the core, also in the KERNAL drive). New: `RamDisk::finish`, `File::flush`.
+- *Measured* (`data_ramdisk_*`, 60 records of 63 bytes, `Memory::<12>`), REU / GeoRAM / 1541: making 0.4 / 0.7 / 27
+  s, opening 0.04 / 0.06 / 3, `find` 0.07 / 0.08 / 1.5, `add` 0.08-0.15 / 0.08-0.17 / 0.7-4, `close` 0.16 / 0.23 /
+  17. On the RAM disk the time is the 6502's: B-trees and the journal, not the bytes.
+- *Errors*: the RAM disk is "drive 0" in `Error::Disk`; a file of the name that isn't whole blocks is
+  `Error::NoDatabase`, and stays as it is.
+- *Tests*: host `c64-data` (the model, little memory, a full disk, reserving, power cuts: all on the RAM disk as well),
+  `data_ramdisk_reu`, `_georam` (speed; a program that stops), `data_ramdisk_reu_damage`, `_georam_damage` (torn
+  catalogues and pages, another file of the name, a database file left unfinished). Two programs for each kind:
+  `c64-data`, the RAM disk and the tests' code don't fit below `$D000` in one.

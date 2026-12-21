@@ -13,8 +13,9 @@ path = "../src/lib.rs"
 doctest = false
 
 [dependencies]
+c64-expansion = { package = "c64-expansion-host", path = "expansion" }
 c64-iec = { package = "c64-iec-host", path = "iec" }
 c64-kernal = { package = "c64-kernal-host", path = "kernal" }
 
 [workspace]
-members = ["iec", "kernal"]
+members = ["expansion", "iec", "kernal"]

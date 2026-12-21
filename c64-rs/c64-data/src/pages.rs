@@ -12,6 +12,10 @@
 //!
 //! On the other volumes, page 0 says to which database they belong, and all others are free for use.
 //!
+//! On a RAM disk, one volume: a file whose block `n` is page `n` (see "On a RAM disk" below). The functions that touch
+//! the files go through a [`Store`], chosen when the database is opened: so a program that only uses drives doesn't
+//! carry the RAM disk's code, nor the other way round.
+//!
 //! # The journal
 //!
 //! Pages are changed in memory only. What changes is written down: page, place, number of bytes, the new bytes. `commit`
@@ -32,6 +36,8 @@
 use core::cell::{Cell, UnsafeCell};
 use core::ops::Deref;
 
+use c64_expansion::RamDisk;
+use c64_expansion::ramdisk;
 use c64_iec::Records;
 use c64_kernal::disk::{self, select, selected};
 use c64_kernal::file::File;
@@ -220,6 +226,14 @@ static PAD: Shared<Block> = Shared([const { Cell::new(0) }; 256]);
 
 /// A database is open.
 pub(crate) static OPEN: Flag = flag();
+/// Where its files are: set when it is opened, so that only `Database::open_on` brings the code for drives, and only
+/// `Database::open_on_ram_disk` the code for a RAM disk.
+static STORE: Shared<Cell<*const Store>> = Shared(Cell::new(core::ptr::null()));
+
+fn store() -> &'static Store {
+    // SAFETY: nothing touches a file before a database is opened, and that sets it.
+    unsafe { &*STORE.get() }
+}
 static FILES: Shared<UnsafeCell<[Option<Records>; 4]>> = Shared(UnsafeCell::new([const { None }; 4]));
 static DRIVES: Shared<[Cell<u8>; 4]> = Shared([const { Cell::new(0) }; 4]);
 /// How many of them.
@@ -329,44 +343,30 @@ fn volume(page: u16) -> u8 {
 
 // ---- The files ----
 
-#[allow(clippy::mut_from_ref)]
-fn file(v: u8) -> &'static mut Option<Records> {
-    // SAFETY: only the functions of this section use it, and none of them calls another one meanwhile.
-    unsafe { &mut (*FILES.get())[v as usize % 4] }
+/// What touches the files, on drives or on a RAM disk. Each function as the one of the same name below.
+pub(crate) struct Store {
+    read: fn(u16, &Block) -> u8,
+    write: fn(u16, &Block, u8) -> bool,
+    turn_to: fn(u16),
+    look: fn(u8, &str) -> bool,
+    open: fn(u8, &str),
+    close: fn() -> bool,
+    forget: fn(),
 }
 
-/// A block as the file functions want it.
-fn bytes(b: &Block, n: u8) -> &mut [u8] {
-    // SAFETY: a `Cell<u8>` is a byte, nobody else uses the block meanwhile, and n is at most 254.
-    unsafe { core::slice::from_raw_parts_mut(b.as_ptr() as *mut u8, n as usize) }
-}
+/// Files on the drives of the serial bus: relative files, one in each drive.
+static ON_BUS: Store = Store { read: bus_read, write: bus_write, turn_to: bus_turn_to, look: bus_look, open: bus_open, close: bus_close, forget: bus_forget };
 
 /// What `read` has found.
 const NOTHING: u8 = 0;
 const THERE: u8 = 1;
 const TORN: u8 = 2;
 
-/// The file with a page.
-fn open_file_of(page: u16) -> &'static mut Records {
-    match file(volume(page)) {
-        Some(f) => f,
-        None => damaged(),
-    }
-}
-
-/// Reads a page. A read error isn't thrown: after a power cut, some callers expect one.
+/// Reads a page: `NOTHING` if it was never written, `TORN` if it can't be read. A read error isn't thrown: after a power
+/// cut, some callers expect one.
 #[inline(never)]
 fn read(page: u16, b: &Block) -> u8 {
-    match open_file_of(page).read((page & 0x3FFF) + 1, bytes(b, SIZE)) {
-        Ok(there) => there as u8,
-        Err(e) => {
-            set_error(volume(page), e);
-            if e != disk::Error::ReadError {
-                throw();
-            }
-            TORN
-        }
-    }
+    (store().read)(page, b)
 }
 
 /// Writes the first `n` bytes of a page, the others become 0.
@@ -379,6 +379,77 @@ fn write(page: u16, b: &Block, n: u8) {
 /// `false`: there is no room for it on the disk, and `ERROR` says that already.
 #[inline(never)]
 fn try_write(page: u16, b: &Block, n: u8) -> bool {
+    (store().write)(page, b, n)
+}
+
+/// Positions the drive to a page. If it had to write another one, that is on the disk then.
+#[inline(never)]
+fn turn_to(page: u16) {
+    (store().turn_to)(page)
+}
+
+/// Is there a file of a database with this name?
+fn look(v: u8, name: &str) -> bool {
+    (store().look)(v, name)
+}
+
+/// Opens the file, or makes it.
+fn open_file(v: u8, name: &str) {
+    (store().open)(v, name)
+}
+
+/// Closes all files. `false`: `ERROR` has the first error.
+#[inline(never)]
+pub(crate) fn close_files() -> bool {
+    let good = (store().close)();
+    OPEN.set(false);
+    good
+}
+
+/// For tests, see `power_cut`: the files are gone, closing them now would close others.
+pub(crate) fn forget_files() {
+    if OPEN.get() {
+        (store().forget)();
+    }
+    OPEN.set(false);
+}
+
+// ---- On the drives ----
+
+#[allow(clippy::mut_from_ref)]
+fn file(v: u8) -> &'static mut Option<Records> {
+    // SAFETY: only the functions of this section use it, and none of them calls another one meanwhile.
+    unsafe { &mut (*FILES.get())[v as usize % 4] }
+}
+
+/// A block as the file functions want it.
+fn bytes(b: &Block, n: u8) -> &mut [u8] {
+    // SAFETY: a `Cell<u8>` is a byte, nobody else uses the block meanwhile, and n is at most 254.
+    unsafe { core::slice::from_raw_parts_mut(b.as_ptr() as *mut u8, n as usize) }
+}
+
+/// The file with a page.
+fn open_file_of(page: u16) -> &'static mut Records {
+    match file(volume(page)) {
+        Some(f) => f,
+        None => damaged(),
+    }
+}
+
+fn bus_read(page: u16, b: &Block) -> u8 {
+    match open_file_of(page).read((page & 0x3FFF) + 1, bytes(b, SIZE)) {
+        Ok(there) => there as u8,
+        Err(e) => {
+            set_error(volume(page), e);
+            if e != disk::Error::ReadError {
+                throw();
+            }
+            TORN
+        }
+    }
+}
+
+fn bus_write(page: u16, b: &Block, n: u8) -> bool {
     match open_file_of(page).write((page & 0x3FFF) + 1, bytes(b, n)) {
         Ok(()) => true,
         Err(e) => {
@@ -391,9 +462,7 @@ fn try_write(page: u16, b: &Block, n: u8) -> bool {
     }
 }
 
-/// Positions the drive to a page. If it had to write another one, that is on the disk then.
-#[inline(never)]
-fn turn_to(page: u16) {
+fn bus_turn_to(page: u16) {
     if let Err(e) = open_file_of(page).turn_to((page & 0x3FFF) + 1) {
         disk_error(volume(page), e);
     }
@@ -401,8 +470,7 @@ fn turn_to(page: u16) {
 
 /// Is there a relative file with this name? `Records` would make one, and without its type the drive opens a relative file as
 /// well: so this asks for another type.
-#[inline(never)]
-fn look(v: u8, name: &str) -> bool {
+fn bus_look(v: u8, name: &str) -> bool {
     select(drive(v));
     // (`drop`: it has to be closed before anything is thrown.)
     match disk::check_name(name, false).and_then(|()| File::special(b"", name, b",S,R").map(drop)) {
@@ -414,8 +482,7 @@ fn look(v: u8, name: &str) -> bool {
     }
 }
 
-#[inline(never)]
-fn open_file(v: u8, name: &str) {
+fn bus_open(v: u8, name: &str) {
     select(drive(v));
     match Records::open(name, SIZE) {
         Ok(f) => *file(v) = Some(f),
@@ -424,9 +491,7 @@ fn open_file(v: u8, name: &str) {
     }
 }
 
-/// Closes all files. `false`: `ERROR` has the first error.
-#[inline(never)]
-pub(crate) fn close_files() -> bool {
+fn bus_close() -> bool {
     let mut good = true;
     for v in 0..4 {
         let Some(f) = file(v).take() else { continue };
@@ -437,24 +502,173 @@ pub(crate) fn close_files() -> bool {
             good = false;
         }
     }
-    OPEN.set(false);
     good
 }
 
-/// For tests, see `power_cut`: the files are gone, closing them now would close others.
-pub(crate) fn forget_files() {
+fn bus_forget() {
     for v in 0..4 {
         core::mem::forget(file(v).take());
     }
-    OPEN.set(false);
+}
+
+// ---- On a RAM disk ----
+
+/// The database's file on a RAM disk: page `p` is its block `p & 0x3FFF`, 254 bytes and two that say whether it was
+/// written whole: the first of them is written before the page, the second after it, both with a new number. If they
+/// differ, the program stopped in between: the page is torn, as a sector of a 1541 that lost its power.
+static RAM: Shared<UnsafeCell<Option<ramdisk::File>>> = Shared(UnsafeCell::new(None));
+static RAM_DISK: Shared<Cell<Option<RamDisk>>> = Shared(Cell::new(None));
+
+static ON_RAM: Store = Store { read: ram_read, write: ram_write, turn_to: |_| {}, look: ram_look, open: ram_open, close: ram_close, forget: ram_forget };
+
+#[allow(clippy::mut_from_ref)]
+fn ram_slot() -> &'static mut Option<ramdisk::File> {
+    // SAFETY: as in `file`.
+    unsafe { &mut *RAM.get() }
+}
+
+#[inline(never)]
+fn ram_file() -> &'static mut ramdisk::File {
+    match ram_slot() {
+        Some(f) => f,
+        None => damaged(),
+    }
+}
+
+#[inline(never)]
+fn ram_disk() -> RamDisk {
+    match RAM_DISK.get() {
+        Some(d) => d,
+        None => damaged(),
+    }
+}
+
+/// The file's pages, the last one perhaps not whole.
+fn ram_pages() -> u16 {
+    (ram_file().len() >> 8) as u16
+}
+
+/// The file at byte `at` of page `n` (the page's number without its volume).
+#[inline(never)]
+fn ram_go(n: u16, at: u8) -> &'static mut ramdisk::File {
+    let f = ram_file();
+    f.seek((n as u32) << 8 | at as u32);
+    f
+}
+
+/// Writes to byte `at` of page `n`. A RAM disk says no only if it is damaged, or full.
+#[inline(never)]
+fn ram_put(n: u16, at: u8, data: &[u8]) {
+    if let Err(e) = ram_go(n, at).write(data) {
+        disk_error(0, e)
+    }
+}
+
+/// All 256 bytes of a block, the two marks included.
+fn whole(b: &Block) -> &mut [u8] {
+    // SAFETY: as in `bytes`.
+    unsafe { core::slice::from_raw_parts_mut(b.as_ptr() as *mut u8, 256) }
+}
+
+fn ram_read(page: u16, b: &Block) -> u8 {
+    match ram_go(page & 0x3FFF, 0).read(whole(b)) {
+        Ok(256) if b[0].get() != 0xFF => {
+            if b[254].get() == b[255].get() {
+                return THERE;
+            }
+            set_error(0, disk::Error::ReadError);
+            TORN
+        }
+        Ok(_) => NOTHING,
+        Err(e) => disk_error(0, e),
+    }
+}
+
+fn ram_write(page: u16, b: &Block, n: u8) -> bool {
+    let p = page & 0x3FFF;
+    if p >= ram_pages() && !ram_grow(p + 1) {
+        return false;
+    }
+    let mut mark = [0u8; 2];
+    if ram_go(p, 254).read(&mut mark).is_err() {
+        damaged();
+    }
+    let mark = [mark[1].wrapping_add(1)];
+    ram_put(p, 254, &mark);
+    ram_put(p, 0, bytes(b, n));
+    ram_put(p, 255, &mark);
+    true
+}
+
+/// Empty pages up to page `to`, finished at once. `false`: the RAM disk has too few free blocks, and `ERROR` says that.
+#[inline(never)]
+fn ram_grow(to: u16) -> bool {
+    let mut n = ram_pages();
+    if ram_disk().free_blocks() < to - n {
+        set_error(0, disk::Error::DiskFull);
+        return false;
+    }
+    while n < to {
+        // What is in a new page doesn't matter: 255 at its beginning says that it is empty, and its marks are equal.
+        ram_put(n, 0, bytes(&CATALOG, SIZE));
+        ram_put(n, 254, &[0, 0]);
+        ram_put(n, 0, &[0xFF]);
+        n += 1;
+    }
+    ram_file().flush();
+    true
+}
+
+fn ram_look(_: u8, name: &str) -> bool {
+    match ram_disk().open_file(name) {
+        // Whole blocks, or it is another program's file.
+        Ok(f) => f.len() as u8 == 0 || fail(Error::NoDatabase),
+        Err(disk::Error::Unfinished) => true,
+        Err(disk::Error::NotFound) => false,
+        Err(e) => disk_error(0, e),
+    }
+}
+
+/// Opens the file. A new one is made; one whose program stopped while it grew gets the length it had before.
+fn ram_open(_: u8, name: &str) {
+    let d = ram_disk();
+    if d.finish(name).is_err() && let Err(e) = d.create(name) {
+        disk_error(0, e)
+    }
+    match d.open_file(name) {
+        Ok(f) => *ram_slot() = Some(f),
+        Err(e) => disk_error(0, e),
+    }
+}
+
+fn ram_close() -> bool {
+    // Nothing is waiting: its pages are written as they come, and growing finishes the file.
+    *ram_slot() = None;
+    true
+}
+
+fn ram_forget() {
+    core::mem::forget(ram_slot().take());
 }
 
 // ---- Opening ----
 
 /// Opens the files on these drives, or makes them.
 pub(crate) fn open(drives: &[u8], name: &str, blocks: &[Block]) -> bool {
-    assert!(!OPEN.get(), "Database: there is one open already. Close it first");
     assert!(matches!(drives.len(), 1..=4), "Database::open_on: give 1 to 4 drives");
+    open_in(&ON_BUS, drives, name, blocks)
+}
+
+/// Opens the file on a RAM disk, or makes it.
+pub(crate) fn open_on_ram_disk(disk: RamDisk, name: &str, blocks: &[Block]) -> bool {
+    RAM_DISK.set(Some(disk));
+    open_in(&ON_RAM, &[0], name, blocks)
+}
+
+#[inline(never)]
+fn open_in(store: &'static Store, drives: &[u8], name: &str, blocks: &[Block]) -> bool {
+    assert!(!OPEN.get(), "Database: there is one open already. Close it first");
+    STORE.set(store);
     BLOCKS.set(blocks.as_ptr());
     MANY.set(blocks.len() as u8);
     for i in 0..blocks.len() as u8 {
