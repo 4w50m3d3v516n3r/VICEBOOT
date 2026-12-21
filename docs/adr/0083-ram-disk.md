@@ -94,6 +94,9 @@ How:
   whether the KERNAL drive gets them.
 - **A file is unfinished while it is written**, as on a 1541, and `open_file` refuses one (`Unfinished`). Unlike on a
   1541, deleting such a file is safe (its blocks are linked before they are used), so `delete` allows it.
+  *Changed in R3 (2026-12-21)*: only while a write makes it longer than its entry says. Writing over bytes inside a
+  file leaves it finished, because its length is still right; a database that writes its pages in place would
+  otherwise be unfinished after any program that stopped between a write and the close.
 - **A finished file's chain has exactly the blocks its length needs**; writing relies on it (the last block's link
   isn't read).
 - **`copy_from_drive` reads the drive's directory first** for the file's type and to refuse a `*` file: 302 bytes took

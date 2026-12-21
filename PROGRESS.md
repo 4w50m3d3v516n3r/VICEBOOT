@@ -1323,6 +1323,16 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     GeoRAM 309,200 (577,300), 168,400 (245,600), 1,074 (2,900); format 16 MB slower, 293,000 (142,000), a page per
     transfer;
 - [ ] **R3 `c64-data` on the RAM disk.**
+  - [x] R3a: the RAM disk's core marks a file unfinished only while a write makes it longer (`.Lrw_longer`), not at
+    every write: a database's pages, written in place, leave the file whole whenever the program stops; test
+    `unfinished` (writing inside, then the program "stops": finished, and the new byte there); quick suite 1 fail:
+    `c64rs-acceptance-viceboot-bios`, the demo's first screen not there within 30 s under load (the second time,
+    after `-linux` in R2e), alone PASS: its wait is 60 s now;
+  - [ ] R3b: c64-data's file operations through a table chosen at open (the bus's, the RAM disk's), bus programs no
+    bigger (`shop_terminal` has 3 bytes left);
+  - [ ] R3c: the RAM disk's store: one USR file of 254-byte pages, a page's first 11 bytes written last,
+    `Database::open_on_ram_disk`; a host mock of the RAM disk with power cuts; tests on REU and GeoRAM;
+  - [ ] R3d: speed against a 1541, docs, German;
 - [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
   with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with
   `debug = 2` (325 bytes over). Their reading of `cargo-c64/src/shrink.rs`: `Program::blocks()` ends a block at every

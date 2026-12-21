@@ -264,15 +264,23 @@ pub fn unfinished() {
     check(d.directory().next().is_some_and(|e| !e.is_finished()));
     check(d.free_blocks() == 252 - 3);
     check(d.delete("half") == Ok(()) && d.free_blocks() == 252);
-    // Writing into a finished file makes it unfinished until it is closed.
+    // Writing past the end of a finished file makes it unfinished until it is closed; writing inside it doesn't, and
+    // the program may stop then: the file is whole.
     let f = d.create("whole").ok().expect("a new file");
     f.close();
     let mut f = d.open_file("whole").ok().expect("the file");
     check(d.directory().next().is_some_and(|e| e.is_finished()));
-    check(f.write(&[1]) == Ok(()));
+    check(f.write(&[1, 2]) == Ok(()));
     check(d.directory().next().is_some_and(|e| !e.is_finished()));
     f.close();
-    check(d.directory().next().is_some_and(|e| e.is_finished() && e.len() == 1));
+    check(d.directory().next().is_some_and(|e| e.is_finished() && e.len() == 2));
+    let mut f = d.open_file("whole").ok().expect("the file");
+    check(f.write(&[3]) == Ok(()));
+    core::mem::forget(f);
+    check(d.directory().next().is_some_and(|e| e.is_finished() && e.len() == 2));
+    let mut f = d.open_file("whole").ok().expect("still whole");
+    let mut b = [0u8; 2];
+    check(f.read(&mut b) == Ok(2) && b == [3, 2]);
 }
 
 /// Cycles of `f`: CIA 2's timer B counts timer A's underflows. The picture is off, so the VIC takes no cycles.

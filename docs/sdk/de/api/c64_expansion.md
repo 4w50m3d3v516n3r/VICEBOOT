@@ -871,7 +871,7 @@ let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
 let names_with_a = ram.directory().filter(|e| e.name().starts_with('a')).count();
 ```
 
-<!-- entry: c64_expansion::ramdisk::File en:c1d19bd0ca1f3cfc -->
+<!-- entry: c64_expansion::ramdisk::File en:983c799ec7c928da -->
 Eine Datei auf der RAM-Disk, offen zum Lesen und Schreiben Stück für Stück, an jeder Stelle: [`RamDisk::create`],
 [`RamDisk::open_file`], [`RamDisk::append`].
 
@@ -884,8 +884,10 @@ log.close();
 # Ok::<(), disk::Error>(())
 ```
 
-Solange eine Datei geschrieben wird, zeigt das Inhaltsverzeichnis sie als unfertig, wie eine 1541 mit einem `*`;
-[`close`](File::close) (oder das Ende der Variablen) macht sie fertig. Öffnen Sie jede Datei nur einmal zur Zeit: Zwei
+Solange eine Datei geschrieben wird und wächst, zeigt das Inhaltsverzeichnis sie als unfertig, wie eine 1541 mit
+einem `*`; [`close`](File::close) (oder das Ende der Variablen) macht sie fertig. Wer Bytes innerhalb einer Datei
+überschreibt, lässt sie fertig: Ihre Länge im Inhaltsverzeichnis stimmt ja noch, auch wenn das Programm endet, bevor es
+die Datei schließt. Öffnen Sie jede Datei nur einmal zur Zeit: Zwei
 `File`s, die dieselbe Datei schreiben, wissen nichts voneinander.
 
 <!-- entry: c64_expansion::ramdisk::File::close en:ff090f82368ca288 -->

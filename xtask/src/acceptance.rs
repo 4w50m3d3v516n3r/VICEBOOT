@@ -49,7 +49,9 @@ pub fn deploy(addr: &str, dirs: &[PathBuf], connect: impl Fn(&str) -> R<Monitor>
 fn demo(addr: &str, dir: &Path, connect: &impl Fn(&str) -> R<Monitor>) -> R<String> {
     cargo_c64(dir, &["run", "--target", addr])?;
     let mut m = connect(addr)?;
-    wait_for(&mut m, &mut vicemon::screen, "STABLE RASTER, OPEN BORDERS", Duration::from_secs(30))?;
+    // 60 s: twice, under the quick suite's load, the first screen took longer than 30 s, and alone it came at once
+    // (2026-12-21, on our x64sc and on VICEBOOT in QEMU).
+    wait_for(&mut m, &mut vicemon::screen, "STABLE RASTER, OPEN BORDERS", Duration::from_secs(60))?;
     // 2,200 of the music's steps (44 s) and the picture from the disk.
     wait_for(&mut m, &mut vicemon::screen, "32 BALLS ON 8", Duration::from_secs(120))?;
     // The multiplexer: all eight sprites on, and they move. The text is at $0400 before the part starts (its

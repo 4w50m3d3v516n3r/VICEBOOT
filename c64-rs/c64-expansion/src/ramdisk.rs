@@ -166,8 +166,9 @@ pub struct RamDisk {
 /// # Ok::<(), disk::Error>(())
 /// ```
 ///
-/// While a file is written, the directory shows it as unfinished, as a 1541 does with a `*`; [`close`](File::close) (or
-/// the end of the variable) finishes it. Open each file only once at a time: two `File`s that write the same file
+/// While a file is written and grows, the directory shows it as unfinished, as a 1541 does with a `*`;
+/// [`close`](File::close) (or the end of the variable) finishes it. Writing over bytes inside a file leaves it
+/// finished: its length in the directory is still right, even if the program stops before it closes the file. Open each file only once at a time: two `File`s that write the same file
 /// don't know of each other.
 pub struct File {
     disk: RamDisk,

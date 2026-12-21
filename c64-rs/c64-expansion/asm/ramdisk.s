@@ -804,6 +804,8 @@ c64_rd_next:
 
 ; c64_rd_read, c64_rd_write: rd_count bytes between the file (from c_at on) and rd_addr; afterwards rd_count says how
 ; many moved. Reading stops at the end of the file; writing goes on past it, and adds blocks. 0, ERR_FULL, ERR_DAMAGED.
+; A write that makes the file longer marks it unfinished, until c64_rd_close puts the length into its entry; one that
+; stays inside it doesn't: the entry's length is still right (a database's pages are written so, ADR 0083 R3).
         .globl  c64_rd_read
 c64_rd_read:
         lda     #1              ; 2
@@ -822,7 +824,7 @@ rw:
         lda     rd_addr+1       ; 4
         sta     t_addr+1        ; 4
         lda     t_op            ; 4
-        beq     .Lrw_mark       ; 2/3
+        beq     .Lrw_bytes      ; 2/3  writing
         lda     c_len           ; 4  reading: no more than is left
         sec                     ; 2
         sbc     c_at            ; 4
@@ -843,21 +845,6 @@ rw:
         lda     t_rest+1        ; 4
         sta     rd_count+1      ; 4
         jmp     .Lrw_bytes      ; 3
-.Lrw_mark:
-        lda     c_written       ; 4  writing: unfinished until it is closed
-        bne     .Lrw_bytes      ; 2/3
-        lda     rd_count        ; 4
-        ora     rd_count+1      ; 4
-        beq     .Lrw_bytes      ; 2/3
-        jsr     entry_place     ; 6
-        lda     c_kind          ; 4
-        and     #$7f            ; 2
-        sta     c_kind          ; 4
-        sta     buf             ; 4
-        lda     #1              ; 2
-        jsr     go_stash        ; 6
-        lda     #1              ; 2
-        sta     c_written       ; 4
 .Lrw_bytes:
         lda     rd_count        ; 4
         ora     rd_count+1      ; 4
@@ -949,6 +936,17 @@ rw:
         sta     c_len+1         ; 4
         lda     c_at+2          ; 4
         sta     c_len+2         ; 4
+        lda     c_written       ; 4  longer than its entry says: unfinished until it is closed
+        bne     .Lrw_next       ; 2/3
+        jsr     entry_place     ; 6  (the next block sets the transfer's values again)
+        lda     c_kind          ; 4
+        and     #$7f            ; 2
+        sta     c_kind          ; 4
+        sta     buf             ; 4
+        lda     #1              ; 2
+        jsr     go_stash        ; 6
+        lda     #1              ; 2
+        sta     c_written       ; 4
         jmp     .Lrw_bytes      ; 3
 .Lrw_ok:
         lda     #0              ; 2
