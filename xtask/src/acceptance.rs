@@ -179,7 +179,19 @@ fn where_it_is(m: &mut Monitor) -> String {
         seen.push(format!("C64 {c64}, drive 8 {drive}"));
         std::thread::sleep(Duration::from_millis(100));
     }
-    format!("processors: {}", seen.join("; "))
+    // Which call waits (the return addresses on the stack), the KERNAL's bus (status, file, channel, device) and the
+    // drive's zero page (its jobs, whether it saw ATN).
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02X}")).collect::<String>();
+    let more = (|| -> R<String> {
+        let sp = m.register("SP")?;
+        let stack = m.read(Bank::Ram, 0x0100 + (sp & 0xFF), 0x01FF)?;
+        let kernal = [m.read(Bank::Ram, 0x90, 0x90)?, m.read(Bank::Ram, 0xB8, 0xBA)?].concat();
+        let drive = m.drive_read(0x00, 0x7F)?;
+        let _ = m.resume();
+        Ok(format!("C64 SP ${sp:02X}, stack {}; $90 {}, $B8-$BA {}; drive $00-$7F {}", hex(&stack[1.min(stack.len())..]), hex(&kernal[..1]), hex(&kernal[1..]), hex(&drive)))
+    })()
+    .unwrap_or_else(|e| format!("? ({e})"));
+    format!("processors: {}; {more}", seen.join("; "))
 }
 
 /// 320 x 200 dots, a colour's number each, with the palette in the file: the numbers are compared, not the colours,

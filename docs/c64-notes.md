@@ -1217,6 +1217,20 @@ real C64 yet.
   that needs its own disk in drive 8 must be injected. *Read in the source.*
 - **Loading 32 KB with the KERNAL takes about 89 million cycles** (90 seconds) in a true-drive 1541: for pictures
   and tests, inject the program and attach the disk. `cargo c64 run` does so now (ADR 0075). *Measured* (S9).
+- **After a power cycle (`reset 1`) the 1541 is ready first**: its idle loop ($EBE7) after 1,016,304 cycles, BASIC's
+  key wait ($E5CD) after 1,827,289. A program that touches drive 8 as soon as READY shows doesn't meet a drive still
+  starting. *Measured* in our x64sc, true drive (2026-12-21).
+- **Stops don't cost the C64 time**: 1,230 stops in 25 s (monitor in, `x`) and the demo still reached about 28 million
+  cycles, as without. The demo's loader install, stopped that often, came through 8 times of 9 (the ninth hadn't shown
+  its text after 25 s and wasn't looked at again); with `RUN` at a random moment 0 to 2 s after READY, four VICEs at
+  once, 32 of 32. *Measured* (2026-12-21).
+- **Drive 8's processor and memory**: memory space 1 in `REGISTERS_GET`/`REGISTERS_AVAILABLE` and `MEM_GET`
+  (`Monitor::drive_register`, `drive_read`); in the text monitor `dev 8:` (and `dev c:` back). *Tested* (an acceptance
+  wait set to 0 s once).
+- **A wait of the KERNAL without a time limit**: `TKSA` ($EDC7) waits at $EDD6-$EDD9 until the talker takes the bus.
+  The 1541's hardware answers ATN by itself (its ATNA gate), so a drive that doesn't then become the talker leaves the C64
+  there for ever. Seen once (`c64rs-acceptance-linux`, the demo's `Loader::install`, drive in its idle loop), not yet
+  explained. *Seen* (2026-12-21).
 
 ## Testing on the C64
 

@@ -1349,7 +1349,9 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   sending the loader. The quick suite after it caught it on `-linux`: C64 at $EDD9/$EEA9-$EEAF (`TKSA` waiting,
   without a time limit, for the talker to take the bus), drive 8 at $EC14-$EC42 (its idle loop): the drive never
   became the talker. Not a drive still starting: measured in our x64sc, after a power cycle the drive is at its idle
-  loop after 1,016,304 cycles, BASIC at READY after 1,827,289.
+  loop after 1,016,304 cycles, BASIC at READY after 1,827,289. Not the stops either (1,230 in 25 s, no C64 time lost,
+  8 of 9 fine, one unclear), nor `RUN`'s moment (32 of 32 at random moments, four VICEs at once). Not reproduced; the
+  waits now also give the C64's stack (which call), $90 and $B8-$BA, and drive 8's zero page (`Monitor::drive_read`).
 - [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
   with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with
   `debug = 2` (325 bytes over). Their reading of `cargo-c64/src/shrink.rs`: `Program::blocks()` ends a block at every

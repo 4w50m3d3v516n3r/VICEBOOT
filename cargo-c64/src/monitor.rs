@@ -214,6 +214,14 @@ impl Monitor {
         r.get(2..).filter(|d| d.len() == want).map(<[u8]>::to_vec).ok_or_else(|| "VICE sent less memory than it should".into())
     }
 
+    /// Reads drive 8's memory from `first` to `last`, both included, as its processor sees it.
+    pub fn drive_read(&mut self, first: u16, last: u16) -> R<Vec<u8>> {
+        let body = [&[0], &first.to_le_bytes()[..], &last.to_le_bytes(), &[1, 0, 0]].concat();
+        let r = self.command(cmd::MEM_GET, &body)?;
+        let want = last as usize + 1 - first as usize;
+        r.get(2..).filter(|d| d.len() == want).map(<[u8]>::to_vec).ok_or_else(|| "VICE sent less of the drive's memory than it should".into())
+    }
+
     pub fn write(&mut self, bank: Bank, first: u16, data: &[u8]) -> R<()> {
         if data.is_empty() {
             return Ok(());
