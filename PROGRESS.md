@@ -1369,6 +1369,13 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   times a second, attach delay ruled out (VICE's 1.8 M cycles end before READY). The ClockCycleIDE session, stock
   VICE 3.10 with `cargo c64 run`'s start: 210 of 210 (and ~17,000 `c64_kernal_ask` probes). Our x64sc is stock for the
   bus (patches 0001-0006: WiC64 and binary monitor commands only). Full suite after it: 579 of 579.
+- [x] **Release v0.2.0** (2026-12-21, owner: v0.2.0, a draft as before): terminal UI, REU/GeoRAM banks, the RAM disk
+  (SDK and KERNAL drive), c64-data on it, the documentation site. From `93c170c` (the tag `v0.2.0`): full suite 579
+  of 579; `test vbox` 467 of 468, the one failure `ktest-net-e1000-efi` with v0.1.1's known signature (nonce never
+  reached the guest, echo refused), alone PASS (65,536 bytes echoed intact). `cargo xtask release v0.2.0`: zips of 5.7
+  MiB, installers 37.7 MiB (Linux) and 37.2 MiB (Windows), no ROM in any of them, `SHA256SUMS` checked. Draft GitHub
+  release with the two zips, both installers and `SHA256SUMS`.
+  - [ ] Open: the owner's test on a real PC; the acceptance demo's rare hang under suite load (above).
 - [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
   with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with
   `debug = 2` (325 bytes over). Their reading of `cargo-c64/src/shrink.rs`: `Program::blocks()` ends a block at every
