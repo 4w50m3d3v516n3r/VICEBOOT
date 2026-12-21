@@ -309,7 +309,8 @@ pub fn speed(setup: u32, plain: u32, under: u32) {
     log!("one byte: ");
     Log::number(one as u16);
     log!(" cycles; tenths of a cycle per byte: ");
-    check(one <= setup);
+    // Promises of speed only for normal builds (`c64_test::SMALL`, ADR 0057): with `--small` only logged.
+    check(one <= setup || c64_test::SMALL);
     for (len, place, most, name) in [(1000u16, 0x0400u16, plain, "screen"), (4096, 0xE000, plain, "4 KB"), (4096, 0xD000, under, "4 KB under the chips")] {
         let s = cycles(|| all.stash(0, place, len)) * 10 / len as u32;
         let f = cycles(|| all.fetch(0, place, len)) * 10 / len as u32;
@@ -319,7 +320,7 @@ pub fn speed(setup: u32, plain: u32, under: u32) {
         log!(", fetch ");
         Log::number(f as u16);
         log!("; ");
-        check(s <= most && f <= most);
+        check((s <= most && f <= most) || c64_test::SMALL);
     }
     // The others, logged only.
     let swap = cycles(|| all.swap(0, 0xE000, 4096)) * 10 / 4096;

@@ -64,8 +64,19 @@ struct Instruction {
 
 /// A line of the text: an instruction, or something else that stays.
 enum Line {
-    Code(u32),
+    /// With the notes for the debugger in front of it.
+    Code(u32, Vec<String>),
     Other(String),
+}
+
+/// A line only for the debugger, from `debug = 1` or `2` in the profile: where a line of the source begins (`.loc`), and
+/// the places DWARF names (`.Ltmp<n>:`, only in `.long` of the debug sections, never by an instruction). Such lines come
+/// between nearly every two instructions; as ends of blocks they cost a sixth of what this tool saves (the shop: 9,704
+/// bytes without them, 8,315 with them). So they go with the next instruction, and in front of the call when it becomes
+/// part of a subroutine: in their order, so that DWARF's ranges stay ranges, only shorter.
+fn is_note(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with(".loc\t") || t.starts_with(".loc ") || line.strip_prefix(".Ltmp").and_then(|r| r.strip_suffix(':')).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[derive(Default)]
@@ -101,6 +112,7 @@ impl Program {
         let zero_page: std::collections::HashSet<&str> = text.lines().filter_map(|l| l.trim().strip_prefix(".zeropage")).map(str::trim).collect();
         let mut p = Program::default();
         let mut code = false;
+        let mut notes = Vec::new();
         for l in text.lines() {
             let t = l.trim();
             if let Some(s) = t.strip_prefix(".section") {
@@ -114,17 +126,22 @@ impl Program {
             if code && l.starts_with(['\t', ' ']) && !t.is_empty() && !t.starts_with(['.', ';']) && !t.contains(':') {
                 let plain = t.split(';').next().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
                 let n = p.number(plain, &|s| zero_page.contains(s));
-                p.lines.push(Line::Code(n));
+                p.lines.push(Line::Code(n, std::mem::take(&mut notes)));
+            } else if code && is_note(l) {
+                notes.push(l.into());
             } else {
+                // Anything else ends a block anyway: the notes stay in front of it.
+                p.lines.extend(notes.drain(..).map(Line::Other));
                 p.lines.push(Line::Other(l.into()));
             }
         }
+        p.lines.extend(notes.into_iter().map(Line::Other));
         p
     }
 
     fn bytes(&self) -> u32 {
         let of = |n: &u32| self.known[*n as usize].bytes;
-        self.lines.iter().map(|l| if let Line::Code(n) = l { of(n) } else { 0 }).sum::<u32>() + self.shared.iter().flatten().map(of).sum::<u32>()
+        self.lines.iter().map(|l| if let Line::Code(n, _) = l { of(n) } else { 0 }).sum::<u32>() + self.shared.iter().flatten().map(of).sum::<u32>()
     }
 
     /// The pieces that sequences may come from: where they begin, and how long they are. They end
@@ -135,7 +152,7 @@ impl Program {
         // The label right in front of this line, and the one right in front of the block.
         let (mut label, mut name) = ("", "");
         for (i, l) in self.lines.iter().enumerate() {
-            let sort = if let Line::Code(n) = l { Some(self.known[*n as usize].sort) } else { None };
+            let sort = if let Line::Code(n, _) = l { Some(self.known[*n as usize].sort) } else { None };
             if matches!(sort, Some(Sort::Plain | Sort::Push | Sort::Pull | Sort::Call | Sort::End)) && begin.is_none() {
                 begin = Some(i);
                 name = label;
@@ -147,7 +164,7 @@ impl Program {
             };
             if let Some(b) = begin.take() {
                 // Does the branch go back to the beginning of this very block? Then it is a loop.
-                let target = if let Line::Code(n) = l { self.known[*n as usize].text.split(' ').nth(1) } else { None };
+                let target = if let Line::Code(n, _) = l { self.known[*n as usize].text.split(' ').nth(1) } else { None };
                 if name.is_empty() || target != Some(name) {
                     v.push((Place { of: None, at: b as u32 }, end - b));
                 }
@@ -158,7 +175,7 @@ impl Program {
                         label = new;
                     }
                 }
-                Line::Code(_) => label = "",
+                Line::Code(..) => label = "",
             }
         }
         if let Some(b) = begin {
@@ -172,7 +189,7 @@ impl Program {
         match p.of {
             Some(n) => self.shared[n as usize][p.at as usize + i],
             None => match &self.lines[p.at as usize + i] {
-                Line::Code(n) => *n,
+                Line::Code(n, _) => *n,
                 Line::Other(_) => unreachable!("a block has only instructions"),
             },
         }
@@ -241,7 +258,11 @@ impl Program {
             let range = p.at as usize..p.at as usize + len;
             match p.of {
                 Some(n) => drop(self.shared[n as usize].splice(range, [*call])),
-                None => drop(self.lines.splice(range, [Line::Code(*call)])),
+                None => {
+                    // A block has only instructions; their notes go in front of the call.
+                    let notes = self.lines[range.clone()].iter_mut().flat_map(|l| if let Line::Code(_, n) = l { std::mem::take(n) } else { Vec::new() }).collect();
+                    drop(self.lines.splice(range, [Line::Code(*call, notes)]));
+                }
             }
         }
         !edits.is_empty()
@@ -258,7 +279,13 @@ impl Program {
         let mut t = String::new();
         for l in &self.lines {
             match l {
-                Line::Code(n) => t += &format!("\t{}\n", self.known[*n as usize].text),
+                Line::Code(n, notes) => {
+                    for o in notes {
+                        t += o;
+                        t.push('\n');
+                    }
+                    t += &format!("\t{}\n", self.known[*n as usize].text);
+                }
                 Line::Other(o) => {
                     t += o;
                     t.push('\n');
@@ -343,7 +370,10 @@ fn restored(small: &Program) -> Vec<&str> {
     let mut v = Vec::new();
     for l in &small.lines {
         match l {
-            Line::Code(n) => add(small, *n, &mut v),
+            Line::Code(n, notes) => {
+                v.extend(notes.iter().map(String::as_str));
+                add(small, *n, &mut v);
+            }
             Line::Other(t) => v.push(t),
         }
     }
@@ -358,7 +388,11 @@ pub fn shrink(text: &str) -> Option<(String, Done)> {
     while p.round() {}
     let after = p.bytes();
     let before_all = Program::read(text);
-    if restored(&p) != restored(&before_all) {
+    // The same instructions and other lines, and the same notes in the same order (they may come earlier).
+    fn apart(v: Vec<&str>) -> (Vec<&str>, Vec<&str>) {
+        v.into_iter().partition(|l| !is_note(l))
+    }
+    if apart(restored(&p)) != apart(restored(&before_all)) {
         return None;
     }
     Some((p.write(), Done { before, after }))
@@ -517,6 +551,24 @@ mod tests {
     }
 
     #[test]
+    fn notes_for_the_debugger_pass() {
+        // Between every two instructions, as with `debug = 2`.
+        let plain = program(COPY, "ldx\t#/rts", 4);
+        let mut n = 0;
+        let with = plain.lines().map(|l| {
+            n += 1;
+            if l.starts_with('\t') && !l.starts_with("\t.") { format!(".Ltmp{n}:\n\t.loc\t1 {n} 5\n{l}\n") } else { format!("{l}\n") }
+        }).collect::<String>();
+        let (small, d) = shrink(&with).expect("the same");
+        assert_eq!(d, shrink(&plain).expect("the same").1, "as much smaller as without the notes");
+        let notes = |t: &str| t.lines().filter(|l| is_note(l)).map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(notes(&small), notes(&with), "every note, in its order");
+        assert!(notes(&with).len() > 30 && small.contains(".Ltmp6:\n\t.loc\t1 6 5\n"), "{small}");
+        // Labels of the program aren't notes, nor are `.loc` lines outside the code.
+        assert!(!is_note(".LBB0_3:") && !is_note(".Ltmp:") && !is_note(".Ltmpx:") && is_note("\t.loc\t1 2 3 is_stmt 0"));
+    }
+
+    #[test]
     fn other_sections_stay() {
         let t = program(COPY, "ldx\t#/rts", 4).replace(".text.f", ".c64_high.f");
         let (new, d) = shrink(&t).expect("the same");
@@ -528,5 +580,17 @@ mod tests {
         for (i, bytes) in [("lda __rc2", 2), ("lda __rc2,y", 3), ("ldx __rc2,y", 2), ("lda __rc2+1", 2), ("lda 5", 2), ("lda 53280", 3), ("lda (__rc2),y", 2), ("jmp (__rc2)", 3), ("asl", 1), ("asl a", 1), ("lda #mos16lo(x)", 2), ("jsr x", 3)] {
             assert_eq!(describe(i, &|n| n == "__rc2").0, bytes, "{i}");
         }
+    }
+
+    /// Measures a whole program: `SHRINK_FILE=<the compiler's .s> cargo test -p cargo-c64 shrink_a_file -- --ignored
+    /// --nocapture`. Writes what comes out beside it, as `<file>.small`.
+    #[test]
+    #[ignore]
+    fn shrink_a_file() {
+        let file = std::env::var("SHRINK_FILE").expect("SHRINK_FILE");
+        let text = std::fs::read_to_string(&file).expect("the file");
+        let (small, d) = shrink(&text).expect("the same program");
+        std::fs::write(format!("{file}.small"), small).expect("written");
+        println!("{file}: {} bytes of code, {} after, {} saved", d.before, d.after, d.before - d.after);
     }
 }

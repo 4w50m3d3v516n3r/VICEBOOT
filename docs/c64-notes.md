@@ -880,6 +880,19 @@ real C64 yet.
   `--small` there is no message): VICE's monitor with `break 172a` and `command 1 "chis 1500"` (`-moncommands`, `log
   on`) showed the check at cycle 3.1 M, the program's end $CC8C against $CC00. xtask's example cases now ask
   `report::problem` as well, before they start a program. *Measured*.
+- **Debug information cost `--small` a seventh of its gain, until the shrink step let it pass** (2026-12-21, reported
+  by the ClockCycleIDE session). With `debug = 2` in the profile the compiler writes a `.loc` line and an `.Ltmp<n>:`
+  label between nearly every two instructions (the shop: 4,329 and 5,090 in the code). Each one ended a block of
+  `cargo_c64::shrink`, so fewer repeated sequences were found: it saved 8,315 bytes instead of 9,704, and the shop was
+  217 bytes too big. `.Ltmp` labels are named only by `.long` in the debug sections (all 10,099 uses), never by an
+  instruction. So both now travel with the next instruction (`shrink::is_note`), and in front of the call when it
+  becomes part of a subroutine, in their order: DWARF's ranges stay ranges, only shorter. Since then 9,695 saved
+  with `debug = 2`, 41,331 bytes of code with and without. The `debug = false` result is byte for byte the same as
+  before. The shop built with `debug = 2` starts and shows the same screen after 20 s as without. **To measure it:**
+  `cargo c64` removes every `CARGO_*` variable from cargo's environment (`Toolchain::cargo`), so
+  `CARGO_PROFILE_RELEASE_DEBUG=2` does nothing. Put `debug = 2` into the project's `[profile.release]` instead.
+  `SHRINK_FILE=<the compiler's .s> cargo test -p cargo-c64 shrink_a_file -- --ignored --nocapture` runs the step on a
+  file alone. *Measured*.
 - **Never run `cargo xtask` in a git worktree**: it shares `~/.cache/viceboot` with the main checkout, also the VICE
   build tree. A worktree of the commit before copied its `vice/` there, and VICE's configure failed (the C compiler of
   `out/` is missing in a worktree): 343 cases failed, and the shared tree was marked unbuilt until a run from the main

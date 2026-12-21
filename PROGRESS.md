@@ -1387,11 +1387,19 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     release. Complete for everything new since the last tag, understandable by newcomers in English and German,
     the docs cases pass. Fixes go in before the release is built.
 - [ ] **Next release: the documentation check of ADR 0078 addendum 1** (the guide changes since v0.2.0 included).
-- [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
-  with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with
-  `debug = 2` (325 bytes over). Their reading of `cargo-c64/src/shrink.rs`: `Program::blocks()` ends a block at every
-  `Line::Other`, and `.loc`/`.cfi_*` lines between instructions make the blocks short; letting them pass (keeping the
-  `.Ltmp` labels DWARF points at) might bring it back. To measure here before changing anything.
+- [x] **`--small` with debug information** (reported by the ClockCycleIDE session 2026-12-20, checked and fixed
+  2026-12-21). Confirmed: with `debug = 2` the shrink step saved 8,315 bytes of the shop instead of 9,704, and the shop
+  was 217 bytes too big. Cause, as they read it: `.loc` lines and `.Ltmp` labels between the instructions end the
+  blocks. Now they go with the next instruction (`shrink::is_note`), and in front of the call when it is part of a
+  subroutine. With `debug = 2`: 41,331 bytes of code, the same as without; the shop fits and starts. Without debug
+  information the result is byte for byte the same as before. Unit test `notes_for_the_debugger_pass`; measured with
+  `shrink_a_file` (ignored test). Notes in `docs/c64-notes.md`. Their measurement had to go through the project's
+  `Cargo.toml`: `cargo c64` drops `CARGO_*` variables.
+  - [x] `--small` run (`--only c64rs-`): 414 of 421 at first. The 7 failures are older than this change; both kinds
+    came after the last `--small` run (ddbe3d8, 2026-12-19). The six `expansion_*` speed promises didn't look at
+    `c64_test::SMALL` (now only logged with `--small`). `c64rs-site-browser` found meteors' animation standing (with
+    `--small` recorded at another moment): `site-check.js --may-stand`, given `OTHER_MOMENT` only in this run. All 9
+    affected cases PASS again with `--small`; quick suite 437 of 437.
 - [ ] **O1 Code overlays**: `#[c64::overlay(n)]`, `cargo c64 build`, `overlay!`.
 
 ## Input check against SPEC §1 (2026-11-30)

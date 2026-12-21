@@ -1050,7 +1050,8 @@ fn check_site_js() -> Result<String, String> {
 
 /// Case `c64rs-site-browser`: the site's pages with a tool, its front pages and some API pages load in headless
 /// Chrome without a script error, a console error or a file that didn't load, and every tool builds itself, in
-/// the light and the dark colours (`tools/site-check.js`).
+/// the light and the dark colours (`tools/site-check.js`). Every animation moves, in the `--small` run all but those of
+/// [`OTHER_MOMENT`].
 fn check_site_browser() -> Result<String, String> {
     let (out, _) = site_built()?;
     let (node, windows) = node()?;
@@ -1070,6 +1071,10 @@ fn check_site_browser() -> Result<String, String> {
         c.args([&script, &chrome, &site]);
         if dark {
             c.arg("--dark");
+        }
+        // The `--small` run records slower programs: those that may show another moment may also stand still there.
+        if crate::c64rs::SMALL.load(std::sync::atomic::Ordering::Relaxed) {
+            c.args(["--may-stand", &OTHER_MOMENT.join(",")]);
         }
         let o = c.output().map_err(|e| format!("{}: {e}", node.display()))?;
         let text = String::from_utf8_lossy(&o.stdout).to_string();

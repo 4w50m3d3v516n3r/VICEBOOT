@@ -1,10 +1,12 @@
 // Loads pages of the SDK's documentation site in headless Chrome and fails on any script error, console
 // error or file that didn't load (ADR 0080, D6). Optionally takes a screenshot of each page.
 //
-//   node tools/site-check.js <chrome> <site folder> [--shots <folder>] [--dark] [--only <part of a path>] [page ...]
+//   node tools/site-check.js <chrome> <site folder> [--shots <folder>] [--dark] [--only <part of a path>]
+//        [--may-stand <example,...>] [page ...]
 //
 // Without pages it checks every page that has an interactive tool (`data-tool=`), the front pages, the effect
-// articles and some API pages. On each, the first animation must move. Needs Node 22 (WebSocket and fetch built in). Exit code 1 if a page had a problem.
+// articles and some API pages. On each, the first animation must move, except one of the examples after `--may-stand`
+// (the `--small` run: slower programs, recorded at another moment, ADR 0057 addendum 1). Needs Node 22 (WebSocket and fetch built in). Exit code 1 if a page had a problem.
 'use strict';
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -15,12 +17,14 @@ const { pathToFileURL } = require('url');
 const args = process.argv.slice(2);
 const chrome = args.shift(), site = path.resolve(args.shift() || '');
 let shots = null, dark = false, only = null;
+const mayStand = new Set();
 const pages = [];
 while (args.length) {
   const a = args.shift();
   if (a === '--shots') shots = args.shift();
   else if (a === '--dark') dark = true;
   else if (a === '--only') only = args.shift();
+  else if (a === '--may-stand') (args.shift() || '').split(',').filter(Boolean).forEach((n) => mayStand.add(n));
   else pages.push(a);
 }
 if (!chrome || !fs.existsSync(path.join(site, 'index.html'))) {
@@ -80,7 +84,7 @@ const browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--hide-scroll
   await call('Network.enable');
   if (dark) await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
 
-  let bad = 0, moving = 0;
+  let bad = 0, moving = 0, standing = 0;
   for (const rel of list) {
     events.length = 0;
     const url = pathToFileURL(path.join(site, rel)).href; // also for \\wsl.localhost\... folders
@@ -125,6 +129,7 @@ const browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--hide-scroll
         if ((await shot()) !== a) { moved = true; break; }
       }
       if (moved) moving++;
+      else if (mayStand.has(path.basename(box.src, '.png'))) standing++;
       else problems.push('animation does not move: ' + box.src);
     }
     if (shots) {
@@ -138,7 +143,7 @@ const browser = spawn(chrome, ['--headless=new', '--disable-gpu', '--hide-scroll
     }
     if (problems.length) { bad++; console.log(`FAIL ${rel}\n  ` + problems.join('\n  ')); } else console.log(`ok   ${rel}`);
   }
-  console.log(`site-check: ${list.length} pages, ${bad} with problems, ${moving} animations move`);
+  console.log(`site-check: ${list.length} pages, ${bad} with problems, ${moving} animations move` + (standing ? `, ${standing} may stand and do` : ''));
   ws.close();
   const ended = new Promise(r => browser.once('exit', r));
   browser.kill();
