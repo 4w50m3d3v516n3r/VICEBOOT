@@ -101,7 +101,8 @@ impl Qmp {
                 }
             };
             let (Some(rip), Some(rsp), Some(mut rbp), Some(rfl)) = (reg(&regs, "RIP"), reg(&regs, "RSP"), reg(&regs, "RBP"), reg(&regs, "RFL")) else {
-                out += &format!("cpu {cpu}: registers not readable\n");
+                // Not in 64-bit mode: still in the firmware (real mode or 32 bits), or an AP waiting for its start.
+                out += &format!("cpu {cpu}: {}\n", short_mode(&regs));
                 continue;
             };
             let mut frames = Vec::new();
@@ -134,6 +135,16 @@ fn reg(text: &str, name: &str) -> Option<u64> {
     u64::from_str_radix(&hex, 16).ok()
 }
 
+/// A CPU outside 64-bit mode: EIP, ESP, CS (selector and base), CR0, halted. "registers not readable" if not even
+/// those are there.
+fn short_mode(text: &str) -> String {
+    let (Some(eip), Some(esp)) = (reg(text, "EIP"), reg(text, "ESP")) else { return "registers not readable".into() };
+    let cs = text.lines().find_map(|l| l.strip_prefix("CS =")).map(|r| r.split_whitespace().take(2).collect::<Vec<_>>().join(" base ")).unwrap_or_else(|| "?".into());
+    let cr0 = reg(text, "CR0").map_or("?".into(), |c| format!("{c:#x}{}", if c & 1 == 0 { " (real mode)" } else { "" }));
+    let halted = if reg(text, "HLT") == Some(1) { ", halted" } else { "" };
+    format!("not in 64-bit mode: eip {eip:#x} esp {esp:#x} cs {cs} cr0 {cr0}{halted}")
+}
+
 /// The two 64-bit words of HMP `x/2gx`: `ffff8000001fe8a0: 0x... 0x...`.
 fn two_words(text: &str) -> Option<(u64, u64)> {
     let (_, rest) = text.lines().next()?.split_once(": ")?;
@@ -157,5 +168,18 @@ mod tests {
         assert_eq!(reg(regs, "R8"), None);
         assert_eq!(two_words("ffff8000001fe8a0: 0xffff8000001fe8f0 0xffffffff80023456\r\n"), Some((0xffff8000001fe8f0, 0xffffffff80023456)));
         assert_eq!(two_words("garbage"), None);
+    }
+
+    #[test]
+    fn a_cpu_outside_64_bit_mode() {
+        // QEMU's `info registers` of an AP before its start (real mode, halted), shortened.
+        let regs = "EAX=00000000 EBX=00000000 ECX=00000000 EDX=00050656\n\
+                    ESI=00000000 EDI=00000000 EBP=00000000 ESP=00000000\n\
+                    EIP=0000fff0 EFL=00000002 [-------] CPL=0 II=0 A20=1 SMM=0 HLT=1\n\
+                    ES =0000 00000000 0000ffff 00009300\n\
+                    CS =f000 ffff0000 0000ffff 00009b00\n\
+                    CR0=60000010 CR2=00000000 CR3=00000000 CR4=00000000\n";
+        assert_eq!(short_mode(regs), "not in 64-bit mode: eip 0xfff0 esp 0x0 cs f000 base ffff0000 cr0 0x60000010 (real mode), halted");
+        assert_eq!(short_mode("nothing"), "registers not readable");
     }
 }

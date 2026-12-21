@@ -29,12 +29,19 @@ static struct sockaddr_in addr(const char *ip, int port) {
 }
 
 /* getaddrinfo(name) for IPv4 TCP; prints the addresses sorted (DNS may
- * answer in any order). */
+ * answer in any order). EAI_AGAIN (a temporary failure of the DNS server, which
+ * QEMU passes on from the build host's) is asked again, up to four times a
+ * second apart: once the host's DNS answered "try again" where Linux, a little
+ * earlier, got the address (2026-12-21). */
 static void resolve(const char *name) {
     struct addrinfo hints = { 0 }, *res, *i;
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     int e = getaddrinfo(name, "80", &hints, &res);
+    for (int again = 0; e == EAI_AGAIN && again < 4; again++) {
+        sleep(1);
+        e = getaddrinfo(name, "80", &hints, &res);
+    }
     if (e != 0) {
         printf("resolve %s: %s\n", name, gai_strerror(e));
         return;

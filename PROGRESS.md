@@ -1352,6 +1352,15 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   loop after 1,016,304 cycles, BASIC at READY after 1,827,289. Not the stops either (1,230 in 25 s, no C64 time lost,
   8 of 9 fine, one unclear), nor `RUN`'s moment (32 of 32 at random moments, four VICEs at once). Not reproduced; the
   waits now also give the C64's stack (which call), $90 and $B8-$BA, and drive 8's zero page (`Monitor::drive_read`).
+- [x] **Full suite 2026-12-21 (second)**: 576 passed, 2 failed, both outside the C64 side:
+  - `ktest-usernet-txbusy-uefi`: `resolve www.wic64.net: Try again` (EAI_AGAIN, the build host's DNS through QEMU),
+    where Linux had got 89.58.51.76. `sockets.c` asks again on EAI_AGAIN, up to four times a second apart (the same
+    binary on Linux and VICEBOOT, so the comparison stays exact); all four `ktest-usernet-*` PASS.
+  - `boot-kernel-log-uefi` (the suite's first case): no serial output in 35 s, and no CPU in 64-bit mode (Limine and
+    the kernel run in 64 bits; `-no-reboot` turns a triple fault into an exit, not a timeout), so the machine never
+    left the firmware. Seen once; 7 of 7 since, 6 of them with all 12 cores busy. The hang report now tells a CPU
+    outside 64-bit mode by EIP, ESP, CS, CR0 and HLT (`qmp::short_mode`, unit test) instead of "registers not
+    readable".
 - [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
   with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with
   `debug = 2` (325 bytes over). Their reading of `cargo-c64/src/shrink.rs`: `Program::blocks()` ends a block at every
