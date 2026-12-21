@@ -98,14 +98,14 @@ drives. Go into one and type `cargo c64 run`.
 | [`c64-kernal`](c64-kernal/src/lib.rs) | Keyboard, files on disk, the clock, numbers with decimals: what the C64's ROM can do. |
 | [`c64lib-common`](c64lib-common/src/lib.rs) | Characters and sprites drawn as text in your program (`shape`), pictures that take less memory (`rle`). |
 | [`c64-iec`](c64-iec/src/lib.rs) | More from disk drives: directories, card indexes (relative files), single blocks, which drives there are, and programs that run inside a drive (`drive`). |
-| [`c64-data`](c64-data/src/lib.rs) | Databases on one to four disks: records, sorted and searched with indexes, safe against power cuts, import and export for spreadsheets (`data`). |
-| [`c64-ui`](c64-ui/src/lib.rs) | A desktop for business programs, with menus, questions, forms and lists of a database's records, for keyboard, joystick and mouse (`ui`). |
+| [`c64-data`](c64-data/src/lib.rs) | Databases on one to four disks or on a RAM disk: records, sorted and searched with indexes, safe against power cuts, import and export for spreadsheets (`data`). |
+| [`c64-ui`](c64-ui/src/lib.rs) | A desktop for business programs, or a text terminal in 40 or 80 columns, with menus, questions, forms and lists of a database's records, for keyboard, joystick and mouse (`ui`). |
 | [`c64-sound`](c64-sound/src/lib.rs) | Tunes, written as notes, `.sid` files from music programs, and sound effects, which play by themselves while your program goes on (`sound`). |
 | [`c64-gfx`](c64-gfx/src/lib.rs) | Pictures from paint programs, in the program or from disk, drawing your own, sprites as actors, and characters of your own (`gfx`). |
 | [`c64-crunch`](c64-crunch/src/lib.rs) | Data packed on the PC with `cargo c64 pack`, often to half its size, and unpacked by the C64 when it is needed (`crunch`). |
 | [`c64-fx`](c64-fx/src/lib.rs) | Demo effects, exact to the cycle: open borders, a sprite multiplexer for 32 sprites, FLI and AFLI pictures, FLD and line crunch, VSP and AGSP, DYCP, DYSP, a sine scroller, tech-tech, plasma, a rotozoomer, and lines and 3D for vectors (`fx`). |
 | [`c64-loader`](c64-loader/src/lib.rs) | Files from a 1541, 1570 or 1571 more than twice as fast as the ROM, while interrupts go on (`loader`). |
-| [`c64-expansion`](c64-expansion/src/lib.rs) | An REU or a GeoRAM: up to 16 MB more memory, found by itself, shared by name, and switched in by banks (`expansion`). |
+| [`c64-expansion`](c64-expansion/src/lib.rs) | An REU or a GeoRAM: up to 16 MB more memory, found by itself, shared by name, and switched in by banks; a RAM disk, also as a drive for BASIC (`expansion`). |
 | [`c64lib-copper64`](c64lib-copper64/src/copper.rs) | Colours, bars, graphics and scrolling at chosen lines of the picture, with a list (`copper`). |
 | [`c64lib-text`](c64lib-text/src/lib.rs) | Worlds much bigger than the screen, made of small pictures, that scroll in all directions (`tiles`). |
 

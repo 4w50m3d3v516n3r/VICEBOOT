@@ -116,6 +116,33 @@ and [`Database`] does the rest: `add`, `find`, `update`, `remove`, and lists sor
 [`Money`] and [`Date`] are fields as a shop needs them. The [shop](../../../acceptance/shop/src/main.rs) of
 `acceptance/` is a whole program with articles, customers and orders on two drives.
 
+## A RAM disk
+
+An [REU or a GeoRAM](memory.md#megabytes-more-an-reu-or-a-georam) can be a disk too, 10 to 100 times as fast as a
+1541: files with names, a directory, load and save. [`expansion::ramdisk::RamDisk`] is the RAM disk for your program:
+
+```rust
+let mut found = expansion::find().expect("an REU or a GeoRAM");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.save("level", 0x4000, 2048)?;
+ram.load("level")?;
+# Ok::<(), disk::Error>(())
+```
+
+The files stay when your program ends or the C64 is reset; only switching it off loses them.
+[`expansion::ramdisk::RamDisk::copy_to_drive`] puts a file on a real disk, and [`expansion::ramdisk::RamDisk::copy_from_drive`]
+brings one from it.
+
+**The RAM disk as a drive.** [`expansion::ramdisk::RamDisk::install_drive`] makes it a drive of the KERNAL, device 12 for
+example. Then `LOAD"GAME",12`, `SAVE`, `OPEN 2,12,2,"NOTES,S,W"`, `PRINT#` and the error channel 15 work as with a
+1541: from BASIC, from every program that uses the KERNAL, and from [`file`] and [`disk`] after `disk::select(12)`. A
+LOAD of 8,000 bytes takes a fifteenth of a second with an REU. The drive's code lives at `$CE00`–`$CFFF`, so your
+program keeps that free.
+
+**A database on the RAM disk.** [`Database::open_on_ram_disk`] keeps a database there. As on a disk, the database
+survives a program that stops in the middle of writing. Opening takes 0.04 seconds instead of 3 on a 1541, closing
+0.16 instead of 17. Copy it to a disk before you switch off.
+
 ## Files on the PC
 
 VICE's drives can also be a folder of your PC instead of a disk: in its settings, *Peripheral devices*, *Drive*,

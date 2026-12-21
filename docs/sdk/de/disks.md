@@ -117,6 +117,34 @@ und [`Database`] erledigt den Rest: `add`, `find`, `update`, `remove` und Listen
 [`Money`] und [`Date`] sind Felder, wie ein Laden sie braucht. Der [Laden](../../../acceptance/shop/src/main.rs) aus
 `acceptance/` ist ein ganzes Programm mit Artikeln, Kunden und Bestellungen auf zwei Laufwerken.
 
+## Eine RAM-Disk {#a-ram-disk}
+
+Eine [REU oder eine GeoRAM](memory.md#megabytes-more-an-reu-or-a-georam) kann auch eine Diskette sein, 10- bis 100-mal
+so schnell wie eine 1541: Dateien mit Namen, ein Inhaltsverzeichnis, Laden und Speichern. [`expansion::ramdisk::RamDisk`] ist die
+RAM-Disk für Ihr Programm:
+
+```rust
+let mut found = expansion::find().expect("an REU or a GeoRAM");
+let ram = expansion::RamDisk::open(&mut found).expect("a RAM disk");
+ram.save("level", 0x4000, 2048)?;
+ram.load("level")?;
+# Ok::<(), disk::Error>(())
+```
+
+Die Dateien bleiben, wenn Ihr Programm endet oder der C64 zurückgesetzt wird; nur Ausschalten löscht sie.
+[`expansion::ramdisk::RamDisk::copy_to_drive`] bringt eine Datei auf eine echte Diskette, und
+[`expansion::ramdisk::RamDisk::copy_from_drive`] holt eine von dort.
+
+**Die RAM-Disk als Laufwerk.** [`expansion::ramdisk::RamDisk::install_drive`] macht sie zu einem Laufwerk des KERNAL, zum
+Beispiel Gerät 12. Dann funktionieren `LOAD"GAME",12`, `SAVE`, `OPEN 2,12,2,"NOTES,S,W"`, `PRINT#` und der Fehlerkanal
+15 wie bei einer 1541: aus BASIC, aus jedem Programm, das den KERNAL benutzt, und aus [`file`] und [`disk`] nach
+`disk::select(12)`. Ein LOAD von 8.000 Bytes dauert mit einer REU eine Fünfzehntelsekunde. Der Code des Laufwerks liegt
+bei `$CE00`–`$CFFF`; Ihr Programm hält diesen Bereich also frei.
+
+**Eine Datenbank auf der RAM-Disk.** [`Database::open_on_ram_disk`] legt eine Datenbank dort ab. Wie auf einer Diskette
+übersteht sie ein Programm, das mitten im Schreiben stehen bleibt. Das Öffnen dauert 0,04 Sekunden statt 3 auf einer
+1541, das Schließen 0,16 statt 17. Kopieren Sie sie auf eine Diskette, bevor Sie ausschalten.
+
 ## Dateien auf dem PC {#files-on-the-pc}
 
 Die Laufwerke von VICE können statt einer Diskette auch ein Ordner Ihres PCs sein: in seinen Einstellungen unter

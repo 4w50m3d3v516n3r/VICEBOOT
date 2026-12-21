@@ -50,7 +50,7 @@ and compares what it draws with what you see here.
 |---|---|
 | ![meteors](../../../c64-rs/c64-gfx/examples/meteors.png) | **Games**: sprites, scrolling worlds of tiles, sound effects, joystick and keyboard. [meteors](../../../c64-rs/c64-gfx/examples/meteors.rs) is a small whole game; `cargo c64 new --template game` gives you another to change. |
 | ![tech_tech](../../../c64-rs/c64-fx/examples/tech_tech.png) | **Demos**: raster bars, open borders, 32 sprites, FLI pictures, scrollers, plasma, vectors, and a framework of parts that follow the music ([`demo`](../../../c64-rs/c64/src/demo.rs)). |
-| ![shop](../../../c64-rs/c64-ui/examples/shop.png) | **Programs that mean business**: a desktop with menus, forms and lists ([`ui`](../../../c64-rs/c64-ui/src/lib.rs)), and databases on one to four disks that survive a power cut ([`data`](../../../c64-rs/c64-data/src/lib.rs)). |
+| ![shop](../../../c64-rs/c64-ui/examples/shop.png) | **Programs that mean business**: a desktop with menus, forms and lists, or a text terminal in 40 or 80 columns ([`ui`](../../../c64-rs/c64-ui/src/lib.rs)), and databases on one to four disks that survive a power cut, or on a RAM disk ([`data`](../../../c64-rs/c64-data/src/lib.rs)). |
 
 ## What is where
 
@@ -73,8 +73,8 @@ You use one crate, `c64`, and `use c64::prelude::*;` gives you the rest under sh
 | [`loader`] | [`c64_loader`](../../../c64-rs/c64-loader/src/lib.rs) | Files from a 1541 more than twice as fast as the ROM loads them, while interrupts go on. |
 | [`drive`] | [`c64_iec`](../../../c64-rs/c64-iec/src/lib.rs) | More from disk drives: directories, relative files, single blocks, programs inside the drive. |
 | [`data`] | [`c64_data`](../../../c64-rs/c64-data/src/lib.rs) | Databases: records, indexes, safe against power cuts, import and export. |
-| [`ui`] | [`c64_ui`](../../../c64-rs/c64-ui/src/lib.rs) | A desktop: menus, questions, forms, lists; keyboard, joystick and mouse. |
-| [`expansion`] | [`c64_expansion`](../../../c64-rs/c64-expansion/src/lib.rs) | An REU or a GeoRAM: up to 16 MB more, shared by name, switched in by banks. |
+| [`ui`] | [`c64_ui`](../../../c64-rs/c64-ui/src/lib.rs) | A desktop, or a text terminal in 40 or 80 columns: menus, questions, forms, lists; keyboard, joystick and mouse. |
+| [`expansion`] | [`c64_expansion`](../../../c64-rs/c64-expansion/src/lib.rs) | An REU or a GeoRAM: up to 16 MB more, shared by name, switched in by banks; a RAM disk, also as a drive for BASIC. |
 
 On your PC, the tool [`cargo c64`](start.md) makes, builds, starts, debugs, tests and packs.
 

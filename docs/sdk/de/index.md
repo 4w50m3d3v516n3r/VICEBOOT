@@ -51,7 +51,7 @@ C64-Emulator, und was es zeichnet, wird mit dem verglichen, was Sie hier sehen.
 |---|---|
 | ![meteors](../../../c64-rs/c64-gfx/examples/meteors.png) | **Spiele**: Sprites, scrollende Welten aus Kacheln, Soundeffekte, Joystick und Tastatur. [meteors](../../../c64-rs/c64-gfx/examples/meteors.rs) ist ein kleines, ganzes Spiel; `cargo c64 new --template game` gibt Ihnen ein weiteres zum Ändern. |
 | ![tech_tech](../../../c64-rs/c64-fx/examples/tech_tech.png) | **Demos**: Rasterbalken, offene Rahmen, 32 Sprites, FLI-Bilder, Scroller, Plasma, Vektoren und ein Gerüst aus Teilen, die der Musik folgen ([`demo`](../../../c64-rs/c64/src/demo.rs)). |
-| ![shop](../../../c64-rs/c64-ui/examples/shop.png) | **Programme für ernsthafte Arbeit**: ein Desktop mit Menüs, Formularen und Listen ([`ui`](../../../c64-rs/c64-ui/src/lib.rs)) und Datenbanken auf einer bis vier Disketten, die einen Stromausfall überstehen ([`data`](../../../c64-rs/c64-data/src/lib.rs)). |
+| ![shop](../../../c64-rs/c64-ui/examples/shop.png) | **Programme für ernsthafte Arbeit**: ein Desktop mit Menüs, Formularen und Listen oder ein Textterminal mit 40 oder 80 Spalten ([`ui`](../../../c64-rs/c64-ui/src/lib.rs)) und Datenbanken auf einer bis vier Disketten, die einen Stromausfall überstehen, oder auf einer RAM-Disk ([`data`](../../../c64-rs/c64-data/src/lib.rs)). |
 
 ## Was wo ist {#what-is-where}
 
@@ -74,8 +74,8 @@ Sie verwenden ein Crate, `c64`, und `use c64::prelude::*;` gibt Ihnen den Rest u
 | [`loader`] | [`c64_loader`](../../../c64-rs/c64-loader/src/lib.rs) | Dateien von einer 1541, mehr als doppelt so schnell, wie das ROM sie lädt, während Interrupts weiterlaufen. |
 | [`drive`] | [`c64_iec`](../../../c64-rs/c64-iec/src/lib.rs) | Mehr aus Diskettenlaufwerken: Verzeichnisse, relative Dateien, einzelne Blöcke, Programme im Laufwerk. |
 | [`data`] | [`c64_data`](../../../c64-rs/c64-data/src/lib.rs) | Datenbanken: Datensätze, Indizes, sicher gegen Stromausfälle, Import und Export. |
-| [`ui`] | [`c64_ui`](../../../c64-rs/c64-ui/src/lib.rs) | Ein Desktop: Menüs, Fragen, Formulare, Listen; Tastatur, Joystick und Maus. |
-| [`expansion`] | [`c64_expansion`](../../../c64-rs/c64-expansion/src/lib.rs) | Eine REU oder eine GeoRAM: bis zu 16 MB mehr, nach Namen geteilt, in Bänken eingeblendet. |
+| [`ui`] | [`c64_ui`](../../../c64-rs/c64-ui/src/lib.rs) | Ein Desktop oder ein Textterminal mit 40 oder 80 Spalten: Menüs, Fragen, Formulare, Listen; Tastatur, Joystick und Maus. |
+| [`expansion`] | [`c64_expansion`](../../../c64-rs/c64-expansion/src/lib.rs) | Eine REU oder eine GeoRAM: bis zu 16 MB mehr, nach Namen geteilt, in Bänken eingeblendet; eine RAM-Disk, auch als Laufwerk für BASIC. |
 
 Auf Ihrem PC erstellt, baut, startet, debuggt, testet und packt das Werkzeug [`cargo c64`](start.md).
 

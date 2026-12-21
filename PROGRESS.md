@@ -1376,6 +1376,12 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   MiB, installers 37.7 MiB (Linux) and 37.2 MiB (Windows), no ROM in any of them, `SHA256SUMS` checked. Draft GitHub
   release with the two zips, both installers and `SHA256SUMS`.
   - [ ] Open: the owner's test on a real PC; the acceptance demo's rare hang under suite load (above).
+  - [x] After the tag (owner: "update the SDK documentation as well"): the guide had nothing on the new parts. New
+    sections "Megabytes more: an REU or a GeoRAM" (`memory.md`) and "A RAM disk" (`disks.md`: the API, the KERNAL
+    drive, databases on it, measured times), the terminal look and the RAM disk in the overview tables (`index.md`,
+    `c64-rs/README.md`), English and German. Links to `RamDisk` need `expansion::ramdisk::RamDisk` (a public module:
+    its page is there). `c64rs-doc-snippets` 1,136 blocks, `c64rs-docs`, `c64rs-site` (309 pages each, German 1,529 of
+    1,529), `-site-js`, `-site-browser` PASS; quick suite 437 of 437. Not in the v0.2.0 files built before it.
 - [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
   with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with
   `debug = 2` (325 bytes over). Their reading of `cargo-c64/src/shrink.rs`: `Program::blocks()` ends a block at every

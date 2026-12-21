@@ -100,6 +100,42 @@ Die 4 KB unter den Chips bei `$D000` sind ebenfalls RAM: [`mem::with`] schaltet 
 Funktionsaufrufs weg, und [`mem::ram_copy_in`] und [`mem::ram_copy_out`] erreichen sie, und das RAM unter dem KERNAL,
 von überall.
 
+## Megabytes mehr: eine REU oder eine GeoRAM {#megabytes-more-an-reu-or-a-georam}
+
+Die 64 KB des C64 können nicht wachsen, aber ein Modul im Port auf der Rückseite bringt viel mehr: eine **REU**
+(Commodores 1700, 1764 und 1750 hatten 128 bis 512 KB, heutige bis zu 16 MB) oder eine **GeoRAM** (512 KB, Nachbauten
+bis zu 4 MB). Der Prozessor sieht diesen Speicher nicht direkt: [`expansion`] bringt Bytes hinein und heraus, mit einer
+API für beide.
+
+```rust
+let Some(mut found) = expansion::find() else {
+    println!("No REU or GeoRAM here.");
+    return;
+};
+let Ok(screens) = found.claim("screens", 4096) else {
+    println!("The expansion is full.");
+    return;
+};
+screens.stash(0, 0x0400, 1000); // the text screen, put away
+screens.fetch(0, 0x0400, 1000); // and back
+```
+
+[`expansion::Expansion::claim`] gibt Ihrem Programm einen Teil unter einem Namen. Niemand sonst bekommt diesen Teil, und
+Ihr Programm bekommt ihn nach einem Reset zurück, solange der Strom an bleibt.
+
+**Eine REU kopiert selbst**, ein Byte pro Takt: Ein ganzer Textbildschirm ist in etwa 2.000 Takten zurück. **Eine
+GeoRAM** zeigt jeweils 256 Bytes bei `$DE00`, und der Prozessor kopiert sie, etwa 16 Takte pro Byte. Das ist langsamer,
+aber immer noch tausendmal schneller als eine Diskette.
+
+- [`expansion::Region::write`] und [`expansion::Region::read`] legen Rust-Daten dort ab.
+- [`expansion::Records`] hält Tausende von Werten unter ihrer Nummer.
+- [`expansion::Banks`] blendet Teile davon in ein Fenster im Speicher des C64 ein.
+- [`ui`] legt dort ab, was seine Fenster verdecken.
+- Auch eine [RAM-Disk](disks.md#a-ram-disk) kann dort wohnen.
+
+[screens](../../../c64-rs/c64-expansion/examples/screens.rs) hält vier Bildschirme und zeigt sie abwechselnd. Starten
+Sie es in VICE mit `-reu -reusize 512` oder `-georam -georamsize 512`.
+
 ## Ein kleineres Programm {#a-smaller-program}
 
 Wenn etwas schiefgeht, sagt Ihnen Ihr Programm, was, und in welcher Zeile ([Fehler finden](debugging.md)). Die Texte

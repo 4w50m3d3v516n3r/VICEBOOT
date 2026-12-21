@@ -100,6 +100,41 @@ The 4 KB under the chips at `$D000` are RAM too: [`mem::with`] switches the chip
 function call, and [`mem::ram_copy_in`] and [`mem::ram_copy_out`] reach them, and the RAM under the KERNAL, from
 anywhere.
 
+## Megabytes more: an REU or a GeoRAM
+
+The C64's 64 KB can't grow, but a cartridge in the port at the back brings much more: an **REU** (Commodore's 1700,
+1764 and 1750 had 128 to 512 KB; today's up to 16 MB) or a **GeoRAM** (512 KB, clones up to 4 MB). The processor
+doesn't see that memory directly: [`expansion`] brings bytes in and out, with one API for both.
+
+```rust
+let Some(mut found) = expansion::find() else {
+    println!("No REU or GeoRAM here.");
+    return;
+};
+let Ok(screens) = found.claim("screens", 4096) else {
+    println!("The expansion is full.");
+    return;
+};
+screens.stash(0, 0x0400, 1000); // the text screen, put away
+screens.fetch(0, 0x0400, 1000); // and back
+```
+
+[`expansion::Expansion::claim`] gives your program a part by name. Nobody else gets that part, and your program gets
+it back after a reset, as long as the power stays on.
+
+**An REU copies by itself**, one byte a cycle: a whole text screen comes back in about 2,000 cycles. **A GeoRAM** shows
+256 bytes at a time at `$DE00`, and the processor copies them, about 16 cycles a byte. That is slower, but still
+thousands of times faster than a disk.
+
+- [`expansion::Region::write`] and [`expansion::Region::read`] put Rust data there.
+- [`expansion::Records`] keeps thousands of values by number.
+- [`expansion::Banks`] switches parts of it into a window of the C64's memory.
+- [`ui`] keeps what its windows cover there.
+- A [RAM disk](disks.md#a-ram-disk) can live there too.
+
+[screens](../../../c64-rs/c64-expansion/examples/screens.rs) keeps four screens and shows them in turn. In VICE, start
+it with `-reu -reusize 512` or `-georam -georamsize 512`.
+
 ## A smaller program
 
 When something goes wrong, your program tells you what, and in which line ([finding mistakes](debugging.md)). The
