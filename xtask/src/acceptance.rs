@@ -161,10 +161,25 @@ fn wait_until(m: &mut Monitor, screen: &mut impl FnMut(&mut Monitor) -> R<Vec<St
             return Ok(());
         }
         if Instant::now() > until {
-            return Err(format!("the screen doesn't show {what}: {:?}", rows.iter().filter(|r| !r.is_empty()).collect::<Vec<_>>()));
+            let rows: Vec<_> = rows.iter().filter(|r| !r.is_empty()).collect();
+            return Err(format!("the screen doesn't show {what}: {rows:?}; {}", where_it_is(m)));
         }
         std::thread::sleep(Duration::from_millis(300));
     }
+}
+
+/// Where the C64's processor and drive 8's are, five times 100 ms apart: for a test that waited in vain (the demo's
+/// first screen, three times under load, never alone, 2026-12-21).
+fn where_it_is(m: &mut Monitor) -> String {
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        let at = |r: R<u16>| r.map_or_else(|e| format!("? ({e})"), |a| format!("${a:04X}"));
+        let (c64, drive) = (at(m.register("PC")), at(m.drive_register("PC")));
+        let _ = m.resume();
+        seen.push(format!("C64 {c64}, drive 8 {drive}"));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    format!("processors: {}", seen.join("; "))
 }
 
 /// 320 x 200 dots, a colour's number each, with the palette in the file: the numbers are compared, not the colours,

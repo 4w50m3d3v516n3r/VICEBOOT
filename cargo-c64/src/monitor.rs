@@ -95,8 +95,8 @@ pub struct Monitor {
     next_id: u32,
     received: Vec<u8>,
     events: VecDeque<Message>,
-    /// Name and number of the registers, when they were asked for.
-    registers: Vec<(String, u8)>,
+    /// Memory space, name and number of the registers, when they were asked for.
+    registers: Vec<(u8, String, u8)>,
     lost: bool,
 }
 
@@ -274,6 +274,16 @@ impl Monitor {
 
     /// A register by VICE's name: PC, A, X, Y, SP, FL (the flags), LIN (the raster line).
     pub fn register(&mut self, name: &str) -> R<u16> {
+        self.register_in(0, name)
+    }
+
+    /// A register of drive 8's processor: PC, A, X, Y, SP, FL.
+    pub fn drive_register(&mut self, name: &str) -> R<u16> {
+        self.register_in(1, name)
+    }
+
+    /// `space`: VICE's memory space, 0 the C64, 1 drive 8.
+    fn register_in(&mut self, space: u8, name: &str) -> R<u16> {
         // Each entry has its length first.
         fn entries(b: &[u8]) -> Vec<&[u8]> {
             let (mut v, mut rest) = (Vec::new(), b.get(2..).unwrap_or(&[]));
@@ -284,13 +294,14 @@ impl Monitor {
             }
             v
         }
-        if self.registers.is_empty() {
-            let b = self.command(cmd::REGISTERS_AVAILABLE, &[0])?;
+        if !self.registers.iter().any(|(s, ..)| *s == space) {
+            let b = self.command(cmd::REGISTERS_AVAILABLE, &[space])?;
             // number, size in bits, length of the name, the name
-            self.registers = entries(&b).iter().filter_map(|e| Some((String::from_utf8_lossy(e.get(3..)?).into_owned(), e[0]))).collect();
+            let found: Vec<_> = entries(&b).iter().filter_map(|e| Some((space, String::from_utf8_lossy(e.get(3..)?).into_owned(), e[0]))).collect();
+            self.registers.extend(found);
         }
-        let id = self.registers.iter().find(|(n, _)| n == name).map(|(_, i)| *i).ok_or_else(|| format!("VICE has no register {name}"))?;
-        let b = self.command(cmd::REGISTERS_GET, &[0])?;
+        let id = self.registers.iter().find(|(s, n, _)| *s == space && n == name).map(|(.., i)| *i).ok_or_else(|| format!("VICE has no register {name}"))?;
+        let b = self.command(cmd::REGISTERS_GET, &[space])?;
         entries(&b).iter().find(|e| e.first() == Some(&id)).and_then(|e| Some(u16::from_le_bytes([*e.get(1)?, *e.get(2)?]))).ok_or_else(|| format!("VICE didn't tell the register {name}"))
     }
 

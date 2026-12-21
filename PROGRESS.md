@@ -1340,6 +1340,16 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   - [x] R3d: measured: making 0.4 s (REU) / 0.7 (GeoRAM) / 27 (1541), opening 0.04 / 0.06 / 3, `close` 0.16 / 0.23
     / 17; the table in `Database`'s docs; German; ADR 0083 seventh step; quick suite: all but `record_shelf`'s
     picture, whose cursor now blinks off at that moment (taken again, looked at);
+  - [x] Full suite 2026-12-21: 577 passed, 1 failed: `c64rs-acceptance-viceboot-bios` again (third time, now with
+    the 60 s wait): `RUN` on the screen, no first part, alone PASS. Pushed R3 (`ab3354a`, `14d02fd`).
+- [ ] **`c64rs-acceptance-*` under load** (four times, never alone; once `-linux`): the demo's first part doesn't come;
+  the screen stays at `RUN`. Not slowness (QEMU with KVM, 60 s). Its waits now say where the processors are when
+  they give up (C64 and drive 8, five looks 100 ms apart; `Monitor::drive_register`); checked with a wait of 0 s:
+  right after `RUN` the C64 is in the KERNAL's bus code ($ED5D-$EEAF) and the drive in its own, `Loader::install`
+  sending the loader. The quick suite after it caught it on `-linux`: C64 at $EDD9/$EEA9-$EEAF (`TKSA` waiting,
+  without a time limit, for the talker to take the bus), drive 8 at $EC14-$EC42 (its idle loop): the drive never
+  became the talker. Not a drive still starting: measured in our x64sc, after a power cycle the drive is at its idle
+  loop after 1,016,304 cycles, BASIC at READY after 1,827,289.
 - [ ] **Reported by the ClockCycleIDE session, not yet checked here** (2026-12-20): `cargo c64 build --small` shrinks less
   with debug information: stock 39,498 bytes with `debug = false`, 40,437 with `debug = 2`; shop doesn't fit with
   `debug = 2` (325 bytes over). Their reading of `cargo-c64/src/shrink.rs`: `Program::blocks()` ends a block at every
