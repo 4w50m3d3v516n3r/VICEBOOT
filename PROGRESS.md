@@ -435,6 +435,9 @@ Fix what fails before starting 11.1c.
   (no adapter; simulated xum1541 and XU1541 through the OpenCBM functions, output compared line by
   line with the transcript; a stuck drive). Negative control: one word of the program's output
   changed (`bytez`), `ktest-iec-bios` failed on exactly that line; restored. `test quick` 85 of 85.
+  Full suite (`test qemu`): 578 of 579. The one failure is the known demo hang of `c64rs-acceptance-*`
+  under load (below; the fifth time, again `-viceboot-bios`; C64 in TKSA $EDD6/$EDD9, drive idle,
+  `$90` = $80); passed alone. No case of the USB start-up or the image changed its result.
 
 - [x] Protocol facts checked against OpenCBM's sources (ADR 0031 addendum 1, `docs/resources.md`).
   ZoomFloppy = a board with the xum1541 firmware: one driver for both. The XU1541 is a second
