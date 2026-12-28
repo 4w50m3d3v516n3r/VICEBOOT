@@ -897,7 +897,12 @@ real C64 yet.
   build tree. A worktree of the commit before copied its `vice/` there, and VICE's configure failed (the C compiler of
   `out/` is missing in a worktree): 343 cases failed, and the shared tree was marked unbuilt until a run from the main
   checkout built it again. For a comparison with an older commit, build its programs with cargo directly (its own
-  `CARGO_TARGET_DIR`) and run them in the existing x64sc. *Measured* (2026-12-18).
+  `CARGO_TARGET_DIR`) and run them in the existing x64sc. *Measured* (2026-12-18). It also left a trap that went off
+  ten days later: the kernel's build script had run in the worktree (`/home/hack/wt187`) and cargo kept its output,
+  `-T/home/hack/wt187/kernel/linker-x86_64.ld`, because its hashes don't depend on where the checkout is and the
+  script watched only a relative path. The first change that relinked the kernel (Phase 11.1) failed with "cannot
+  find linker script". `kernel/build.rs` now watches the absolute path, so a vanished path makes it run again.
+  *Measured* (2026-12-28).
 - **The `--small` run (ADR 0057) had not been made for months**, and timing tests added since then failed there with
   Rust 1.87 already (`fx_lines`, `fx_wander` on NTSC, `irq_stable` on the old NTSC machine). A run that is made only
   "after a change of X" falls behind; PROGRESS.md has the list.

@@ -425,6 +425,17 @@ has **not** run for any step below.
 `cargo xtask test qemu` for the unchanged cases, since `usb::init` and the image contents changed.
 Fix what fails before starting 11.1c.
 
+- [x] **Built and run on the PC with the toolchain** (2026-12-28). Two fixes were needed:
+  - the kernel didn't link: its build script's cached output still named a deleted worktree
+    (`/home/hack/wt187`, from 2026-12-18), not a mistake of this phase; `kernel/build.rs` now watches
+    its linker script by absolute path (docs/c64-notes.md);
+  - VICE didn't build: `opencbm_vb.h` was not in the overlay (`xtask/src/vice.rs`), as `viceboot.h` is.
+
+  Then `test quick --area usb` 29 of 29: `host-iecbridge` 31 tests, `ktest-iec-bios`/`-uefi` 4 of 4
+  (no adapter; simulated xum1541 and XU1541 through the OpenCBM functions, output compared line by
+  line with the transcript; a stuck drive). Negative control: one word of the program's output
+  changed (`bytez`), `ktest-iec-bios` failed on exactly that line; restored. `test quick` 85 of 85.
+
 - [x] Protocol facts checked against OpenCBM's sources (ADR 0031 addendum 1, `docs/resources.md`).
   ZoomFloppy = a board with the xum1541 firmware: one driver for both. The XU1541 is a second
   protocol (low speed, control transfers only).

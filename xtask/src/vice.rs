@@ -349,6 +349,8 @@ fn overlay() -> Vec<(PathBuf, PathBuf)> {
         v.push((p.join("arch/headless").join(f), PathBuf::from("src/arch/headless").join(f)));
     }
     v.push((p.join("include/viceboot.h"), PathBuf::from("src/arch/headless/viceboot.h")));
+    // VICE's OpenCBM functions on /dev/iec0 (`vbui/opencbm_vb.c`, Phase 11.1, ADR 0031).
+    v.push((p.join("include/opencbm_vb.h"), PathBuf::from("src/arch/headless/opencbm_vb.h")));
     v
 }
 
