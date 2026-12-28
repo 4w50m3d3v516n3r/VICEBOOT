@@ -88,6 +88,11 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.file(&format!("bin/nettests/{}", t.name), &t.elf).map_err(wr)?;
         w.file(&format!("bin/nettests/{}.expected", t.name), t.expected.as_bytes()).map_err(wr)?;
     }
+    // Phase 11.1: the program that talks to a real drive's adapter (ADR 0031).
+    w.dir("bin/iectests").map_err(wr)?;
+    for (name, elf) in crate::userland::iec_tests()? {
+        w.file(&format!("bin/iectests/{name}"), elf).map_err(wr)?;
+    }
     // Phase 9: VICE x64sc and its data files (ADR 0018).
     let x64sc = crate::vice::x64sc()?;
     w.file("bin/x64sc", &std::fs::read(&x64sc).map_err(|e| format!("read {}: {e}", x64sc.display()))?).map_err(wr)?;

@@ -452,6 +452,104 @@ impl Controller {
         Ok(len)
     }
 
+    /// True while something is plugged into the root port (PORTSC, Current
+    /// Connect Status). For a device behind a hub this is the hub.
+    pub fn root_port_connected(&self, root_port: u8) -> bool {
+        self.portsc(root_port) & 1 != 0
+    }
+
+    /// After a transfer on EP0 failed with an error that halts the endpoint
+    /// (STALL, transaction error, babble): Reset Endpoint and move the dequeue
+    /// pointer past the failed TD (xHCI 4.6.8, 4.6.10). A device clears a halt
+    /// of its control endpoint itself with the next SETUP. Without this, every
+    /// later control transfer to the device would time out.
+    fn recover_ep0(&'static self, slot_id: u8) {
+        // An endpoint that is not halted answers Context State Error: fine.
+        let _ = self.command(0, 0, (TRB_RESET_EP << 10) | 1 << 16 | (slot_id as u32) << 24);
+        let deq = {
+            let slots = self.slots.lock();
+            let Some(e) = slots.get(&slot_id).and_then(|s| s.eps.get(&1)) else { return };
+            e.ring.enqueue_ptr()
+        };
+        let _ = self.command(deq, 0, (TRB_SET_TR_DEQUEUE << 10) | 1 << 16 | (slot_id as u32) << 24);
+    }
+
+    /// A control transfer for drivers of vendor devices (the IEC bridges). It
+    /// differs from `control`, which enumeration uses and which stays as it was:
+    ///
+    /// - the time limit is the caller's;
+    /// - the result is the number of bytes the device really sent;
+    /// - an error in any stage ends the wait at once and leaves EP0 usable.
+    #[allow(clippy::too_many_arguments)]
+    pub fn control_timed(&'static self, slot_id: u8, request_type: u8, request: u8, value: u16, index: u16, data: Option<&mut [u8]>, out: bool, timeout_ms: u64) -> Result<usize> {
+        let len = data.as_ref().map_or(0, |d| d.len());
+        let buf = if len > 0 { Some(DmaBuf::new(len, 4096, self.below_4g()).ok_or(UsbError::NoMemory)?) } else { None };
+        if let (Some(b), Some(d), true) = (&buf, &data, out) {
+            // SAFETY: b has at least len bytes.
+            unsafe { core::ptr::copy_nonoverlapping(d.as_ptr(), b.virt(), len) };
+        }
+        let setup = request_type as u64 | (request as u64) << 8 | (value as u64) << 16 | (index as u64) << 32 | (len as u64) << 48;
+        let trt = if len == 0 { 0 } else if out { 2 } else { 3 };
+        // Interrupt on Short Packet: an IN data stage that ends early reports
+        // it by an event of its own, whose residue is the only place that
+        // tells how much came. The status stage follows as always.
+        let isp = if out { 0 } else { 1 << 2 };
+        let (setup_trb, data_trb, status_trb) = {
+            let mut slots = self.slots.lock();
+            let s = slots.get_mut(&slot_id).ok_or(UsbError::NoDevice)?;
+            let ring = &mut s.eps.get_mut(&1).ok_or(UsbError::NoDevice)?.ring;
+            let setup_trb = ring.push(setup, 8, (TRB_SETUP << 10) | TRB_IDT | (trt << 16));
+            let data_trb = buf.as_ref().map(|b| ring.push(b.phys(), len as u32, (TRB_DATA << 10) | isp | if out { 0 } else { 1 << 16 }));
+            // Status stage: direction opposite to the data stage (IN if no data).
+            let status_in = len == 0 || out;
+            (setup_trb, data_trb, ring.push(0, 0, (TRB_STATUS << 10) | TRB_IOC | if status_in { 1 << 16 } else { 0 }))
+        };
+        self.doorbell(slot_id, 1);
+        let fine = |code: u8| code == CC_SUCCESS || code == CC_SHORT_PACKET;
+        let end = time::now_ns() + timeout_ms * 1_000_000;
+        let mut residual = 0;
+        // An error is reported on the TRB of the stage it happened in (QEMU:
+        // on the first TRB), and nothing comes after it.
+        let failed = loop {
+            self.process_events();
+            let mut done = self.done.lock();
+            let early = [Some(setup_trb), data_trb].into_iter().flatten().filter_map(|t| done.remove(&t)).fold(None, |bad, (code, _, r)| {
+                if code == CC_SHORT_PACKET {
+                    residual = r;
+                }
+                if fine(code) { bad } else { Some(code) }
+            });
+            if let Some(code) = early {
+                break Some(code);
+            }
+            if let Some((code, _, _)) = done.remove(&status_trb) {
+                break (!fine(code)).then_some(code);
+            }
+            drop(done);
+            if time::now_ns() > end {
+                // The TD may still be live on EP0: take it off before `buf`
+                // is freed; if that fails, never free `buf`.
+                if !self.abort_queued(slot_id, 1)
+                    && let Some(b) = buf
+                {
+                    kprintln!("usb: slot {slot_id}: control transfer timed out and could not be stopped; its buffer is kept");
+                    core::mem::forget(b);
+                }
+                return Err(UsbError::Timeout);
+            }
+            core::hint::spin_loop();
+        };
+        if let Some(code) = failed {
+            self.recover_ep0(slot_id);
+            return Err(UsbError::Completion(code));
+        }
+        let got = len.saturating_sub(residual as usize);
+        if let (Some(b), Some(d), false) = (&buf, data, out) {
+            d.copy_from_slice(&b.as_slice()[..len]);
+        }
+        Ok(got)
+    }
+
     pub fn get_descriptor(&'static self, slot: u8, kind: u8, index: u8, lang: u16, len: usize) -> Result<Vec<u8>> {
         let mut v = alloc::vec![0u8; len];
         self.control(slot, 0x80, 6, (kind as u16) << 8 | index as u16, lang, Some(&mut v), false)?;

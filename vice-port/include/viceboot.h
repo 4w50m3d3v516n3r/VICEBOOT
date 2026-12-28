@@ -55,6 +55,27 @@
 #define VB_IOC_KLOG           0x56420030u
 #define VB_IOC_NET_STATE      0x56420031u
 
+/* Real disk drives on a USB adapter (ADR 0031): a ZoomFloppy or another board
+ * with the xum1541 firmware, or an XU1541. The file exists only while an
+ * adapter is there. Errors: ENXIO no drive answered, ENODEV the adapter is
+ * gone, ETIMEDOUT the drive did not finish and the bus was reset.
+ * opencbm_vb.c wraps these as the OpenCBM functions VICE calls. */
+#define VB_DEV_IEC            "/dev/iec0"
+#define VB_IOC_IEC_INFO       0x56420040u  /* arg = uint8_t[4]: kind, firmware major, minor, drive seen */
+#define VB_IOC_IEC_LISTEN     0x56420041u  /* arg = device | secondary << 8, also for the next three */
+#define VB_IOC_IEC_TALK       0x56420042u
+#define VB_IOC_IEC_OPEN       0x56420043u
+#define VB_IOC_IEC_CLOSE      0x56420044u
+#define VB_IOC_IEC_UNLISTEN   0x56420045u
+#define VB_IOC_IEC_UNTALK     0x56420046u
+#define VB_IOC_IEC_WRITE      0x56420047u  /* arg = struct vb_buf *; returns the bytes the drive took */
+#define VB_IOC_IEC_READ       0x56420048u  /* arg = struct vb_buf *; returns the bytes read */
+#define VB_IOC_IEC_EOI        0x56420049u  /* returns 1 if the last byte read came with EOI */
+#define VB_IOC_IEC_RESET      0x5642004Au  /* resets every drive on the bus */
+#define VB_IEC_XUM1541        1            /* VB_IOC_IEC_INFO kind: xum1541 firmware (ZoomFloppy) */
+#define VB_IEC_XU1541         2
+#define VB_IEC_MAX_IO         4096         /* most bytes in one read or write */
+
 /* VB_IOC_NET_STATE */
 #define VB_NET_NONE           0   /* no network card found */
 #define VB_NET_OFF            1   /* switched off: nonet, or a driver stopped its chip */

@@ -422,7 +422,7 @@ with Windows' cargo has run. `cargo xtask test quick` has **not** run for any st
 - [x] Protocol facts checked against OpenCBM's sources (ADR 0031 addendum 1, `docs/resources.md`).
   ZoomFloppy = a board with the xum1541 firmware: one driver for both. The XU1541 is a second
   protocol (low speed, control transfers only).
-- [~] **11.1a `shared/iecbridge`** (2026-12-28): trait `Usb` (what the kernel must give), trait
+- [x] **11.1a `shared/iecbridge`** (2026-12-28; host tests only, see above): trait `Usb` (what the kernel must give), trait
   `Bridge` (listen, talk, open, close, unlisten, untalk, write, read, eoi, reset), host side
   `Xum1541` and `Xu1541`, simulated `XumDevice`, `XuDevice`, `Bus`, `Drive`.
   - Tested: 30 host tests pass with Windows' cargo. The bytes on the wire against lists taken
@@ -434,10 +434,29 @@ with Windows' cargo has run. `cargo xtask test quick` has **not** run for any st
     not compile on Windows), any real adapter, any real drive.
   - The simulated adapters were written by me from the firmware sources. They can share a
     misreading with the host code that the wire lists do not catch; only hardware settles that.
-- [ ] 11.1b kernel: control transfers with their own time limit, the real length and recovery
-  of a stalled endpoint 0; `usb/iec.rs` (`Usb` on xHCI, attach by `iecbridge::identify`);
-  `/dev/iec0` with one opener and the ioctls from `0x5642_0040`; `iec:` lines for Hardware and
-  drivers; `ktest-iec` with the simulated adapters behind the same ioctls.
+- [~] **11.1b kernel and C side** (2026-12-28). **Written and type-checked, never run:**
+  `cargo check --tests` in `kernel/` and `cargo check -p xtask --target x86_64-unknown-linux-gnu`
+  pass with Windows' cargo; the C files compile with `gcc -Wall -Wextra -Werror` in WSL. No image
+  was built, `ktest-iec-*` has not run once.
+  - `xhci::control_timed`: its own time limit, the real length of a short answer (Interrupt on
+    Short Packet on the data stage), an error in any stage ends the wait and EP0 is reset
+    (`recover_ep0`). The old `control`, which enumeration uses, is unchanged on purpose: its
+    errors still cost 1 s and leave EP0 halted; worth moving over once this one has run.
+  - `usb/iec.rs`: `iecbridge::Usb` on xHCI, attach by `iecbridge::identify`, one adapter behind
+    `/dev/iec0`, `iec:` lines in the log and in Hardware and drivers. A pulled adapter is told by
+    the root port's connect bit (the kernel has no unplug events).
+  - `/dev/iec0` (`user/dev.rs`): ioctls `0x5642_0040`..`4A`; `ENXIO` no drive answered, `ENODEV`
+    adapter gone, `ETIMEDOUT`. Not one opener at a time as ADR 0031 planned: `open` cannot answer
+    `EBUSY` today and only VICE opens it; every call holds the adapter's lock.
+  - `vice-port/vbui/opencbm_vb.c` + `include/opencbm_vb.h`: the 13 OpenCBM functions. Not yet
+    linked into VICE's real-device code (11.1c).
+  - `userland/iectests/iec.c` → `/bin/iectests/iec`, and `kernel/tests/iec.rs` (4 tests: no
+    adapter, simulated xum1541, simulated XU1541, a stuck drive). What the program must print
+    is `iecbridge::sim::testdisk::transcript`; a host test does the program's calls in Rust
+    against both simulated adapters and gets exactly that text (31 host tests pass).
+  - Not covered by any test, even once the pipeline runs: the xHCI side of `usb/iec.rs` and
+    `control_timed` (QEMU has no xum1541 or XU1541). That needs the owner's ZoomFloppy, or
+    QEMU's usb-redir with a simulated device (ADR 0031, "USB path in QEMU").
 - [ ] 11.1c VICE: `--enable-realdevice`, the 13 OpenCBM functions as `vice-port/vbui/opencbm_vb.c`,
   "Real drive" in the drive menu (it must switch true drive emulation off; a saved
   `FileSystemDevice8=2` must not hit VICE's assert); `ktest-vice-iec`.

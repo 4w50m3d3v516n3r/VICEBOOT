@@ -5,6 +5,7 @@ pub mod cdc_net;
 pub mod desc;
 pub mod hid;
 pub mod hidparse;
+pub mod iec;
 pub mod msc;
 pub mod xhci;
 
@@ -30,6 +31,7 @@ pub fn init() {
         v
     });
     hid::attach_all();
+    iec::attach_all();
 }
 
 pub fn controllers() -> &'static [&'static xhci::Controller] {

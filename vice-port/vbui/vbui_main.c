@@ -413,7 +413,7 @@ int vbui_klog(char **text)
 
 static const char *const sysinfo_keys[] = {
     "boot.firmware:", "cpus:", "memory:", "clock:", "screen:", "video.native:", "ps2:", "usb:",
-    "usb.dev:", "hid:", "block.dev:", "block.gpt:", "block.part:", "fs.boot-volume:", "fs.drive:", "fs.mount: /config", "fs.mount: /disks", "audio.out:", "audio.codec:", "net.dev:",
+    "usb.dev:", "hid:", "iec:", "block.dev:", "block.gpt:", "block.part:", "fs.boot-volume:", "fs.drive:", "fs.mount: /config", "fs.mount: /disks", "audio.out:", "audio.codec:", "net.dev:",
     "net.ip:", "net:", NULL
 };
 

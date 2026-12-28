@@ -6,6 +6,7 @@
 //! the USB side of the two adapters, written from their firmware's sources;
 //! they implement [`Usb`](crate::Usb), so the real host code talks to them.
 
+pub mod testdisk;
 mod xu;
 mod xum;
 pub use xu::XuDevice;
@@ -545,6 +546,7 @@ mod tests {
         both(|b| {
             let d = load(b, 8, b"$", 1).unwrap();
             assert_eq!(&d[..2], &[0x01, 0x04]);
+            assert_eq!(d.len(), 111); // kernel/tests/iec.rs expects this number
             let text: Vec<u8> = d.iter().map(|&c| if (0x20..0x60).contains(&c) { c } else { b'.' }).collect();
             let text = core::str::from_utf8(&text).unwrap();
             assert!(text.contains("\"VICEBOOT        \" VB 2A"), "{text}");

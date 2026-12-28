@@ -92,6 +92,29 @@ pub fn net_tests() -> R<&'static [UserTest]> {
     Ok(CACHE.get_or_init(|| v))
 }
 
+/// Programs for `/dev/iec0` (`userland/iectests`, Phase 11.1, ADR 0031), each
+/// built together with VICE's OpenCBM functions (`vice-port/vbui/opencbm_vb.c`).
+/// Linux has no such device file, so there is no Linux result to compare: the
+/// kernel test `tests/iec.rs` holds what they must print.
+pub fn iec_tests() -> R<&'static [(String, Vec<u8>)]> {
+    static CACHE: std::sync::OnceLock<Vec<(String, Vec<u8>)>> = std::sync::OnceLock::new();
+    if let Some(v) = CACHE.get() {
+        return Ok(v);
+    }
+    let out = cache().join("uiectests");
+    mkdirs(&out)?;
+    let shim = root().join("vice-port/vbui/opencbm_vb.c");
+    let include = format!("-I{}", root().join("vice-port/include").display());
+    let mut v = Vec::new();
+    for src in sources_in("userland/iectests")? {
+        let name = src.file_stem().unwrap().to_string_lossy().into_owned();
+        let elf = out.join(&name);
+        musl::build_c(&[&src, &shim], &elf, &[&include])?;
+        v.push((name, std::fs::read(&elf).map_err(|e| e.to_string())?));
+    }
+    Ok(CACHE.get_or_init(|| v))
+}
+
 /// `build_tests`, once per xtask run (every image's ramdisk carries them).
 pub fn tests() -> R<&'static [UserTest]> {
     static CACHE: std::sync::OnceLock<Vec<UserTest>> = std::sync::OnceLock::new();
