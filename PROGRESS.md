@@ -552,7 +552,8 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
     design document's decision, vice-features.md, ADR 0084's measured numbers.
   - Full suite after a to e (2026-12-28): 586 of 586 passed. Pushed.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
-    loader from a real floppy, a SAVE onto a scratch disk.
+    loader from a real floppy, a SAVE onto a scratch disk. The kernel logs it when the disk is closed:
+    `real: drive 8: disk closed; N blocks read in T ms (E ms each, slowest S ms), M written in ...`.
 
 11.0, 11.2, 11.3 and Phase 12: not started.
 

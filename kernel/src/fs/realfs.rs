@@ -135,6 +135,9 @@ impl FileSystem for RealFs {
             writable,
             reads: 0,
             writes: 0,
+            read_ns: 0,
+            write_ns: 0,
+            slowest_read_ns: 0,
         }))
     }
 }
@@ -148,6 +151,11 @@ struct D64 {
     writable: bool,
     reads: u32,
     writes: u32,
+    /// Time spent reading and writing blocks, and the longest single block read (ns): the owner's
+    /// measurement on real hardware (Phase 11.1f step f).
+    read_ns: u64,
+    write_ns: u64,
+    slowest_read_ns: u64,
 }
 
 impl D64 {
@@ -157,7 +165,12 @@ impl D64 {
             let (t, s) = blocks::place(i).ok_or(Error::Io)?;
             let disk = self.blocks.as_ref().ok_or(Error::Io)?;
             let mut buf = Box::new([0u8; 256]);
-            let status = iec::with(|b| disk.read(b, t, s, &mut buf)).ok_or(Error::Io)?.map_err(|e| {
+            let t0 = crate::time::now_ns();
+            let r = iec::with(|b| disk.read(b, t, s, &mut buf));
+            let took = crate::time::now_ns() - t0;
+            self.read_ns += took;
+            self.slowest_read_ns = self.slowest_read_ns.max(took);
+            let status = r.ok_or(Error::Io)?.map_err(|e| {
                 kprintln!("real: drive {}: block {t}/{s}: {e:?}", self.device);
                 Error::Io
             })?;
@@ -223,7 +236,10 @@ impl File for D64 {
                 continue;
             }
             let disk = self.blocks.as_ref().ok_or(Error::Io)?;
-            let status = iec::with(|b| disk.write(b, t, s, &new)).ok_or(Error::Io)?.map_err(|e| {
+            let t0 = crate::time::now_ns();
+            let r = iec::with(|b| disk.write(b, t, s, &new));
+            self.write_ns += crate::time::now_ns() - t0;
+            let status = r.ok_or(Error::Io)?.map_err(|e| {
                 kprintln!("real: drive {}: writing block {t}/{s}: {e:?}", self.device);
                 Error::Io
             })?;
@@ -244,7 +260,19 @@ impl Drop for D64 {
             let _ = iec::with(|b| blocks.close(b));
         }
         iec::release(self.device);
-        kprintln!("real: drive {}: disk closed; {} blocks read, {} written", self.device, self.reads, self.writes);
+        let ms = |ns: u64| ns / 1_000_000;
+        let each = |ns: u64, n: u32| if n == 0 { 0 } else { ns / n as u64 / 1_000_000 };
+        kprintln!(
+            "real: drive {}: disk closed; {} blocks read in {} ms ({} ms each, slowest {} ms), {} written in {} ms ({} ms each)",
+            self.device,
+            self.reads,
+            ms(self.read_ns),
+            each(self.read_ns, self.reads),
+            ms(self.slowest_read_ns),
+            self.writes,
+            ms(self.write_ns),
+            each(self.write_ns, self.writes)
+        );
     }
 }
 
