@@ -39,7 +39,9 @@ Works today:
 
 *The settings menu on F12.*
 
-Not yet: real C64 hardware on USB (floppy drives, cartridges), Wi-Fi, USB sound cards.
+New and not yet tried with real hardware: your own 1541 floppy drive on a ZoomFloppy USB adapter
+([below](#a-real-floppy-drive)). Not yet: other C64 hardware on USB (cartridges), Wi-Fi, USB sound
+cards.
 Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## What you need
@@ -176,6 +178,31 @@ and German keyboards. The full table: [docs/keymap.md](docs/keymap.md).
 - **Switching off:** just switch the PC off. Wait a few seconds after saving something.
 - **Network:** with an Ethernet cable VICEBOOT gets an address from your router (DHCP). A fixed
   address can be set in F12 → *Network*.
+
+### A real floppy drive
+
+Your own 1541 can be drive 8 of the C64 in VICEBOOT (a 1571 or 1581 should work too). You need a USB adapter for
+Commodore drives: a **ZoomFloppy**, or a self-built xum1541 or XU1541.
+
+1. Connect the drive to the adapter with its serial cable, switch the drive on, and plug the adapter
+   into the PC **before** you start the PC from the stick. VICEBOOT looks for it once, while it
+   starts.
+2. F12 → *Disk drives* → *Drive 8 settings* → *Drive 8 type* → *Real drive*. Close the menu.
+3. Type `LOAD"$",8` and then `LIST`: that is the directory of the real disk. `LOAD"NAME",8` and
+   `RUN` start a program from it.
+
+Good to know:
+
+- It works like the C64's normal loading, byte by byte: about as fast as a 1541 without a speeder,
+  perhaps slower (not measured yet).
+  **Fast loaders don't work**: most games and demos load with their own fast routines, and those
+  can't run over USB. BASIC programs, tools and anything that loads the normal way work.
+- If drive 8 shows the files of the stick's `output` folder instead, VICEBOOT found no adapter: check
+  F12 → *System info* → *Hardware and drivers* for a line starting with `iec:`.
+- If you start a program from the file browser, drive 8 may show that program's disk instead of the
+  real one. F12 → *Disk drives* → *Detach disk image from drive 8* brings the real drive back.
+- So far this is tested with simulated adapters only; the first test with a real ZoomFloppy is still
+  to come. All details: [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### The folders on the stick
 

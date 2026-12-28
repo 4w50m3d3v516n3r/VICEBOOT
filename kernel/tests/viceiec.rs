@@ -207,6 +207,13 @@ fn a_basic_program_uses_a_zoomfloppy_through_vice() {
     args.push("/vice-test/media/iec.prg");
     let (code, log) = run_vice(true, &args);
     check(code, &log, "xum1541 (ZoomFloppy), simulated");
+    // What `OPEN2,8,0,"$"` and the first two `GET#2` ask of the adapter (docs/protocols/iec-bridge.md shows it).
+    let t = TRACE.lock();
+    if let Some(start) = t.iter().position(|l| l.starts_with("OPEN 8,0")) {
+        for l in t.iter().skip(start).take(14) {
+            kprintln!("viceiec: directory call: {l}");
+        }
+    }
 }
 
 #[test_case]

@@ -42,7 +42,9 @@ Was heute funktioniert:
 
 *Das Einstellungsmenü auf F12.*
 
-Noch nicht: echte C64-Hardware über USB (Diskettenlaufwerke, Module), WLAN, USB-Soundkarten.
+Neu und noch nicht mit echter Hardware ausprobiert: Ihr eigenes 1541-Diskettenlaufwerk an einem
+ZoomFloppy-USB-Adapter ([unten](#ein-echtes-diskettenlaufwerk)). Noch nicht: weitere C64-Hardware über USB
+(Module), WLAN, USB-Soundkarten.
 Getestete Rechner: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## Was Sie brauchen
@@ -185,6 +187,35 @@ was auf ihr steht) und zwischen US- und deutscher Tastatur. Die vollständige Ta
 - **Ausschalten:** einfach den PC ausschalten. Nach dem Speichern ein paar Sekunden warten.
 - **Netzwerk:** mit Netzwerkkabel bekommt VICEBOOT eine Adresse von Ihrem Router (DHCP). Eine
   feste Adresse lässt sich unter F12 → *Network* einstellen.
+
+### Ein echtes Diskettenlaufwerk
+
+Ihre eigene 1541 kann in VICEBOOT Laufwerk 8 des C64 sein (eine 1571 oder 1581 sollte ebenso gehen). Dafür brauchen Sie
+einen USB-Adapter für Commodore-Laufwerke: eine **ZoomFloppy** oder einen selbst gebauten xum1541
+oder XU1541.
+
+1. Verbinden Sie das Laufwerk über sein serielles Kabel mit dem Adapter, schalten Sie das Laufwerk
+   ein und stecken Sie den Adapter an den PC, **bevor** Sie den PC vom Stick starten. VICEBOOT sucht
+   ihn einmal, beim Start.
+2. F12 → *Disk drives* → *Drive 8 settings* → *Drive 8 type* → *Real drive*. Schließen Sie das Menü.
+3. Tippen Sie `LOAD"$",8` und dann `LIST`: Das ist das Inhaltsverzeichnis der echten Diskette.
+   `LOAD"NAME",8` und `RUN` starten ein Programm von ihr.
+
+Gut zu wissen:
+
+- Es funktioniert wie das normale Laden des C64, Byte für Byte: etwa so schnell wie eine 1541 ohne
+  Beschleuniger, vielleicht langsamer (noch nicht gemessen). **Schnelllader funktionieren nicht**: Die meisten Spiele und Demos laden mit eigenen
+  schnellen Routinen, und die können über USB nicht laufen. BASIC-Programme, Werkzeuge und alles, was
+  auf dem normalen Weg lädt, funktionieren.
+- Wenn Laufwerk 8 stattdessen die Dateien des Ordners `output` auf dem Stick zeigt, hat VICEBOOT keinen
+  Adapter gefunden: Sehen Sie unter F12 → *System info* → *Hardware and drivers* nach einer Zeile,
+  die mit `iec:` beginnt.
+- Wenn Sie ein Programm aus dem Dateibrowser starten, zeigt Laufwerk 8 danach womöglich die Diskette
+  dieses Programms statt der echten. F12 → *Disk drives* → *Detach disk image from drive 8* holt das
+  echte Laufwerk zurück.
+- Bisher ist das nur mit simulierten Adaptern getestet; der erste Test mit einer echten ZoomFloppy
+  steht noch aus. Alle Einzelheiten (auf Englisch):
+  [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### Die Ordner auf dem Stick
 

@@ -89,7 +89,7 @@ All of VICE's cartridge types are in the build (CRT attach works, `ktest-vicemed
 | Virtual file-system drive (host directory as drive 8–11) | in the build | check it with `/disks` and make it a menu default option |
 | Drive sound emulation | in the build | needs `vice/data/DRIVES/*.wav`-style samples? check; menu item |
 | Datasette (TAP), tape port devices | **works** | – |
-| Real drives over USB (xum1541) | Phase 11 (`--disable-realdevice` until then) | – |
+| Real drives over USB (ZoomFloppy / xum1541, XU1541) | **works with simulated adapters** (Phase 11.1, `ktest-viceiec`); menu *Drive 8 type* → *Real drive* | a test with a real ZoomFloppy (11.1e); [docs/protocols/iec-bridge.md](protocols/iec-bridge.md) |
 
 ## 7. Machine, memory, debugging
 

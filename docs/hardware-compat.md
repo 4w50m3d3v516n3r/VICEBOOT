@@ -39,3 +39,5 @@ DESKTOP-ORION (desktop) has not booted VICEBOOT yet.
 | RTL8125 `10ec:8125` | DESKTOP-ORION | 7 | not in SPEC list (QUESTIONS.md Q3) |
 | RTL8852BE Wi-Fi `10ec:b852` | LAPTOP-VEGA | — | out of scope (no Wi-Fi in SPEC); owner decision 2026-12-03: network stays Ethernet-only, no Wi-Fi or USB tethering |
 | Framebuffer (GOP) | both | 1 | works (1920×1080×32 on LAPTOP-VEGA) |
+| ZoomFloppy / xum1541 `16d0:0504` (USB) | — (owner has one, not tried yet) | 11.1 | driver done, tested with a simulated adapter only ([iec-bridge.md](protocols/iec-bridge.md)) |
+| XU1541 `0403:c632` (USB, low speed) | — (no hardware) | 11.1 | driver done, tested with a simulated adapter only |

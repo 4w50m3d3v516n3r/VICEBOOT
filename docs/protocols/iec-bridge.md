@@ -1,0 +1,233 @@
+# The IEC bridge: real Commodore drives on VICEBOOT
+
+A real 1541 on the desk, its grey DIN cable in a little USB box, and the C64 in VICE reading its
+directory: that is what this bridge does. It follows the PC programs that have done it for years
+(OpenCBM with a ZoomFloppy), so the same hardware works on both. This document is the reference:
+what goes over USB, what the kernel offers VICE, what works and, just as important, what cannot.
+
+Decisions and their reasons: [ADR 0031](../adr/0031-iec-bridge-xum1541.md). Code: `shared/iecbridge`
+(both protocols, simulated adapters), `kernel/src/usb/iec.rs` (the driver), `kernel/src/user/dev.rs`
+(`/dev/iec0`), `vice-port/vbui/opencbm_vb.c` (VICE's side).
+
+## Words used here
+
+- **IEC bus** (or *serial bus*): the cable between a C64 and its disk drives and printers, a round
+  6-pin DIN plug. A serial version of the IEEE-488 bus of Commodore's PETs, which the international
+  standard IEC 625 also describes: hence the name.
+- **KERNAL**: the C64's operating system in ROM. Its routines `LISTEN`, `TALK`, `CIOUT`, `ACPTR`
+  and friends drive that bus; BASIC's `LOAD`, `OPEN` and `GET#` use them.
+- **LISTEN / TALK**: the C64 tells a device (printers are 4 and 5, drives 8 and up) to receive
+  bytes, or to send them.
+  UNLISTEN and UNTALK end that. Every drive command is such an exchange.
+- **Secondary address**: the channel inside a drive, 0 to 15. 0 loads, 1 saves, 15 is the command
+  and error channel, the others are for files you `OPEN`.
+- **ATN** (attention): a line the C64 pulls while it sends such addresses, so every device listens.
+- **EOI** (end or identify): the mark on the last byte of a file.
+- **ZoomFloppy, xum1541, XU1541**: small USB boxes with a microcontroller that speaks this bus.
+
+## What it is, in one picture
+
+```
+ C64 program in VICE                 e.g. LOAD"$",8
+   │  KERNAL: LISTEN, TALK, bytes
+ VICE: bus device / KERNAL traps     src/serial/serial-iec-device.c, serial-trap.c
+   │
+ VICE: real device                   src/serial/realdevice.c  (one byte per call)
+   │  13 OpenCBM functions
+ opencbm_vb.c                        vice-port/vbui/  →  ioctl on /dev/iec0
+   │
+ VICEBOOT kernel                     user/dev.rs → usb/iec.rs → iecbridge
+   │  USB (xHCI)
+ Adapter: ZoomFloppy / xum1541       its processor does the bit timing on the cable
+   or XU1541
+   │  IEC cable (DIN-6)
+ 1541, 1571, 1581 …
+```
+
+The important line is the one between VICE and the adapter: everything above it happens at the
+level of the C64's KERNAL, **whole bytes**, not wire signals. The adapter's own processor makes the
+clock and data edges on the cable. That is why it works over USB at all, and also why some things
+can never work (see [the limit](#the-limit-what-cannot-work)).
+
+## The adapters
+
+| Adapter | USB ID | Recognised by | Firmware | Tested with |
+|---|---|---|---|---|
+| ZoomFloppy (a board with the xum1541 firmware) | `16d0:0504` | product text contains "xum1541" | version 7 or newer | simulated adapter; **real one: not yet** (QUESTIONS.md Q9) |
+| xum1541 (self-built) | `16d0:0504` | as above | as above | as above |
+| XU1541 (ATmega8, hobbyist) | `0403:c632` | product text is exactly "xu1541" | minor version 8 or newer (as OpenCBM checks), not in boot loader mode | simulated adapter only; no hardware here |
+
+VICEBOOT looks for an adapter **once, while it starts** (`usb::init`): plug it in, with the drive
+on the cable, before switching the PC on. One adapter at a time: the first one found is `/dev/iec0`,
+a second one gets a line in the log ("is not used"). The kernel log and F12 → System info → Hardware
+and drivers say what was found: `iec: <the adapter's product name>, firmware 7: a drive answers`, or
+"no drive answers yet (switched off?)".
+
+## On the USB cable
+
+Both protocols are taken from OpenCBM's sources (firmware and host plugins; ADR 0031 addendum 1
+lists the files). No OpenCBM code is copied; the numbers are facts of the protocol.
+
+### xum1541 / ZoomFloppy
+
+Control requests (class, to the device):
+
+| Request | Number | Data |
+|---|---|---|
+| `INIT` | 1 | IN, 8 bytes: firmware version, capabilities, state. Also resets the bus and stalls both bulk endpoints (the host clears them). |
+| `RESET` | 2 | resets the drives; answers when they are back, about 1.2 s |
+| `SHUTDOWN` | 3 | before the adapter is let go |
+
+Everything else is a bulk command of 4 bytes on the OUT endpoint (the driver takes the endpoint
+numbers from the descriptors):
+
+| Command | Bytes | Then |
+|---|---|---|
+| `WRITE` | `09, $10 \| flags, length lo, length hi` | the data on OUT; then 3 status bytes on IN: state (1 busy: read it again, 2 ready, 3 error), bytes put on the bus (lo, hi) |
+| `READ` | `08, $10, length lo, length hi` | the data on IN, **no status**; a short packet ends it |
+| `GET_EOI` | `23, 0, 0, 0` | the 3 status bytes; the value is 1 if the last byte read came with EOI |
+
+Flags of `WRITE`: 1 = the bytes are a TALK address (the adapter then turns the bus around), 2 = send
+them under ATN. LISTEN, TALK, OPEN, CLOSE, UNLISTEN and UNTALK are all `WRITE` with ATN, for
+example LISTEN 8 with secondary address 15 is `09 12 02 00` followed by `28 6F`.
+
+A tape drive on the adapter switches its firmware to tape mode (state bit `$20`): VICEBOOT refuses
+the adapter then, with a line in the log.
+
+### XU1541
+
+Everything is a control request, because the ATmega8 cannot answer USB while it moves a bit on the
+cable. Whatever touches the bus is asked for first and then waited for with `GET_RESULT` (13);
+failed transfers in between are normal and repeated every 2 ms.
+
+| Request | Number | Value / data |
+|---|---|---|
+| `INFO` | 0 | IN: version major, minor, capabilities (16 bit; `$4000` = boot loader runs) |
+| `READ` | 1 | IN, after `REQUEST_READ` (12) and state 2 |
+| `WRITE` | 2 | OUT, at most 128 bytes; the result is the number taken |
+| `TALK`, `LISTEN`, `UNTALK`, `UNLISTEN`, `OPEN`, `CLOSE` | 3, 4, 5, 6, 7, 8 | value `secondary << 8 \| device`; result state 6, result 0 = fine |
+| `RESET` | 9 | |
+| `GET_EOI` | 10 | |
+| `GET_RESULT` | 13 | state, result |
+
+### Time limits
+
+| Wait | xum1541 | XU1541 |
+|---|---|---|
+| a control request | 3 s | 1 s each, repeated |
+| a command that only addresses the bus | 1 s | — |
+| a drive that works (seek, directory, error recovery) | 120 s | 25 s (the firmware itself gives up after 20 s) |
+
+After a time limit the driver resets the bus (`INIT` on the xum1541) and the call fails with
+`ETIMEDOUT`; the next call works again. A drive that is busy for long (formatting takes about 80 s)
+stops VICE's picture and sound for that time, as it stops a PC program with OpenCBM.
+
+## `/dev/iec0`
+
+The file exists while an adapter is plugged in. Every call holds the adapter's lock. Opening it is
+not limited to one program (ADR 0031 planned that, but `open` cannot refuse with `EBUSY` today): two
+programs at once would take turns call by call, and confuse the drive. On VICEBOOT only VICE opens
+it. Numbers from `kernel/src/user/dev.rs`:
+
+| ioctl | Number | Argument | Result |
+|---|---|---|---|
+| `VB_IOC_IEC_INFO` | `0x5642_0040` | 4 bytes out | kind (1 xum1541/ZoomFloppy, 2 XU1541), firmware major, minor, 1 if a drive answered |
+| `VB_IOC_IEC_LISTEN` | `0x5642_0041` | `device \| secondary << 8` | 0 |
+| `VB_IOC_IEC_TALK` | `0x5642_0042` | same | 0 |
+| `VB_IOC_IEC_OPEN` | `0x5642_0043` | same | 0 |
+| `VB_IOC_IEC_CLOSE` | `0x5642_0044` | same | 0 |
+| `VB_IOC_IEC_UNLISTEN` | `0x5642_0045` | — | 0 |
+| `VB_IOC_IEC_UNTALK` | `0x5642_0046` | — | 0 |
+| `VB_IOC_IEC_WRITE` | `0x5642_0047` | `struct vb_buf` | bytes the drive took |
+| `VB_IOC_IEC_READ` | `0x5642_0048` | `struct vb_buf` | bytes read |
+| `VB_IOC_IEC_EOI` | `0x5642_0049` | — | 1 if the last byte read came with EOI |
+| `VB_IOC_IEC_RESET` | `0x5642_004A` | — | 0 |
+
+Errors: `ENXIO` no drive answered, `ENODEV` the adapter is gone (the kernel notices it at the next
+call; it has no unplug events), `ETIMEDOUT` the drive did not finish and the bus was reset.
+
+## In VICE
+
+VICE has supported real drives through OpenCBM for a long time (`src/serial/realdevice.c`). It needs
+13 functions of OpenCBM's library: VICEBOOT provides them in `opencbm_vb.c`, each one ioctl, and hands
+them to VICE through `vice-port/arch/shared/dynlib.c`, because VICEBOOT's VICE is one static program
+that cannot load a library.
+
+- **Switching a unit over:** F12 → Disk drives → Drive 8 settings → Drive 8 type → *Real drive*.
+  That sets `BusDevice8=1`, `FileSystemDevice8=2` and true drive emulation off (the last with our
+  patch `0008`). From the command line: `-busdevice8 -devicebackend8 2 +drive8truedrive`.
+- **Unit numbers:** VICE's unit 8 talks to the real drive with number 8 on the cable, unit 9 to
+  number 9, and so on.
+- **Without an adapter** VICE cannot open it and falls back to its file-system device: the unit
+  answers as a folder ("Falling back to fs device" in `vice.log`).
+- **VICE moves one byte per call.** Every `GET#` of a BASIC program is a TALK, one byte and an UNTALK.
+- **Autostart from the file browser** in VICE's default mode puts a `.prg` on a disk image in unit 8
+  first. That image answers instead of the real drive until it is detached (Disk drives → Detach
+  disk image from drive 8); patch `0007` makes the detach give the real drive back. Read in VICE's
+  code, **not tested yet**.
+
+Two VICE bugs had to be fixed on the way (patches in `vice-port/patches/`, both meant for upstream):
+`0007` (an attached or tried disk image cut the real drive off for good) and `0008` (the menu left
+the emulated 1541 answering).
+
+## A directory, call by call
+
+What VICE asks of the adapter for `OPEN2,8,0,"$"` and the first `GET#2` of a BASIC program, as the
+call trace of `ktest-viceiec` prints it:
+
+```
+OPEN 8,0        LISTEN 8 with OPEN and secondary address 0, under ATN
+WRITE [24]      the name: "$"
+UNLISTEN        the drive opens the file
+TALK 8,0        the drive becomes the talker
+READ 1 [01]     the first byte: the directory's load address starts with $01 ...
+EOI false       ... and it is not the last byte
+UNTALK
+TALK 8,0        the next GET#2
+READ 1 [04]     ... $0401, the start of BASIC on a PET (LOAD"$",8 puts it at $0801 instead)
+EOI false
+UNTALK
+```
+
+and so on, TALK, READ, EOI, UNTALK, for each of the 111 bytes. A BASIC loop of `GET#` therefore costs
+four calls to the adapter per byte, each one or more USB transfers. LOAD is cheaper: one TALK, then READ
+and EOI for each byte (`realdevice.c` asks for EOI after every byte).
+
+## The limit: what cannot work
+
+This bridge works at the **KERNAL level**: LISTEN, TALK, OPEN, CLOSE and bytes with EOI. Anything
+that needs exact timing between the C64 and the drive does **not** work, and cannot over USB: a
+USB transfer takes a millisecond or more, a bit on the IEC cable a few microseconds.
+
+| Use | Works? | Why | Tested |
+|---|---|---|---|
+| `LOAD"$",8`, `LOAD"name",8` | yes | KERNAL calls | simulated adapters through VICE (`ktest-viceiec`) |
+| `SAVE`, `VERIFY` | yes | KERNAL calls | `SAVE`: through `/dev/iec0` (`ktest-iec`), through VICE not yet; `VERIFY`: not yet |
+| `OPEN`, `GET#`, `INPUT#`, `PRINT#` with SEQ and PRG files | yes | KERNAL calls | simulated |
+| Command channel (`OPEN15,8,15`): status, `S:` scratch, `R:`, `C:`, `N:`, `I`, `V` | yes | ordinary channel traffic | status, scratch: simulated; the others: not yet |
+| `M-R`, `M-W`, `U1`/`U2`, `B-P` (sector access) | yes | ordinary channel traffic | `M-R`/`M-W` in the host tests; through VICE: not yet |
+| REL files | expected yes | KERNAL calls | not yet |
+| 1571, 1581, SD2IEC, other IEC drives | expected yes, at their normal speed | the same bus | not yet |
+| Programs that only use the KERNAL to load (most BASIC programs, many tools) | yes | KERNAL calls | not yet with real ones |
+| Fast loaders of games and demos (IRQ loaders, "Krill", custom transfer code) | **no** | their own bit timing on the cable | — |
+| Speeder cartridges and ROMs (Action Replay, Final Cartridge, JiffyDOS) | **no** fast mode | they replace the KERNAL's bit timing on the cable, which never reaches the real drive here. Whether each one falls back to normal speed or fails is not known yet | not yet |
+| `M-E` with drive code that talks back over the cable | **no** | custom bus protocol | — |
+| Copy protections that check the drive's timing, nibblers (half tracks, GCR) | **no** | need the drive's raw disk access and exact timing | — |
+| Burst mode of 1571/1581, parallel cables | **no** | other wires or timing | — |
+
+Speed: roughly that of a 1541 without a speeder, or slower: every byte costs a few USB round trips.
+**Not measured yet**: the numbers come with the first test on real hardware.
+
+A design for an "advanced bridge" that runs known fast-loader protocols on the adapter's own
+processor is planned as a separate document (SPEC §11.1); nothing of it is built.
+
+## How it is tested
+
+| Case | What |
+|---|---|
+| `host-iecbridge` | 31 host tests: the bytes on the wire against lists from OpenCBM's host code; LOAD, directory, SAVE, commands, `M-R`/`M-W`, two drives, a missing file, timeouts, a pulled adapter, old firmware, tape mode, boot loader; both adapters against one simulated drive |
+| `ktest-iec-bios`/`-uefi` | a C program on VICEBOOT through `/dev/iec0` and the OpenCBM functions: no adapter, simulated xum1541, simulated XU1541, a stuck drive; its output compared line by line with `iecbridge::sim::testdisk::transcript` |
+| `ktest-viceiec-bios`/`-uefi` | VICE with unit 8 on the real drive and a BASIC program (directory, LOAD with checksum, SEQ file, scratch, error channel): both adapters, the saved settings, the menu, KERNAL traps, and two cases without an adapter; each also checks that the adapter was asked |
+
+Not covered by any test: the xHCI side of the driver and a real adapter, because QEMU has no
+xum1541 or XU1541. That waits for the owner's ZoomFloppy (11.1e).

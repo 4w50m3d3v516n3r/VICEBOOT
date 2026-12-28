@@ -498,7 +498,18 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
       it is detached; for the manual);
     - `-keybuf` typed nothing on VICEBOOT, not investigated;
     - real hardware (11.1e).
-- [ ] 11.1d `docs/protocols/iec-bridge.md` with the compatibility table, user manual, READMEs.
+- [x] **11.1d documentation** (2026-12-28):
+  - `docs/protocols/iec-bridge.md`, the reference: a glossary for newcomers, the layers from BASIC to
+    the cable, both USB protocols, time limits, `/dev/iec0`, VICE's side, a directory call by call
+    (from the test's real call trace), the compatibility table (what works, what can't, what is
+    tested and how) and the tests.
+  - README.md / README.de.md (and with them the stick's README.txt / LIESMICH.txt): "A real floppy
+    drive" in three steps, with the limits, and the "Not yet" line.
+  - `docs/hardware-compat.md` and `docs/vice-features.md`: the adapters.
+  - Checked against the code before writing: the bytes, the time limits, the log line, the fallback
+    folder (`/output`, VICE's working directory) and System info's `iec:` lines.
+  - Every claim not tested is marked so: speed, 1571/1581, REL, autostart in disk mode, speeders.
+  - `test quick` 49 of 49.
 - [ ] 11.1e hardware: the owner's ZoomFloppy with a real drive (QUESTIONS.md Q9). XU1541: no
   hardware here.
 - [ ] Design document "advanced IEC bridge" (SPEC §11.1, no implementation).
