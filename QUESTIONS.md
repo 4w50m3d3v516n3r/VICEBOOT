@@ -95,3 +95,21 @@ PROGRESS says so line by line.
 - May the hardware runs write to a disk (a scratch disk)?
 - Do you have an XU1541? The SPEC says ZoomFloppy/xum1541 only. Without one, its driver is
   tested against a simulated adapter and nothing else (ADR 0031 addendum 1).
+
+## Q10 (not blocking): fast loaders from real disks, which way? (docs/protocols/iec-bridge-advanced.md)
+
+The bridge works at KERNAL level, so games and demos with their own fast loader don't load from a
+real drive. The design document compares two ways:
+
+- **A (recommended): read the disk, then emulate it.** The ZoomFloppy's stock firmware already has
+  fast transfers for disk copying; VICEBOOT reads the disk into a D64 (or G64) and VICE's emulated
+  1541 runs every fast loader. Costs a wait per disk; saves go into the image (writing back only on
+  request). About as much work as Phase 11.1.
+- **B (the SPEC's idea): the adapter speaks each loader's protocol.** Needs our own firmware on the
+  adapter and four pieces per loader; covers only the loaders done. Not recommended, except later for
+  our own SDK loader on our own adapter.
+
+Questions:
+- Build A next, later, or not at all?
+- Does your drive have a parallel cable (XP1541/XP1571)? It is needed for G64 copies of protected
+  disks; D64 copies work with the normal cable.

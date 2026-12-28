@@ -218,8 +218,8 @@ USB transfer takes a millisecond or more, a bit on the IEC cable a few microseco
 Speed: roughly that of a 1541 without a speeder, or slower: every byte costs a few USB round trips.
 **Not measured yet**: the numbers come with the first test on real hardware.
 
-A design for an "advanced bridge" that runs known fast-loader protocols on the adapter's own
-processor is planned as a separate document (SPEC §11.1); nothing of it is built.
+What could make fast loaders work, and whether it's worth it: [iec-bridge-advanced.md](iec-bridge-advanced.md)
+(a design, nothing of it is built).
 
 ## How it is tested
 

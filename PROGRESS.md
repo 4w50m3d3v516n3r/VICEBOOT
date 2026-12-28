@@ -512,7 +512,13 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
   - `test quick` 49 of 49.
 - [ ] 11.1e hardware: the owner's ZoomFloppy with a real drive (QUESTIONS.md Q9). XU1541: no
   hardware here.
-- [ ] Design document "advanced IEC bridge" (SPEC §11.1, no implementation).
+- [x] **Design document "advanced IEC bridge"** (2026-12-28, `docs/protocols/iec-bridge-advanced.md`, SPEC §11.1,
+  no implementation): why fast loaders can't pass (13 µs per bit against USB frames of 125 µs to 1 ms), design B
+  (the adapter plays the C64's half of a known loader's wire protocol, VICE plays the drive's half from a block
+  buffer; latency hides between blocks), worked through on our own `c64-loader`; estimate: not worth it for game
+  loaders. Recommended instead: A, read the disk into a D64/G64 with the fast transfers the stock ZoomFloppy firmware
+  already has (OpenCBM `xum1541_types.h`, read 2026-12-28), then let VICE's emulated 1541 run every loader. Owner's
+  choice: QUESTIONS.md Q10.
 
 11.0, 11.2, 11.3 and Phase 12: not started.
 
