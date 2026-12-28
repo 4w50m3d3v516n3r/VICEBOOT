@@ -416,8 +416,14 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
 
 ### 11.1 Real drives through a ZoomFloppy / xum1541 or an XU1541 (ADR 0031, accepted 2026-12-28)
 
-**Not built on this PC:** its WSL has no toolchain (QUESTIONS.md Q8). Only `cargo test -p iecbridge`
-with Windows' cargo has run. `cargo xtask test quick` has **not** run for any step below.
+**Started on a PC without the toolchain** (QUESTIONS.md Q8; owner 2026-12-28: continue on the PC
+that has it). Only `cargo test -p iecbridge` with Windows' cargo has run. `cargo xtask test quick`
+has **not** run for any step below.
+
+**First thing on the PC with the toolchain:** `cargo xtask test quick --area usb` (expects
+`host-iecbridge` and `ktest-iec-bios`/`-uefi` to pass; they have never run), then
+`cargo xtask test qemu` for the unchanged cases, since `usb::init` and the image contents changed.
+Fix what fails before starting 11.1c.
 
 - [x] Protocol facts checked against OpenCBM's sources (ADR 0031 addendum 1, `docs/resources.md`).
   ZoomFloppy = a board with the xum1541 firmware: one driver for both. The XU1541 is a second

@@ -71,7 +71,7 @@ is public and goes out under your account or a new one.
 - **Report it** with a small program that shows it (if I can make one; so far it appeared in one of 1,883 programs).
 - **Don't** (as now): the check stays.
 
-## Q8 (BLOCKING the pipeline on this PC, 2026-12-28): the build tools are not installed in this PC's WSL
+## Q8 (ANSWERED 2026-12-28: option B, continue on the PC that has the toolchain): the build tools are not installed in this PC's WSL
 
 On the PC where Phase 11.1 was started (`C:\src\VICEBOOT`, WSL user `hack`), Ubuntu-24.04 has
 no `cargo`, no `clang`, no QEMU and no `~/.cache/viceboot`; `sudo` asks for a password, so I
