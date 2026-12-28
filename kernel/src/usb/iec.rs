@@ -13,6 +13,7 @@
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use iecbridge::xu1541::Xu1541;
 use iecbridge::xum1541::Xum1541;
@@ -130,14 +131,41 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
-/// Puts an adapter behind `/dev/iec0`. Also the way in for the tests' simulated ones.
+/// Puts an adapter behind `/dev/iec0`, and the disks of its drives at `/real`
+/// (`fs/realfs.rs`). Also the way in for the tests' simulated ones.
 pub fn install(bridge: Box<dyn Bridge + Send>, name: &str) {
     *STATE.lock() = Some(State { bridge, name: name.into() });
+    let _ = crate::fs::mount("/real", alloc::sync::Arc::new(crate::fs::realfs::RealFs));
 }
 
 /// Takes the adapter away again (tests).
 pub fn remove() {
+    let _ = crate::fs::unmount("/real");
     *STATE.lock() = None;
+    CLAIMED.store(0, Ordering::Relaxed);
+}
+
+/// Drives (bit = number) whose disk `/real` has open.
+static CLAIMED: AtomicU32 = AtomicU32::new(0);
+
+/// Takes drive `device` for `/real`. False: it is taken already.
+pub fn claim(device: u8) -> bool {
+    let bit = 1u32 << (device & 31);
+    CLAIMED.fetch_or(bit, Ordering::AcqRel) & bit == 0
+}
+
+pub fn release(device: u8) {
+    CLAIMED.fetch_and(!(1u32 << (device & 31)), Ordering::AcqRel);
+}
+
+/// Is drive `device` taken by `/real`?
+pub fn claimed(device: u8) -> bool {
+    CLAIMED.load(Ordering::Acquire) & 1u32 << (device & 31) != 0
+}
+
+/// Is any drive taken by `/real`?
+pub fn any_claimed() -> bool {
+    CLAIMED.load(Ordering::Acquire) != 0
 }
 
 /// Is there an adapter?

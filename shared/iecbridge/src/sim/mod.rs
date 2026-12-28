@@ -2,7 +2,9 @@
 //!
 //! [`Bus`] is a serial bus at the level of the KERNAL with [`Drive`]s on it: a
 //! 1541 as far as its commands go (files, directory, command channel, drive
-//! memory), with no disk format behind it. [`XumDevice`] and [`XuDevice`] are
+//! memory), with no disk format behind them. Only the block commands (`#`
+//! channels, `U1`, `U2`, `B-P`) work on a disk with a format: a D64 in
+//! [`Drive::image`]. [`XumDevice`] and [`XuDevice`] are
 //! the USB side of the two adapters, written from their firmware's sources;
 //! they implement [`Usb`](crate::Usb), so the real host code talks to them.
 
@@ -16,6 +18,8 @@ pub use xum::XumDevice;
 pub mod script;
 
 use crate::atn;
+use crate::blocks;
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -37,6 +41,8 @@ enum Chan {
     Closed,
     Read { data: Vec<u8>, at: usize },
     Write { name: Vec<u8>, kind: u8, data: Vec<u8> },
+    /// A direct-access channel (`#`): a buffer and its pointer.
+    Buffer { data: Box<[u8; 256]>, at: u8 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,6 +68,18 @@ pub struct Drive {
     pub files: Vec<File>,
     /// The drive's memory, as far as `M-W` wrote it.
     pub memory: BTreeMap<u16, u8>,
+    /// The disk for the block commands, as a D64 (683 blocks). None: no disk in the
+    /// drive, every block gives `21,READ ERROR`.
+    pub image: Option<Vec<u8>>,
+    /// Blocks that can't be read, by track and sector, with the error they give (20
+    /// to 29). Writing cures them, except 20, 21 and 27 (no header, no sync, a wrong
+    /// header checksum: the drive can't find the block to write it).
+    pub bad: BTreeMap<(u8, u8), u8>,
+    /// The notch of the disk is covered: `U2` gives `26,WRITE PROTECT ON`.
+    pub write_protect: bool,
+    /// Blocks read with `U1` and written with `U2`, in order.
+    pub block_reads: Vec<(u8, u8)>,
+    pub block_writes: Vec<(u8, u8)>,
     status: Vec<u8>,
     status_at: usize,
     chans: [Chan; 15],
@@ -100,6 +118,11 @@ impl Drive {
             disk_name: b"VICEBOOT".to_vec(),
             files: Vec::new(),
             memory: BTreeMap::new(),
+            image: None,
+            bad: BTreeMap::new(),
+            write_protect: false,
+            block_reads: Vec::new(),
+            block_writes: Vec::new(),
             status: POWER_ON.to_vec(),
             status_at: 0,
             chans: [const { Chan::Closed }; 15],
@@ -138,6 +161,69 @@ impl Drive {
         s.extend_from_slice(&[b',', b'0' + track / 10, b'0' + track % 10, b',', b'0', b'0', b'\r']);
         self.status = s;
         self.status_at = 0;
+    }
+
+    /// A message with track and sector: `21,READ ERROR,18,03`.
+    fn status_ts(&mut self, code: u8, text: &[u8], track: u8, sector: u8) {
+        self.status_fmt(code, text, track);
+        let n = self.status.len();
+        self.status[n - 3..n - 1].copy_from_slice(&[b'0' + sector / 10, b'0' + sector % 10]);
+    }
+
+    /// The numbers of a block command: after the colon, or after the command's
+    /// name, separated by spaces, commas or the cursor-right code 29 (`blkpar`).
+    fn numbers(c: &[u8], name_len: usize) -> Vec<u8> {
+        let start = c.iter().position(|&x| x == b':').map(|i| i + 1).unwrap_or(name_len);
+        c[start..]
+            .split(|&x| x == b' ' || x == b',' || x == 29)
+            .filter(|p| !p.is_empty())
+            .map(|p| p.iter().fold(0u8, |n, d| n.wrapping_mul(10).wrapping_add(d.wrapping_sub(b'0'))))
+            .collect()
+    }
+
+    /// `U1` (read) or `U2` (write) with channel, drive, track and sector.
+    fn block(&mut self, write: bool, c: &[u8]) {
+        let n = Self::numbers(c, 2);
+        let (Some(&sa), Some(&t), Some(&s)) = (n.first(), n.get(2), n.get(3)) else {
+            return self.status_fmt(30, b"SYNTAX ERROR", 0);
+        };
+        if !matches!(self.chans.get(sa as usize), Some(Chan::Buffer { .. })) {
+            return self.status_fmt(70, b"NO CHANNEL", 0);
+        }
+        let Some(i) = blocks::index(t, s) else {
+            return self.status_ts(66, b"ILLEGAL TRACK OR SECTOR", t, s);
+        };
+        if write {
+            self.block_writes.push((t, s));
+        } else {
+            self.block_reads.push((t, s));
+        }
+        let bad = self.bad.get(&(t, s)).copied();
+        let error: Option<(u8, &[u8])> = match (&mut self.image, &mut self.chans[sa as usize]) {
+            (None, _) => Some((21, b"READ ERROR")),
+            (_, _) if write && self.write_protect => Some((26, b"WRITE PROTECT ON")),
+            (Some(image), Chan::Buffer { data, at }) => {
+                let block = &mut image[i * 256..][..256];
+                match bad {
+                    Some(e @ (20 | 21 | 27)) if write => Some((e, b"READ ERROR")),
+                    _ if write => {
+                        block.copy_from_slice(&data[..]);
+                        self.bad.remove(&(t, s));
+                        None
+                    }
+                    Some(e) => Some((e, b"READ ERROR")),
+                    None => {
+                        data.copy_from_slice(block);
+                        *at = 0;
+                        None
+                    }
+                }
+            }
+            _ => unreachable!(),
+        };
+        if let Some((code, text)) = error {
+            self.status_ts(code, text, t, s);
+        }
     }
 
     /// The directory as the BASIC program that `LOAD"$",8` gets.
@@ -183,6 +269,10 @@ impl Drive {
             return self.command();
         }
         self.set_status(OK);
+        if text.first() == Some(&b'#') {
+            self.chans[sa as usize] = Chan::Buffer { data: Box::new([0; 256]), at: 0 };
+            return;
+        }
         if text.first() == Some(&b'$') {
             self.chans[sa as usize] = Chan::Read { data: self.directory(), at: 0 };
             return;
@@ -241,12 +331,22 @@ impl Drive {
         if c.starts_with(b"M-R") && c.len() >= 5 {
             let at = u16::from_le_bytes([c[3], c[4]]);
             let n = c.get(5).copied().unwrap_or(1).max(1) as u16;
-            self.status = (0..n).map(|i| self.memory.get(&at.wrapping_add(i)).copied().unwrap_or(0)).collect();
+            // $1C00, port B of VIA 2: bit 4 is the write-protect sense, 1 for a writable disk.
+            let wp = if self.write_protect { 0x00 } else { 0x10 };
+            self.status = (0..n).map(|i| at.wrapping_add(i)).map(|a| if a == 0x1c00 { wp } else { self.memory.get(&a).copied().unwrap_or(0) }).collect();
             self.status_at = 0;
         } else if c.starts_with(b"M-W") && c.len() >= 6 {
             let at = u16::from_le_bytes([c[3], c[4]]);
             for (i, &b) in c[6..].iter().take(c[5] as usize).enumerate() {
                 self.memory.insert(at.wrapping_add(i as u16), b);
+            }
+        } else if c.starts_with(b"U1") || c.starts_with(b"UA") || c.starts_with(b"U2") || c.starts_with(b"UB") {
+            self.block(c[1] == b'2' || c[1] == b'B', &c);
+        } else if c.starts_with(b"B-P") {
+            let n = Self::numbers(&c, 3);
+            match (n.first().and_then(|&sa| self.chans.get_mut(sa as usize)), n.get(1)) {
+                (Some(Chan::Buffer { at, .. }), Some(&p)) => *at = p,
+                _ => self.status_fmt(70, b"NO CHANNEL", 0),
             }
         } else if c.starts_with(b"UI") || c.starts_with(b"UJ") {
             self.reset();
@@ -292,6 +392,10 @@ impl Drive {
             Mode::Name(_) | Mode::Data(15) => self.text.push(b),
             Mode::Data(sa) => match &mut self.chans[sa as usize] {
                 Chan::Write { data, .. } => data.push(b),
+                Chan::Buffer { data, at } => {
+                    data[*at as usize] = b;
+                    *at = at.wrapping_add(1);
+                }
                 _ => return false,
             },
             _ => return false,
@@ -315,6 +419,13 @@ impl Drive {
                 Chan::Read { data, at } if *at < data.len() => {
                     *at += 1;
                     Some((data[*at - 1], *at == data.len()))
+                }
+                // After U1 the last byte is at 255 (`ublkrd` sets `lstchr` to $FF).
+                Chan::Buffer { data, at } => {
+                    let b = data[*at as usize];
+                    let last = *at == 255;
+                    *at = at.wrapping_add(1);
+                    Some((b, last))
                 }
                 _ => None,
             },
@@ -513,7 +624,96 @@ mod tests {
         program.extend((0..1000u32).map(|i| (i * 7) as u8));
         bus.drive(8).add(b"TEST", b'P', &program);
         bus.drive(8).add(b"NOTES", b'S', b"HELLO");
+        bus.drive(8).image = Some(pattern());
         bus
+    }
+
+    /// A D64 in which every block differs from every other.
+    fn pattern() -> Vec<u8> {
+        (0..blocks::D64_SIZE as usize).map(|i| ((i / 256) as u8).wrapping_mul(31) ^ (i as u8) ^ ((i >> 16) as u8)).collect()
+    }
+
+    fn block_of(image: &[u8], t: u8, s: u8) -> [u8; 256] {
+        image[blocks::index(t, s).unwrap() * 256..][..256].try_into().unwrap()
+    }
+
+    #[test]
+    fn every_block_of_a_disk_reads_and_one_writes() {
+        let buses = both(|b| {
+            let (disk, s) = blocks::Blocks::open(b, 8).unwrap();
+            assert!(s.ok(), "{s:?}");
+            let image = pattern();
+            let mut buf = [0u8; 256];
+            for i in 0..blocks::BLOCKS {
+                let (t, s) = blocks::place(i).unwrap();
+                let st = disk.read(b, t, s, &mut buf).unwrap();
+                assert!(st.ok(), "{t}/{s}: {st:?}");
+                assert_eq!(buf, block_of(&image, t, s), "{t}/{s}");
+            }
+            let new = [0xa5u8; 256];
+            assert!(disk.write(b, 17, 20, &new).unwrap().ok());
+            assert!(disk.read(b, 17, 20, &mut buf).unwrap().ok());
+            assert_eq!(buf, new);
+            disk.close(b).unwrap();
+        });
+        for bus in buses {
+            let d = &bus.drives[0];
+            assert_eq!(d.block_reads.len(), blocks::BLOCKS + 1);
+            assert_eq!(d.block_writes, [(17, 20)]);
+            assert_eq!(block_of(d.image.as_ref().unwrap(), 17, 20), [0xa5; 256]);
+            assert_eq!(block_of(d.image.as_ref().unwrap(), 17, 19), block_of(&pattern(), 17, 19));
+        }
+    }
+
+    #[test]
+    fn a_block_that_cannot_be_read_and_a_covered_notch() {
+        let mut bus = bus();
+        bus.drive(8).bad.insert((18, 5), 23);
+        bus.drive(8).bad.insert((1, 0), 21);
+        let mut x = Xum1541::open(XumDevice::new(bus)).ok().unwrap();
+        let b: &mut dyn Bridge = &mut x;
+        assert_eq!(blocks::write_protected(b, 8), Ok(false));
+        let (disk, _) = blocks::Blocks::open(b, 8).unwrap();
+        let mut buf = [7u8; 256];
+        let s = disk.read(b, 18, 5, &mut buf).unwrap();
+        assert_eq!((s.code, s.track, s.sector), (23, 18, 5));
+        assert_eq!(s.text, b"23,READ ERROR,18,05");
+        assert_eq!(buf, [0; 256]);
+        // The channel still works for the next block.
+        assert!(disk.read(b, 18, 6, &mut buf).unwrap().ok());
+        assert_eq!(buf, block_of(&pattern(), 18, 6));
+        assert_eq!(disk.read(b, 36, 0, &mut buf).unwrap().code, 66);
+        assert_eq!(disk.read(b, 18, 19, &mut buf).unwrap().code, 66);
+        // Writing cures error 23, not 21 (no sync: the drive can't find the block).
+        assert!(disk.write(b, 18, 5, &[1; 256]).unwrap().ok());
+        assert!(disk.read(b, 18, 5, &mut buf).unwrap().ok());
+        assert_eq!(buf, [1; 256]);
+        assert_eq!(disk.write(b, 1, 0, &[1; 256]).unwrap().code, 21);
+        x.usb_mut().bus.drive(8).write_protect = true;
+        let b: &mut dyn Bridge = &mut x;
+        assert_eq!(blocks::write_protected(b, 8), Ok(true));
+        assert_eq!(disk.write(b, 2, 0, &[2; 256]).unwrap().code, 26);
+        disk.close(b).unwrap();
+        let bus = x.into_usb().bus;
+        assert_eq!(block_of(bus.drives[0].image.as_ref().unwrap(), 2, 0), block_of(&pattern(), 2, 0));
+    }
+
+    #[test]
+    fn no_disk_in_the_drive() {
+        let mut bus = bus();
+        bus.drive(8).image = None;
+        let mut x = Xum1541::open(XumDevice::new(bus)).ok().unwrap();
+        let (disk, _) = blocks::Blocks::open(&mut x, 8).unwrap();
+        let mut buf = [0u8; 256];
+        assert_eq!(disk.read(&mut x, 18, 0, &mut buf).unwrap().code, 21);
+    }
+
+    #[test]
+    fn block_commands_without_a_direct_access_channel() {
+        let mut x = Xum1541::open(XumDevice::new(bus())).ok().unwrap();
+        let disk = blocks::Blocks { device: 8 };
+        let mut buf = [0u8; 256];
+        assert_eq!(disk.read(&mut x, 18, 0, &mut buf).unwrap().code, 70);
     }
 
     /// Runs `f` with both adapters, each on a fresh bus; `f` gets the bridge

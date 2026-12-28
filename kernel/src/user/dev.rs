@@ -13,7 +13,7 @@ use alloc::collections::VecDeque;
 
 use spin::Mutex;
 
-use super::sys::{EINVAL, EIO, ENODEV, ENOENT, ENOTTY, ENXIO, ETIMEDOUT, R, get, put, ubuf, ubuf_mut};
+use super::sys::{EBUSY, EINVAL, EIO, ENODEV, ENOENT, ENOTTY, ENXIO, ETIMEDOUT, R, get, put, ubuf, ubuf_mut};
 use crate::gfx::{self, Frame, Options, Rect, Standard};
 use crate::input::{self, Event};
 
@@ -584,10 +584,16 @@ fn net_state() -> i64 {
 
 /// One request on `/dev/iec0`. `ENXIO`: no drive answered. `ENODEV`: the
 /// adapter is gone. `ETIMEDOUT`: the drive did not finish; the bus was reset.
+/// `EBUSY`: the drive's disk is open as `/real/drive<n>.d64` (`fs/realfs.rs`);
+/// a reset of the bus is refused while any is.
 fn iec(req: u64, arg: u64) -> R {
-    use crate::usb::iec::{MAX_IO, with};
+    use crate::usb::iec::{MAX_IO, any_claimed, claimed, with};
     use iecbridge::{Bridge, Error, Kind};
     let (device, secondary) = (arg as u8 & 0x1f, (arg >> 8) as u8 & 0x0f);
+    let addresses = matches!(req, VB_IOC_IEC_LISTEN | VB_IOC_IEC_TALK | VB_IOC_IEC_OPEN | VB_IOC_IEC_CLOSE);
+    if (addresses && claimed(device)) || (req == VB_IOC_IEC_RESET && any_claimed()) {
+        return Err(EBUSY);
+    }
     let mut data = alloc::vec::Vec::new();
     // User memory is read before and written after the call: the adapter is
     // not held while a fault is handled.

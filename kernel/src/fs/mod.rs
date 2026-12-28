@@ -12,6 +12,7 @@ pub mod etcfs;
 pub mod fat;
 pub mod memfs;
 pub mod ramfs;
+pub mod realfs;
 
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};

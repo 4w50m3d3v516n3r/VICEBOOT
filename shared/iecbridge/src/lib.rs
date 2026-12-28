@@ -24,6 +24,7 @@
 
 extern crate alloc;
 
+pub mod blocks;
 pub mod sim;
 pub mod xu1541;
 pub mod xum1541;

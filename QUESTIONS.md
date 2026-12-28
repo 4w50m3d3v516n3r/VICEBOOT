@@ -96,7 +96,7 @@ PROGRESS says so line by line.
 - Do you have an XU1541? The SPEC says ZoomFloppy/xum1541 only. Without one, its driver is
   tested against a simulated adapter and nothing else (ADR 0031 addendum 1).
 
-## Q10 (not blocking): fast loaders from real disks, which way? (docs/protocols/iec-bridge-advanced.md)
+## Q10 (ANSWERED 2026-12-28: neither as written; a middle layer, the real disk behind VICE's emulated drive, sector by sector: Phase 11.1f, ADR 0084): fast loaders from real disks, which way? (docs/protocols/iec-bridge-advanced.md)
 
 The bridge works at KERNAL level, so games and demos with their own fast loader don't load from a
 real drive. The design document compares two ways:

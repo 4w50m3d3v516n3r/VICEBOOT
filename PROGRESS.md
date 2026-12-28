@@ -519,6 +519,29 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
   loaders. Recommended instead: A, read the disk into a D64/G64 with the fast transfers the stock ZoomFloppy firmware
   already has (OpenCBM `xum1541_types.h`, read 2026-12-28), then let VICE's emulated 1541 run every loader. Owner's
   choice: QUESTIONS.md Q10.
+- [ ] **11.1f the real disk behind VICE's emulated drive** (owner, 2026-12-28: "a middle layer ... reads the raw
+  data from the connected USB floppy, and sends the right serial commands to the drive ... fast-loaders handled by
+  VICE"; ADR 0084). VICE's own 1541 (true drive emulation) runs everything; only its disk is real: sectors read with
+  `U1`, written with `B-P` + `U2` on a `#` channel (checked in `1541-rom-src/block.s`). Rename, scratch, SAVE are
+  sector writes of the emulated DOS, nothing of their own. Steps:
+  - [x] a (2026-12-28): `iecbridge::blocks`: geometry, the drive's message, blocks read and written, `M-R`, the
+    write-protect sense, a D64 directory reader. The simulated drive got a D64 behind `#`, `U1`, `U2`, `B-P` and
+    `M-R $1C00`, with read errors and write protection. Host tests with both adapters: every block of a disk, a
+    write, an error 23 and the next block, illegal blocks, no disk, no channel, a covered notch (39 tests).
+  - [x] b (2026-12-28): the kernel's `/real` file system (`fs/realfs.rs`): `drive8.d64` ... for each drive that
+    answers; blocks read once per open, only changed blocks written, unreadable blocks never written, a protected
+    disk not opened for writing; `/dev/iec0` says EBUSY for a drive whose disk is open, and for a bus reset.
+    `ktest-vicereal` (bios, uefi): the C64 program `c64media::real_prg` with VICE's true drive emulation on
+    `/real/drive8.d64` of a simulated ZoomFloppy: LOAD, drive code reading 18/0 through the job queue, rename,
+    scratch, a SEQ file; the simulated disk afterwards has `DATA`, `NEW`, `NOTE` with the right bytes, and only
+    18/0, 18/1 and NOTE's block were written. A write-protected disk: the rename gives 26 (exit 53), nothing
+    written. Every block read once per open; one user per drive. VICE read all 683 blocks at attach (+5 for its
+    probe): step c.
+  - [ ] c: VICE loads a track of such a disk only when its head first steps onto it (patch: `drive_set_half_track`,
+    `fsimage-dxx.c`); the whole emulator waits meanwhile, so no program sees the delay.
+  - [ ] d: kernel test: VICE with true drive emulation on `/real/drive8.d64` of a simulated ZoomFloppy: LOAD, a fast
+    loader (ours), SAVE, rename, scratch; the simulated disk checked afterwards; sectors read counted.
+  - [ ] e: docs (iec-bridge.md, READMEs en+de, the design document), and the owner's measurement on hardware.
 
 11.0, 11.2, 11.3 and Phase 12: not started.
 

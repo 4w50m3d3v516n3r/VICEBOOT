@@ -132,6 +132,8 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.file("vice-test/media/iec.prg", &crate::c64media::iec_prg(false)).map_err(wr)?;
         w.file("vice-test/media/iec-wait.prg", &crate::c64media::iec_prg(true)).map_err(wr)?;
         w.file("vice-test/media/iec-none.prg", &crate::c64media::iec_none_prg()).map_err(wr)?;
+        w.file("vice-test/media/real.d64", &crate::c64media::real_d64()).map_err(wr)?;
+        w.file("vice-test/media/real.prg", &crate::c64media::real_prg()).map_err(wr)?;
         // The testprogs accuracy check (ktest-testprogs): the programs and, per
         // test, the Linux exit code and the arguments (tab-separated).
         let progs = crate::testprogs::fetch()?;

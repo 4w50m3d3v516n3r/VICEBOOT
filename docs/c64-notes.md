@@ -1290,6 +1290,29 @@ OpenCBM functions (ours: `vice-port/vbui/opencbm_vb.c` → `/dev/iec0`). Found w
   committing. My mistake on the way: when the test didn't compile, I read the *previous* run's log three times and
   drew conclusions from it. Check the run's summary line or the log's time first.
 
+## A real disk behind VICE's emulated drive (Phase 11.1f, ADR 0084)
+
+`/real/drive8.d64` is the floppy of a real drive as a D64 file, block by block; VICE's emulated 1541 works on it.
+Found while making `ktest-vicereal` pass:
+- **Single blocks with the 1541's own commands**, on a channel opened with `#`: `U1:2,0,t,s` reads a block and sets
+  the buffer pointer to 0 with the last byte at 255, so the channel gives all 256 bytes, the last with EOI (`ublkrd`
+  in `block.s`). `B-R` is different: it takes byte 0 of the block as the number of bytes. To write: `B-P:2,0`, the
+  256 bytes on the channel, `U2:2,0,t,s` (`ublkwt`: the buffer as it is). *Read* in the ROM; *tested* against the
+  simulated drive only.
+- **After a read error, `U1` leaves through `cmderr` before it sets the pointer**: what the channel then gives, and
+  where its EOI comes, is undefined. Don't read the data after an error. *Read* in `block.s`.
+- **The write-protect notch is bit 4 of `$1C00`** (VIA 2 port B), 1 for a writable disk: `lcc.wrt.s` tests it before
+  each write and gives error 26 (job code 8). `M-R` of `$1C00` reads it from the C64 side. *Read* in the ROM.
+- **VICE opens a disk image read-write first and read-only when that fails** (`fsimage_open`), and then treats the
+  disk as write-protected: its emulated drive answers `26,WRITE PROTECT ON`. *Tested* (`a_write_protected_real_disk`).
+- **VICE converts the whole image into its track format when it attaches a D64** (`fsimage_read_dxx_image`: all 683
+  blocks), after a probe that opened the file and read 5 blocks. *Measured*: 688 block reads before the program ran.
+- **VICE writes a track back each time the emulated head leaves it** (`drive_move_head` → `drive_gcr_data_writeback`,
+  only if the drive wrote to it), and every dirty track when it detaches the disk, also at its exit
+  (`machine_shutdown` → `file_system_detach_disk_shutdown`). It writes all blocks of the track: compare to see which
+  changed. A rename, a scratch and a SEQ file of one block wrote blocks 18/0, 18/1 and 17/2, six writes in all, while
+  the DOS went between tracks 18 and 17. *Measured*.
+
 ## Testing on the C64
 
 - **A program can reach past its stack's top** and `tests_small!` didn't notice: with `stack_top = 0xCE00`, a test program

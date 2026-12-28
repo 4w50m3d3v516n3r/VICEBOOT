@@ -1,0 +1,349 @@
+//! Single blocks of a real disk, with the drive's own commands (Phase 11.1f, ADR 0084).
+//!
+//! This is what lets VICE's emulated 1541 work on a real floppy: the emulated drive runs
+//! the DOS and every fast loader; only its disk comes from here, block by block.
+//!
+//! A 1541 reads and writes single blocks through a **direct-access channel**, a channel
+//! opened with the name `#` (`OPEN 2,8,2,"#"` in BASIC). It gets one of the drive's
+//! buffers, and two "user" commands on the command channel move blocks between the
+//! buffer and the disk (`1541-rom-src/block.s`):
+//!
+//! - `U1:2,0,t,s` (`ublkrd`) reads block `t`/`s` into the buffer of channel 2 and sets the
+//!   buffer's pointer to 0 with the last byte at 255: reading the channel then gives all
+//!   256 bytes, the last with EOI. (`B-R`, the older command, takes byte 0 as a length.)
+//! - `B-P:2,0` (`blkptr`) sets the pointer to 0; the 256 bytes written to the channel
+//!   fill the buffer; `U2:2,0,t,s` (`ublkwt`) writes it to the disk as it is.
+//!
+//! After each command the drive's message on channel 15 says whether it worked:
+//! `00, OK,00,00`, or for instance `21,READ ERROR,18,03`.
+
+use crate::{Bridge, Error};
+use alloc::vec::Vec;
+
+/// Tracks of a 1541 disk, as a D64 file holds them.
+pub const TRACKS: u8 = 35;
+/// Blocks on a disk.
+pub const BLOCKS: usize = 683;
+/// Bytes of a D64 file without its error bytes: 683 × 256.
+pub const D64_SIZE: u64 = BLOCKS as u64 * 256;
+/// The channel (secondary address) used for the blocks.
+pub const CHANNEL: u8 = 2;
+
+/// Blocks on a track: the outer tracks are longer and hold more.
+pub const fn sectors(track: u8) -> u8 {
+    match track {
+        1..=17 => 21,
+        18..=24 => 19,
+        25..=30 => 18,
+        _ => 17,
+    }
+}
+
+/// The number of a block in the D64 file (0 to 682), if `track`/`sector` is on the disk.
+pub fn index(track: u8, sector: u8) -> Option<usize> {
+    if !(1..=TRACKS).contains(&track) || sector >= sectors(track) {
+        return None;
+    }
+    Some((1..track).map(|t| sectors(t) as usize).sum::<usize>() + sector as usize)
+}
+
+/// Track and sector of block number `index` of the D64 file.
+pub fn place(index: usize) -> Option<(u8, u8)> {
+    let mut left = index;
+    for t in 1..=TRACKS {
+        let n = sectors(t) as usize;
+        if left < n {
+            return Some((t, left as u8));
+        }
+        left -= n;
+    }
+    None
+}
+
+/// The drive's message: its number and where it happened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    /// 0 is OK, 1 "files scratched"; 20 to 29 are read and write errors, 26 is
+    /// "write protect on", 66 "illegal track or sector", 70 "no channel", 74 "drive not ready".
+    pub code: u8,
+    pub track: u8,
+    pub sector: u8,
+    /// The whole message as the drive sent it, without the RETURN.
+    pub text: Vec<u8>,
+}
+
+impl Status {
+    pub fn ok(&self) -> bool {
+        self.code < 20
+    }
+
+    /// Reads `NN,TEXT,TT,SS`; numbers that are missing count as 0.
+    pub fn parse(text: &[u8]) -> Option<Status> {
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        let mut parts = text.split(|&c| c == b',');
+        let num = |p: Option<&[u8]>| -> Option<u8> {
+            let p = p?;
+            let p: &[u8] = p.trim_ascii();
+            if p.is_empty() || p.len() > 3 || !p.iter().all(u8::is_ascii_digit) {
+                return None;
+            }
+            p.iter().try_fold(0u8, |n, d| n.checked_mul(10)?.checked_add(d - b'0'))
+        };
+        let code = num(parts.next())?;
+        parts.next();
+        let track = num(parts.next()).unwrap_or(0);
+        let sector = num(parts.next()).unwrap_or(0);
+        Some(Status { code, track, sector, text: text.to_vec() })
+    }
+}
+
+/// Sends a command to channel 15. The drive carries it out when the bus is let go.
+pub fn command(b: &mut dyn Bridge, device: u8, text: &[u8]) -> Result<(), Error> {
+    b.listen(device, 15)?;
+    let n = b.write(text);
+    b.unlisten()?;
+    if n? != text.len() {
+        return Err(Error::Protocol);
+    }
+    Ok(())
+}
+
+/// Reads the drive's message from channel 15, up to its RETURN (a message read only in
+/// part would give its rest to the next reader).
+pub fn status(b: &mut dyn Bridge, device: u8) -> Result<Status, Error> {
+    b.talk(device, 15)?;
+    let mut text = Vec::new();
+    let r = loop {
+        let mut buf = [0u8; 48];
+        let n = match b.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) => break Err(e),
+        };
+        text.extend_from_slice(&buf[..n]);
+        if n == 0 || text.last() == Some(&b'\r') || text.len() > 120 {
+            break Ok(());
+        }
+    };
+    b.untalk()?;
+    r?;
+    Status::parse(&text).ok_or(Error::Protocol)
+}
+
+/// Reads `n` bytes (1 to 255) of the drive's memory with `M-R`. They come on channel 15, where the
+/// drive's message would.
+pub fn read_memory(b: &mut dyn Bridge, device: u8, address: u16, n: u8) -> Result<Vec<u8>, Error> {
+    let [lo, hi] = address.to_le_bytes();
+    command(b, device, &[b'M', b'-', b'R', lo, hi, n])?;
+    b.talk(device, 15)?;
+    let mut buf = alloc::vec![0u8; n as usize];
+    let got = b.read(&mut buf);
+    b.untalk()?;
+    if got? != n as usize {
+        return Err(Error::Protocol);
+    }
+    Ok(buf)
+}
+
+/// Is the disk write-protected (its notch covered)? Bit 4 of `$1C00`, port B of the drive's
+/// second VIA, is 0 then: the drive's own test before it writes (`lcc.wrt.s`).
+pub fn write_protected(b: &mut dyn Bridge, device: u8) -> Result<bool, Error> {
+    Ok(read_memory(b, device, 0x1c00, 1)?[0] & 0x10 == 0)
+}
+
+/// `U1:2,0,18,3` and the like.
+fn block_command(name: &[u8], track: u8, sector: u8) -> Vec<u8> {
+    let mut c = name.to_vec();
+    for (i, n) in [CHANNEL, 0, track, sector].into_iter().enumerate() {
+        c.push(if i == 0 { b':' } else { b',' });
+        if n >= 10 {
+            c.push(b'0' + n / 10);
+        }
+        c.push(b'0' + n % 10);
+    }
+    c
+}
+
+/// A direct-access channel to one drive. Open it once, then read and write blocks.
+pub struct Blocks {
+    pub device: u8,
+}
+
+impl Blocks {
+    /// Opens channel [`CHANNEL`] with the name `#`. The drive answers with its message:
+    /// `70, NO CHANNEL` when its buffers are taken.
+    pub fn open(b: &mut dyn Bridge, device: u8) -> Result<(Blocks, Status), Error> {
+        b.open(device, CHANNEL)?;
+        let n = b.write(b"#");
+        b.unlisten()?;
+        if n? != 1 {
+            return Err(Error::Protocol);
+        }
+        let s = status(b, device)?;
+        Ok((Blocks { device }, s))
+    }
+
+    /// Reads a block. When the drive reports an error, `buf` is all zeros: the drive left
+    /// `U1` through its error routine (`cmderr`) before it set the buffer's pointer, so what
+    /// the channel would give, and where its EOI comes, is undefined.
+    pub fn read(&self, b: &mut dyn Bridge, track: u8, sector: u8, buf: &mut [u8; 256]) -> Result<Status, Error> {
+        command(b, self.device, &block_command(b"U1", track, sector))?;
+        let s = status(b, self.device)?;
+        if !s.ok() {
+            buf.fill(0);
+            return Ok(s);
+        }
+        b.talk(self.device, CHANNEL)?;
+        let n = b.read(buf);
+        b.untalk()?;
+        if n? != 256 {
+            return Err(Error::Protocol);
+        }
+        Ok(s)
+    }
+
+    /// Writes a block.
+    pub fn write(&self, b: &mut dyn Bridge, track: u8, sector: u8, data: &[u8; 256]) -> Result<Status, Error> {
+        command(b, self.device, b"B-P:2,0")?;
+        b.listen(self.device, CHANNEL)?;
+        let n = b.write(data);
+        b.unlisten()?;
+        if n? != 256 {
+            return Err(Error::Protocol);
+        }
+        command(b, self.device, &block_command(b"U2", track, sector))?;
+        status(b, self.device)
+    }
+
+    pub fn close(self, b: &mut dyn Bridge) -> Result<(), Error> {
+        b.close(self.device, CHANNEL)?;
+        b.unlisten()
+    }
+}
+
+/// A file of a D64's directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Without the shifted spaces ($A0) that fill it to 16.
+    pub name: Vec<u8>,
+    /// The type byte: $81 SEQ, $82 PRG, $83 USR; bit 7 clear: not closed properly.
+    pub kind: u8,
+    /// Track and sector of its first block.
+    pub start: (u8, u8),
+    /// Blocks it says it has.
+    pub blocks: u16,
+}
+
+/// Block `t`/`s` of a D64 image.
+pub fn block_in(image: &[u8], track: u8, sector: u8) -> Option<&[u8]> {
+    image.get(index(track, sector)? * 256..)?.get(..256)
+}
+
+/// The files of a D64 (the directory chain from 18/1), without the scratched ones.
+pub fn directory(image: &[u8]) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let (mut t, mut s) = (18, 1);
+    for _ in 0..BLOCKS {
+        let Some(b) = block_in(image, t, s) else { break };
+        for e in b.chunks(32) {
+            if e[2] == 0 {
+                continue;
+            }
+            let name = &e[5..21];
+            let len = name.iter().rposition(|&c| c != 0xa0).map_or(0, |i| i + 1);
+            out.push(Entry { name: name[..len].to_vec(), kind: e[2], start: (e[3], e[4]), blocks: u16::from_le_bytes([e[30], e[31]]) });
+        }
+        if b[0] == 0 {
+            break;
+        }
+        (t, s) = (b[0], b[1]);
+    }
+    out
+}
+
+/// The bytes of a file: its chain of blocks, 254 bytes each, the last as long as its link says.
+pub fn file(image: &[u8], name: &[u8]) -> Option<Vec<u8>> {
+    let e = directory(image).into_iter().find(|e| e.name == name)?;
+    let mut out = Vec::new();
+    let (mut t, mut s) = e.start;
+    for _ in 0..BLOCKS {
+        let b = block_in(image, t, s)?;
+        if b[0] == 0 {
+            out.extend_from_slice(b.get(2..=b[1] as usize)?);
+            return Some(out);
+        }
+        out.extend_from_slice(&b[2..]);
+        (t, s) = (b[0], b[1]);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_blocks_of_a_disk_in_order() {
+        assert_eq!(index(1, 0), Some(0));
+        assert_eq!(index(18, 0), Some(357));
+        assert_eq!(index(35, 16), Some(682));
+        assert_eq!(index(35, 17), None);
+        assert_eq!(index(0, 0), None);
+        assert_eq!(index(36, 0), None);
+        assert_eq!(index(18, 19), None);
+        for i in 0..BLOCKS {
+            let (t, s) = place(i).unwrap();
+            assert_eq!(index(t, s), Some(i));
+        }
+        assert_eq!(place(BLOCKS), None);
+        assert_eq!(D64_SIZE, 174_848);
+    }
+
+    #[test]
+    fn the_commands_as_the_drive_reads_them() {
+        assert_eq!(block_command(b"U1", 18, 3), b"U1:2,0,18,3");
+        assert_eq!(block_command(b"U2", 1, 20), b"U2:2,0,1,20");
+    }
+
+    /// A disk with the directory in 18/1 and 18/4, and a file over two blocks.
+    #[test]
+    fn a_directory_and_a_file() {
+        let mut img = alloc::vec![0u8; D64_SIZE as usize];
+        let at = |t, s| index(t, s).unwrap() * 256;
+        let mut entry = |t: u8, s: u8, slot: usize, name: &[u8], kind: u8, start: (u8, u8), blocks: u16| {
+            let e = at(t, s) + slot * 32;
+            img[e + 2] = kind;
+            img[e + 3..e + 5].copy_from_slice(&[start.0, start.1]);
+            img[e + 5..e + 21].fill(0xa0);
+            img[e + 5..e + 5 + name.len()].copy_from_slice(name);
+            img[e + 30..e + 32].copy_from_slice(&blocks.to_le_bytes());
+        };
+        entry(18, 1, 0, b"FIRST", 0x82, (17, 0), 2);
+        entry(18, 1, 1, b"GONE", 0x00, (17, 5), 1);
+        entry(18, 4, 0, b"LAST", 0x81, (19, 0), 1);
+        img[at(18, 1)..][..2].copy_from_slice(&[18, 4]);
+        img[at(18, 4)..][..2].copy_from_slice(&[0, 0xff]);
+        img[at(17, 0)..][..2].copy_from_slice(&[17, 10]);
+        img[at(17, 0) + 2..][..254].fill(1);
+        img[at(17, 10)..][..5].copy_from_slice(&[0, 4, 2, 3, 4]);
+        img[at(19, 0)..][..3].copy_from_slice(&[0, 2, 9]);
+        let d = directory(&img);
+        assert_eq!(d.iter().map(|e| e.name.as_slice()).collect::<Vec<_>>(), [&b"FIRST"[..], b"LAST"]);
+        assert_eq!((d[0].kind, d[0].start, d[0].blocks), (0x82, (17, 0), 2));
+        let f = file(&img, b"FIRST").unwrap();
+        assert_eq!(f.len(), 254 + 3);
+        assert_eq!(&f[254..], &[2, 3, 4]);
+        assert_eq!(file(&img, b"LAST").unwrap(), [9]);
+        assert_eq!(file(&img, b"GONE"), None);
+    }
+
+    #[test]
+    fn messages() {
+        let s = Status::parse(b"21,READ ERROR,18,03\r").unwrap();
+        assert_eq!((s.code, s.track, s.sector, s.ok()), (21, 18, 3, false));
+        assert!(Status::parse(b"00, OK,00,00\r").unwrap().ok());
+        assert_eq!(Status::parse(b"73,CBM DOS V2.6 1541,00,00\r").unwrap().code, 73);
+        assert_eq!(Status::parse(b"01, FILES SCRATCHED,02,00").unwrap().track, 2);
+        assert_eq!(Status::parse(b""), None);
+        assert_eq!(Status::parse(b"XX,WHAT"), None);
+    }
+}
