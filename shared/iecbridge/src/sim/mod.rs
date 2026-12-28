@@ -569,6 +569,9 @@ mod tests {
             let mut buf = alloc::vec![0u8; step];
             let n = b.read(&mut buf)?;
             out.extend_from_slice(&buf[..n]);
+            if out.is_empty() {
+                break Err(Error::NoDevice); // nothing at all: the KERNAL's "?FILE NOT FOUND" (ST $42)
+            }
             if b.eoi()? {
                 break Ok(out);
             }
@@ -696,6 +699,37 @@ mod tests {
         disk.close(b).unwrap();
         let bus = x.into_usb().bus;
         assert_eq!(block_of(bus.drives[0].image.as_ref().unwrap(), 2, 0), block_of(&pattern(), 2, 0));
+    }
+
+    /// The real XU1541 (owner, 2026-12-28): after `U1` the 1541 takes longer than the firmware's
+    /// 1 s wait for a talker, the read came back empty, and every block failed. Reads must wait on.
+    #[test]
+    fn a_drive_that_is_slow_to_talk() {
+        let mut slow = XuDevice::new(bus());
+        slow.late_talker = 3;
+        slow.busy_polls = 3;
+        let mut x = Xu1541::open(slow).ok().unwrap();
+        let (disk, s) = blocks::Blocks::open(&mut x, 8).unwrap();
+        assert!(s.ok(), "{s:?}");
+        let image = pattern();
+        let mut buf = [0u8; 256];
+        for (t, s) in [(18, 0), (1, 0), (35, 16)] {
+            assert!(disk.read(&mut x, t, s, &mut buf).unwrap().ok());
+            let i = blocks::index(t, s).unwrap();
+            assert_eq!(buf[..], image[i * 256..i * 256 + 256], "block {t}/{s}");
+        }
+        assert_eq!(load(&mut x, 8, b"TEST", 254).unwrap().len(), 1002);
+    }
+
+    #[test]
+    fn a_talker_that_never_comes() {
+        let mut never = XuDevice::new(bus());
+        never.late_talker = u8::MAX;
+        let mut x = Xu1541::open(never).ok().unwrap();
+        x.drive_ms = 5 * crate::xu1541::TALKER_MS;
+        x.talk(8, 15).unwrap();
+        let mut buf = [0u8; 40];
+        assert_eq!(x.read(&mut buf), Err(Error::Timeout));
     }
 
     #[test]

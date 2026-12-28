@@ -50,6 +50,9 @@ pub const CONTROL_MS: u32 = 1000;
 /// Time until a result must be there. The firmware itself gives up on a drive
 /// after 20 s (`XU1541_W4L_TIMEOUT`).
 pub const DRIVE_MS: u32 = 25_000;
+/// How long the firmware waits for a talker before it ends a read with no
+/// bytes (`xu1541_handle`: 50000 times 20 µs).
+pub const TALKER_MS: u32 = 1000;
 /// Pause between two questions for the result. OpenCBM waits 25 ms; the
 /// adapter is done with one byte far sooner, and VICE asks byte by byte.
 pub const POLL_MS: u32 = 2;
@@ -162,6 +165,7 @@ impl<U: Usb> Bridge for Xu1541<U> {
     }
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
         let mut done = 0;
+        let mut waited = 0;
         while done < buf.len() {
             let want = (buf.len() - done).min(MAX_TRANSFER);
             self.usb.control_in(REQUEST_READ, want as u16, 0, &mut [], CONTROL_MS)?;
@@ -169,7 +173,20 @@ impl<U: Usb> Bridge for Xu1541<U> {
             let n = self.usb.control_in(READ, want as u16, 0, &mut buf[done..done + want], CONTROL_MS)?;
             done += n;
             if n < want {
-                break;
+                // Fewer bytes: the talker's last one came with EOI, or the
+                // firmware stopped waiting for the talker after 1 s. A 1541
+                // after `U1` (motor, seek, the block) or between two blocks of
+                // a file can take longer; a C64 would wait on. So does this,
+                // up to the drive's time limit.
+                if self.eoi()? {
+                    break;
+                }
+                if n == 0 {
+                    waited += TALKER_MS;
+                    if waited >= self.drive_ms {
+                        return Err(Error::Timeout);
+                    }
+                }
             }
         }
         Ok(done)
@@ -237,6 +254,7 @@ mod tests {
             ControlOut(WRITE, 3, 0, b"I0\r"), ControlIn(GET_RESULT, 0, 0, &[4, 0]), ControlIn(GET_RESULT, 0, 0, &[6, 3]),
             ControlIn(REQUEST_READ, 5, 0, &[]), ControlIn(GET_RESULT, 0, 0, &[1, 0]), ControlIn(GET_RESULT, 0, 0, &[2, 0]),
             ControlIn(READ, 5, 0, b"00,"),
+            ControlIn(GET_EOI, 0, 0, &[1]),
             ControlIn(GET_EOI, 0, 0, &[1]),
             ControlOut(WRITE, 1, 0, b"A"), ControlIn(GET_RESULT, 0, 0, &[6, 0]),
         ]);

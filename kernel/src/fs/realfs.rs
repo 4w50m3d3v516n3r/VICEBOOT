@@ -37,6 +37,9 @@ use super::{DirEntry, Error, File, FileSystem, Kind, Metadata, OpenMode, Result}
 use crate::kprintln;
 use crate::usb::iec;
 
+/// Tries for a block that fails on the way.
+const TRIES: u32 = 3;
+
 /// Drive numbers looked at.
 const DRIVES: core::ops::RangeInclusive<u8> = 8..=11;
 
@@ -166,7 +169,18 @@ impl D64 {
             let disk = self.blocks.as_ref().ok_or(Error::Io)?;
             let mut buf = Box::new([0u8; 256]);
             let t0 = crate::time::now_ns();
-            let r = iec::with(|b| disk.read(b, t, s, &mut buf));
+            // A failure on the way (USB, the bus), not one the drive reports, is tried again:
+            // VICE has no way to ask once more, and a block it doesn't get is garbage to it.
+            let mut r = None;
+            for attempt in 1..=TRIES {
+                r = iec::with(|b| disk.read(b, t, s, &mut buf));
+                match &r {
+                    Some(Err(e)) if *e != iecbridge::Error::Gone => {
+                        kprintln!("real: drive {}: block {t}/{s}: {e:?} (try {attempt} of {TRIES})", self.device);
+                    }
+                    _ => break,
+                }
+            }
             let took = crate::time::now_ns() - t0;
             self.read_ns += took;
             self.slowest_read_ns = self.slowest_read_ns.max(took);

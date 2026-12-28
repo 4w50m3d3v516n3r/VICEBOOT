@@ -1325,7 +1325,17 @@ Found while making `ktest-vicereal` pass:
   all inside `cli()` while it reads a byte); `RESET` runs inside the setup handler (up to 2 s); and after TALK
   `cbm_raw_write` waits for the drive to take CLK **without a time limit**: a TALK nobody answers hangs the adapter
   until it is unplugged. The driver now resets a halted endpoint before moving its dequeue pointer and logs each
-  step; `iec:` lines log the first 40 failed requests. Cause still open.
+  step; `iec:` lines log the first 40 failed requests.
+- **Second try (2026-12-29): the abort works, and the XU1541's read waits only 1 s for a talker.** The log showed
+  `GET_RESULT` failing with completion code 4 (USB transaction error) after 0 ms, dozens of times: the adapter is
+  deaf inside `cli()` while it reads a byte, the driver resets EP0 and asks again, as intended. One block read
+  came through in 621 ms; the others ended in `Protocol`. The firmware's read waits at most 1 s (50000 × 20 µs)
+  for the drive to release CLK, then ends with **no bytes and no EOI** ("typically times out during directory
+  read"). After `U1` a 1541 starts its motor, seeks and finds the block: often more than a second. Such an empty
+  read is not an answer; ask again, as a C64 would wait on (`Xu1541::read`, up to `drive_ms`). A drive with
+  nothing to send (a missing file) lets go of the bus instead: the firmware sees EOI and no byte (ST $42 on a
+  C64), so the two cases can be told apart. *Measured on the owner's XU1541; the waiting is in the host tests
+  (`a_drive_that_is_slow_to_talk`), not yet on hardware.*
 - **picolibc's stdio refills 1 KB behind each block VICE reads**: an `fread` of 256 bytes after `fseek` became a read
   of 255 bytes and one of 1024. `setvbuf(fd, NULL, _IOFBF, 256)` changed nothing. The kernel answers such a read
   with only the blocks it has (a short read) instead of fetching four more. *Measured*: 68 blocks became 60.

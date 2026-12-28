@@ -20,6 +20,12 @@ pub struct XuDevice {
     /// other one fails, as the real one is deaf while it moves a byte.
     pub busy_polls: u8,
     busy_left: u8,
+    /// How many reads after each TALK find no talker yet: the firmware waits
+    /// 1 s for the drive to release CLK and then ends the read with no bytes
+    /// and no EOI (`xu1541_handle`, "typically times out during directory
+    /// read"). A 1541 that has to seek after `U1` takes longer than that.
+    pub late_talker: u8,
+    late_left: u8,
     /// Waiting for a drive that never moves; only `RESET` ends that.
     hung: bool,
     state: u8,
@@ -30,7 +36,7 @@ pub struct XuDevice {
 
 impl XuDevice {
     pub fn new(bus: Bus) -> Self {
-        XuDevice { bus, version: (1, 0x18), capabilities: 0x00f7, gone: false, busy_polls: 0, busy_left: 0, hung: false, state: IO_IDLE, result: 0, buffer: Vec::new(), eoi: false }
+        XuDevice { bus, version: (1, 0x18), capabilities: 0x00f7, gone: false, busy_polls: 0, busy_left: 0, late_talker: 0, late_left: 0, hung: false, state: IO_IDLE, result: 0, buffer: Vec::new(), eoi: false }
     }
 
     fn done(&mut self, state: u8, result: u8) {
@@ -82,7 +88,10 @@ impl Usb for XuDevice {
             }
             _ if self.hung => return Err(UsbError::Other),
             LISTEN => self.address(&[atn::LISTEN | device, atn::DATA | secondary]),
-            TALK => self.address(&[atn::TALK | device, atn::DATA | secondary]),
+            TALK => {
+                self.late_left = self.late_talker;
+                self.address(&[atn::TALK | device, atn::DATA | secondary])
+            }
             OPEN => self.address(&[atn::LISTEN | device, atn::OPEN | secondary]),
             CLOSE => self.address(&[atn::LISTEN | device, atn::CLOSE | secondary]),
             UNLISTEN => self.address(&[atn::UNLISTEN]),
@@ -91,13 +100,17 @@ impl Usb for XuDevice {
             CLEAR_EOI => self.eoi = false,
             REQUEST_READ => {
                 let want = (value as usize).min(MAX_TRANSFER);
-                if self.eoi {
+                if self.eoi || self.late_left > 0 {
+                    self.late_left = self.late_left.saturating_sub(1);
                     self.buffer.clear();
                     self.done(IO_READ_DONE, 0);
                 } else {
                     match self.bus.read(want) {
                         Ok((bytes, eoi)) => {
-                            self.eoi = eoi;
+                            // A drive with nothing to send (a missing file) lets go of the
+                            // bus: the firmware sees CLK free, takes the wait for the next
+                            // edge as EOI, then gets no byte. The C64 gets ST $42 there.
+                            self.eoi = eoi || bytes.is_empty();
                             self.buffer = bytes;
                             self.done(IO_READ_DONE, 0);
                         }

@@ -557,6 +557,13 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
     resets a halted endpoint first and logs its steps (`usb: slot N endpoint 1: taking off a timed-out transfer:
     ...`), `iec: control request ...` lines name the first 40 failures. Not testable in QEMU (no device there
     times out); waiting for the owner's next log.
+  - Second try (owner, 2026-12-29, a 1541 alone on the bus; an empty disk and one with Boulder Dash): the
+    abort works (no "could not be stopped"), `drive8.d64` attached in a few seconds, but `LOAD"$"` took long and
+    listed garbage: one block read in 621 ms, the others `Protocol`. Cause: the XU1541's read gives up after 1 s
+    without a talker and returns nothing (firmware source); a 1541 after `U1` can take longer. Fixed: an empty
+    read without EOI is asked again up to the drive's time limit (`Xu1541::read`); `/real` tries a block that
+    fails on the way up to 3 times. Host tests `a_drive_that_is_slow_to_talk`, `a_talker_that_never_comes`
+    (both fail with the old read). Waiting for the third try.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
     loader from a real floppy, a SAVE onto a scratch disk. The kernel logs it when the disk is closed:
     `real: drive 8: disk closed; N blocks read in T ms (E ms each, slowest S ms), M written in ...`.
