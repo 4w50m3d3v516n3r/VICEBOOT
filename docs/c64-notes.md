@@ -1318,6 +1318,14 @@ Found while making `ktest-vicereal` pass:
 - **The emulated 1541's head leaves track 18 at power-on** (a step to 18.5, `via2d.c`: "can in fact be observed at
   real 1541-II drives as well"), and VICE converted track 19 too before the program's first access. With
   `/real` that is 19 more blocks from the floppy. *Measured* (the order of the blocks read).
+- **The XU1541 on real hardware (owner, 2026-12-28, firmware 1.18):** found and its `INFO` read at boot, then every
+  control request timed out from the first bus job on, and our xHCI driver could not take the timed-out transfers
+  off EP0 ("could not be stopped"), so the endpoint stayed stuck. From its firmware (OpenCBM `xu1541/firmware`):
+  the IEC work runs in the main loop, where `usbPoll` isn't called, so USB is NAKed meanwhile (and not answered at
+  all inside `cli()` while it reads a byte); `RESET` runs inside the setup handler (up to 2 s); and after TALK
+  `cbm_raw_write` waits for the drive to take CLK **without a time limit**: a TALK nobody answers hangs the adapter
+  until it is unplugged. The driver now resets a halted endpoint before moving its dequeue pointer and logs each
+  step; `iec:` lines log the first 40 failed requests. Cause still open.
 - **picolibc's stdio refills 1 KB behind each block VICE reads**: an `fread` of 256 bytes after `fseek` became a read
   of 255 bytes and one of 1024. `setvbuf(fd, NULL, _IOFBF, 256)` changed nothing. The kernel answers such a read
   with only the blocks it has (a short read) instead of fetching four more. *Measured*: 68 blocks became 60.

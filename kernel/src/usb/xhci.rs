@@ -49,6 +49,8 @@ const EV_PORT: u32 = 34;
 pub const CC_SUCCESS: u8 = 1;
 pub const CC_STALL: u8 = 6;
 pub const CC_SHORT_PACKET: u8 = 13;
+/// Endpoint state "halted" in the endpoint context.
+const EP_HALTED: u32 = 2;
 
 const TRB_IOC: u32 = 1 << 5;
 const TRB_IDT: u32 = 1 << 6;
@@ -391,19 +393,67 @@ impl Controller {
 
     // ------------------------------------------------------------ transfers
 
+    /// The state of an endpoint in the controller's output context (xHCI
+    /// 6.2.3): 0 disabled, 1 running, 2 halted, 3 stopped, 4 error.
+    fn ep_state(&self, slot_id: u8, dci: u8) -> Option<u32> {
+        let slots = self.slots.lock();
+        let s = slots.get(&slot_id)?;
+        Some(s.out_ctx.read_u32(self.ctx_off(dci as usize)) & 7)
+    }
+
     /// After a timeout: the TD is still queued and the controller may still
     /// write into its buffer. Stop the endpoint, then move its dequeue pointer
     /// past everything queued (xHCI 4.6.9, 4.6.10). True if the endpoint no
     /// longer points at the old TD, i.e. its buffer may be freed.
-    fn abort_queued(&'static self, slot_id: u8, dci: u8) -> bool {
-        // A stopped or halted endpoint answers Context State Error: fine.
-        let _ = self.command(0, 0, (TRB_STOP_EP << 10) | (dci as u32) << 16 | (slot_id as u32) << 24);
-        let deq = {
-            let slots = self.slots.lock();
-            let Some(e) = slots.get(&slot_id).and_then(|s| s.eps.get(&dci)) else { return false };
-            e.ring.enqueue_ptr()
+    ///
+    /// Set TR Dequeue Pointer works only on a stopped endpoint (or one in the
+    /// error state). Stop Endpoint does not leave a halted one: that needs
+    /// Reset Endpoint first. And an endpoint may be running again by the time
+    /// the command comes (a doorbell in between): then it is stopped once more.
+    /// `trbs`: the TD's TRBs, whose late events (Stopped) are thrown away so
+    /// that a later TD in the same place of the ring isn't taken for done.
+    fn abort_queued(&'static self, slot_id: u8, dci: u8, trbs: &[u64]) -> bool {
+        let ep = (dci as u32) << 16 | (slot_id as u32) << 24;
+        let code = |r: Result<u8>| match r {
+            Ok(_) => CC_SUCCESS,
+            Err(UsbError::Completion(c)) => c,
+            Err(_) => 0, // the command itself timed out
         };
-        self.command(deq, 0, (TRB_SET_TR_DEQUEUE << 10) | (dci as u32) << 16 | (slot_id as u32) << 24).is_ok()
+        let mut steps: Vec<(&str, u8, Option<u32>)> = Vec::new();
+        let mut fine = false;
+        for _ in 0..2 {
+            // A stopped or halted endpoint answers Context State Error: fine.
+            let c = code(self.command(0, 0, (TRB_STOP_EP << 10) | ep));
+            steps.push(("stop", c, self.ep_state(slot_id, dci)));
+            if self.ep_state(slot_id, dci) == Some(EP_HALTED) {
+                let c = code(self.command(0, 0, (TRB_RESET_EP << 10) | ep));
+                steps.push(("reset", c, self.ep_state(slot_id, dci)));
+            }
+            let deq = {
+                let slots = self.slots.lock();
+                let Some(e) = slots.get(&slot_id).and_then(|s| s.eps.get(&dci)) else { return false };
+                e.ring.enqueue_ptr()
+            };
+            let c = code(self.command(deq, 0, (TRB_SET_TR_DEQUEUE << 10) | ep));
+            steps.push(("set dequeue", c, self.ep_state(slot_id, dci)));
+            if c == CC_SUCCESS {
+                fine = true;
+                break;
+            }
+        }
+        {
+            let mut done = self.done.lock();
+            for t in trbs {
+                done.remove(t);
+            }
+        }
+        if !fine || steps.len() > 2 {
+            // What the controller said, step by step: completion code (1 = success,
+            // 19 = context state error, 0 = no answer) and the state after it.
+            let said: Vec<String> = steps.iter().map(|(what, c, s)| alloc::format!("{what} {c} -> state {}", s.map_or(9, |s| s))).collect();
+            kprintln!("usb: slot {slot_id} endpoint {dci}: taking off a timed-out transfer: {}", said.join(", "));
+        }
+        fine
     }
 
     /// Control transfer on EP0. `data`: IN buffer to fill (len = wLength) or OUT data.
@@ -416,17 +466,15 @@ impl Controller {
         }
         let setup = request_type as u64 | (request as u64) << 8 | (value as u64) << 16 | (index as u64) << 32 | (len as u64) << 48;
         let trt = if len == 0 { 0 } else if out { 2 } else { 3 };
-        let status_trb = {
+        let (setup_trb, data_trb, status_trb) = {
             let mut slots = self.slots.lock();
             let s = slots.get_mut(&slot_id).ok_or(UsbError::NoDevice)?;
             let ring = &mut s.eps.get_mut(&1).ok_or(UsbError::NoDevice)?.ring;
-            ring.push(setup, 8, (TRB_SETUP << 10) | TRB_IDT | (trt << 16));
-            if let Some(b) = &buf {
-                ring.push(b.phys(), len as u32, (TRB_DATA << 10) | if out { 0 } else { 1 << 16 });
-            }
+            let setup_trb = ring.push(setup, 8, (TRB_SETUP << 10) | TRB_IDT | (trt << 16));
+            let data_trb = buf.as_ref().map(|b| ring.push(b.phys(), len as u32, (TRB_DATA << 10) | if out { 0 } else { 1 << 16 }));
             // Status stage: direction opposite to the data stage (IN if no data).
             let status_in = len == 0 || out;
-            ring.push(0, 0, (TRB_STATUS << 10) | TRB_IOC | if status_in { 1 << 16 } else { 0 })
+            (setup_trb, data_trb, ring.push(0, 0, (TRB_STATUS << 10) | TRB_IOC | if status_in { 1 << 16 } else { 0 }))
         };
         self.doorbell(slot_id, 1);
         let (code, _, _) = match self.wait(status_trb, 1000) {
@@ -434,7 +482,8 @@ impl Controller {
             Err(e) => {
                 // The TD may still be live on EP0: take it off before `buf`
                 // is freed; if that fails, never free `buf`.
-                if !self.abort_queued(slot_id, 1)
+                let trbs: Vec<u64> = [Some(setup_trb), data_trb, Some(status_trb)].into_iter().flatten().collect();
+                if !self.abort_queued(slot_id, 1, &trbs)
                     && let Some(b) = buf
                 {
                     kprintln!("usb: slot {slot_id}: control transfer timed out and could not be stopped; its buffer is kept");
@@ -529,7 +578,8 @@ impl Controller {
             if time::now_ns() > end {
                 // The TD may still be live on EP0: take it off before `buf`
                 // is freed; if that fails, never free `buf`.
-                if !self.abort_queued(slot_id, 1)
+                let trbs: Vec<u64> = [Some(setup_trb), data_trb, Some(status_trb)].into_iter().flatten().collect();
+                if !self.abort_queued(slot_id, 1, &trbs)
                     && let Some(b) = buf
                 {
                     kprintln!("usb: slot {slot_id}: control transfer timed out and could not be stopped; its buffer is kept");
@@ -893,7 +943,7 @@ impl Controller {
                 // The caller frees or reuses its buffer after an error: the
                 // TD must not stay queued. Logged either way, so a silent
                 // stretch in a log is a hang, not a run of timeouts.
-                let stopped = self.abort_queued(slot_id, dci);
+                let stopped = self.abort_queued(slot_id, dci, &[trb]);
                 kprintln!(
                     "usb: slot {slot_id} endpoint {dci}: bulk transfer of {len} B timed out after {timeout_ms} ms ({})",
                     if stopped { "stopped" } else { "could not be stopped" }

@@ -551,6 +551,12 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
     read and written, safety, limits, tests), README.md / README.de.md "A real floppy drive" with both ways, the
     design document's decision, vice-features.md, ADR 0084's measured numbers.
   - Full suite after a to e (2026-12-28): 586 of 586 passed. Pushed.
+  - First hardware try (owner, 2026-12-28, XU1541 firmware 1.18, not a ZoomFloppy): **failed**. The adapter was
+    found; from the first bus job on every control request timed out, the xHCI driver could not take the timed-out
+    transfers off EP0, and opening `drive8.d64` ended in `real: drive 8: Timeout` after 25 s. Changed: the abort
+    resets a halted endpoint first and logs its steps (`usb: slot N endpoint 1: taking off a timed-out transfer:
+    ...`), `iec: control request ...` lines name the first 40 failures. Not testable in QEMU (no device there
+    times out); waiting for the owner's next log.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
     loader from a real floppy, a SAVE onto a scratch disk. The kernel logs it when the disk is closed:
     `real: drive 8: disk closed; N blocks read in T ms (E ms each, slowest S ms), M written in ...`.

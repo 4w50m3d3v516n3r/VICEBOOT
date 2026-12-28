@@ -46,6 +46,23 @@ struct Xhci {
     buf: DmaBuf,
 }
 
+/// Failed control transfers logged so far: the first ones tell what went wrong with a real
+/// adapter; later ones would only fill the log.
+static LOGGED: AtomicU32 = AtomicU32::new(0);
+const LOG_AT_MOST: u32 = 40;
+
+/// Logs a failed control transfer: which request, how it failed, and when.
+fn log_failure(request: u8, value: u16, len: usize, e: UsbError, started_ns: u64, ms: u32) {
+    let n = LOGGED.fetch_add(1, Ordering::Relaxed);
+    if n < LOG_AT_MOST {
+        let took = (time::now_ns() - started_ns) / 1_000_000;
+        kprintln!(
+            "iec: control request {request} (value {value:#06x}, {len} B) failed after {took} ms of {ms}: {e:?}{}",
+            if n + 1 == LOG_AT_MOST { "; no more of these are logged" } else { "" }
+        );
+    }
+}
+
 impl Xhci {
     /// What a failed transfer means. The kernel does not notice unplugging by
     /// itself (ADR 0021), so the port is asked.
@@ -79,8 +96,13 @@ impl Xhci {
 
 impl Usb for Xhci {
     fn control_in(&mut self, request: u8, value: u16, index: u16, buf: &mut [u8], ms: u32) -> Result<usize, E> {
+        let len = buf.len();
         let data = if buf.is_empty() { None } else { Some(buf) };
-        self.c.control_timed(self.slot, CLASS_IN, request, value, index, data, false, ms as u64).map_err(|e| self.fail(e))
+        let t0 = time::now_ns();
+        self.c.control_timed(self.slot, CLASS_IN, request, value, index, data, false, ms as u64).map_err(|e| {
+            log_failure(request, value, len, e, t0, ms);
+            self.fail(e)
+        })
     }
 
     fn control_out(&mut self, request: u8, value: u16, index: u16, data: &[u8], ms: u32) -> Result<(), E> {
@@ -88,7 +110,11 @@ impl Usb for Xhci {
         let n = data.len().min(copy.len());
         copy[..n].copy_from_slice(&data[..n]);
         let data = if n == 0 { None } else { Some(&mut copy[..n]) };
-        self.c.control_timed(self.slot, CLASS_OUT, request, value, index, data, true, ms as u64).map(|_| ()).map_err(|e| self.fail(e))
+        let t0 = time::now_ns();
+        self.c.control_timed(self.slot, CLASS_OUT, request, value, index, data, true, ms as u64).map(|_| ()).map_err(|e| {
+            log_failure(request, value, n, e, t0, ms);
+            self.fail(e)
+        })
     }
 
     fn bulk_out(&mut self, data: &[u8], ms: u32) -> Result<(), E> {
