@@ -148,6 +148,9 @@ fn the_emulated_1541_works_on_the_real_disk() {
     if code != 42 {
         show_log(&log);
     }
+    for l in log.lines().filter(|l| l.contains("/real/")) {
+        kprintln!("vicereal: vice| {l}");
+    }
     assert_eq!(code, 42, "{} (exit {code})", step(code));
     let after = disk(&sim);
     let (reads, writes) = {
@@ -155,7 +158,20 @@ fn the_emulated_1541_works_on_the_real_disk() {
         let d = s.usb_mut().bus.drive(8);
         (d.block_reads.len(), d.block_writes.clone())
     };
-    kprintln!("vicereal: {reads} blocks read from the drive, {} written: {:?}", writes.len(), writes);
+    let tracks = {
+        let mut s = sim.lock();
+        let mut t: Vec<u8> = s.usb_mut().bus.drive(8).block_reads.iter().map(|&(t, _)| t).collect();
+        t.sort();
+        t.dedup();
+        t
+    };
+    kprintln!("vicereal: {reads} blocks read from the drive (tracks {tracks:?}), {} written: {:?}", writes.len(), writes);
+    kprintln!("vicereal: blocks read, in order: {:?}", sim.lock().usb_mut().bus.drive(8).block_reads);
+    // VICE converts a track only when its drive's head comes to it (vice-port/patches/0009), and the kernel reads no
+    // block nobody asked for: 1 block for VICE's probe of the file, then the whole tracks the emulated head came to:
+    // 18 (directory), 19 (the head steps to 18.5 at power-on, src/drive/iecieee/via2d.c), 17 (DATA and NOTE).
+    // 1 + 19 + 19 + 21 = 60. Without the patch: 688.
+    assert!(reads <= 60, "{reads} blocks read: more of the disk than its drive needed");
     kprintln!("vicereal: the disk afterwards: {:?}", names(&after));
     assert_eq!(names(&before), ["DATA", "OLD", "GONE"]);
     let mut now = names(&after);

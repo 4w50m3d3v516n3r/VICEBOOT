@@ -1312,6 +1312,15 @@ Found while making `ktest-vicereal` pass:
   (`machine_shutdown` → `file_system_detach_disk_shutdown`). It writes all blocks of the track: compare to see which
   changed. A rename, a scratch and a SEQ file of one block wrote blocks 18/0, 18/1 and 17/2, six writes in all, while
   the DOS went between tracks 18 and 17. *Measured*.
+- **VICE's D64 probe reads every byte of the file** with `fgetc` to "test" it (`fsimage-probe.c`), before anything
+  else. For the real disk that alone was the whole floppy; patch 0009 skips it for slow files. *Measured* (the
+  kernel's log of the reads: from offset 0 to the end, 1 KB at a time).
+- **The emulated 1541's head leaves track 18 at power-on** (a step to 18.5, `via2d.c`: "can in fact be observed at
+  real 1541-II drives as well"), and VICE converted track 19 too before the program's first access. With
+  `/real` that is 19 more blocks from the floppy. *Measured* (the order of the blocks read).
+- **picolibc's stdio refills 1 KB behind each block VICE reads**: an `fread` of 256 bytes after `fseek` became a read
+  of 255 bytes and one of 1024. `setvbuf(fd, NULL, _IOFBF, 256)` changed nothing. The kernel answers such a read
+  with only the blocks it has (a short read) instead of fetching four more. *Measured*: 68 blocks became 60.
 
 ## Testing on the C64
 

@@ -537,8 +537,11 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
     18/0, 18/1 and NOTE's block were written. A write-protected disk: the rename gives 26 (exit 53), nothing
     written. Every block read once per open; one user per drive. VICE read all 683 blocks at attach (+5 for its
     probe): step c.
-  - [ ] c: VICE loads a track of such a disk only when its head first steps onto it (patch: `drive_set_half_track`,
-    `fsimage-dxx.c`); the whole emulator waits meanwhile, so no program sees the delay.
+  - [x] c (2026-12-28): `vice-port/patches/0009-lazy-slow-disk-images.patch`: an image the port calls slow
+    (`archdep_file_is_slow`: `/real/`) gets its tracks made but not converted at attach; `drive_set_half_track`
+    converts one when the head first comes to it, a drive snapshot all of them first; the D64 probe no longer reads
+    every byte of it. The kernel answers stdio's 1 KB read-ahead with a short read. `ktest-vicereal`: 60 blocks read
+    (1 for the probe, tracks 18, 19, 17) instead of 688, all steps as before. Other images: the code path unchanged.
   - [ ] d: kernel test: VICE with true drive emulation on `/real/drive8.d64` of a simulated ZoomFloppy: LOAD, a fast
     loader (ours), SAVE, rename, scratch; the simulated disk checked afterwards; sectors read counted.
   - [ ] e: docs (iec-bridge.md, READMEs en+de, the design document), and the owner's measurement on hardware.

@@ -1,0 +1,243 @@
+A disk image on a slow file converts each track only when the head comes to it
+
+VICE converts the whole of a D64 into the drive's GCR tracks when it attaches it:
+all 683 blocks. On VICEBOOT a D64 can be the floppy in a real drive behind a USB
+adapter (/real/drive8.d64, docs/adr/0084-real-disk-behind-emulated-drive.md),
+where each block takes a drive command; reading all of them first would hold the
+emulator for minutes. With this patch, an image that the port calls slow
+(archdep_file_is_slow(), only where ARCHDEP_HAVE_SLOW_FILES is defined) gets its
+tracks made but not converted at attach (and the D64 probe no longer reads every
+byte of it to test it); drive_set_half_track() converts a track
+when the head first comes to it, and a drive snapshot converts all of them before
+it saves them. The emulator waits meanwhile, so no emulated program sees a delay.
+
+Only D64 in a single-sided drive; everything else, and every image the port
+doesn't call slow, is converted at once as before.
+
+Applied by xtask (vice-port/patches/, Phase 11.1f). Upstreamable in principle;
+GPL-2.0-or-later like the files.
+
+--- a/src/diskimage/fsimage.h
++++ b/src/diskimage/fsimage.h
+@@ -42,6 +42,11 @@
+         int dirty;
+         int len;
+     } error_info;
++    /* The file is slow to read (a real floppy behind it): each track is converted
++       only when the drive's head first comes to it. */
++    int lazy;
++    /* Tracks converted, by number (1 to 42), while lazy. */
++    uint8_t loaded[43];
+ } fsimage_t;
+ 
+ 
+--- a/src/diskimage/fsimage.c
++++ b/src/diskimage/fsimage.c
+@@ -160,6 +160,9 @@
+         log_error(fsimage_log, "Cannot open file `%s'.", fsimage->name);
+         return -1;
+     }
++#ifdef ARCHDEP_HAVE_SLOW_FILES
++    fsimage->lazy = archdep_file_is_slow(fsimage->name);
++#endif
+ 
+     if (fsimage_probe(image) == 0) {
+         return 0;
+--- a/src/diskimage/fsimage-probe.c
++++ b/src/diskimage/fsimage-probe.c
+@@ -122,9 +122,10 @@
+     }
+ 
+     /*** test image file: read it (fgetc is pretty fast).
+-         further size checks are no longer necessary (done during detection) */
++         further size checks are no longer necessary (done during detection)
++         Not for a slow image: that would read the whole disk now. */
+     rewind(fsimage->fd);
+-    for (countbytes = 0; countbytes < checkimage_realsize; countbytes++) {
++    for (countbytes = 0; !fsimage->lazy && countbytes < checkimage_realsize; countbytes++) {
+         if (fgetc(fsimage->fd) == EOF) {
+             log_error(disk_image_probe_log, "Cannot read D64 image.");
+             return 0;
+--- a/src/diskimage/fsimage-dxx.h
++++ b/src/diskimage/fsimage-dxx.h
+@@ -36,6 +36,7 @@
+ void fsimage_dxx_init(void);
+ 
+ int fsimage_read_dxx_image(const disk_image_t *image);
++int fsimage_dxx_load_half_track(const disk_image_t *image, unsigned int half_track);
+ 
+ int fsimage_dxx_write_half_track(disk_image_t *image, unsigned int half_track,
+                                  const struct disk_track_s *raw);
+--- a/src/diskimage/fsimage-dxx.c
++++ b/src/diskimage/fsimage-dxx.c
+@@ -146,7 +146,11 @@
+     return 0;
+ }
+ 
+-int fsimage_read_dxx_image(const disk_image_t *image)
++/* Converts the tracks of a Dxx image into the drive's GCR tracks. `only`: 0 all of
++   them; -1 none, the tracks are only made (a lazy image, see fsimage_t); n > 0 track n
++   alone, the others stay as they are. The skew of each track depends on all the tracks
++   before it, so it is added up for every track either way. */
++static int dxx_convert(const disk_image_t *image, int only)
+ {
+     uint8_t buffer[256], *bam_id;
+     int gap, headergap, synclen;
+@@ -189,7 +193,7 @@
+ 
+     /* special case for 1571: if we are inserting a d64 image into a 1571, fill
+        the second side with "unformatted" data */
+-    if (double_sided_drive && (image->type != DISK_IMAGE_TYPE_D71)) {
++    if (only <= 0 && double_sided_drive && (image->type != DISK_IMAGE_TYPE_D71)) {
+         for (header.track = track = 1; track <= image->max_half_tracks / 2; track++, header.track++) {
+             half_track = (36 + track) * 2 - 2;
+ 
+@@ -220,6 +224,11 @@
+     }
+ 
+     for (header.track = track = 1; track <= image->max_half_tracks / 2; track++, header.track++) {
++        int convert = (only == 0) || (only == (int)track);
++
++        if (only > 0 && (int)track > only) {
++            break;
++        }
+         half_track = track * 2 - 2;
+ 
+         track_size = disk_image_raw_track_size(image->type, track);
+@@ -231,7 +240,21 @@
+         ptr = image->gcr->tracks[half_track].data;
+         image->gcr->tracks[half_track].size = track_size;
+ 
+-        if (track <= image->tracks) {
++        if (track <= image->tracks && !convert) {
++            /* only the skew, as below */
++            gap = disk_image_gap_size(image->type, track);
++            headergap = disk_image_header_gap_size(image->type, track);
++            synclen = disk_image_sync_size(image->type, track);
++            max_sector = disk_image_sector_per_track(image->type, track);
++            trackoffset += max_sector * (SECTOR_GCR_SIZE_WITH_HEADER + headergap + gap + (synclen * 2)) - gap;
++            trackoffset += (track_size * 100) / 270;
++            trackoffset %= track_size;
++            if (only > 0) {
++                continue;
++            }
++            /* no sync anywhere until it is converted; the half track after it is made below */
++            memset(ptr, 0x55, track_size);
++        } else if (track <= image->tracks) {
+             /* get temp buffer */
+             ptr = tempgcr = lib_malloc(track_size);
+ 
+@@ -304,9 +327,15 @@
+             memcpy(ptr, tempgcr + (track_size - trackoffset), track_size - (track_size - trackoffset));
+ #endif
+             lib_free(tempgcr);
++            if (only != 0 && track < sizeof(fsimage->loaded)) {
++                fsimage->loaded[track] = 1;
++            }
+         } else {
+             memset(ptr, 0x55, track_size);
+         }
++        if (only > 0) {
++            continue;
++        }
+ 
+         /* Clear odd track */
+         half_track++;
+@@ -333,6 +362,38 @@
+     return 0;
+ }
+ 
++int fsimage_read_dxx_image(const disk_image_t *image)
++{
++    fsimage_t *fsimage = image->media.fsimage;
++    unsigned int dt = drive_get_disk_drive_type(image->device);
++
++    memset(fsimage->loaded, 0, sizeof(fsimage->loaded));
++    /* Lazy only for D64 in a single-sided drive: the 1571's second side and the
++       D71's two kinds of formatting need the whole image. */
++    if (fsimage->lazy && (image->type != DISK_IMAGE_TYPE_D64
++                          || dt == DRIVE_TYPE_1571 || dt == DRIVE_TYPE_1571CR)) {
++        fsimage->lazy = 0;
++    }
++    if (fsimage->lazy) {
++        log_message(fsimage_dxx_log, "Slow image `%s': each track is read when the drive's head first comes to it.", fsimage->name);
++    }
++    return dxx_convert(image, fsimage->lazy ? -1 : 0);
++}
++
++/* Half track `half_track` (an index into image->gcr->tracks: 0 is track 1) of a lazy
++   image, converted the first time it is asked for. */
++int fsimage_dxx_load_half_track(const disk_image_t *image, unsigned int half_track)
++{
++    fsimage_t *fsimage = image->media.fsimage;
++    unsigned int track = half_track / 2 + 1;
++
++    if (fsimage == NULL || !fsimage->lazy || (half_track & 1)
++        || track > image->tracks || track >= sizeof(fsimage->loaded) || fsimage->loaded[track]) {
++        return 0;
++    }
++    return dxx_convert(image, (int)track);
++}
++
+ int fsimage_dxx_read_sector(const disk_image_t *image, uint8_t *buf, const disk_addr_t *dadr)
+ {
+     int sectors;
+--- a/src/diskimage.h
++++ b/src/diskimage.h
+@@ -145,6 +145,7 @@
+ unsigned int disk_image_sync_size(unsigned int format, unsigned int track);
+ 
+ int disk_image_read_image(const disk_image_t *image);
++int disk_image_load_half_track(const disk_image_t *image, unsigned int half_track);
+ int disk_image_write_p64_image(const disk_image_t *image);
+ int disk_image_write_half_track(disk_image_t *image, unsigned int half_track, const struct disk_track_s *raw);
+ 
+--- a/src/diskimage/diskimage.c
++++ b/src/diskimage/diskimage.c
+@@ -734,6 +734,16 @@
+     }
+ }
+ 
++/* Makes sure that half track `half_track` (an index into image->gcr->tracks) has been
++   converted from the image. Only images on slow files are converted track by track. */
++int disk_image_load_half_track(const disk_image_t *image, unsigned int half_track)
++{
++    if (image->device != DISK_IMAGE_DEVICE_FS || image->type != DISK_IMAGE_TYPE_D64) {
++        return 0;
++    }
++    return fsimage_dxx_load_half_track(image, half_track);
++}
++
+ int disk_image_write_p64_image(const disk_image_t *image)
+ {
+     return fsimage_write_p64_image(image);
+--- a/src/drive/drive.c
++++ b/src/drive/drive.c
+@@ -718,6 +718,11 @@
+     /* FIXME: why would the offset be different for D71 and G71? */
+     tmp = (dptr->image && dptr->image->type == DISK_IMAGE_TYPE_G71) ? DRIVE_HALFTRACKS_1571 : 70;
+ 
++    /* A slow image converts a track only when the head first comes to it. */
++    if (dptr->image != NULL && dptr->GCR_image_loaded) {
++        disk_image_load_half_track(dptr->image, dptr->current_half_track - 2 + (dptr->side * tmp));
++    }
++
+     dptr->GCR_track_start_ptr = dptr->gcr->tracks[dptr->current_half_track - 2 + (dptr->side * tmp)].data;
+ 
+     if (dptr->GCR_current_track_size != 0) {
+--- a/src/drive/drive-snapshot.c
++++ b/src/drive/drive-snapshot.c
+@@ -836,8 +836,12 @@
+         return -1;
+     }
+ 
+-    /* Write half track data */
++    /* Write half track data, all of it converted (a slow image converts
++       its tracks only when the head comes to them) */
+     for (i = 0; i < num_half_tracks; i++) {
++        if (drive->image != NULL && drive->GCR_image_loaded) {
++            disk_image_load_half_track(drive->image, i);
++        }
+         data = drive->gcr->tracks[i].data;
+         track_size = data ? drive->gcr->tracks[i].size : 0;
+         if (0

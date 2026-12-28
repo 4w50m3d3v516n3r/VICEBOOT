@@ -6,7 +6,10 @@
 //!
 //! - **Reading** a part of the file reads its blocks with the drive's `U1` command
 //!   (`iecbridge::blocks`), once: they stay in memory while the file is open. A new
-//!   open starts empty, so a floppy changed in between is read afresh.
+//!   open starts empty, so a floppy changed in between is read afresh. A read fetches
+//!   the block it starts in, and goes on only through blocks already read: the rest
+//!   comes as a short read. stdio reads 1 KB behind each block VICE asks for, which
+//!   would cost up to four drive commands for blocks nobody needs.
 //! - **Writing** compares each block with what was read and sends only those that
 //!   changed (`B-P` + `U2`). VICE writes whole tracks back after its drive wrote to one;
 //!   most of their blocks are unchanged.
@@ -179,6 +182,11 @@ impl File for D64 {
         let mut at = offset;
         while at < end {
             let i = (at / 256) as usize;
+            // A short read rather than a block nobody asked for: stdio fills its buffer of 1 KB
+            // behind every block VICE reads, and each block costs a drive command.
+            if at > offset && self.cache[i].is_none() {
+                break;
+            }
             let within = (at % 256) as usize;
             let n = ((end - at) as usize).min(256 - within);
             let block = self.block(i)?;
@@ -186,7 +194,7 @@ impl File for D64 {
             buf[to..to + n].copy_from_slice(&block[within..within + n]);
             at += n as u64;
         }
-        Ok((end.saturating_sub(offset)) as usize)
+        Ok((at.max(offset) - offset) as usize)
     }
 
     fn write_at(&mut self, offset: u64, data: &[u8]) -> Result<usize> {
