@@ -39,8 +39,8 @@ Works today:
 
 *The settings menu on F12.*
 
-New and not yet tried with real hardware: your own 1541 floppy drive on a ZoomFloppy USB adapter
-([below](#a-real-floppy-drive)). Not yet: other C64 hardware on USB (cartridges), Wi-Fi, USB sound
+New and not yet tried with real hardware: your own 1541 floppy drive and its disks on a ZoomFloppy
+USB adapter, fast loaders included ([below](#a-real-floppy-drive)). Not yet: other C64 hardware on USB (cartridges), Wi-Fi, USB sound
 cards.
 Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
 
@@ -181,26 +181,47 @@ and German keyboards. The full table: [docs/keymap.md](docs/keymap.md).
 
 ### A real floppy drive
 
-Your own 1541 can be drive 8 of the C64 in VICEBOOT (a 1571 or 1581 should work too). You need a USB adapter for
-Commodore drives: a **ZoomFloppy**, or a self-built xum1541 or XU1541.
+Your own 1541 and its floppies work in VICEBOOT. You need a USB adapter for Commodore drives: a
+**ZoomFloppy**, or a self-built xum1541 or XU1541. Connect the drive to the adapter with its serial
+cable, switch the drive on, and plug the adapter into the PC **before** you start the PC from the
+stick: VICEBOOT looks for it once, while it starts.
 
-1. Connect the drive to the adapter with its serial cable, switch the drive on, and plug the adapter
-   into the PC **before** you start the PC from the stick. VICEBOOT looks for it once, while it
-   starts.
-2. F12 → *Disk drives* → *Drive 8 settings* → *Drive 8 type* → *Real drive*. Close the menu.
-3. Type `LOAD"$",8` and then `LIST`: that is the directory of the real disk. `LOAD"NAME",8` and
-   `RUN` start a program from it.
+There are two ways to use it. The first is the one for games and demos.
+
+**The real floppy in VICE's drive.** VICE's emulated 1541 does all the work, fast loaders included;
+only the disk in it is your real floppy.
+
+1. F12 → *Disk drives* → *Attach disk image to drive 8*.
+2. In the file browser, go up (`..`) to the top, open `real` and pick `drive8.d64`. The browser shows
+   the directory of the floppy in your drive: pick a program to start it.
 
 Good to know:
 
-- It works like the C64's normal loading, byte by byte: about as fast as a 1541 without a speeder,
-  perhaps slower (not measured yet).
-  **Fast loaders don't work**: most games and demos load with their own fast routines, and those
-  can't run over USB. BASIC programs, tools and anything that loads the normal way work.
-- If drive 8 shows the files of the stick's `output` folder instead, VICEBOOT found no adapter: check
-  F12 → *System info* → *Hardware and drivers* for a line starting with `iec:`.
-- If you start a program from the file browser, drive 8 may show that program's disk instead of the
-  real one. F12 → *Disk drives* → *Detach disk image from drive 8* brings the real drive back.
+- VICEBOOT reads a part of the floppy the first time the emulated drive needs it, a track of about
+  20 blocks at a time. Meanwhile the C64 stands still; how long that takes on a real drive is not
+  measured yet.
+- What the C64 saves, renames or deletes goes onto the real floppy. VICE writes a track back when
+  its drive moves on to another one, when you detach the disk and when VICE ends. **Detach the disk
+  (F12 → *Disk drives* → *Detach disk image from drive 8*) before you take the floppy out or switch
+  the PC off.**
+- A write-protected floppy stays untouched: the C64 gets `WRITE PROTECT ON`.
+- After you change the floppy, attach `drive8.d64` again.
+- Blocks the drive can't read count as empty. Copy protections that work with such blocks fail.
+
+**The real drive on the C64's bus.** The C64 talks to the real drive itself, byte by byte, as without
+an emulator: about as fast as a 1541 without a speeder (not measured yet), and **no fast loaders**.
+
+1. F12 → *Disk drives* → *Drive 8 settings* → *Drive 8 type* → *Real drive*. Close the menu.
+2. Type `LOAD"$",8` and then `LIST`: that is the directory of the real disk. `LOAD"NAME",8` and
+   `RUN` start a program from it.
+3. A program started from the file browser puts its own disk into drive 8, in place of the real
+   drive. F12 → *Disk drives* → *Detach disk image from drive 8* brings the real drive back.
+
+For both:
+
+- If `real` is missing, or drive 8 shows the files of the stick's `output` folder instead, VICEBOOT
+  found no adapter: check F12 → *System info* → *Hardware and drivers* for a line starting with
+  `iec:`.
 - So far this is tested with simulated adapters only; the first test with a real ZoomFloppy is still
   to come. All details: [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 

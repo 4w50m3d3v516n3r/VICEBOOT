@@ -42,8 +42,8 @@ Was heute funktioniert:
 
 *Das Einstellungsmenü auf F12.*
 
-Neu und noch nicht mit echter Hardware ausprobiert: Ihr eigenes 1541-Diskettenlaufwerk an einem
-ZoomFloppy-USB-Adapter ([unten](#ein-echtes-diskettenlaufwerk)). Noch nicht: weitere C64-Hardware über USB
+Neu und noch nicht mit echter Hardware ausprobiert: Ihr eigenes 1541-Diskettenlaufwerk und seine
+Disketten an einem ZoomFloppy-USB-Adapter, Schnelllader eingeschlossen ([unten](#ein-echtes-diskettenlaufwerk)). Noch nicht: weitere C64-Hardware über USB
 (Module), WLAN, USB-Soundkarten.
 Getestete Rechner: [docs/hardware-compat.md](docs/hardware-compat.md).
 
@@ -190,29 +190,52 @@ was auf ihr steht) und zwischen US- und deutscher Tastatur. Die vollständige Ta
 
 ### Ein echtes Diskettenlaufwerk
 
-Ihre eigene 1541 kann in VICEBOOT Laufwerk 8 des C64 sein (eine 1571 oder 1581 sollte ebenso gehen). Dafür brauchen Sie
-einen USB-Adapter für Commodore-Laufwerke: eine **ZoomFloppy** oder einen selbst gebauten xum1541
-oder XU1541.
+Ihre eigene 1541 und ihre Disketten funktionieren in VICEBOOT. Dafür brauchen Sie einen USB-Adapter
+für Commodore-Laufwerke: eine **ZoomFloppy** oder einen selbst gebauten xum1541 oder XU1541.
+Verbinden Sie das Laufwerk über sein serielles Kabel mit dem Adapter, schalten Sie das Laufwerk ein
+und stecken Sie den Adapter an den PC, **bevor** Sie den PC vom Stick starten: VICEBOOT sucht ihn
+einmal, beim Start.
 
-1. Verbinden Sie das Laufwerk über sein serielles Kabel mit dem Adapter, schalten Sie das Laufwerk
-   ein und stecken Sie den Adapter an den PC, **bevor** Sie den PC vom Stick starten. VICEBOOT sucht
-   ihn einmal, beim Start.
-2. F12 → *Disk drives* → *Drive 8 settings* → *Drive 8 type* → *Real drive*. Schließen Sie das Menü.
-3. Tippen Sie `LOAD"$",8` und dann `LIST`: Das ist das Inhaltsverzeichnis der echten Diskette.
-   `LOAD"NAME",8` und `RUN` starten ein Programm von ihr.
+Es gibt zwei Wege. Der erste ist der für Spiele und Demos.
+
+**Die echte Diskette in VICEs Laufwerk.** VICEs nachgebildete 1541 erledigt die ganze Arbeit,
+Schnelllader eingeschlossen; nur die Diskette darin ist Ihre echte.
+
+1. F12 → *Disk drives* → *Attach disk image to drive 8*.
+2. Gehen Sie im Dateibrowser nach oben (`..`) bis ganz oben, öffnen Sie `real` und wählen Sie
+   `drive8.d64`. Der Browser zeigt das Inhaltsverzeichnis der Diskette in Ihrem Laufwerk: Wählen Sie
+   ein Programm, um es zu starten.
 
 Gut zu wissen:
 
-- Es funktioniert wie das normale Laden des C64, Byte für Byte: etwa so schnell wie eine 1541 ohne
-  Beschleuniger, vielleicht langsamer (noch nicht gemessen). **Schnelllader funktionieren nicht**: Die meisten Spiele und Demos laden mit eigenen
-  schnellen Routinen, und die können über USB nicht laufen. BASIC-Programme, Werkzeuge und alles, was
-  auf dem normalen Weg lädt, funktionieren.
-- Wenn Laufwerk 8 stattdessen die Dateien des Ordners `output` auf dem Stick zeigt, hat VICEBOOT keinen
-  Adapter gefunden: Sehen Sie unter F12 → *System info* → *Hardware and drivers* nach einer Zeile,
-  die mit `iec:` beginnt.
-- Wenn Sie ein Programm aus dem Dateibrowser starten, zeigt Laufwerk 8 danach womöglich die Diskette
-  dieses Programms statt der echten. F12 → *Disk drives* → *Detach disk image from drive 8* holt das
-  echte Laufwerk zurück.
+- VICEBOOT liest einen Teil der Diskette, wenn das nachgebildete Laufwerk ihn zum ersten Mal braucht,
+  jeweils eine Spur von etwa 20 Blöcken. Währenddessen steht der C64 still; wie lange das an einem
+  echten Laufwerk dauert, ist noch nicht gemessen.
+- Was der C64 speichert, umbenennt oder löscht, landet auf der echten Diskette. VICE schreibt eine
+  Spur zurück, wenn sein Laufwerk zu einer anderen weitergeht, wenn Sie die Diskette auswerfen und
+  wenn VICE endet. **Werfen Sie die Diskette aus (F12 → *Disk drives* → *Detach disk image from
+  drive 8*), bevor Sie sie herausnehmen oder den PC ausschalten.**
+- Eine schreibgeschützte Diskette bleibt unberührt: Der C64 bekommt `WRITE PROTECT ON`.
+- Wenn Sie die Diskette wechseln, wählen Sie `drive8.d64` noch einmal.
+- Blöcke, die das Laufwerk nicht lesen kann, gelten als leer. Kopierschutz, der mit solchen Blöcken
+  arbeitet, schlägt fehl.
+
+**Das echte Laufwerk am Bus des C64.** Der C64 spricht selbst mit dem echten Laufwerk, Byte für
+Byte, wie ohne Emulator: etwa so schnell wie eine 1541 ohne Beschleuniger (noch nicht gemessen), und
+**ohne Schnelllader**.
+
+1. F12 → *Disk drives* → *Drive 8 settings* → *Drive 8 type* → *Real drive*. Schließen Sie das Menü.
+2. Tippen Sie `LOAD"$",8` und dann `LIST`: Das ist das Inhaltsverzeichnis der echten Diskette.
+   `LOAD"NAME",8` und `RUN` starten ein Programm von ihr.
+3. Ein Programm, das Sie aus dem Dateibrowser starten, legt seine eigene Diskette in Laufwerk 8, an
+   die Stelle des echten Laufwerks. F12 → *Disk drives* → *Detach disk image from drive 8* holt das
+   echte Laufwerk zurück.
+
+Für beide:
+
+- Wenn `real` fehlt oder Laufwerk 8 stattdessen die Dateien des Ordners `output` auf dem Stick zeigt,
+  hat VICEBOOT keinen Adapter gefunden: Sehen Sie unter F12 → *System info* → *Hardware and drivers*
+  nach einer Zeile, die mit `iec:` beginnt.
 - Bisher ist das nur mit simulierten Adaptern getestet; der erste Test mit einer echten ZoomFloppy
   steht noch aus. Alle Einzelheiten (auf Englisch):
   [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).

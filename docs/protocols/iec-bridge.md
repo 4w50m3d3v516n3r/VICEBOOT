@@ -5,9 +5,19 @@ directory: that is what this bridge does. It follows the PC programs that have d
 (OpenCBM with a ZoomFloppy), so the same hardware works on both. This document is the reference:
 what goes over USB, what the kernel offers VICE, what works and, just as important, what cannot.
 
-Decisions and their reasons: [ADR 0031](../adr/0031-iec-bridge-xum1541.md). Code: `shared/iecbridge`
-(both protocols, simulated adapters), `kernel/src/usb/iec.rs` (the driver), `kernel/src/user/dev.rs`
-(`/dev/iec0`), `vice-port/vbui/opencbm_vb.c` (VICE's side).
+There are two ways to use a real drive, and this document describes both:
+
+- **The real drive on the C64's bus** (`/dev/iec0`): the C64 in VICE talks to the drive itself,
+  through the KERNAL. The drive's own DOS answers, byte by byte; no fast loaders.
+- **The real floppy in VICE's own drive** (`/real/drive8.d64`, [below](#the-real-floppy-in-vices-own-drive)):
+  VICE's emulated 1541 does everything, fast loaders included; only the blocks of its disk come from
+  the real floppy.
+
+Decisions and their reasons: [ADR 0031](../adr/0031-iec-bridge-xum1541.md) and
+[ADR 0084](../adr/0084-real-disk-behind-emulated-drive.md). Code: `shared/iecbridge` (both protocols,
+single blocks, simulated adapters), `kernel/src/usb/iec.rs` (the driver), `kernel/src/user/dev.rs`
+(`/dev/iec0`), `kernel/src/fs/realfs.rs` (`/real`), `vice-port/vbui/opencbm_vb.c` (VICE's side of the
+first way), `vice-port/patches/0009-lazy-slow-disk-images.patch` (the second).
 
 ## Words used here
 
@@ -218,16 +228,85 @@ USB transfer takes a millisecond or more, a bit on the IEC cable a few microseco
 Speed: roughly that of a 1541 without a speeder, or slower: every byte costs a few USB round trips.
 **Not measured yet**: the numbers come with the first test on real hardware.
 
-What could make fast loaders work, and whether it's worth it: [iec-bridge-advanced.md](iec-bridge-advanced.md)
-(a design, nothing of it is built).
+For fast loaders, use the real floppy in VICE's own drive: the next section. (The ideas that came
+before it: [iec-bridge-advanced.md](iec-bridge-advanced.md).)
+
+## The real floppy in VICE's own drive
+
+Fast loaders can't cross USB, so they don't have to: VICE's **emulated** 1541 runs the DOS and every
+fast loader, cycle-exactly against the emulated C64, as it does with any disk image. Only the disk
+under its head comes from the real drive, block by block. Rename, scratch and SAVE need nothing of
+their own either: the emulated DOS does them by writing blocks (the directory, the BAM, the file's
+blocks), and those go to the real floppy.
+
+```
+  emulated C64 ◄── fast loader, cycle-exact ──► emulated 1541 (VICE)
+                                                    │ GCR tracks, made from blocks
+                                              /real/drive8.d64 (kernel)
+                                                    │ U1 / B-P + U2, one block each
+                                              ZoomFloppy ──── real 1541 with your floppy
+```
+
+**The file.** While an adapter is there, the kernel shows the folder `/real` with one file per drive
+that answers: `drive8.d64`, `drive9.d64` ... Each is a D64 of 174,848 bytes, the 683 blocks of a 1541
+disk one after the other.
+
+**Reading** a block costs three steps on the bus, on a channel opened with the name `#`:
+
+| Step | Bytes | What the drive does |
+|---|---|---|
+| command `U1:2,0,18,1` on channel 15 | LISTEN 8, `$6F`, the text, UNLISTEN | reads track 18, sector 1 into the channel's buffer; the pointer to 0, the end at 255 (`ublkrd` in `1541-rom-src/block.s`) |
+| its message on channel 15 | TALK 8, `$6F`, `00, OK,00,00` + RETURN, UNTALK | says whether it worked, e.g. `21,READ ERROR,18,01` |
+| the block on channel 2 | TALK 8, `$62`, 256 bytes (EOI on the last), UNTALK | only if it worked: after an error the drive left `U1` before it set the pointer |
+
+`U1` and not the older `B-R`: `B-R` takes the block's first byte as the number of bytes to send.
+
+**Writing** a block: `B-P:2,0` (the pointer to 0), the 256 bytes on channel 2, `U2:2,0,t,s`, the
+message.
+
+**Once, and only what is needed:**
+
+- The kernel keeps every block it read while the file is open, and writes back only blocks that
+  differ from what it read. VICE writes a whole track back each time its emulated head leaves a track
+  it wrote to; usually one or two of its blocks really changed.
+- VICE converts a track of a slow file into its own format only when the emulated head first comes to
+  it (patch 0009); for other disk images it converts all of them when they are attached, as before.
+  The emulator waits meanwhile, so no program, however exactly it counts cycles, sees the delay.
+- stdio reads 1 KB behind each block VICE asks for; the kernel answers with a short read rather than
+  fetch blocks nobody asked for.
+
+Measured with the test program below: 60 blocks of the floppy for a LOAD, drive code, a rename, a
+scratch and a new file (one block for VICE's look at the file, then tracks 18, 19 and 17; the head
+visits track 19 at power-on). Without patch 0009 VICE read all 683 first. How long a block takes on a
+real 1541 is **not measured yet**.
+
+**Safety of your floppy:**
+
+- A block the drive can't read reads as zeros and is **never written back**: VICE only has zeros for
+  it, and writing them would destroy it, for instance a copy protection's deliberately damaged block.
+- A write-protected floppy (the notch covered: bit 4 of the drive's `$1C00`, read with `M-R`, the
+  drive's own test in `lcc.wrt.s`) is opened read-only. VICE then treats the disk as protected, and
+  the C64 gets `26,WRITE PROTECT ON` at once, as from a real drive.
+- While `/real` has a drive's floppy open, `/dev/iec0` refuses that drive and any bus reset (EBUSY),
+  so the two ways never mix their channels on one drive.
+- VICE writes tracks back when its head moves on, when the disk is detached and when VICE ends:
+  detach the disk before you take the floppy out or switch off.
+
+**Limits:** D64 only, 35 tracks of a 1541 (no 40-track disks, no 1571/1581 yet). No error bytes: a
+block the drive can't read is an empty block to the emulated drive, and protections that test for
+read errors or for details of the real tracks fail. A floppy changed while its file is open isn't
+noticed: attach the file again. With several drives on the bus, every drive answers an address, so
+`/real` may list one that isn't there; its file then can't be opened. VICE's autostart attaches the
+disk twice, and the second time reads the blocks it needs again.
 
 ## How it is tested
 
 | Case | What |
 |---|---|
-| `host-iecbridge` | 31 host tests: the bytes on the wire against lists from OpenCBM's host code; LOAD, directory, SAVE, commands, `M-R`/`M-W`, two drives, a missing file, timeouts, a pulled adapter, old firmware, tape mode, boot loader; both adapters against one simulated drive |
+| `host-iecbridge` | 39 host tests: the bytes on the wire against lists from OpenCBM's host code; LOAD, directory, SAVE, commands, `M-R`/`M-W`, two drives, a missing file, timeouts, a pulled adapter, old firmware, tape mode, boot loader; both adapters against one simulated drive. Single blocks: every block of a disk, a write, a read error and the block after it, illegal blocks, no disk, no channel, a covered notch; a D64 directory |
 | `ktest-iec-bios`/`-uefi` | a C program on VICEBOOT through `/dev/iec0` and the OpenCBM functions: no adapter, simulated xum1541, simulated XU1541, a stuck drive; its output compared line by line with `iecbridge::sim::testdisk::transcript` |
 | `ktest-viceiec-bios`/`-uefi` | VICE with unit 8 on the real drive and a BASIC program (directory, LOAD with checksum, SEQ file, scratch, error channel): both adapters, the saved settings, the menu, KERNAL traps, and two cases without an adapter; each also checks that the adapter was asked |
+| `ktest-vicereal-bios`/`-uefi` | VICE's emulated 1541 on `/real/drive8.d64` of a simulated ZoomFloppy (`c64media::real_prg`): LOAD with checksum, drive code that reads a block through the job queue as fast loaders do, rename, scratch, a new file, then the simulated floppy's directory and files checked; no more than 60 blocks read; a program autostarted from the floppy; a write-protected floppy (the rename gets 26, nothing written); one user per drive; every block read once per open |
 
 Not covered by any test: the xHCI side of the driver and a real adapter, because QEMU has no
 xum1541 or XU1541. That waits for the owner's ZoomFloppy (11.1e).

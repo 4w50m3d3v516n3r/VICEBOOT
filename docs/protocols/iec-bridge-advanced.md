@@ -5,6 +5,14 @@ locally", and an honest estimate of whether it is worth building. This document 
 an alternative that reaches more programs for less work, and a recommendation. The owner decides
 (QUESTIONS.md Q10).
 
+> **The owner's decision (2026-12-28):** neither as written, but a middle layer: VICE's emulated
+> drive runs everything, and only its disk comes from the real floppy, block by block with the
+> drive's ordinary commands, only as far as the emulated head needs it. That is design A without
+> the copy in advance and without new transfer protocols. It is built: ADR 0084, and
+> [iec-bridge.md, "The real floppy in VICE's own drive"](iec-bridge.md#the-real-floppy-in-vices-own-drive).
+> Design A's fast transfers can still come later, to read the blocks faster. The rest of this
+> document is the proposal as it was.
+
 Read [iec-bridge.md](iec-bridge.md) first: it explains the words (IEC bus, KERNAL, LISTEN/TALK, ATN,
 EOI) and the bridge as it is built today.
 

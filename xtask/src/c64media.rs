@@ -174,9 +174,11 @@ pub fn iec_prg(wait: bool) -> Vec<u8> {
 }
 
 /// The real disk behind VICE's emulated drive (Phase 11.1f, ADR 0084): the disk of the simulated drive, which the
-/// kernel test puts behind `/real/drive8.d64`. `DATA` is the program of `iec_prg`, `OLD` and `GONE` are SEQ files.
+/// kernel test puts behind `/real/drive8.d64`. `START` (first, for autostart) exits VICE with 44, `DATA` is the program
+/// of `iec_prg`, `OLD` and `GONE` are SEQ files.
 pub fn real_d64() -> Vec<u8> {
     let mut d = d64::Disk::new("real disk", "rd").expect("disk name");
+    d.add("start", d64::Kind::Prg, &exit_prg(44)).expect("fits");
     d.add("data", d64::Kind::Prg, &iecbridge::sim::testdisk::program()).expect("fits");
     d.add("old", d64::Kind::Seq, b"HELLO").expect("fits");
     d.add("gone", d64::Kind::Seq, b"BYE").expect("fits");

@@ -58,8 +58,14 @@ work only for programs that use the KERNAL, not for drive code.
 
 - **Speed is not measured on hardware.** Each block costs a `U1`, the drive's message and 256 bytes through the
   standard protocol; the KERNAL's 410 bytes per second (docs/c64-notes.md) suggest about half a second per block,
-  but that is an estimate. VICE converts a whole disk into its track format when it attaches one: all 683 blocks.
-  Step c loads each track only when the emulated head first comes to it.
+  but that is an estimate.
+- VICE converts a whole disk into its track format when it attaches one, and its D64 probe first reads every
+  byte. Patch 0009 (step c) makes both lazy for slow files: a track is converted when the emulated head first comes
+  to it. Measured in `ktest-vicereal`: 60 blocks for the test program instead of 688. The head visits track 19 at
+  power-on (VICE: a step to 18.5, also seen on real 1541-II drives), which costs one track more.
+- VICE's autostart attaches a disk twice; each open starts with an empty cache, so the blocks are read again
+  (80 blocks to autostart the test disk). A cache kept across opens would need a safe sign that the floppy is
+  still the same one.
 - D64 only: 35 tracks of a 1541 (no 40-track disks, no 1571 or 1581 yet), no error bytes: a block the drive can't
   read is a good block of zeros for the emulated drive. Copy protections that test for read errors or count on
   details of the real tracks fail. (A G64 made from raw tracks would need the nibbler transfers.)

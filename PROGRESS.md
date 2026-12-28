@@ -542,9 +542,16 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
     converts one when the head first comes to it, a drive snapshot all of them first; the D64 probe no longer reads
     every byte of it. The kernel answers stdio's 1 KB read-ahead with a short read. `ktest-vicereal`: 60 blocks read
     (1 for the probe, tracks 18, 19, 17) instead of 688, all steps as before. Other images: the code path unchanged.
-  - [ ] d: kernel test: VICE with true drive emulation on `/real/drive8.d64` of a simulated ZoomFloppy: LOAD, a fast
-    loader (ours), SAVE, rename, scratch; the simulated disk checked afterwards; sectors read counted.
-  - [ ] e: docs (iec-bridge.md, READMEs en+de, the design document), and the owner's measurement on hardware.
+  - [x] d (with b and c): `ktest-vicereal`, 6 cases. Instead of our SDK loader (its build would make every
+    kernel test image depend on rust-mos), drive code written with `M-W` and started with `M-E` reads block 18/0
+    through the job queue, as fast loaders do; what such a loader then sends over the emulated cable is VICE's
+    emulation alone and never touches the real disk. Also: a program autostarted from `/real/drive8.d64` (exit
+    44; VICE attaches twice: 80 blocks).
+  - [x] e docs (2026-12-28): iec-bridge.md "The real floppy in VICE's own drive" (the bytes of a block, what is
+    read and written, safety, limits, tests), README.md / README.de.md "A real floppy drive" with both ways, the
+    design document's decision, vice-features.md, ADR 0084's measured numbers.
+  - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
+    loader from a real floppy, a SAVE onto a scratch disk.
 
 11.0, 11.2, 11.3 and Phase 12: not started.
 

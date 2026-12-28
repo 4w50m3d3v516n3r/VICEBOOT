@@ -173,10 +173,10 @@ fn the_emulated_1541_works_on_the_real_disk() {
     // 1 + 19 + 19 + 21 = 60. Without the patch: 688.
     assert!(reads <= 60, "{reads} blocks read: more of the disk than its drive needed");
     kprintln!("vicereal: the disk afterwards: {:?}", names(&after));
-    assert_eq!(names(&before), ["DATA", "OLD", "GONE"]);
+    assert_eq!(names(&before), ["START", "DATA", "OLD", "GONE"]);
     let mut now = names(&after);
     now.sort();
-    assert_eq!(now, ["DATA", "NEW", "NOTE"], "the directory on the real disk");
+    assert_eq!(now, ["DATA", "NEW", "NOTE", "START"], "the directory on the real disk");
     assert_eq!(blocks::file(&after, b"NEW").as_deref(), Some(&b"HELLO"[..]));
     assert_eq!(blocks::file(&after, b"NOTE").as_deref(), Some(&b"WRITTEN"[..]));
     assert_eq!(blocks::file(&after, b"DATA"), blocks::file(&before, b"DATA"));
@@ -190,6 +190,21 @@ fn the_emulated_1541_works_on_the_real_disk() {
     let mut want = alloc::vec![(18, 0), (18, 1), note];
     want.sort();
     assert_eq!(written, want, "blocks written: {writes:?}");
+    iec::remove();
+}
+
+/// What a user does: pick the real disk in VICE's file browser and start it. VICE autostarts the first program,
+/// `START`, which exits with 44; its emulated drive loads it from the real disk.
+#[test_case]
+fn a_program_starts_from_the_real_disk() {
+    let sim = adapter(false);
+    let (code, log) = run_vice(&["/real/drive8.d64"]);
+    if code != 44 {
+        show_log(&log);
+    }
+    assert_eq!(code, 44, "the program on the real disk didn't run (exit {code})");
+    let reads = sim.lock().usb_mut().bus.drive(8).block_reads.len();
+    kprintln!("vicereal: autostart from the real disk: {reads} blocks read");
     iec::remove();
 }
 
