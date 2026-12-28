@@ -27,13 +27,23 @@ static int iec_fd = -1;
 /* VICE asserts that the handle is not NULL. */
 #define IEC_HANDLE ((void *)&iec_fd)
 
-int cbm_driver_open(void **f, int port)
+/* The open device file. VICE calls cbm_driver_open first (realdevice_enable), also
+ * for a real drive in the saved settings (ktest-viceiec); opening on first use as
+ * well keeps every function safe should a call come first, since the asserts that
+ * would catch it are compiled out. Without an adapter cbm_driver_open fails and
+ * VICE falls back to its file-system device; a call that still comes fails. */
+static int iec(void)
 {
-    (void)port;
     if (iec_fd < 0) {
         iec_fd = open(VB_DEV_IEC, O_RDWR);
     }
-    if (iec_fd < 0) {
+    return iec_fd;
+}
+
+int cbm_driver_open(void **f, int port)
+{
+    (void)port;
+    if (iec() < 0) {
         return -1;
     }
     *f = IEC_HANDLE;
@@ -74,7 +84,7 @@ const char *cbm_get_driver_name(int port)
 /* 0 = the drive answered. */
 static int address(unsigned int request, unsigned char dev, unsigned char secadr)
 {
-    return ioctl(iec_fd, request, (unsigned long)(dev | secadr << 8)) < 0;
+    return ioctl(iec(), request, (unsigned long)(dev | secadr << 8)) < 0;
 }
 
 int cbm_listen(void *f, unsigned char dev, unsigned char secadr)
@@ -111,13 +121,13 @@ int cbm_close(void *f, unsigned char dev, unsigned char secadr)
 int cbm_unlisten(void *f)
 {
     (void)f;
-    return ioctl(iec_fd, VB_IOC_IEC_UNLISTEN, 0UL) < 0;
+    return ioctl(iec(), VB_IOC_IEC_UNLISTEN, 0UL) < 0;
 }
 
 int cbm_untalk(void *f)
 {
     (void)f;
-    return ioctl(iec_fd, VB_IOC_IEC_UNTALK, 0UL) < 0;
+    return ioctl(iec(), VB_IOC_IEC_UNTALK, 0UL) < 0;
 }
 
 /* Bytes moved, or -1. Longer data goes in pieces of VB_IEC_MAX_IO. */
@@ -135,7 +145,7 @@ static int transfer(unsigned int request, void *buf, size_t size)
         }
         b.buf = (uint64_t)(uintptr_t)((char *)buf + done);
         b.len = want;
-        n = ioctl(iec_fd, request, &b);
+        n = ioctl(iec(), request, &b);
         if (n < 0) {
             return done > 0 ? (int)done : -1;
         }
@@ -162,11 +172,11 @@ int cbm_raw_write(void *f, const void *buf, size_t size)
 int cbm_get_eoi(void *f)
 {
     (void)f;
-    return ioctl(iec_fd, VB_IOC_IEC_EOI, 0UL) > 0;
+    return ioctl(iec(), VB_IOC_IEC_EOI, 0UL) > 0;
 }
 
 int cbm_reset(void *f)
 {
     (void)f;
-    return ioctl(iec_fd, VB_IOC_IEC_RESET, 0UL) < 0;
+    return ioctl(iec(), VB_IOC_IEC_RESET, 0UL) < 0;
 }

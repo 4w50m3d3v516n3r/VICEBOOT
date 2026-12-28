@@ -416,14 +416,8 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
 
 ### 11.1 Real drives through a ZoomFloppy / xum1541 or an XU1541 (ADR 0031, accepted 2026-12-28)
 
-**Started on a PC without the toolchain** (QUESTIONS.md Q8; owner 2026-12-28: continue on the PC
-that has it). Only `cargo test -p iecbridge` with Windows' cargo has run. `cargo xtask test quick`
-has **not** run for any step below.
-
-**First thing on the PC with the toolchain:** `cargo xtask test quick --area usb` (expects
-`host-iecbridge` and `ktest-iec-bios`/`-uefi` to pass; they have never run), then
-`cargo xtask test qemu` for the unchanged cases, since `usb::init` and the image contents changed.
-Fix what fails before starting 11.1c.
+Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC that has it (owner,
+2026-12-28). Everything below now runs in the pipeline, except where it says otherwise.
 
 - [x] **Built and run on the PC with the toolchain** (2026-12-28). Two fixes were needed:
   - the kernel didn't link: its build script's cached output still named a deleted worktree
@@ -454,10 +448,8 @@ Fix what fails before starting 11.1c.
     not compile on Windows), any real adapter, any real drive.
   - The simulated adapters were written by me from the firmware sources. They can share a
     misreading with the host code that the wire lists do not catch; only hardware settles that.
-- [~] **11.1b kernel and C side** (2026-12-28). **Written and type-checked, never run:**
-  `cargo check --tests` in `kernel/` and `cargo check -p xtask --target x86_64-unknown-linux-gnu`
-  pass with Windows' cargo; the C files compile with `gcc -Wall -Wextra -Werror` in WSL. No image
-  was built, `ktest-iec-*` has not run once.
+- [x] **11.1b kernel and C side** (2026-12-28). Written without the toolchain, run since on the PC
+  with it (`ktest-iec-bios`/`-uefi` 4 of 4, "Built and run" above).
   - `xhci::control_timed`: its own time limit, the real length of a short answer (Interrupt on
     Short Packet on the data stage), an error in any stage ends the wait and EP0 is reset
     (`recover_ep0`). The old `control`, which enumeration uses, is unchanged on purpose: its
@@ -477,9 +469,33 @@ Fix what fails before starting 11.1c.
   - Not covered by any test, even once the pipeline runs: the xHCI side of `usb/iec.rs` and
     `control_timed` (QEMU has no xum1541 or XU1541). That needs the owner's ZoomFloppy, or
     QEMU's usb-redir with a simulated device (ADR 0031, "USB path in QEMU").
-- [ ] 11.1c VICE: `--enable-realdevice`, the 13 OpenCBM functions as `vice-port/vbui/opencbm_vb.c`,
-  "Real drive" in the drive menu (it must switch true drive emulation off; a saved
-  `FileSystemDevice8=2` must not hit VICE's assert); `ktest-vice-iec`.
+- [x] **11.1c VICE** (2026-12-28; ADR 0031 addendum 2, docs/c64-notes.md "VICE's real drive"):
+  `--enable-realdevice`; `vice-port/arch/shared/dynlib.c` gives VICE's `opencbmlib.c` the 13 functions of
+  `opencbm_vb.c` (VICE opens `/dev/iec0` through `cbm_driver_open`, also from the saved settings).
+  - Two VICE bugs found and fixed by patches:
+    - `0007`: autostart's look at a PRG as a disk image left unit 8 a virtual drive, so the real drive
+      was cut off;
+    - `0008`: the menu's "Real drive" left true drive emulation on.
+  - xtask now gives vbui's copies of the SDL menus their patched text.
+  - `ktest-viceiec-bios`/`-uefi`, 7 of 7. A BASIC program (directory 111 bytes, LOAD with checksum, SEQ
+    file written and read back, scratch, error channel; exit code through the debug cartridge) runs:
+    - through a simulated ZoomFloppy and a simulated XU1541;
+    - from the saved settings;
+    - after picking "Real drive" in the menu by key script (TDE then Off, "real drive" shown);
+    - with KERNAL traps on.
+  - Each of those also checks that the adapter was asked (121 TALK, 2 LISTEN, 1,207 reads), because
+    VICE's own drive also answers "73".
+  - Without an adapter (saved settings, command line), VICE falls back to its file-system device and
+    unit 8 answers as a directory. That's not the read timeout planned; it's VICE's design.
+  - Negative controls from the way there:
+    - before patch 0007, exit 11 with two resets as the only calls;
+    - before 0008 reached vbui, TDE "On" and the type "????".
+  - `ktest-iec` still 4 of 4; `test quick` 74 of 74.
+  - Not tested:
+    - autostart in VICE's default PRG mode with the real drive (the image stands in front of it until
+      it is detached; for the manual);
+    - `-keybuf` typed nothing on VICEBOOT, not investigated;
+    - real hardware (11.1e).
 - [ ] 11.1d `docs/protocols/iec-bridge.md` with the compatibility table, user manual, READMEs.
 - [ ] 11.1e hardware: the owner's ZoomFloppy with a real drive (QUESTIONS.md Q9). XU1541: no
   hardware here.

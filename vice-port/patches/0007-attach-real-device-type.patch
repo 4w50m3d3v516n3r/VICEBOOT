@@ -1,0 +1,51 @@
+Attach: a real drive (OpenCBM) gets its device type back after an image
+
+file_system_attach_disk_internal() makes the unit SERIAL_DEVICE_VIRT before it
+tries the image, and nothing set the type back: not when the image could not be
+attached, not when it was detached. serial-iec-bus.c sends a unit to the real
+device only while its type is SERIAL_DEVICE_REAL, so the C64 then talked to an
+empty virtual drive. Autostart tries every file as a disk image first, so
+autostarting a PRG was enough to cut the real drive off. Units with the
+file-system device keep their behaviour (VIRT and FS both go to fsdrive).
+
+Applied by xtask (vice-port/patches/, docs/adr/0031-iec-bridge-xum1541.md, Phase 11.1c).
+Upstreamable; GPL-2.0-or-later like the file.
+
+--- a/src/attach.c
++++ b/src/attach.c
+@@ -659,6 +659,19 @@
+ 
+ /* ------------------------------------------------------------------------- */
+ 
++/* Attaching an image makes the unit a virtual drive (SERIAL_DEVICE_VIRT). A real
++   drive (OpenCBM) must get its type back when the image is gone or could not be
++   attached at all: autostart tries every file as a disk image first, and the
++   unit stayed VIRT, so the C64 talked to an empty virtual drive instead. */
++static void restore_real_device_type(unsigned int unit)
++{
++#ifdef HAVE_REALDEVICE
++    if (file_system_device_enabled[unit - 8] == ATTACH_DEVICE_REAL) {
++        serial_device_type_set(SERIAL_DEVICE_REAL, unit);
++    }
++#endif
++}
++
+ static int file_system_attach_disk_internal(unsigned int unit, unsigned int drive,
+                                             const char *filename)
+ {
+@@ -671,6 +684,7 @@
+ 
+     if (attach_disk_image(image, vdrive, filename, unit, drive,
+                           file_system_device_enabled[unit - 8]) < 0) {
++        restore_real_device_type(unit);
+         return -1;
+     } else {
+         file_system_set_serial_hooks(unit, ATTACH_DEVICE_NONE);
+@@ -721,6 +735,7 @@
+     if ((unit >= 8) && (unit < 8 + NUM_DISK_UNITS)) {
+         file_system_detach_disk_single(unit, drive);
+         file_system_set_serial_hooks(unit, ATTACH_DEVICE_FS);
++        restore_real_device_type(unit);
+     } else {
+         log_error(attach_log, "Cannot detach unit %u drive %u.", unit, drive);
+     }

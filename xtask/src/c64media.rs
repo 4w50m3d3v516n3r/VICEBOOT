@@ -131,6 +131,57 @@ pub fn crt_exit(name: &str, status: u8) -> Vec<u8> {
     v
 }
 
+/// Real drives through a USB adapter (Phase 11.1, ADR 0031): unit 8 is the real drive, behind it the simulated drive
+/// of `iecbridge::sim::testdisk` (the kernel test puts it there). Through the KERNAL as any program would: the
+/// status after power-on, the directory, a LOAD to $C000 (SETNAM, SETLFS, LOAD) and the sum of its bytes, a SEQ file
+/// written and read back, a scratch and a missing file. Exit 42, or 10 to 18 for the step that went wrong.
+///
+/// `wait`: first a second by the C64's clock (`TI`), so a choice in VICE's menu comes before the first drive command.
+pub fn iec_prg(wait: bool) -> Vec<u8> {
+    let program = iecbridge::sim::testdisk::program();
+    // LOAD with secondary address 0: to $C000, without the two bytes of the load address.
+    let data = &program[2..];
+    let end = 0xC000 + data.len();
+    let sum: u32 = data.iter().map(|&b| b as u32).sum();
+    let lines = [
+        "OPEN15,8,15:INPUT#15,E,E$,T,S:IFE<>73THENPOKE55295,10".to_string(),
+        "N=0:OPEN2,8,0,\"$\"".into(),
+        "GET#2,A$:N=N+1:IFST=0THEN30".into(),
+        format!("CLOSE2:IFN<>{}THENPOKE55295,11", DIRECTORY_BYTES),
+        "FORI=1TO4:POKE49407+I,ASC(MID$(\"TEST\",I,1)):NEXT".into(),
+        "POKE780,4:POKE781,0:POKE782,193:POKE783,0:SYS65469".into(),
+        "POKE780,1:POKE781,8:POKE782,0:SYS65466".into(),
+        "POKE780,0:POKE781,0:POKE782,192:SYS65493".into(),
+        "IFPEEK(783)AND1THENPOKE55295,12".into(),
+        format!("IFPEEK(781)+256*PEEK(782)<>{end}THENPOKE55295,13"),
+        format!("S=0:FORI=49152TO{}:S=S+PEEK(I):NEXT:IFS<>{sum}THENPOKE55295,14", end - 1),
+        "OPEN3,8,3,\"NEW,S,W\":PRINT#3,\"HELLO\";:CLOSE3".into(),
+        "INPUT#15,E,E$,T,S:IFE<>0THENPOKE55295,15".into(),
+        "OPEN3,8,3,\"NEW,S,R\":B$=\"\"".into(),
+        "GET#3,A$:B$=B$+A$:IFST=0THEN150".into(),
+        "CLOSE3:IFB$<>\"HELLO\"THENPOKE55295,16".into(),
+        "PRINT#15,\"S0:NEW\":INPUT#15,E,E$,T,S:IFE<>1ORT<>1THENPOKE55295,17".into(),
+        "OPEN3,8,3,\"NOPE\":INPUT#15,E,E$,T,S:CLOSE3:IFE<>62THENPOKE55295,18".into(),
+        "CLOSE15:POKE55295,42".into(),
+    ];
+    let numbered: Vec<(u16, &str)> = lines.iter().enumerate().map(|(i, l)| (10 * (i as u16 + 1), l.as_str())).collect();
+    let mut all = Vec::new();
+    if wait {
+        all.extend_from_slice(&[(1, "T=TI+60"), (2, "IFTI<TTHEN2")]);
+    }
+    all.extend(numbered);
+    basic_prg(&all)
+}
+
+/// The length of the simulated drive's directory as `LOAD"$",8` gets it (`testdisk::transcript`: "directory: 111 bytes").
+pub const DIRECTORY_BYTES: u32 = 111;
+
+/// Unit 8 is set to the real drive, and there is no adapter: VICE falls back to its file system device, and the C64
+/// reads its status, "73" after the start. Exit 43, or 20 for another status.
+pub fn iec_none_prg() -> Vec<u8> {
+    basic_prg(&[(10, "OPEN15,8,15:INPUT#15,E:CLOSE15:IFE<>73THENPOKE55295,20"), (20, "POKE55295,43")])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +291,34 @@ pub fn rs232_prg() -> Vec<u8> {
 #[cfg(test)]
 mod basic_tests {
     use super::*;
+
+    #[test]
+    fn the_drive_programs_number_their_lines_as_their_jumps_expect() {
+        // `THEN30` and `THEN150` jump back to the GET# lines: the 3rd and the 15th.
+        let p = iec_prg(false);
+        let lines = listed(&p);
+        assert!(lines[2].0 == 30 && lines[2].1.starts_with(&[0xA1, b'#']), "{:?}", lines[2]);
+        assert!(lines[14].0 == 150 && lines[14].1.starts_with(&[0xA1, b'#']), "{:?}", lines[14]);
+        assert_eq!(lines.len(), 19);
+        // The waiting one: two lines in front, the rest the same.
+        let waiting = listed(&iec_prg(true));
+        assert_eq!((waiting[0].0, waiting[1].0), (1, 2));
+        assert_eq!(&waiting[2..], &lines[..]);
+        assert_eq!(listed(&iec_none_prg()).len(), 2);
+    }
+
+    /// The lines of a BASIC program: number and tokenized text.
+    fn listed(p: &[u8]) -> Vec<(u16, Vec<u8>)> {
+        let mut v = Vec::new();
+        let mut i = 2;
+        while p[i] != 0 || p[i + 1] != 0 {
+            let n = u16::from_le_bytes([p[i + 2], p[i + 3]]);
+            let end = i + 4 + p[i + 4..].iter().position(|&b| b == 0).unwrap();
+            v.push((n, p[i + 4..end].to_vec()));
+            i = end + 1;
+        }
+        v
+    }
 
     #[test]
     fn crunches_like_the_rom() {

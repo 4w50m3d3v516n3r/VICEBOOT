@@ -1250,6 +1250,46 @@ real C64 yet.
   there for ever. Seen once (`c64rs-acceptance-linux`, the demo's `Loader::install`, drive in its idle loop), not yet
   explained. *Seen* (2026-12-21).
 
+## VICE's real drive (OpenCBM, Phase 11.1c)
+
+A real 1541 on a ZoomFloppy or XU1541 reaches the C64 in VICE through `src/serial/realdevice.c`, which calls 13
+OpenCBM functions (ours: `vice-port/vbui/opencbm_vb.c` → `/dev/iec0`). Found while making `ktest-viceiec` pass:
+
+- **The unit's serial device type decides, not the setting.** `serial-iec-bus.c` sends a unit to the real drive only
+  while `serial_device_type_get(unit)` is `SERIAL_DEVICE_REAL`. Attaching a disk image sets the type to `VIRT` *before*
+  trying the image, and nothing set it back. Autostart tries every file as a disk image first ("Unknown image device"
+  in the log), so autostarting a PRG cut the real drive off: the C64 talked to an empty virtual drive. Fixed in
+  `vice-port/patches/0007-attach-real-device-type.patch`. *Happened*: exit 11, the adapter got 2 resets and nothing
+  else.
+- **VICE's own file-system drive answers too, with "73" as well.** The program's first check (status 73) passed with
+  no call to the adapter at all. A test of a real drive must check that the *adapter* was asked:
+  `ktest-viceiec` wraps the simulated adapter and counts TALK, LISTEN and reads. *Happened*.
+- **The SDL menu's "Real drive" left true drive emulation on** (the default for unit 8): the emulated 1541 kept
+  answering and the menu showed the type as "????". `vice-port/patches/0008-sdl-menu-real-drive-tde.patch`.
+- **vbui builds its own copies of VICE's SDL menus** (`vice-port/vbui/sdl-files.txt`). A patch to one of them reached
+  `src/arch/sdl/` but not the copy that is compiled; `xtask/src/vice.rs` now takes the patched text for the copy.
+  *Happened*: patch 0008 had no effect at first.
+- **Without an adapter VICE falls back to its file-system device** ("Falling back to fs device"): unit 8 still answers,
+  as a directory. Not a read timeout, as ADR 0031 first expected. *Tested* (two cases).
+- **Two ways onto the bus, both tested.** `TrapDevice8` is off by default; then the KERNAL drives the bus itself and
+  VICE's bus device (`BusDevice8`, `serial-iec-device.c`) answers it. With `-trapdevice8` VICE catches the KERNAL's
+  routines first. The same calls reach the adapter either way.
+- **Each BASIC `GET#` talks to the drive again**: the test program makes 121 TALKs, one for each of the 116 bytes it
+  reads with `GET#`, one for each of its 4 `INPUT#` lines and one for the LOAD. A BASIC
+  loop of `GET#` is slow over USB for this reason, not because of the bytes.
+- **VICEBOOT's fast cold start reaches READY in warp**, so `-autostart-delay 3` (C64 seconds) delays nothing a menu
+  script can see: the script opens the menu 10 frames after READY, when the autostarted program is already running.
+  The menu test's program waits a second by `TI` first (`iec-wait.prg`). *Happened*.
+- **The debug cartridge ends VICE at the write to `$D7FF`**, at once: a later `POKE55295` can't overwrite an exit code.
+- **`-keybuf` typed nothing here** (x64sc `-default` on VICEBOOT, no autostart): cycle limit, no bus call. Not
+  investigated; the tests autostart instead.
+- **VICE's log under VICEBOOT**: only its errors came out on stdout; `-logfile <file>` gives the whole log, and
+  `-verbose` floods it with VIC-II tables.
+- **Looking inside VICE for one run**: a patch `vice-port/patches/9999-*.patch` with `log_message(LOG_DEFAULT, ...)`
+  lines (the build copies only patched files; an edit in the build tree is overwritten by `rsync`). Delete it before
+  committing. My mistake on the way: when the test didn't compile, I read the *previous* run's log three times and
+  drew conclusions from it. Check the run's summary line or the log's time first.
+
 ## Testing on the C64
 
 - **A program can reach past its stack's top** and `tests_small!` didn't notice: with `stack_top = 0xCE00`, a test program

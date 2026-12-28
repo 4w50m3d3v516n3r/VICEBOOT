@@ -54,7 +54,9 @@ const CONFIGURE_ARGS: &[&str] = &[
     "--with-libcurl",
     "--disable-html-docs",
     "--disable-pdf-docs",
-    "--disable-realdevice",
+    // Real drives through a USB adapter (Phase 11.1, ADR 0031): OpenCBM is vbui/opencbm_vb.c, found by
+    // vice-port/arch/shared/dynlib.c.
+    "--enable-realdevice",
     "--disable-hardsid",
     "--disable-ethernet",
     "--disable-ipv6",
@@ -351,6 +353,8 @@ fn overlay() -> Vec<(PathBuf, PathBuf)> {
     v.push((p.join("include/viceboot.h"), PathBuf::from("src/arch/headless/viceboot.h")));
     // VICE's OpenCBM functions on /dev/iec0 (`vbui/opencbm_vb.c`, Phase 11.1, ADR 0031).
     v.push((p.join("include/opencbm_vb.h"), PathBuf::from("src/arch/headless/opencbm_vb.h")));
+    // ... and its 13 functions handed to VICE's src/opencbmlib.c in place of a library (VICE is static).
+    v.push((p.join("arch/shared/dynlib.c"), PathBuf::from("src/arch/shared/dynlib.c")));
     v
 }
 
@@ -420,7 +424,12 @@ pub fn x64sc() -> R<PathBuf> {
         changed |= write_if_changed(&tree.join(to), data)?;
     }
     for (from, to) in overlay().into_iter().chain(vbui.iter().cloned()) {
-        let data = std::fs::read(&from).map_err(|e| format!("read {}: {e}", from.display()))?;
+        // vbui builds its own copies of VICE's SDL menus (sdl-files.txt): a patch to one of them must reach the copy.
+        let patch = from.strip_prefix(root().join("vice")).ok().and_then(|rel| patched.iter().find(|(f, _)| f == rel));
+        let data = match patch {
+            Some((_, d)) => d.clone(),
+            None => std::fs::read(&from).map_err(|e| format!("read {}: {e}", from.display()))?,
+        };
         let c = write_if_changed(&tree.join(&to), &data)?;
         clean |= c && to.extension().is_some_and(|e| e == "h") && to.starts_with("src/arch/headless") && !to.starts_with("src/arch/headless/vbui");
         changed |= c;

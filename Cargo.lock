@@ -238,6 +238,7 @@ dependencies = [
  "cargo-c64",
  "gpt",
  "hda",
+ "iecbridge",
  "png",
  "serde_json",
  "testpattern",

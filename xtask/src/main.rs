@@ -2854,7 +2854,7 @@ const AREAS: &[(&str, &[&str], &[&str])] = &[
         &["kernel/src/net/", "userland/nettests/", "xtask/src/nethost.rs", "xtask/src/sockhost.rs", "tools/rx_blaster.py"],
         &["ktest-net-", "ktest-usernet", "ktest-tcprto", "net-failover", "nonet-", "nonic-", "ktest-rxtest", "boot-kernel-log", "ktest-wic64"],
     ),
-    ("usb", &["kernel/src/usb/", "shared/iecbridge/", "userland/iectests/", "vice-port/vbui/opencbm_vb.c", "vice-port/include/opencbm_vb.h"], &["ktest-usb-", "ktest-iec", "host-iecbridge", "ktest-hid-", "ktest-storage-", "boot-bios-usb", "boot-uefi-usb", "ktest-net-usb-net"]),
+    ("usb", &["kernel/src/usb/", "shared/iecbridge/", "userland/iectests/", "vice-port/vbui/opencbm_vb.c", "vice-port/include/opencbm_vb.h", "vice-port/arch/shared/dynlib.c", "kernel/tests/iec.rs", "kernel/tests/viceiec.rs"], &["ktest-usb-", "ktest-iec", "ktest-viceiec", "host-iecbridge", "ktest-hid-", "ktest-storage-", "boot-bios-usb", "boot-uefi-usb", "ktest-net-usb-net"]),
     ("audio", &["kernel/src/audio/", "shared/hda/", "xtask/src/wav.rs"], &["ktest-audio", "vice-audio-menu", "debug-console-", "ktest-vicemedia"]),
     (
         "vice",

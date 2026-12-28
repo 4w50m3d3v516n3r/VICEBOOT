@@ -2,8 +2,8 @@
 
 Status: **accepted** (owner, 2026-12-28: "add ZoomFloppy and XUM1541 and XU1541", on the
 VICEBOOT side, not in the SDK). Written as a draft on 2026-12-06; the text below the
-addendum is that draft. Where the two differ, **addendum 1 counts**: it holds the facts
-checked against OpenCBM's sources and adds the XU1541.
+addenda is that draft. Where they differ, **the addenda count**: addendum 1 holds the facts
+checked against OpenCBM's sources and adds the XU1541, addendum 2 the VICE side as built.
 
 ## Addendum 1 (2026-12-28): facts checked, XU1541 added, a crate for both
 
@@ -89,6 +89,34 @@ fine; no code was copied, the constants are facts of the protocol.
 - A blocking ioctl stops VICE's picture and sound for its length. With one byte per call
   that is a few milliseconds; a drive that is busy (formatting: 80 s) freezes the screen,
   as it does with OpenCBM on a PC.
+
+## Addendum 2 (2026-12-28): the VICE side as built and tested (11.1c)
+
+- **OpenCBM in a static VICE**: `vice-port/arch/shared/dynlib.c` replaces VICE's `dynlib.c`. `vice_dynlib_open`
+  answers only for OpenCBM's library name, with a table of the 13 functions of `opencbm_vb.c`; VICE's own
+  `opencbmlib.c` stays unchanged. The library is therefore always "available": the menu always offers "Real drive".
+- **`/dev/iec0` is opened by `cbm_driver_open`**, which VICE calls also for a real drive in the saved settings (the
+  case without an adapter logs its failure). `opencbm_vb.c` opens it at a first call as well, as a safeguard: VICE's
+  asserts against a missing handle are compiled out.
+- **Without an adapter VICE falls back to its file-system device** ("Falling back to fs device"), from the command
+  line, the saved settings and the menu alike. The draft expected a read timeout; the fallback is VICE's design and
+  better for users (drive 8 still works, as a directory).
+- **Two VICE bugs, two upstreamable patches**:
+  - `0007-attach-real-device-type.patch`: attaching a disk image made the unit `SERIAL_DEVICE_VIRT` and never set it
+    back, not after a failed attach either. Autostart tries every file as a disk image first, so autostarting a PRG
+    cut the real drive off.
+  - `0008-sdl-menu-real-drive-tde.patch`: the SDL menu's "Real drive" left true drive emulation on.
+  - vbui compiles its own copies of the SDL menus; `xtask/src/vice.rs` now gives those copies the patched text.
+- **The test** (`ktest-viceiec`, 7 tests; the draft called it `ktest-vice-iec`) is a BASIC program
+  (`xtask/src/c64media.rs` `iec_prg`) put into memory by autostart (`-autostartprgmode 1`). It reads the directory
+  (111 bytes), LOADs "TEST" to $C000 and adds its bytes up, writes and reads a SEQ file, scratches it, and reads the
+  error channel. It ends with an exit code through the debug cartridge. That is simpler than key scripts and the
+  monitor, and says which step failed. Cases: ZoomFloppy and XU1541 from the command line, the saved settings, the
+  menu (by key script, true drive emulation must end up off), KERNAL traps on, and two without an adapter. Every case
+  with an adapter also checks that the adapter was asked (TALK, LISTEN, reads), because VICE's own drive answers the
+  same status "73".
+- **Autostart in VICE's default PRG mode** (a disk image in unit 8) puts that image in front of the real drive
+  until it is detached; with patch 0007 the detach gives the real drive back. Not tested yet; for the manual (11.1d).
 
 ## The draft of 2026-12-06
 

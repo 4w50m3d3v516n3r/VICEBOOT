@@ -129,6 +129,9 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.file("vice-test/media/wic64-offline.prg", &crate::wic64test::offline_program()).map_err(wr)?;
         w.file("vice-test/media/printer.prg", &crate::c64media::printer_prg()).map_err(wr)?;
         w.file("vice-test/media/rs232.prg", &crate::c64media::rs232_prg()).map_err(wr)?;
+        w.file("vice-test/media/iec.prg", &crate::c64media::iec_prg(false)).map_err(wr)?;
+        w.file("vice-test/media/iec-wait.prg", &crate::c64media::iec_prg(true)).map_err(wr)?;
+        w.file("vice-test/media/iec-none.prg", &crate::c64media::iec_none_prg()).map_err(wr)?;
         // The testprogs accuracy check (ktest-testprogs): the programs and, per
         // test, the Linux exit code and the arguments (tab-separated).
         let progs = crate::testprogs::fetch()?;
