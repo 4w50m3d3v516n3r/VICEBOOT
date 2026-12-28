@@ -490,7 +490,9 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
   - Negative controls from the way there:
     - before patch 0007, exit 11 with two resets as the only calls;
     - before 0008 reached vbui, TDE "On" and the type "????".
-  - `ktest-iec` still 4 of 4; `test quick` 74 of 74.
+  - `ktest-iec` still 4 of 4; `test quick` 74 of 74. Full suite (`test qemu`) 583 of 584: the one failure is
+    the known `-sounddev dummy` frame-rate flake of `ktest-vice-bios` (50.376 frames/s, tolerance 0.25; open item
+    below); alone it passed 3 of 3 (50.123 to 50.200).
   - Not tested:
     - autostart in VICE's default PRG mode with the real drive (the image stands in front of it until
       it is detached; for the manual);
@@ -1554,6 +1556,7 @@ Owner request: measure, then speed up without weakening a test. `report.md` now 
     - **Mechanism, partly:** VICE's `dummy` device paces in bursts (`vsync.c`, `vsync_do_end_of_line`: compare with host time every 2 ms, then sleep up to the target), and frames come out wherever a burst reaches them. With the tick-kept clock VICE makes 236 sleeps of 18.9 ms on average (bursts of about one frame), with the TSC 450 of 9.9 ms. Why the bursts are twice as long with the tick clock (1 ms resolution would explain about 0.5 ms, not 1.7 ms) is not found.
     - Not relevant for users: VICEBOOT always runs VICE with `-sounddev viceboot` (a null sink without HDA), which is paced by the queue and showed no jitter.
     - Under full host load (busy loops on every core, 3 runs): only CPU 0 loses ticks (4530–4640 vs. 5600–5665 on the others); the VICE cases then time out at 60 s (46–59 s unloaded) or fail the fast-clock check (`vice.rs:197`). That tells about CPU 0 under host starvation (its tick reads the timer device: a QEMU user-space exit), not about this flake.
+    - 2026-12-28, full suite for Phase 11.1c: `ktest-vice-bios` 50.376 under load; alone 3 of 3 PASS.
     - Options (owner's choice, nothing changed; tolerance unchanged): measure the rate as a least-squares fit over frames 50–252 with the same ±0.25 tolerance plus a separate jitter limit, or find why the bursts double with the tick clock.
 
 - (open, 2026-12-02) `ktest-audio-bios` failed once in a full QEMU run: "gap of 294.6 ms between the tones, want ~200 ms" in QEMU's HD Audio recording. The next two runs of the case passed (gaps 164.0 and 170.6 ms). No VICE or menu code is involved; suspected: host load during the full suite stretching QEMU's audio timing. Watching it.
