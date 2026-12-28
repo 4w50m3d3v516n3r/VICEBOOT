@@ -412,7 +412,41 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
 - [ ] Owner checks pending: MBR stick on LAPTOP-VEGA with a new build (files in `disks` visible, settings saved).
 - [x] Owner check, real WiC64 programs on LAPTOP-VEGA: done 2026-12-06. The owner reports that WiC64 programs ran in all three start modes tested (`linux`, `link`, `twice`), cable in (W1/W2 owner test above).
 
-Phases 11–12: not started.
+## Phase 11: Hardware bridges for real C64 peripherals over USB
+
+### 11.1 Real drives through a ZoomFloppy / xum1541 or an XU1541 (ADR 0031, accepted 2026-12-28)
+
+**Not built on this PC:** its WSL has no toolchain (QUESTIONS.md Q8). Only `cargo test -p iecbridge`
+with Windows' cargo has run. `cargo xtask test quick` has **not** run for any step below.
+
+- [x] Protocol facts checked against OpenCBM's sources (ADR 0031 addendum 1, `docs/resources.md`).
+  ZoomFloppy = a board with the xum1541 firmware: one driver for both. The XU1541 is a second
+  protocol (low speed, control transfers only).
+- [~] **11.1a `shared/iecbridge`** (2026-12-28): trait `Usb` (what the kernel must give), trait
+  `Bridge` (listen, talk, open, close, unlisten, untalk, write, read, eoi, reset), host side
+  `Xum1541` and `Xu1541`, simulated `XumDevice`, `XuDevice`, `Bus`, `Drive`.
+  - Tested: 30 host tests pass with Windows' cargo. The bytes on the wire against lists taken
+    from OpenCBM's host code; LOAD (byte by byte and in blocks), directory, SAVE, commands,
+    `M-R`/`M-W`, a missing file, a number without a drive, two drives, reset, a drive that
+    never answers (timeout, bus reset, next command works), an adapter pulled out, firmware
+    too old, tape mode, boot loader. Two mistakes put in on purpose made 2 and 7 tests fail.
+  - Not tested: the case `host-iecbridge` itself (registered in `xtask/src/main.rs`, which does
+    not compile on Windows), any real adapter, any real drive.
+  - The simulated adapters were written by me from the firmware sources. They can share a
+    misreading with the host code that the wire lists do not catch; only hardware settles that.
+- [ ] 11.1b kernel: control transfers with their own time limit, the real length and recovery
+  of a stalled endpoint 0; `usb/iec.rs` (`Usb` on xHCI, attach by `iecbridge::identify`);
+  `/dev/iec0` with one opener and the ioctls from `0x5642_0040`; `iec:` lines for Hardware and
+  drivers; `ktest-iec` with the simulated adapters behind the same ioctls.
+- [ ] 11.1c VICE: `--enable-realdevice`, the 13 OpenCBM functions as `vice-port/vbui/opencbm_vb.c`,
+  "Real drive" in the drive menu (it must switch true drive emulation off; a saved
+  `FileSystemDevice8=2` must not hit VICE's assert); `ktest-vice-iec`.
+- [ ] 11.1d `docs/protocols/iec-bridge.md` with the compatibility table, user manual, READMEs.
+- [ ] 11.1e hardware: the owner's ZoomFloppy with a real drive (QUESTIONS.md Q9). XU1541: no
+  hardware here.
+- [ ] Design document "advanced IEC bridge" (SPEC §11.1, no implementation).
+
+11.0, 11.2, 11.3 and Phase 12: not started.
 
 ## Step 2: C64 Rust SDK `c64-rs/` (SPEC §6), started 2026-12-11 (ADR 0036)
 

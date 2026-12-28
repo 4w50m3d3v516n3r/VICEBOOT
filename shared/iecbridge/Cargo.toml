@@ -1,0 +1,9 @@
+[package]
+name = "iecbridge"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "Real Commodore disk drives over USB: the host side of the xum1541 (ZoomFloppy) and XU1541 protocols, and simulated adapters with a drive for tests (ADR 0031)."
+
+[dependencies]

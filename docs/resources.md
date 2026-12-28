@@ -54,7 +54,7 @@ means bot blocking, not "gone". Those pages get checked by hand when they're nee
 | https://github.com/smoltcp-rs/smoltcp | 200 | Phase 7: used as crate smoltcp =0.14.0 (crates.io), license **0BSD** (checked 2026-12-01, ADR 0016) |
 | https://vice-emu.sourceforge.io/vice_13.html | 403 (bot block) | Binary monitor docs, Phase 9; also in `vice/doc/` locally |
 | https://github.com/KimJorgensen/KungFuFlash | 200 | Phase 10/11; license to record then |
-| https://sourceforge.net/p/opencbm/ | 403 (bot block) | Mirror https://github.com/zeldin/OpenCBM is 200 |
+| https://sourceforge.net/p/opencbm/ | 403 (bot block) | Mirror https://github.com/zeldin/OpenCBM is 200; cloned 2026-12-28. **GPL-2.0-or-later** (`opencbm/COPYING` and the file headers), the same as our kernel. Source of the xum1541 and XU1541 protocol facts in `shared/iecbridge` (files listed in ADR 0031 addendum 1); no code copied |
 | https://docs.rs/crate/xum1541 | 200 (→ /latest) | Phase 11 |
 | https://github.com/mlund/mos-hardware | 200 | Step 2 |
 | https://github.com/mist64/c64ref | 200 | Step 2 |

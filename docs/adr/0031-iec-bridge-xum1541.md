@@ -1,11 +1,98 @@
-# ADR 0031: IEC bridge via xum1541 / ZoomFloppy (Phase 11.1), draft
+# ADR 0031: IEC bridge: real drives through a ZoomFloppy / xum1541 or an XU1541 (Phase 11.1)
 
-Status: **draft, planning only, no code** (2026-12-06). To be reviewed by the
-owner before Phase 11 starts. Facts marked *(verify)* come from memory or the
-SPEC and must be checked against the sources (rule 5) before code relies on
-them.
+Status: **accepted** (owner, 2026-12-28: "add ZoomFloppy and XUM1541 and XU1541", on the
+VICEBOOT side, not in the SDK). Written as a draft on 2026-12-06; the text below the
+addendum is that draft. Where the two differ, **addendum 1 counts**: it holds the facts
+checked against OpenCBM's sources and adds the XU1541.
 
-## Context
+## Addendum 1 (2026-12-28): facts checked, XU1541 added, a crate for both
+
+### Three names, two protocols
+
+| Name | What it is | USB | Driver |
+|---|---|---|---|
+| xum1541 | firmware by Nate Lawson for AT90USB/ATmega32U2 boards | full speed, `16d0:0504`, 2 bulk endpoints | `iecbridge::xum1541` |
+| ZoomFloppy | the board sold with that firmware (product text "xum1541 floppy adapter (ZOOMFLOPPY)") | the same | the same |
+| XU1541 | older adapter, ATmega8 with USB in software | low speed, `0403:c632`, control endpoint only | `iecbridge::xu1541` |
+
+A ZoomFloppy needs nothing of its own: it is told from other xum1541 boards only by the
+text in brackets, which the log shows.
+
+### Checked against OpenCBM (https://github.com/zeldin/OpenCBM, cloned 2026-12-28, GPL-2.0-or-later)
+
+Files read: `xum1541/xum1541_types.h`, `commands.c`, `iec.c`, `descriptor.c`;
+`xu1541/include/xu1541_types.h`, `xu1541/firmware/main.c`, `xu1541.c`;
+`opencbm/lib/plugin/xum1541/{xum1541,archlib}.c`, `opencbm/lib/plugin/xu1541/xu1541.c`.
+OpenCBM's licence is the kernel's (ADR 0004), so reading its sources for the protocol is
+fine; no code was copied, the constants are facts of the protocol.
+
+**xum1541**
+- IDs `16d0:0504`; the product text must contain "xum1541". Bulk IN is endpoint 3, bulk OUT
+  endpoint 4 in the firmware; the driver takes them from the descriptors.
+- Control requests, class type, to the device: `INIT` = 1 (IN, 8 bytes: version,
+  capabilities, state), `RESET` = 2, `SHUTDOWN` = 3.
+- Bulk: a 4-byte command; `WRITE` = 9 `[9, $10 | flags, len lo, len hi]` + data + a 3-byte
+  status `[state, value lo, value hi]` (state 1 busy, 2 ready, 3 error; the value is the
+  number of bytes that went onto the bus); `READ` = 8 + data, **no status**, a short packet
+  ends it; `GET_EOI` = 23. Flags: 1 = the bytes are a TALK address, 2 = send under ATN.
+  LISTEN, TALK, OPEN, CLOSE, UNLISTEN and UNTALK are all `WRITE` with ATN.
+- Firmware version: this OpenCBM takes **7 and nothing else**. We take 7 and newer: the
+  strict check protects OpenCBM's commands for copying protected disks, which we don't use.
+  Version 8 exists as far as I remember; that is not checked against a source.
+- **Not in the draft:** a write to a drive that acknowledged ATN and then never takes the
+  byte makes the firmware wait without limit. Only `INIT` ends that: it resets the bus and
+  stalls both endpoints, which the host clears. The driver's timeout path does this.
+- `RESET` answers only when the drive is back, about 1.2 s. The kernel's control transfer
+  has a fixed 1 s limit today; the driver needs one with a limit of its own.
+- Without a drive on the bus the firmware answers a write within 2 ms with "0 bytes".
+- A tape drive on the adapter (state bit `$20`) switches the firmware to tape mode. We
+  refuse the adapter then, with a line in the log.
+
+**XU1541**
+- IDs `0403:c632` (a number range of FTDI's, so the product text must be "xu1541").
+- Everything is a class control request to the device. It cannot answer USB while it moves
+  a byte, so whatever touches the bus is asked for and then waited for with `GET_RESULT`
+  (= 13); transfers that fail meanwhile are normal.
+- `INFO` = 0 (version major, minor, capabilities 16 bit); firmware older than x.08 is
+  refused, as OpenCBM does; capability `$4000` means the boot loader runs.
+- `TALK` 3, `LISTEN` 4, `UNTALK` 5, `UNLISTEN` 6, `OPEN` 7, `CLOSE` 8 with value
+  `(secondary << 8) | device`; result state 6, result 0 = fine.
+- `WRITE` = 2 (OUT, at most 128 bytes), result = bytes taken. `REQUEST_READ` = 12, wait for
+  state 2, then `READ` = 1. `GET_EOI` = 10, `RESET` = 9.
+- The firmware gives up on a drive after 20 s by itself.
+- **The owner has no XU1541** (SPEC: "ZoomFloppy / xum1541: yes"). This driver is tested
+  against the simulated device only, and every user-facing text says so until someone
+  tries a real one. It also needs low-speed control transfers that fail and are repeated,
+  which no test of ours has forced on a real controller yet.
+
+### One crate: `shared/iecbridge` (instead of the draft's `shared/xum1541`)
+
+- `Usb`: control in/out, bulk in/out, clear halt, sleep. The kernel implements it on xHCI.
+- `Bridge`: listen, talk, open, close, unlisten, untalk, write, read, eoi, reset, shutdown.
+  `Xum1541<U>` and `Xu1541<U>` implement it; the kernel holds a `Box<dyn Bridge>` behind
+  `/dev/iec0` and does not care which adapter is plugged in.
+- `sim`: `Bus` and `Drive` (a 1541 at the level of its commands: files, directory, command
+  channel, `M-R`/`M-W`; no disk format behind it, so no D64 as the draft said),
+  `XumDevice` and `XuDevice` (the USB side of each adapter, written from the firmware
+  sources), and a scripted `Usb` for the tests of the exact bytes.
+- Two kinds of tests keep the host code and the simulated devices from being wrong in the
+  same way: the bytes on the wire against lists taken from OpenCBM's host code, and whole
+  LOAD/SAVE/command sequences through both adapters against one drive.
+
+### Corrections to the draft
+
+- `VirtualDevices` is no resource of this VICE. A unit goes to the real drive with
+  `FileSystemDevice8..11` = 2 (`-devicebackend8 2`), true drive emulation off for it, and
+  `TrapDevice8` or `BusDevice8` on.
+- The kernel has no unplug detection (ADR 0021): a pulled adapter shows as `Gone` errors;
+  the driver marks itself gone and `/dev/iec0` answers `ENODEV` until the next boot.
+- A blocking ioctl stops VICE's picture and sound for its length. With one byte per call
+  that is a few milliseconds; a drive that is busy (formatting: 80 s) freezes the screen,
+  as it does with OpenCBM on a PC.
+
+## The draft of 2026-12-06
+
+### Context
 
 SPEC §11.1: real 1541/1571/1581 drives on the original IEC DIN-6 cable, through
 the xum1541 USB protocol (ZoomFloppy-compatible), integrated with VICE's

@@ -2854,7 +2854,7 @@ const AREAS: &[(&str, &[&str], &[&str])] = &[
         &["kernel/src/net/", "userland/nettests/", "xtask/src/nethost.rs", "xtask/src/sockhost.rs", "tools/rx_blaster.py"],
         &["ktest-net-", "ktest-usernet", "ktest-tcprto", "net-failover", "nonet-", "nonic-", "ktest-rxtest", "boot-kernel-log", "ktest-wic64"],
     ),
-    ("usb", &["kernel/src/usb/"], &["ktest-usb-", "ktest-hid-", "ktest-storage-", "boot-bios-usb", "boot-uefi-usb", "ktest-net-usb-net"]),
+    ("usb", &["kernel/src/usb/", "shared/iecbridge/"], &["ktest-usb-", "ktest-iec", "host-iecbridge", "ktest-hid-", "ktest-storage-", "boot-bios-usb", "boot-uefi-usb", "ktest-net-usb-net"]),
     ("audio", &["kernel/src/audio/", "shared/hda/", "xtask/src/wav.rs"], &["ktest-audio", "vice-audio-menu", "debug-console-", "ktest-vicemedia"]),
     (
         "vice",
@@ -2922,7 +2922,7 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Results) {
-    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "romset", "cargo-c64", "xtask", "c64-data"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "romset", "iecbridge", "cargo-c64", "xtask", "c64-data"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;

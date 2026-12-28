@@ -70,3 +70,28 @@ is public and goes out under your account or a new one.
 
 - **Report it** with a small program that shows it (if I can make one; so far it appeared in one of 1,883 programs).
 - **Don't** (as now): the check stays.
+
+## Q8 (BLOCKING the pipeline on this PC, 2026-12-28): the build tools are not installed in this PC's WSL
+
+On the PC where Phase 11.1 was started (`C:\src\VICEBOOT`, WSL user `hack`), Ubuntu-24.04 has
+no `cargo`, no `clang`, no QEMU and no `~/.cache/viceboot`; `sudo` asks for a password, so I
+cannot install them. Without them `cargo xtask` does not run at all: no kernel build, no
+`test quick`, no `test qemu`. What I can run here is the host test of one crate with Windows'
+cargo (`cargo test -p iecbridge`), and that is all that has been run for Phase 11.1 so far.
+
+Either:
+- **A** run SETUP.md §3 and §4 in this WSL (the `sudo apt install` block needs your password),
+  then tell me; or
+- **B** continue this phase on the PC that has the toolchain (SETUP.md names `F:\src\c64power`).
+
+Until then every kernel, VICE and xtask change of this phase is written but **not built**, and
+PROGRESS says so line by line.
+
+## Q9 (for the hardware test of Phase 11.1, not blocking the code): your adapters and drives
+
+- Which drives can you connect (1541, 1541-II, 1571, 1581)?
+- The ZoomFloppy's firmware version (`cbmctrl detect` prints it, or the label). The driver
+  takes version 7 and newer.
+- May the hardware runs write to a disk (a scratch disk)?
+- Do you have an XU1541? The SPEC says ZoomFloppy/xum1541 only. Without one, its driver is
+  tested against a simulated adapter and nothing else (ADR 0031 addendum 1).
