@@ -550,6 +550,7 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
   - [x] e docs (2026-12-28): iec-bridge.md "The real floppy in VICE's own drive" (the bytes of a block, what is
     read and written, safety, limits, tests), README.md / README.de.md "A real floppy drive" with both ways, the
     design document's decision, vice-features.md, ADR 0084's measured numbers.
+  - Full suite after a to e (2026-12-28): 586 of 586 passed. Pushed.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
     loader from a real floppy, a SAVE onto a scratch disk.
 
