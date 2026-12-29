@@ -598,7 +598,7 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
     - Tests: `host-iecbridge` 47 (new: `nothing_is_asked_while_bytes_move`,
       `a_drive_slower_than_assumed_costs_a_try_or_two`, `the_simulated_xu1541_minds_being_asked_at_work`);
       `ktest-vicereal` 8 (new, with the simulated XU1541: autostart with 0 requests while bytes moved, 80 blocks
-      in 91 s of simulated time; a slow drive; a disk given up). `test quick` 65 of 65; `test qemu` 586 of 586.
+      in 91 s of simulated time; a slow drive; a disk given up). `test quick` 65 of 65; `test qemu` 586 of 586; `test vbox` 472 of 472.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
     loader from a real floppy, a SAVE onto a scratch disk. The kernel logs it when the disk is closed:
     `real: drive 8: disk closed; N blocks read in T ms (E ms each, slowest S ms), M written in ...`.
