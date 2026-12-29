@@ -2573,10 +2573,17 @@ fn vbox_extra_for(name: &str) -> Vec<&'static str> {
     }
 }
 
+/// How long a VirtualBox case may take. `vicereal` runs VICE four times for up to a minute of C64 time each, and
+/// waits several times for the seconds `/real` keeps a drive (as in QEMU, where it has 240 s too).
+fn vbox_limit(name: &str) -> u64 {
+    if name.starts_with("ktest-vicereal") { 240 } else { 90 }
+}
+
 fn run_vbox_case(name: &str, fw: Fw, media: Media, image: &Path) -> R<vbox::Outcome> {
     let keys = vbox_keys_for(name);
     let extra = vbox_extra_for(name);
-    let o = timing::time(Phase::Vbox, name, || vbox::run_case_full(name, fw, media, image, Duration::from_secs(90), &keys, &extra))?;
+    let limit = Duration::from_secs(vbox_limit(name));
+    let o = timing::time(Phase::Vbox, name, || vbox::run_case_full(name, fw, media, image, limit, &keys, &extra))?;
     if o.got_result || !o.log.trim().is_empty() {
         return Ok(o);
     }
@@ -2589,7 +2596,7 @@ fn run_vbox_case(name: &str, fw: Fw, media: Media, image: &Path) -> R<vbox::Outc
     }
     eprintln!("xtask: vbox {name}: no output at all (VM firmware hang?), retrying once");
     VBOX_RETRIES.lock().unwrap().push(name.to_string());
-    timing::time(Phase::Vbox, name, || vbox::run_case_full(name, fw, media, image, Duration::from_secs(90), &keys, &extra))
+    timing::time(Phase::Vbox, name, || vbox::run_case_full(name, fw, media, image, limit, &keys, &extra))
 }
 
 fn vbox_suite(results: &mut Results) -> R<()> {
@@ -2761,7 +2768,7 @@ fn vbox_suite(results: &mut Results) -> R<()> {
             Ok(o) => {
                 let mut problems = Vec::new();
                 if !o.got_result {
-                    problems.push("no VICEBOOT-RESULT line within 90 s".to_string());
+                    problems.push(format!("no VICEBOOT-RESULT line within {} s", vbox_limit(&name)));
                 }
                 if let Err(e) = check_log(&o.log, Fw::Uefi, Expect::UnitTests) {
                     problems.push(e);

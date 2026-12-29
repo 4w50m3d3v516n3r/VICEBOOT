@@ -646,6 +646,14 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
       - Quick suite after the last doc change: 50 passed, 1 failed: `ktest-vice-bios`, its real-time check
         (`-sounddev dummy`: 49.759 frames/s, want 50.125 +- 0.25) with two other cases running beside it; alone
         PASS (50.126 and 50.134), and PASS in the full suite, where it runs alone.
+      - `cargo xtask test vbox` 2026-12-29 (commit 6ba3ce9): 470 passed, 2 failed, 9 known skips.
+        `ktest-vicereal-efi`: no result within VirtualBox's 90 s (the test binary has 16 tests now and takes
+        100 s in QEMU): the case gets 240 s there too (`vbox_limit`), alone PASS in 123 s.
+        `ktest-net-e1000-efi`: the known VirtualBox signature (no UDP round trip, the port forward refused),
+        alone PASS; not pursued (VirtualBox is not the main target).
+      - Quick suite after that change of `xtask`: 15 passed. **Image for the owner's sixth try:**
+        `out/viceboot-mbr.img`, sha256 `d25bb153d3a74d48cc83fde61b56cdb578c7e28f7aa68334698ee3e3bfc80bc9`
+        (debug image `7da48043…70aa40`), built 2026-12-29 from this commit's tree. It contains the ROMs: private.
       - **For the owner to know:** OpenCBM's two drive programs were copied into the repository and assembled
         (`xa`) without asking first. They were read line by line, are BSD-3-Clause, and run in the 1541, not
         on the PC; docs/resources.md and THIRD-PARTY-NOTICES name them.
