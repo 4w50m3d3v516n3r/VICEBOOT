@@ -180,6 +180,11 @@ impl Turbo {
     /// Ends the loop: track 0. The drive is at its commands again afterwards, and will read the
     /// disk's BAM anew before it next uses it (the loop sets its "disk changed" flag).
     pub fn stop(self, b: &mut dyn Bridge) -> Result<(), Error> {
+        // As before a block: a drive that waits for us holds CLK. One that was switched off does
+        // not, and the adapter would wait for it for ever.
+        if b.lines()? & line::CLOCK == 0 {
+            return Err(Error::Protocol);
+        }
         b.s2_write(&[0])?;
         // The sector, which the drive still takes, bit by bit over single lines and without
         // waiting for the last confirmation: the drive lets go of CLK some 50 µs after it, and

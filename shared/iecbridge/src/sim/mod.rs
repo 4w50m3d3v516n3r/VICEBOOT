@@ -1113,6 +1113,13 @@ mod tests {
         assert_eq!(turbo.read(&mut x, 18, 1, &mut buf), Ok(0));
         assert_eq!(buf, block_of(&pattern(), 18, 1));
         turbo.stop(&mut x).unwrap();
+        // Switched off while it waits for the next block, and then the loop is to be ended (for
+        // a block to write, say): nothing is sent to it.
+        let turbo = Turbo::start(&mut x, 8).unwrap();
+        x.usb_mut().bus.drive(8).powered = false;
+        assert_eq!(turbo.stop(&mut x), Err(Error::Protocol));
+        assert!(!x.usb_mut().wedged);
+        assert_eq!(x.usb_mut().s2_waited, 0);
         // A drive whose program died with a block asked for: our own time limit, not the
         // firmware's endless wait.
         let mut x = Xu1541::open(XuDevice::new(bus())).ok().unwrap();

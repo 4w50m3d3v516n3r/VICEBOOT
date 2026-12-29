@@ -203,6 +203,8 @@ Good to know:
   drive's light is on and its motor runs until all of the floppy is in memory; what the C64 asks
   for comes first. During that time a program may load in short steps (the C64 waits for the
   blocks that are not there yet); afterwards nothing waits for the real drive any more.
+- ***How far is it?*** in the same menu tells how many of the floppy's 683 blocks are in memory
+  and whether everything the C64 wrote is on the floppy.
 - **How long that takes.** An XU1541 with one 1541 (also 1540 and 1541-II) uses a fast transfer:
   about two minutes for a whole floppy, worked out, not yet measured on a real drive. For it the
   1541 must be the **only drive on the cable**. Everything else (a ZoomFloppy, other drives, two
@@ -214,7 +216,9 @@ Good to know:
   everything is on the floppy. The drive's light goes out a few seconds later.
 - A write-protected floppy stays untouched: the C64 gets `WRITE PROTECT ON`.
 - After you change the floppy, choose *Let go of it* and then *Use the floppy in real drive 8*
-  again. A floppy you take again is recognised and not read a second time.
+  again. A floppy you take again is recognised and not read a second time. If you forget it, the
+  C64 still sees the old floppy, but nothing is written onto the new one: VICEBOOT looks at the
+  floppy before it writes, the C64 gets a write error, and *How far is it?* tells you why.
 - Blocks the drive can't read count as empty. Copy protections that work with such blocks fail.
 - The long way does the same: F12 → *Disk drives* → *Attach disk image to drive 8*, go up (`..`) to
   the top, open `real` and pick `drive8.d64`.

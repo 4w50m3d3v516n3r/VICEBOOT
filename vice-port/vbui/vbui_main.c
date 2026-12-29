@@ -1058,6 +1058,7 @@ static const ui_menu_entry_t network_menu_vb[] = {
  * come from the drive (kernel/src/fs/realfs.rs). */
 #define VB_REAL_DIR "/real"
 #define VB_REAL_DISK VB_REAL_DIR "/drive8.d64"
+#define VB_REAL_STATUS VB_REAL_DIR "/status.txt"
 
 /* One step instead of the file browser: VICE's drive 8 gets the real disk.
  * Each failure says what to look at; the kernel log has the details. */
@@ -1075,7 +1076,46 @@ static UI_MENU_CALLBACK(real_attach_callback)
             message_box(title, "The disk could not be opened. Is a floppy in the drive and its door closed? Details: System info, Kernel log.", MESSAGE_OK);
         } else {
             log_message(LOG_DEFAULT, "VICEBOOT: the real disk is in drive 8");
-            message_box(title, "Drive 8 now works on your real floppy. The first reading is slow, and the C64 stands still meanwhile: LOAD\"$\",8 takes about half a minute.", MESSAGE_OK);
+            message_box(title, "Drive 8 now works on your real floppy. It is read into memory while you go on: the drive's light is on meanwhile, and 'How far is it?' in this menu tells.", MESSAGE_OK);
+        }
+    }
+    return NULL;
+}
+
+/* What the kernel says about the real disks in a sentence or two
+ * (kernel/src/fs/realfs.rs, `status`). `text` gets at most `size` - 1
+ * characters, its line ends as spaces. */
+static int real_status(char *text, size_t size)
+{
+    FILE *f = fopen(VB_REAL_STATUS, "r");
+    size_t n, i;
+
+    if (f == NULL) {
+        return -1;
+    }
+    n = fread(text, 1, size - 1, f);
+    fclose(f);
+    while (n > 0 && (text[n - 1] == '\n' || text[n - 1] == ' ')) {
+        n--;
+    }
+    text[n] = 0;
+    for (i = 0; i < n; i++) {
+        if (text[i] == '\n') {
+            text[i] = ' ';
+        }
+    }
+    return 0;
+}
+
+static UI_MENU_CALLBACK(real_status_callback)
+{
+    if (activated) {
+        char text[400];
+
+        if (real_status(text, sizeof text) != 0) {
+            message_box("Real floppy drive", "No adapter found. Plug the XU1541 or ZoomFloppy in before you switch the PC on.", MESSAGE_OK);
+        } else {
+            message_box("Real floppy drive", text, MESSAGE_OK);
         }
     }
     return NULL;
@@ -1087,9 +1127,19 @@ static UI_MENU_CALLBACK(real_detach_callback)
         const char *name = file_system_get_disk_name(8, 0);
 
         if (name != NULL && strncmp(name, VB_REAL_DIR "/", sizeof VB_REAL_DIR) == 0) {
+            char text[400];
+            int lost;
+
+            /* Waits until every changed block is on the floppy. */
             file_system_detach_disk(8, 0);
             log_message(LOG_DEFAULT, "VICEBOOT: the real disk was taken out of drive 8");
-            message_box("Real floppy drive", "Drive 8 has let go of the real floppy. What the C64 wrote is on it.", MESSAGE_OK);
+            /* The kernel keeps the drive a few seconds longer and still knows
+             * whether a block was lost. */
+            lost = real_status(text, sizeof text) == 0 && strstr(text, "DID NOT") != NULL;
+            message_box("Real floppy drive",
+                        lost ? "Drive 8 has let go of the real floppy, but NOT everything the C64 wrote is on it. Details: System info, Kernel log."
+                             : "Drive 8 has let go of the real floppy. What the C64 wrote is on it. Its light goes out in a few seconds.",
+                        MESSAGE_OK);
         } else {
             message_box("Real floppy drive", "Drive 8 does not hold the real floppy.", MESSAGE_OK);
         }
@@ -1099,14 +1149,16 @@ static UI_MENU_CALLBACK(real_detach_callback)
 
 static const ui_menu_entry_t real_menu[] = {
     DIALOG("Use the floppy in real drive 8", real_attach_callback),
+    DIALOG("How far is it?", real_status_callback),
     DIALOG("Let go of it", real_detach_callback),
     SDL_MENU_ITEM_SEPARATOR,
     { .string = "VICE's drive 8 then reads and", .type = MENU_ENTRY_TEXT },
     { .string = "writes your real floppy, fast", .type = MENU_ENTRY_TEXT },
-    { .string = "loaders included. The drive is", .type = MENU_ENTRY_TEXT },
-    { .string = "as slow as on a C64, and the", .type = MENU_ENTRY_TEXT },
-    { .string = "C64 stands still while it reads.", .type = MENU_ENTRY_TEXT },
-    { .string = "Changed the floppy? Use it anew.", .type = MENU_ENTRY_TEXT },
+    { .string = "loaders included. The floppy is", .type = MENU_ENTRY_TEXT },
+    { .string = "read into memory while the C64", .type = MENU_ENTRY_TEXT },
+    { .string = "runs. Before you take it out or", .type = MENU_ENTRY_TEXT },
+    { .string = "switch off: Let go of it.", .type = MENU_ENTRY_TEXT },
+    { .string = "New floppy? Let go, use it anew.", .type = MENU_ENTRY_TEXT },
     SDL_MENU_LIST_END
 };
 

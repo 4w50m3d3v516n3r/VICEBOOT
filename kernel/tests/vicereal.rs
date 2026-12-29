@@ -250,9 +250,11 @@ fn the_emulated_1541_works_on_the_real_disk() {
     // block nobody asked for: 1 block for VICE's probe of the file, then the whole tracks the emulated head came to:
     // 18 (directory), 19 (the head steps to 18.5 at power-on, src/drive/iecieee/via2d.c), 17 (DATA and NOTE).
     // 1 + 19 + 19 + 21 = 60. Without the patch: 688.
-    // And the first block of track 18 once more for each time VICE opens the disk: that tells the kernel that it is
-    // still the same disk (VICE opens it to look at it, then to attach it).
-    assert!(reads <= 60 + 3, "{reads} blocks read: more of the disk than its drive needed");
+    // And the first block of track 18 (the BAM) more often: once for each time VICE opens the disk, and once before
+    // blocks are written after a pause of 2 s. Both tell the kernel that it is still the same floppy.
+    let bam = sim.lock().usb_mut().bus.drive(8).block_reads.iter().filter(|&&b| b == (18, 0)).count();
+    assert!(reads - bam <= 59, "{} blocks read besides the BAM: more of the disk than its drive needed", reads - bam);
+    assert!(bam <= 1 + 3 + writes.len(), "the BAM was read {bam} times");
     kprintln!("vicereal: the disk afterwards: {:?}", names(&after));
     assert_eq!(names(&before), ["START", "DATA", "OLD", "GONE"]);
     let mut now = names(&after);
@@ -432,8 +434,14 @@ fn the_whole_disk_comes_into_memory_by_itself() {
     let mut f = fs::open("/real/drive8.d64", fs::OpenMode::Write { create: false, truncate: false }).expect("open the real disk");
     assert_eq!(dev::ioctl(Dev::Iec, dev::VB_IOC_IEC_TALK, 9 | 15 << 8), Err(16), "the bus is taken while a disk is read the fast way");
     assert_eq!(dev::ioctl(Dev::Iec, dev::VB_IOC_IEC_UNLISTEN, 0), Err(16));
+    // What the menu shows the user ("How far is it?").
+    let status = || String::from_utf8(fs::read("/real/status.txt").expect("the status file")).unwrap();
+    assert!(fs::read_dir("/real").unwrap().iter().any(|e| e.name == realfs::STATUS));
+    let early = status();
+    assert!(early.starts_with("Drive 8: ") && early.contains("blocks are in memory") || early.contains("the whole floppy"), "{early}");
     whole_disk_in_memory();
     drive_at_rest(&sim);
+    assert_eq!(status(), "Drive 8: the whole floppy is in memory. All the C64 wrote is on the floppy.\n");
     let stats = realfs::stats(8).unwrap();
     {
         let mut s = sim.lock();
@@ -472,7 +480,9 @@ fn the_whole_disk_comes_into_memory_by_itself() {
     drop(s);
     // The drive is kept a little longer (VICE opens a disk several times in a row), then let go.
     assert_eq!(dev::ioctl(Dev::Iec, dev::VB_IOC_IEC_LISTEN, 8 | 15 << 8), Err(16), "the drive is still kept");
+    assert_eq!(status(), "Drive 8: the whole floppy is in memory. All the C64 wrote is on the floppy.\n", "the menu asks right after the close");
     drive_let_go();
+    assert_eq!(status(), "No real floppy is in use.\n");
     assert_eq!(dev::ioctl(Dev::Iec, dev::VB_IOC_IEC_LISTEN, 8 | 15 << 8), Ok(0), "the drive listens to its commands again");
     assert_eq!(dev::ioctl(Dev::Iec, dev::VB_IOC_IEC_UNLISTEN, 0), Ok(0));
     iec::remove();
@@ -576,6 +586,8 @@ fn a_drive_switched_off_while_its_disk_is_read() {
     }
     assert_eq!(sim.lock().stats.operations, asked, "a disk given up is not asked again");
     assert_eq!(f.read_at(0, &mut block), Ok(256), "what was read stays");
+    let status = String::from_utf8(fs::read("/real/status.txt").unwrap()).unwrap();
+    assert!(status.starts_with("Drive 8 stopped answering."), "{status}");
     drop(f);
     assert!(!sim.lock().usb_mut().wedged, "the adapter hangs");
     // Switched on again (it has forgotten everything), the disk is read as before.
@@ -593,6 +605,173 @@ fn a_drive_switched_off_while_its_disk_is_read() {
 
 /// A drive that sends more slowly than assumed: the first tries lose their place, the kernel gives its bytes more
 /// time and tries again. Every block is right in the end.
+/// What the menu's screens said, one text for each `DUMP` of a key script (and one for its end): the 25 rows of a
+/// screen joined, frames and runs of spaces taken out.
+fn screens(log: &str) -> Vec<String> {
+    let rows: Vec<&str> = log.lines().filter_map(|l| l.split_once("VBUI|").map(|(_, r)| r.trim_end_matches('|'))).collect();
+    rows.chunks(25)
+        .map(|screen| {
+            let text: String = screen.iter().flat_map(|r| r.chars().chain([' '])).map(|c| if c == '#' { ' ' } else { c }).collect();
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .collect()
+}
+
+/// The menu's three entries for the real floppy, pressed by a key script: *Use the floppy in real drive 8*, *How far
+/// is it?* and *Let go of it*. What each of them tells the user is read from the screen.
+#[test_case]
+fn the_menu_takes_the_real_floppy_and_lets_go_of_it() {
+    let sim = xu_adapter();
+    // *Real floppy drive (USB)* is the 16th entry of the main menu. Each entry answers with a message, which is
+    // put into the log (DUMP) and confirmed (RET).
+    let script = format!("{}RET,RET,DUMP,RET,DOWN,RET,DUMP,RET,DOWN,RET,DUMP,RET", "DOWN,".repeat(15));
+    let (code, log) = run_vice(&["-vbuiscript", &script]);
+    assert!(log.contains("VICEBOOT: UI script done"), "the script did not finish (exit {code})");
+    let said = screens(&log);
+    for s in &said {
+        kprintln!("vicereal: menu| {s}");
+    }
+    assert!(said.len() >= 3, "{} screens", said.len());
+    assert!(said[0].contains("Drive 8 now works on your real floppy"), "{}", said[0]);
+    assert!(log.contains("VICEBOOT: the real disk is in drive 8"));
+    assert!(said[1].contains("Drive 8: ") && (said[1].contains("blocks are in memory") || said[1].contains("the whole floppy is in memory")), "{}", said[1]);
+    assert!(said[2].contains("Drive 8 has let go of the real floppy. What the C64 wrote is on it."), "{}", said[2]);
+    assert!(log.contains("VICEBOOT: the real disk was taken out of drive 8"));
+    drive_let_go();
+    {
+        let mut s = sim.lock();
+        let d = s.usb_mut();
+        assert!(!d.wedged);
+        assert!(d.bus.drive(8).block_writes.is_empty(), "something was written to a floppy nobody wrote to");
+        assert_eq!(d.bus.drive(8).turbo, iecbridge::sim::Turbo::Off, "the drive was not left as it was found");
+    }
+    iec::remove();
+}
+
+/// When all of a disk is in memory, the drive stands still and its light is off: the moment to change the floppy,
+/// as at a C64. Nothing of the old floppy may be written onto the new one. The kernel looks at block 18/0 before it
+/// writes after a pause (`SAME_DISK_NS` in `realfs.rs`, 2 s).
+#[test_case]
+fn a_changed_floppy_is_not_written_to() {
+    let sim = xu_adapter();
+    let image = sim.lock().usb_mut().bus.drive(8).image.clone().unwrap();
+    let mut f = fs::open("/real/drive8.d64", fs::OpenMode::Write { create: false, truncate: false }).expect("open the real disk");
+    whole_disk_in_memory();
+    drive_at_rest(&sim);
+    let pause = || time::busy_wait_us(2_200_000);
+    let reads = |sim: &XuSim| sim.lock().usb_mut().bus.drive(8).block_reads.clone();
+    let writes = |sim: &XuSim| sim.lock().usb_mut().bus.drive(8).block_writes.clone();
+    let place = |t, s| blocks::index(t, s).unwrap() as u64 * 256;
+
+    // The same floppy after a pause: one look at block 18/0, then the block.
+    pause();
+    let before = reads(&sim).len();
+    assert_eq!(f.write_at(place(1, 5), &[0x5a; 256]), Ok(256));
+    assert_eq!(f.sync(), Ok(()));
+    assert_eq!(writes(&sim), [(1, 5)]);
+    assert_eq!(reads(&sim)[before..], [(18, 0)], "one look at the floppy before it is written to");
+    // At once after it: no second look.
+    assert_eq!(f.write_at(place(1, 6), &[0x5b; 256]), Ok(256));
+    assert_eq!(f.sync(), Ok(()));
+    assert_eq!(reads(&sim).len(), before + 1);
+    // Block 18/0 itself changes (every SAVE does that): the next look compares with what was written.
+    let mut bam = image[place(18, 0) as usize..][..256].to_vec();
+    bam[0x90] ^= 1;
+    assert_eq!(f.write_at(place(18, 0), &bam), Ok(256));
+    assert_eq!(f.sync(), Ok(()));
+    pause();
+    assert_eq!(f.write_at(place(1, 7), &[0x5c; 256]), Ok(256));
+    assert_eq!(f.sync(), Ok(()), "the floppy's own new block 18/0 was taken for another floppy's");
+    assert_eq!(writes(&sim), [(1, 5), (1, 6), (18, 0), (1, 7)]);
+
+    // Another floppy is put in while the drive rests.
+    pause();
+    let mut other = image.clone();
+    other[place(18, 0) as usize + 0xa2] ^= 0x01; // its ID
+    for b in &mut other[place(1, 0) as usize..place(2, 0) as usize] {
+        *b = 0xee;
+    }
+    sim.lock().usb_mut().bus.drive(8).image = Some(other.clone());
+    // The write itself returns (it goes to memory); VICE hears of the failure when it asks whether all is written,
+    // and at its next write.
+    assert_eq!(f.write_at(place(1, 8), &[0x5d; 256]), Ok(256));
+    assert_eq!(f.sync(), Err(fs::Error::Io));
+    assert_eq!(f.write_at(place(1, 9), &[0x5e; 256]), Err(fs::Error::Io));
+    assert_eq!(writes(&sim).len(), 4, "something was written to the other floppy");
+    assert!(sim.lock().usb_mut().bus.drive(8).image.as_ref().unwrap() == &other, "the other floppy was changed");
+    let status = String::from_utf8(fs::read("/real/status.txt").unwrap()).unwrap();
+    assert!(status.contains("is not the one that was read") && status.contains("1 CHANGED BLOCKS DID NOT REACH THE FLOPPY"), "{status}");
+    assert_eq!(realfs::stats(8).unwrap().lost, 1);
+    // What is in memory is still served; the drive is at rest when the file is closed.
+    let mut block = [0u8; 256];
+    assert_eq!(f.read_at(place(1, 5), &mut block), Ok(256));
+    assert_eq!(block, [0x5a; 256]);
+    drop(f);
+    drive_let_go();
+    {
+        let mut s = sim.lock();
+        let d = s.usb_mut();
+        assert!(!d.wedged);
+        assert_eq!(d.bus.drive(8).turbo, iecbridge::sim::Turbo::Off);
+    }
+    // Taken anew, it is the other floppy that is read: nothing of the first is left in memory.
+    let mut f = fs::open("/real/drive8.d64", fs::OpenMode::Read).expect("open the other floppy");
+    assert_eq!(f.read_at(place(1, 5), &mut block), Ok(256));
+    assert_eq!(block, [0xee; 256]);
+    whole_disk_in_memory();
+    let mut all = alloc::vec![0u8; blocks::D64_SIZE as usize];
+    let mut at = 0;
+    while at < all.len() {
+        at += f.read_at(at as u64, &mut all[at..]).unwrap();
+    }
+    assert!(all == other, "the bytes in memory are not the other floppy's");
+    drop(f);
+    drive_let_go();
+    iec::remove();
+}
+
+/// The drive is switched off while its program runs the fast way's loop. The adapter's `s2` routines wait for a
+/// drive without a time limit, so nothing may be sent to it that way: not the next block, not the BAM for an open,
+/// not the end of the loop.
+#[test_case]
+fn a_drive_switched_off_in_the_fast_way() {
+    let sim = xu_adapter();
+    let f = fs::open("/real/drive8.d64", fs::OpenMode::Read).expect("open the real disk");
+    while realfs::stats(8).map_or(0, |s| s.fast) < 5 {
+        core::hint::spin_loop();
+    }
+    {
+        // The worker waits at its next call to the adapter while this is held.
+        let mut s = sim.lock();
+        assert!(realfs::in_memory(8) < blocks::BLOCKS - 100, "too late: the disk is in memory");
+        s.usb_mut().bus.drive(8).powered = false;
+    }
+    // The file is closed and opened again at once, as VICE does: whoever comes to the drive first, the worker
+    // with its next block or the open with the BAM, finds it gone.
+    drop(f);
+    assert_eq!(fs::open("/real/drive8.d64", fs::OpenMode::Read).err(), Some(fs::Error::NotFound));
+    drive_let_go();
+    {
+        let mut s = sim.lock();
+        let d = s.usb_mut();
+        assert!(!d.wedged, "the adapter hangs");
+        assert_eq!(d.s2_waited, 0, "the adapter was sent to wait for a drive that is off");
+        // Switched on again: it knows nothing of our programs.
+        d.bus.drive(8).powered = true;
+        s.reset().unwrap();
+    }
+    let mut f = fs::open("/real/drive8.d64", fs::OpenMode::Read).expect("open the real disk again");
+    let mut block = [0u8; 256];
+    assert_eq!(f.read_at(256, &mut block), Ok(256));
+    whole_disk_in_memory();
+    let stats = realfs::stats(8).unwrap();
+    assert!(stats.fast > 0, "the fast way was not tried again: {stats:?}");
+    drop(f);
+    drive_let_go();
+    assert!(!sim.lock().usb_mut().wedged);
+    iec::remove();
+}
+
 #[test_case]
 fn a_slow_drive_costs_tries_not_blocks() {
     let sim = xu_adapter_with(false);

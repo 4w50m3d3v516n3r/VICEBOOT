@@ -95,6 +95,8 @@ work is over.
 - The kernel keeps the last 48 calls to the adapter and logs them at the first failure (`iec.trace:`), with the
   driver's counts (`iec.stats:`): the next log of a real adapter then shows the timing instead of leaving it to
   reading the firmware.
+- **Since ADR 0085** the floppy is read ahead on another CPU and written behind, on an XU1541 the fast way. Reading a
+  block only when VICE asks for it, as this ADR describes, is what remains with a single CPU.
 - One menu entry attaches the real floppy (F12 → *Real floppy drive (USB)*), with a message for each way it can
   fail. The file browser's path `/real/drive8.d64` stays.
 

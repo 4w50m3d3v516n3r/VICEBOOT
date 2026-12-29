@@ -57,7 +57,8 @@ sector, read the block with the ROM's own routine, send a status byte and 256 by
   when the status byte's first bit is on DATA. **That is waited for over single lines, with a time limit of our own
   (15 s)**, and only then is the firmware's `s2` read called: the firmware's own wait has no limit, and a drive
   switched off in the middle would hang the adapter again. For the same reason CLK is looked at before every block
-  (a drive that is no longer in the loop does not hold it).
+  and before the loop is ended (a drive that is no longer in the loop does not hold it), and after any failure
+  the bus is reset instead of ending the loop politely.
 - **Which block next:** in the time a block takes to cross USB a dozen others pass the head. Asked for as 0, 1,
   2 ..., each block would have just passed. `turbo::next_sector` asks for the first wanted block that has not
   reached the head yet, reckoned from when the last status byte came. How far ahead to aim depends on the drive
@@ -86,8 +87,16 @@ lock stands for the serial bus; VICE's CPU only names the block it waits for and
 CPU there is no worker: VICE's CPU reads what it needs, the fast way too.
 
 A disk that is opened again keeps what was read **if its BAM (block 18/0: name, ID, which blocks are used) is still
-the same**: VICE opens a disk twice when it starts a program from it, and a user takes the same disk again. That
-costs one block instead of 683.
+the same**: VICE opens a disk four times when it starts a program from it (seen in the first test run: the fast
+way was started four times), and a user takes the same disk again. That costs one block instead of 683.
+
+And **the drive is kept for 5 s after a close** (`LINGER_NS`): the worker reads on, the drive's program keeps
+running, and an open within that time fetches the BAM through the loop that is already there and goes on. Only
+then is the drive left as it was found. A disk that changed in those seconds has another BAM and starts afresh.
+
+**What the user sees.** `/real/status.txt` says in a sentence or two how far each disk is ("Drive 8: 412 of 683
+blocks are in memory, the drive is reading. All the C64 wrote is on the floppy."), and the menu shows it (*How far
+is it?*). *Let go of it* reads it once more and says so in capitals if a changed block did not reach the floppy.
 
 ### 4. Writes go to memory, and to the disk right behind
 
@@ -97,6 +106,23 @@ the drive stays at its standard commands for 3 s: VICE writes a track back when 
 is several tracks, and each change of ways costs seconds. Closing the file (*Let go of it*, or attaching something
 else) waits until every block is on the disk. Blocks that could not be written are counted and named in the log in
 capitals; VICE gets the error at its next write.
+
+### Another floppy is never written to
+
+When all of a disk is in memory the drive stands still and its light is off. That is when one changes the floppy at
+a C64, and the kernel does not see it (below, Limits). The emulated drive would go on with the old floppy's blocks,
+and the next SAVE would write the old directory and BAM onto the new floppy.
+
+So before a block is written after 2 s without a block from or to the disk (`SAME_DISK_NS`; nobody changes a
+floppy in less), the kernel reads block 18/0 with `U1` and compares it with what this floppy has there: what was
+read when it was opened, or what was written there last. If it is the same, the block is written (one block's time
+more for each SAVE). If not, or if the drive has no disk, **nothing is written**: the changed blocks are counted as
+lost, VICE gets a write error, the log says it in capitals, and `status.txt` reads "the floppy in the drive is not
+the one that was read. Let go of it and use it anew." What is in memory is still served; nothing more is read.
+
+A copy with the same block 18/0 passes for the same floppy. Reading is not checked this way: a floppy changed
+while its disk is still being read mixes blocks of both in memory, which is wrong data for the C64 but no harm to a
+floppy, since the look comes before any write.
 
 ### What VICE had to change
 
@@ -146,6 +172,10 @@ lines at the close); they go into docs/c64-notes.md after the owner's next try.
 - The fast way is for the XU1541 with a 1541 (1540, 1541-II). The ZoomFloppy (xum1541) has faster protocols of
   its own that `iecbridge::xum1541` does not use yet; it reads ahead with `U1`, in the background all the same.
 - One CPU: no background (see above).
+- **A changed floppy is not noticed by itself.** The user chooses *Let go of it* and *Use the floppy in real
+  drive 8*. Forgetting it costs no data on a floppy (above), but the C64 sees the old one until then. Next step:
+  ask the resting drive now and then whether its disk was changed (the DOS keeps a flag at `$1C`), and have VICE
+  take the disk out and in by itself; the owner allowed changes to VICE for such things.
 - What the simulation cannot show: whether the firmware's `s2` really survives our polling of the lines, how long
   the programs' start takes on a real drive, and the real time of a block. The log of the next try will.
 
@@ -156,6 +186,8 @@ lines at the close); they go into docs/c64-notes.md after the owner's next try.
   refused, and the TALK hang of try 5 (which the simulated adapter now has: 9 of 101 job lengths hang the old way,
   none the new).
 - `ktest-vicereal`: VICE on the real disk with the worker on another CPU (reads the fast way, writes behind), the
-  whole disk into memory by itself, a disk opened again, the fast way failing in the middle, a drive switched off,
-  and the tests of ADR 0084 for the standard way.
+  whole disk into memory by itself (and what `/real/status.txt` says meanwhile), a disk opened again, the fast way
+  failing in the middle, a drive switched off (with the drive's own commands, and in the fast way's loop, where
+  nothing may be sent to it any more), a floppy changed while the drive rests, the menu's three entries (pressed
+  by a key script, their messages read from the screen), and the tests of ADR 0084 for the standard way.
 - `ktest-usb`: control transfers from two CPUs at once (the worker's CPU and VICE's).

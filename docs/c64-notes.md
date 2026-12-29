@@ -1428,8 +1428,9 @@ Found while making `ktest-vicereal` pass:
   - **The firmware's `s2` routines wait for the drive without a time limit.** Call them only when the drive is
     known to be ready. The drive's program shows it on the bus: between bytes it holds CLK low
     (`lda #$08 : sta $1800`), and when it has a byte to send it lets go of CLK with the first bit on DATA
-    (`sbyte`). So: look at CLK over single lines before a block is asked for (low: the loop runs), and wait for
-    CLK high with a time limit of our own before the status byte is read.
+    (`sbyte`). So: look at CLK over single lines before a block is asked for and before the loop is ended (low:
+    the loop runs), and wait for CLK high with a time limit of our own before the status byte is read. After a
+    failure, reset the bus; do not send the loop its end (track 0) with `s2`.
   - The drive side is OpenCBM's, unchanged (`shared/iecbridge/drivecode/`, 3-clause BSD): 142 bytes at `$0700`,
     196 at `$0500`, sent with `M-W` (32 bytes a command) and read back with `M-R` before `U4:` starts them.
     `$0700` is the DOS's BAM buffer: after any standard disk command the programs must be sent again.
@@ -1442,6 +1443,14 @@ Found while making `ktest-vicereal` pass:
     against 209 ms in order.
   - *None of the fast way is measured on hardware yet.* The kernel log has the figures after a run (`real: drive 8:
     the whole disk is in memory ...`).
+- **A drive at rest invites changing the floppy** (found by thinking a session through, 2026-12-29, before any
+  hardware saw it). Once `/real` has a whole disk in memory, the real drive's motor stops and its light goes
+  out: exactly when one changes the floppy at a C64. The emulated drive still holds the old blocks, and its
+  next SAVE writes the old directory and BAM, track 18, onto the new floppy. A cache of a removable medium
+  needs a look at the medium before it writes: `/real` reads block 18/0 and compares it after 2 s without a
+  block from or to the disk (`SAME_DISK_NS`), and writes nothing if it differs. Test
+  `a_changed_floppy_is_not_written_to`. The 1541 itself knows a change by its write-protect light barrier (the
+  disk's edge passes it; flag at `$1C`), which is the way to notice it without being asked.
 - **A second CPU for a slow device.** `/real` reads the disk ahead on another CPU as a chain of short jobs
   (`smp::requeue`), one block each, so `run_on` from elsewhere still gets its turn within its 5 s. The xHCI
   driver was made for this (`process_events` gives way if another CPU is at it; the completion table is under an

@@ -30,6 +30,10 @@
 //!   starts a program from it.
 //! - When all is read and written the drive is left as it was found: our programs stopped,
 //!   no channel open, its light off.
+//! - **Another floppy is never written to.** A drive at rest invites changing the floppy, and
+//!   the kernel does not see that. So before a block is written after a pause, block 18/0 is
+//!   read and compared with what this floppy has there (`SAME_DISK_NS`). If it differs,
+//!   nothing is written, VICE gets an error, and `status.txt` says what to do.
 //!
 //! While a drive's disk is open here, `/dev/iec0` refuses that drive (EBUSY): two users of
 //! one drive would mix their channels. On an adapter that can do the fast way it refuses
@@ -86,6 +90,13 @@ const FAST_FROM: usize = 4;
 /// fast way is started again for reading ahead: VICE writes a track back when its drive's head
 /// leaves it, a file is several tracks, and each change of ways costs seconds.
 const WRITE_GRACE_NS: u64 = 3_000_000_000;
+
+/// After this long without a block from or to the disk, block 18/0 is read and compared before
+/// anything is written: is this still the floppy that was read? When all of a disk is in memory
+/// the drive stands still, its light is off, and changing the floppy is what one does at a C64.
+/// Without the look, the next SAVE would put the old floppy's directory onto the new one.
+/// Nobody changes a floppy in less.
+const SAME_DISK_NS: u64 = 2_000_000_000;
 
 /// How long what was read of a disk is kept after its file was closed (and only if the disk's
 /// BAM is still the same when it is opened again).
@@ -248,6 +259,11 @@ struct Disk {
     nothing_there: u32,
     /// Nothing more is asked of the drive for this disk.
     given_up: bool,
+    /// Block 18/0 as it is on the floppy: as read, or as written last.
+    on_disk_bam: Option<Box<[u8; 256]>>,
+    /// Another floppy was found in the drive ([`SAME_DISK_NS`]): what is in memory is served,
+    /// nothing more is read or written.
+    changed: bool,
     /// A block could not be written: the drive's error number, or 0 for a failure on the way.
     write_error: Option<u8>,
     opened_at: u64,
@@ -256,6 +272,11 @@ struct Disk {
 }
 
 impl Disk {
+    /// Nothing more is read from the drive or written to it for this disk.
+    fn over(&self) -> bool {
+        self.given_up || self.changed
+    }
+
     /// Its file is closed, and the drive is kept a little longer.
     fn lingers(&self) -> bool {
         self.closing && !self.given_up && now() < self.linger_until
@@ -279,6 +300,8 @@ impl Disk {
             ahead: false,
             nothing_there: 0,
             given_up: false,
+            on_disk_bam: None,
+            changed: false,
             write_error: None,
             opened_at: 0,
             closed_at: 0,
@@ -337,6 +360,65 @@ pub fn in_memory(device: u8) -> usize {
     DISKS[slot_of(device)].lock().as_ref().map_or(0, |d| blocks::BLOCKS - d.missing())
 }
 
+/// The file in `/real` that says in a sentence or two how far the disks are: for the menu, and
+/// for anybody who looks into the folder.
+pub const STATUS: &str = "status.txt";
+
+/// What a user wants to know about the disks in use: how much is in memory, and whether what the
+/// C64 wrote is on the floppy.
+pub fn status() -> String {
+    let mut text = String::new();
+    for (slot, disk) in DISKS.iter().enumerate() {
+        let g = disk.lock();
+        let Some(d) = g.as_ref().filter(|d| d.open || d.closing) else { continue };
+        let device = device_of_slot(slot);
+        let have = blocks::BLOCKS - d.missing();
+        let waiting = d.dirty.len() as u32 + d.writing;
+        if d.changed {
+            text += &format!("Drive {device}: the floppy in the drive is not the one that was read. Let go of it and use it anew.");
+        } else if d.given_up {
+            text += &format!("Drive {device} stopped answering. Let go of the floppy, look at the drive, and use it again.");
+        } else if have == blocks::BLOCKS {
+            text += &format!("Drive {device}: the whole floppy is in memory.");
+        } else {
+            let reading = d.ahead && d.track_ahead().is_some();
+            text += &format!("Drive {device}: {have} of {} blocks are in memory{}.", blocks::BLOCKS, if reading { ", the drive is reading" } else { "" });
+        }
+        let bad = d.unreadable.len() + d.failed.len();
+        if bad > 0 {
+            text += &format!(" {bad} blocks could not be read.");
+        }
+        if d.stats.lost > 0 {
+            text += &format!(" {} CHANGED BLOCKS DID NOT REACH THE FLOPPY.", d.stats.lost);
+        } else if waiting > 0 {
+            text += &format!(" {waiting} changed blocks are on their way to the floppy: leave it in.");
+        } else if d.writable && !d.changed {
+            text += " All the C64 wrote is on the floppy.";
+        }
+        text.push('\n');
+    }
+    if text.is_empty() {
+        text = "No real floppy is in use.\n".into();
+    }
+    text
+}
+
+/// [`STATUS`], as it was when it was opened.
+struct StatusFile(Vec<u8>);
+
+impl File for StatusFile {
+    fn size(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize> {
+        let from = (offset as usize).min(self.0.len());
+        let n = buf.len().min(self.0.len() - from);
+        buf[..n].copy_from_slice(&self.0[from..from + n]);
+        Ok(n)
+    }
+}
+
 /// The CPU that reads the disks: not VICE's, and if there is a choice, not the network's.
 fn worker_cpu() -> Option<usize> {
     let online = |i: usize| crate::percpu::cpu(i).is_some_and(|c| c.online.load(Ordering::Relaxed));
@@ -376,7 +458,8 @@ fn job() {
 enum Task {
     /// Read a block of `track`: `urgent` if VICE waits for that one, any of `wanted` otherwise.
     Read { slot: usize, track: u8, urgent: Option<u8>, wanted: Vec<bool>, missing: usize },
-    Write { slot: usize, block: usize, data: Box<[u8; 256]> },
+    /// Write a block; `same`: block 18/0 as this floppy has it.
+    Write { slot: usize, block: usize, data: Box<[u8; 256]>, same: Option<Box<[u8; 256]>> },
     /// Nothing to do: leave the drives as they were found.
     Rest,
 }
@@ -404,7 +487,7 @@ fn pick(take: bool) -> Option<Task> {
     for class in 0..3 {
         for (slot, disk) in DISKS.iter().enumerate() {
             let mut g = disk.lock();
-            let Some(d) = g.as_mut().filter(|d| !d.given_up) else { continue };
+            let Some(d) = g.as_mut().filter(|d| !d.over()) else { continue };
             match class {
                 0 => {
                     if d.demand.is_some_and(|i| d.cache[i].is_some()) {
@@ -422,7 +505,7 @@ fn pick(take: bool) -> Option<Task> {
                             d.dirty.remove(&block);
                             d.writing += 1;
                         }
-                        return Some(Task::Write { slot, block, data });
+                        return Some(Task::Write { slot, block, data, same: d.on_disk_bam.clone() });
                     }
                 }
                 _ => {
@@ -447,6 +530,9 @@ enum Outcome {
     ReadFailed { slot: usize, block: usize },
     Written { slot: usize, status: Status, ns: u64 },
     WriteFailed { slot: usize, block: usize },
+    /// Nothing was written: the floppy in the drive is not the one that was read. `found`: what
+    /// was there instead.
+    WrongDisk { slot: usize, found: String },
     /// Nothing came of it this time; the same work is tried again.
     Again,
     /// Nothing more is asked of this drive.
@@ -469,6 +555,8 @@ struct Link {
     reset_first: bool,
     /// Until then the drive stays at its standard commands ([`WRITE_GRACE_NS`]).
     quiet_until: u64,
+    /// When a block last came from a drive's disk or went to it ([`SAME_DISK_NS`]).
+    contact: [u64; SLOTS],
     /// The last calls to the adapter are wanted in the log, once it is let go: why.
     trace: Option<&'static str>,
     /// For the disk's numbers.
@@ -486,6 +574,7 @@ impl Link {
             failed_in_a_row: [0; SLOTS],
             reset_first: false,
             quiet_until: 0,
+            contact: [0; SLOTS],
             trace: None,
             fast_starts: 0,
             fast_start_ns: 0,
@@ -663,6 +752,7 @@ impl Link {
             return match turbo.read(b, track, sector, &mut data) {
                 Ok(0) => {
                     self.failed_in_a_row[slot] = 0;
+                    self.contact[slot] = now();
                     Outcome::Read { slot, block: block_of(sector), data, code: 0, fast: true, ns: now() - t0 }
                 }
                 Ok(job_error) => {
@@ -678,18 +768,41 @@ impl Link {
         let mut data = Box::new([0u8; 256]);
         let t0 = now();
         match self.command(b, slot, "reading", (track, first), |b, disk| disk.read(b, track, first, &mut data)) {
-            Ok(status) => Outcome::Read { slot, block: block_of(first), data, code: if status.ok() { 0 } else { status.code }, fast: false, ns: now() - t0 },
+            Ok(status) => {
+                if status.ok() {
+                    self.contact[slot] = now();
+                }
+                Outcome::Read { slot, block: block_of(first), data, code: if status.ok() { 0 } else { status.code }, fast: false, ns: now() - t0 }
+            }
             Err(why) => lost(block_of(first), why),
         }
     }
 
     /// Writes one block.
-    fn write(&mut self, b: &mut dyn Bridge, slot: usize, block: usize, data: &[u8; 256]) -> Outcome {
+    fn write(&mut self, b: &mut dyn Bridge, slot: usize, block: usize, data: &[u8; 256], same: Option<&[u8; 256]>) -> Outcome {
         let Some((t, s)) = blocks::place(block) else { return Outcome::Again };
         let t0 = now();
+        // Is it still the floppy that was read ([`SAME_DISK_NS`])?
+        if let Some(same) = same
+            && now().saturating_sub(self.contact[slot]) > SAME_DISK_NS
+        {
+            let mut there = Box::new([0u8; 256]);
+            let r = self.command(b, slot, "looking at the floppy before it is written to", BAM, |b, disk| disk.read(b, BAM.0, BAM.1, &mut there));
+            self.quiet_until = now() + WRITE_GRACE_NS;
+            match r {
+                Ok(status) if status.ok() && *there == *same => self.contact[slot] = now(),
+                Ok(status) if status.ok() => return Outcome::WrongDisk { slot, found: "its block 18/0 is another".into() },
+                Ok(status) => return Outcome::WrongDisk { slot, found: String::from_utf8_lossy(&status.text).into_owned() },
+                Err(None) => return Outcome::WriteFailed { slot, block },
+                Err(Some(why)) => return Outcome::GivenUp { slot, block: Some(block), why },
+            }
+        }
         // Sending the block again is harmless: `B-P` sets the buffer's pointer back.
         let r = self.command(b, slot, "writing", (t, s), |b, disk| disk.write(b, t, s, data));
         self.quiet_until = now() + WRITE_GRACE_NS;
+        if r.as_ref().is_ok_and(|status| status.ok()) {
+            self.contact[slot] = now();
+        }
         match r {
             Ok(status) => Outcome::Written { slot, status, ns: now() - t0 },
             Err(None) => Outcome::WriteFailed { slot, block },
@@ -744,7 +857,7 @@ fn step() -> bool {
     }
     let outcome = iec::with(|b| match &task {
         Task::Read { slot, track, urgent, wanted, missing } => link.read(b, *slot, *track, *urgent, wanted, *missing),
-        Task::Write { slot, block, data } => link.write(b, *slot, *block, data),
+        Task::Write { slot, block, data, same } => link.write(b, *slot, *block, data, same.as_deref()),
         Task::Rest => match link.rest(b) {
             Ok(()) => Outcome::Rested,
             Err(e) => {
@@ -875,6 +988,11 @@ fn step() -> bool {
                 d.stats.write_ns += ns;
                 if status.ok() {
                     d.stats.written += 1;
+                    if let Task::Write { block, data, .. } = &task
+                        && blocks::index(BAM.0, BAM.1) == Some(*block)
+                    {
+                        d.on_disk_bam = Some(data.clone());
+                    }
                 } else {
                     kprintln!("real: drive {device}: a block was not written: {}", String::from_utf8_lossy(&status.text));
                     d.stats.lost += 1;
@@ -891,6 +1009,24 @@ fn step() -> bool {
                 d.writing = d.writing.saturating_sub(1);
                 d.dirty.insert(block);
             }
+        }
+        Outcome::WrongDisk { slot, found } => {
+            let device = device_of_slot(slot);
+            if let Some(d) = DISKS[slot].lock().as_mut() {
+                d.changed = true;
+                d.ahead = false;
+                d.demand = None;
+                // The block that was to be written, and all that wait behind it.
+                let lost = d.dirty.len() as u32 + 1;
+                d.stats.lost += lost;
+                d.dirty.clear();
+                d.writing = 0;
+                d.write_error = Some(0);
+                kprintln!(
+                    "real: drive {device}: THE FLOPPY IN THE DRIVE IS NOT THE ONE THAT WAS READ ({found}). Nothing is written to it; {lost} changed blocks are NOT on any floppy. Let go of it and use it anew"
+                );
+            }
+            crate::logsave::request_drive();
         }
         Outcome::GivenUp { slot, block, why } => {
             let device = device_of_slot(slot);
@@ -967,7 +1103,7 @@ fn block(slot: usize, i: usize) -> Result<[u8; 256]> {
         if let Some(b) = &d.cache[i] {
             return Some(Ok(**b));
         }
-        if d.given_up {
+        if d.over() {
             return Some(Err(Error::Io));
         }
         if d.refused == Some(i) {
@@ -997,6 +1133,9 @@ impl FileSystem for RealFs {
         if path.is_empty() {
             return Ok(Metadata { kind: Kind::Dir, size: 0 });
         }
+        if path == STATUS {
+            return Ok(Metadata { kind: Kind::File, size: status().len() as u64 });
+        }
         match device_of(path) {
             Some(d) if answers(d) => Ok(Metadata { kind: Kind::File, size: D64_SIZE }),
             _ => Err(Error::NotFound),
@@ -1007,10 +1146,18 @@ impl FileSystem for RealFs {
         if !path.is_empty() {
             return Err(Error::NotFound);
         }
-        Ok(DRIVES.filter(|&d| answers(d)).map(|d| DirEntry { name: file_name(d), kind: Kind::File, size: D64_SIZE }).collect())
+        let mut entries: Vec<DirEntry> = DRIVES.filter(|&d| answers(d)).map(|d| DirEntry { name: file_name(d), kind: Kind::File, size: D64_SIZE }).collect();
+        entries.push(DirEntry { name: STATUS.into(), kind: Kind::File, size: status().len() as u64 });
+        Ok(entries)
     }
 
     fn open(&self, path: &str, mode: OpenMode) -> Result<Box<dyn File>> {
+        if path == STATUS {
+            return match mode {
+                OpenMode::Read => Ok(Box::new(StatusFile(status().into_bytes()))),
+                OpenMode::Write { .. } => Err(Error::ReadOnly),
+            };
+        }
         let device = device_of(path).ok_or(Error::NotFound)?;
         let slot = slot_of(device);
         if let OpenMode::Write { truncate: true, .. } = mode {
@@ -1051,11 +1198,25 @@ impl FileSystem for RealFs {
         if kept_drive && protected.is_some() {
             let channel = link.channel[slot];
             let turbo = link.turbo.as_mut().filter(|(s, _)| *s == slot);
-            have_bam = iec::with(|b| match turbo {
-                Some((_, turbo)) => turbo.read(b, BAM.0, BAM.1, &mut bam) == Ok(0),
-                None if channel => Blocks { device }.read(b, BAM.0, BAM.1, &mut bam).is_ok_and(|status| status.ok()),
+            let asked = iec::with(|b| match turbo {
+                Some((_, turbo)) => turbo.read(b, BAM.0, BAM.1, &mut bam).map(|job_error| job_error == 0),
+                None if channel => Ok(Blocks { device }.read(b, BAM.0, BAM.1, &mut bam).is_ok_and(|status| status.ok())),
+                None => Ok(false),
+            });
+            have_bam = match asked {
+                Some(Ok(there)) => there,
+                Some(Err(e)) => {
+                    // The loop in the drive did not answer as it must. Nothing more is said to
+                    // it that way (the adapter waits for such a drive without a time limit):
+                    // the bus is reset below.
+                    kprintln!("real: drive {device}: the fast way: the BAM: {e:?}; the bus is reset");
+                    link.turbo = None;
+                    FAST_ON.store(false, Ordering::Release);
+                    link.reset_first = true;
+                    false
+                }
                 None => false,
-            }) == Some(true);
+            };
         }
         let protected = if have_bam {
             protected.unwrap_or(false)
@@ -1108,7 +1269,7 @@ impl FileSystem for RealFs {
         let mut g = DISKS[slot].lock();
         let kept = g.take().filter(|d| {
             !d.open
-                && !d.given_up
+                && !d.over()
                 && d.dirty.is_empty()
                 && d.writing == 0
                 && now() - d.closed_at < KEEP_NS
@@ -1117,6 +1278,8 @@ impl FileSystem for RealFs {
         });
         let same = kept.is_some();
         let mut d = kept.unwrap_or_else(Disk::new);
+        d.on_disk_bam = Some(bam.clone());
+        link.contact[slot] = now();
         let had = blocks::BLOCKS - d.missing();
         d.open = true;
         d.closing = false;
@@ -1256,7 +1419,7 @@ impl File for D64 {
             let (t, s) = blocks::place(i).ok_or(Error::Io)?;
             let mut g = DISKS[self.slot].lock();
             let d = g.as_mut().ok_or(Error::Io)?;
-            if d.given_up {
+            if d.over() {
                 return Err(Error::Io);
             }
             if let Some(code) = d.unreadable.get(&i) {
@@ -1285,8 +1448,8 @@ impl File for D64 {
 
     /// Waits until every changed block is on the disk.
     fn sync(&mut self) -> Result<()> {
-        until(self.slot, |d| ((d.dirty.is_empty() && d.writing == 0) || d.given_up).then_some(()))?;
-        let lost = DISKS[self.slot].lock().as_ref().is_none_or(|d| d.given_up && d.stats.lost > 0);
+        until(self.slot, |d| ((d.dirty.is_empty() && d.writing == 0) || d.over()).then_some(()))?;
+        let lost = DISKS[self.slot].lock().as_ref().is_none_or(|d| d.over() && d.stats.lost > 0);
         if lost { Err(Error::Io) } else { Ok(()) }
     }
 }

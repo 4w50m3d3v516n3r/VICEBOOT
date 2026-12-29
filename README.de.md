@@ -215,6 +215,8 @@ Gut zu wissen:
   im Speicher ist; was der C64 verlangt, kommt zuerst. In dieser Zeit kann ein Programm in kurzen
   Schritten laden (der C64 wartet auf die Blöcke, die noch fehlen); danach wartet nichts mehr auf
   das echte Laufwerk.
+- ***How far is it?*** im selben Menü sagt, wie viele der 683 Blöcke der Diskette im Speicher sind
+  und ob alles, was der C64 geschrieben hat, auf der Diskette ist.
 - **Wie lange das dauert.** Ein XU1541 mit einer 1541 (auch 1540 und 1541-II) nutzt eine schnelle
   Übertragung: etwa zwei Minuten für eine ganze Diskette, errechnet, an einem echten Laufwerk noch
   nicht gemessen. Dafür muss die 1541 das **einzige Laufwerk am Kabel** sein. Alles andere (eine
@@ -228,6 +230,9 @@ Gut zu wissen:
 - Eine schreibgeschützte Diskette bleibt unberührt: Der C64 bekommt `WRITE PROTECT ON`.
 - Wenn Sie die Diskette wechseln, wählen Sie *Let go of it* und dann wieder *Use the floppy in
   real drive 8*. Eine Diskette, die Sie erneut nehmen, wird erkannt und kein zweites Mal gelesen.
+  Wenn Sie es vergessen, sieht der C64 weiter die alte Diskette, aber auf die neue wird nichts
+  geschrieben: VICEBOOT sieht sich die Diskette vor dem Schreiben an, der C64 bekommt einen
+  Schreibfehler, und *How far is it?* sagt Ihnen, warum.
 - Blöcke, die das Laufwerk nicht lesen kann, gelten als leer. Kopierschutz, der mit solchen Blöcken
   arbeitet, schlägt fehl.
 - Der lange Weg leistet dasselbe: F12 → *Disk drives* → *Attach disk image to drive 8*, im
