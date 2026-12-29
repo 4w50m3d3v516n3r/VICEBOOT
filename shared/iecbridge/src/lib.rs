@@ -28,6 +28,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod blocks;
+pub mod direct;
 pub mod drivecode;
 pub mod sim;
 pub mod turbo;
@@ -161,8 +162,19 @@ pub trait Bridge {
     /// Reads bytes from the talker. Fewer than asked for: the drive signalled
     /// EOI with the last one ([`eoi`](Self::eoi) tells) or stopped sending.
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, Error>;
+    /// [`read`](Self::read) for a talker that may stop for up to `stall_ms` somewhere in these
+    /// bytes: a 1541 reads the next block of a file from the disk between two bytes
+    /// ([`direct`]). An adapter that must not be asked anything while bytes move waits that
+    /// much longer before it asks for the result.
+    fn read_stalling(&mut self, buf: &mut [u8], _stall_ms: u32) -> Result<usize, Error> {
+        self.read(buf)
+    }
     /// Whether the last byte read came with EOI.
     fn eoi(&mut self) -> Result<bool, Error>;
+    /// How often a LISTEN is sent again to a drive that holds the bus for as long as the
+    /// adapter waits, before the bus is reset. 1: once and no more, for a drive that should
+    /// answer. A C64 waits for a drive that formats a disk for as long as it takes.
+    fn patience(&mut self, _rounds: u32) {}
     /// Pulls the bus's RESET line: every drive starts again. Takes over a second.
     fn reset(&mut self) -> Result<(), Error>;
     /// Tells the adapter that we are done (its light changes).

@@ -62,7 +62,8 @@ pub struct File {
 
 enum Chan {
     Closed,
-    Read { data: Vec<u8>, at: usize },
+    /// `file`: a file's blocks, read one ahead; else the directory.
+    Read { data: Vec<u8>, at: usize, file: bool },
     Write { name: Vec<u8>, kind: u8, data: Vec<u8> },
     /// A direct-access channel (`#`): a buffer and its pointer.
     Buffer { data: Box<[u8; 256]>, at: u8 },
@@ -104,6 +105,23 @@ pub struct Drive {
     /// milliseconds. It answers nothing under ATN until then; an adapter waits.
     pub job_ms: u32,
     busy_ms: u32,
+    /// How long the drive stops sending while it reads a file's next block ahead, in
+    /// milliseconds: after the first byte of every block that has a block after it (the job is
+    /// done in the drive's interrupt, which gets its turn between two bytes; `ser.talk.s`,
+    /// `dblbuf`).
+    pub ahead_ms: u32,
+    /// The same for the directory: before the first byte of every eighth entry it reads the
+    /// next directory block. On a real 1541 that is a multiple of 32 bytes into the listing;
+    /// here it is before byte 32 + 256 n.
+    pub dir_ms: u32,
+    /// The next stop for a block read ahead takes this much longer, once (the block had to be
+    /// tried again): longer than anybody allows for.
+    pub hiccup_ms: u32,
+    /// The talker has its next byte then.
+    talk_ready_us: u64,
+    /// How long formatting a disk (`N:`) keeps the drive at work, in milliseconds: a minute
+    /// and a half on a real one.
+    pub format_ms: u32,
     /// Blocks read (with `U1` or by the block loop) and written with `U2`, in order.
     pub block_reads: Vec<(u8, u8)>,
     pub block_writes: Vec<(u8, u8)>,
@@ -169,6 +187,11 @@ impl Drive {
             write_protect: false,
             job_ms: 0,
             busy_ms: 0,
+            ahead_ms: 0,
+            dir_ms: 0,
+            hiccup_ms: 0,
+            talk_ready_us: 0,
+            format_ms: 0,
             block_reads: Vec::new(),
             block_writes: Vec::new(),
             rom_magic: [0xaa, 0xaa],
@@ -339,7 +362,7 @@ impl Drive {
             return;
         }
         if text.first() == Some(&b'$') {
-            self.chans[sa as usize] = Chan::Read { data: self.directory(), at: 0 };
+            self.chans[sa as usize] = Chan::Read { data: self.directory(), at: 0, file: false };
             return;
         }
         let replace = text.first() == Some(&b'@');
@@ -365,7 +388,7 @@ impl Drive {
             self.chans[sa as usize] = Chan::Write { name, kind: kind.unwrap_or(if sa < 2 { b'P' } else { b'S' }), data: Vec::new() };
         } else {
             match self.files.iter().find(|f| matches(&name, &f.name) && kind.is_none_or(|k| k == f.kind)) {
-                Some(f) => self.chans[sa as usize] = Chan::Read { data: f.data.clone(), at: 0 },
+                Some(f) => self.chans[sa as usize] = Chan::Read { data: f.data.clone(), at: 0, file: true },
                 None => self.status_fmt(62, b"FILE NOT FOUND", 0),
             }
         }
@@ -444,6 +467,7 @@ impl Drive {
             self.disk_name = name.split(|&x| x == b',').next().unwrap_or(&[]).to_vec();
             self.disk_name.truncate(16);
             self.files.clear();
+            self.busy_ms = self.format_ms;
         } else if c[0] == b'R' {
             let names = after_colon(&c).unwrap_or_default();
             let mut names = names.split(|&x| x == b'=');
@@ -463,6 +487,17 @@ impl Drive {
     /// The lines the block loop pulls low. Between bytes it holds CLK; with a byte to send it
     /// lets go of it (the first bit is on DATA then).
     fn pulls(&self, now_us: u64) -> u8 {
+        if self.turbo == Turbo::Off {
+            return match self.mode {
+                // A talker holds CLK between its bytes, until it has the next one.
+                Mode::Talk(_) if now_us < self.talk_ready_us => line::CLOCK,
+                // A listener holds DATA until bytes come; on a channel that is not open for
+                // writing it lets go of the bus at once (`listen`, `ilerr` in `ser.listn.s`).
+                Mode::Name(_) | Mode::Data(15) => line::DATA,
+                Mode::Data(sa) if matches!(self.chans[sa as usize], Chan::Write { .. } | Chan::Buffer { .. }) => line::DATA,
+                _ => 0,
+            };
+        }
         match self.turbo {
             Turbo::Ready if !self.turbo_out.is_empty() && now_us >= self.turbo_ready_us => 0,
             Turbo::WaitsForAtn | Turbo::Ready | Turbo::Leaving { low: true, .. } => line::CLOCK,
@@ -589,6 +624,16 @@ impl Drive {
         true
     }
 
+    /// How long the drive stops before the byte it gives next, in milliseconds.
+    fn pause_ms(&self) -> u32 {
+        let Mode::Talk(sa) = self.mode else { return 0 };
+        match self.chans.get(sa as usize) {
+            Some(Chan::Read { data, at, file: true }) if at % 254 == 1 && data.len() > (at / 254 + 1) * 254 => self.ahead_ms,
+            Some(Chan::Read { data, at, file: false }) if *at > 32 && (at - 32) % 256 == 0 && *at < data.len() => self.dir_ms,
+            _ => 0,
+        }
+    }
+
     /// One byte for the computer, and whether it is the last.
     fn give(&mut self) -> Option<(u8, bool)> {
         match self.mode {
@@ -602,7 +647,7 @@ impl Drive {
                 Some((b, last))
             }
             Mode::Talk(sa) => match &mut self.chans[sa as usize] {
-                Chan::Read { data, at } if *at < data.len() => {
+                Chan::Read { data, at, .. } if *at < data.len() => {
                     *at += 1;
                     Some((data[*at - 1], *at == data.len()))
                 }
@@ -652,6 +697,11 @@ impl Bus {
     /// that then waits for them.
     pub fn take_busy_ms(&mut self) -> u32 {
         self.drives.iter_mut().map(|d| core::mem::take(&mut d.busy_ms)).max().unwrap_or(0)
+    }
+
+    /// The drives are at their job for this much longer: the adapter gave up waiting.
+    pub fn still_busy_ms(&mut self, ms: u32) {
+        self.drives.iter_mut().filter(|d| d.powered).for_each(|d| d.busy_ms = ms);
     }
 
     fn check(&self) -> Result<(), Stuck> {
@@ -771,23 +821,55 @@ impl Bus {
 
     /// Up to `n` bytes from the talker, and whether the last came with EOI.
     pub fn read(&mut self, n: usize) -> Result<(Vec<u8>, bool), Stuck> {
+        self.read_paced(n, 0, 0).map(|p| (p.bytes, p.eoi))
+    }
+
+    /// How long the talker still keeps its next byte back, in microseconds.
+    pub fn talker_wait_us(&self, now_us: u64) -> u64 {
+        self.addressed.map_or(0, |d| self.drives[d].talk_ready_us.saturating_sub(now_us))
+    }
+
+    /// [`read`](Self::read) with its times, for an adapter that has a clock: the read starts at
+    /// `now_us`, a byte takes `byte_us`.
+    pub fn read_paced(&mut self, n: usize, now_us: u64, byte_us: u64) -> Result<Paced, Stuck> {
         self.check()?;
-        let mut out = Vec::new();
-        let Some(d) = self.addressed else { return Ok((out, false)) };
+        let mut p = Paced { bytes: Vec::new(), eoi: false, lead_us: 0, pause: None };
+        let Some(d) = self.addressed else { return Ok(p) };
         let d = &mut self.drives[d];
-        while out.len() < n {
+        p.lead_us = d.talk_ready_us.saturating_sub(now_us);
+        let mut paused = 0;
+        while p.bytes.len() < n && !p.eoi {
+            let mut stop = d.pause_ms() as u64 * 1000;
+            if stop > 0 {
+                stop += core::mem::take(&mut d.hiccup_ms) as u64 * 1000;
+            }
             match d.give() {
                 Some((b, last)) => {
-                    out.push(b);
-                    if last {
-                        return Ok((out, true));
+                    if stop > 0 && !p.bytes.is_empty() {
+                        p.pause = Some((p.pause.map_or(p.bytes.len(), |(at, _)| at), paused + stop));
+                        paused += stop;
                     }
+                    p.bytes.push(b);
+                    p.eoi = last;
                 }
                 None => break,
             }
         }
-        Ok((out, false))
+        // The stop before the byte after these has begun.
+        d.talk_ready_us = now_us + p.lead_us + p.bytes.len() as u64 * byte_us + paused + d.pause_ms() as u64 * 1000;
+        Ok(p)
     }
+}
+
+/// What [`Bus::read_paced`] gives.
+pub struct Paced {
+    pub bytes: Vec<u8>,
+    /// The last byte came with EOI.
+    pub eoi: bool,
+    /// How long the talker kept the first byte back.
+    pub lead_us: u64,
+    /// The drive stopped in the middle: before which byte, and for how long.
+    pub pause: Option<(usize, u64)>,
 }
 
 /// The tests that both adapters must pass: the host code of each against its
@@ -1041,7 +1123,8 @@ mod tests {
         // What it costs with this simulated drive: the start (two programs sent and read
         // back), and the disk. With `U1` the disk takes 683 x 1.05 s = 12 minutes on the
         // owner's drive.
-        assert!((1500..4000).contains(&start_ms), "{start_ms} ms to start");
+        // (The start sends 338 bytes in pieces of 32, each given 5.5 ms a byte: `SEND_US`.)
+        assert!((1500..5000).contains(&start_ms), "{start_ms} ms to start");
         assert!(ms < 683 * 250, "{ms} ms for the disk");
         std::println!("the fast way: {start_ms} ms to start, {ms} ms for 683 blocks ({} ms each), {} missed", ms / 683, turbo_missed);
     }
@@ -1154,14 +1237,23 @@ mod tests {
         untouched(&mut x);
         // A 1571: other ROM, other addresses.
         let mut device = XuDevice::new(bus());
-        device.bus.drive(8).rom_magic = [0x18, 0xcd];
+        device.bus.drive(8).rom_magic = [0xac, 0x02];
         let mut x = Xu1541::open(device).ok().unwrap();
+        assert_eq!(Turbo::unfit(&mut x, 8), Ok(Some(crate::turbo::Unfit::Drive([0xac, 0x02]))));
         assert_eq!(Turbo::start(&mut x, 8).err(), Some(Error::Unsupported));
         untouched(&mut x);
+        // The drives that are a 1541 inside, by OpenCBM's list: a 1541-II and a 1541C among them.
+        for magic in crate::turbo::MAGIC_1541 {
+            let mut device = XuDevice::new(bus());
+            device.bus.drive(8).rom_magic = magic;
+            let mut x = Xu1541::open(device).ok().unwrap();
+            assert_eq!(Turbo::unfit(&mut x, 8), Ok(None), "{magic:02x?}");
+        }
         // Two drives.
         let mut two = bus();
         two.drives.push(Drive::new(9));
         let mut x = Xu1541::open(XuDevice::new(two)).ok().unwrap();
+        assert_eq!(Turbo::unfit(&mut x, 8), Ok(Some(crate::turbo::Unfit::Second(9))));
         assert_eq!(Turbo::start(&mut x, 8).err(), Some(Error::Unsupported));
         untouched(&mut x);
         // One bit wrong in the drive's memory: not started.

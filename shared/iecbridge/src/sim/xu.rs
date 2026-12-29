@@ -89,6 +89,8 @@ pub struct XuDevice {
     /// The bus work ends then; data bytes move from `data_from` to it.
     busy_until: u64,
     data_from: u64,
+    /// The drive stops sending in between, from then to then.
+    pause: Option<(u64, u64)>,
     /// An abandoned request sits in the receive buffer.
     stale: bool,
     /// What the work in progress will have done, and whether it moves data bytes.
@@ -124,6 +126,7 @@ impl XuDevice {
             now: 0,
             busy_until: 0,
             data_from: 0,
+            pause: None,
             stale: false,
             state: IO_IDLE,
             result: 0,
@@ -145,8 +148,19 @@ impl XuDevice {
         self.state = state;
         self.result = result;
         self.moving = moving;
+        self.pause = None;
         self.data_from = self.now + wait_us;
         self.busy_until = self.data_from + data_us;
+    }
+
+    /// Do data bytes move at some time from `a` to `b`? Not while the drive waits or stops.
+    fn moves(&self, a: u64, b: u64) -> bool {
+        let part = |from: u64, to: u64| a < to && b > from;
+        self.moving
+            && match self.pause {
+                Some((stop, go)) => part(self.data_from, stop) || part(go, self.busy_until),
+                None => part(self.data_from, self.busy_until),
+            }
     }
 
     /// USB traffic reached the adapter's processor while data bytes moved.
@@ -177,7 +191,7 @@ impl XuDevice {
             return Ok(());
         }
         self.asked_at_work += 1;
-        let in_data = self.moving && self.now >= self.data_from;
+        let in_data = self.moves(self.now, self.now + 1);
         let limit = self.now + timeout_ms as u64 * 1000;
         // Bytes under ATN go from `data_from` to `busy_until`. The processor is kept busy for
         // a refused request's three packets, or for as long as a request that was taken is
@@ -208,7 +222,7 @@ impl XuDevice {
             return Err(UsbError::Other);
         }
         // Taken, and asked for again and again until the host gives up or the work is done.
-        if self.moving && self.data_from < limit.min(self.busy_until) {
+        if self.moves(self.now, limit.min(self.busy_until)) {
             self.spoil();
         }
         if !self.wedged && self.busy_until <= limit {
@@ -224,9 +238,17 @@ impl XuDevice {
     fn address(&mut self, bytes: &[u8]) {
         self.eoi = false;
         // A drive that is at a job answers ATN only when it is done (`wait_for_listener`).
-        let job_us = self.bus.take_busy_ms() as u64 * 1000;
-        self.host_lines = crate::line::CLOCK;
+        let job_ms = self.bus.take_busy_ms();
         let talk = bytes[0] & 0xe0 == atn::TALK && bytes[0] != atn::UNTALK;
+        if job_ms > self.patience_ms && !talk {
+            // The firmware gives up after its 20 s and says "failed"; no byte went out.
+            self.bus.still_busy_ms(job_ms - self.patience_ms);
+            self.host_lines = 0;
+            return self.work(IO_RESULT, 1, self.patience_ms as u64 * 1000, 0, false);
+        }
+        let job_us = job_ms as u64 * 1000;
+        // After the turnaround the adapter holds DATA and the drive has CLK.
+        self.host_lines = if talk { crate::line::DATA } else { crate::line::CLOCK };
         match self.bus.atn(bytes) {
             Ok(_) if self.bus.nobody_talks => self.wedged = true,
             Ok(n) => {
@@ -272,7 +294,8 @@ impl Usb for XuDevice {
             CLOSE => self.address(&[atn::LISTEN | device, atn::CLOSE | secondary]),
             UNLISTEN => self.address(&[atn::UNLISTEN]),
             UNTALK => self.address(&[atn::UNTALK]),
-            IEC_POLL => answer.push(self.host_lines | self.bus.pulls(self.now)),
+            // (A talker that is late holds CLK until it comes.)
+            IEC_POLL => answer.push(self.host_lines | self.bus.pulls(self.now) | if self.late_left > 0 { crate::line::CLOCK } else { 0 }),
             IEC_SETRELEASE => {
                 self.host_lines = (self.host_lines | value as u8) & !((value >> 8) as u8);
                 self.bus.host_lines(self.host_lines);
@@ -314,16 +337,24 @@ impl Usb for XuDevice {
                 } else if self.late_left > 0 {
                     self.late_left -= 1;
                     self.work(IO_READ_DONE, 0, TALKER_MS as u64 * 1000, 0, false);
+                } else if self.bus.talker_wait_us(self.now) > TALKER_MS as u64 * 1000 {
+                    // The talker keeps CLK for longer than the firmware waits.
+                    self.work(IO_READ_DONE, 0, TALKER_MS as u64 * 1000, 0, false);
                 } else {
-                    match self.bus.read(want) {
-                        Ok((bytes, eoi)) => {
+                    match self.bus.read_paced(want, self.now, self.talk_us as u64) {
+                        Ok(p) => {
                             // A drive with nothing to send (a missing file) lets go of the
                             // bus: the firmware sees CLK free, takes the wait for the next
                             // edge as EOI, then gets no byte. The C64 gets ST $42 there.
-                            self.eoi = eoi || bytes.is_empty();
-                            let us = bytes.len() as u64 * self.talk_us as u64;
-                            self.buffer = bytes;
-                            self.work(IO_READ_DONE, 0, 0, us, true);
+                            self.eoi = p.eoi || p.bytes.is_empty();
+                            let stopped = p.pause.map_or(0, |(_, us)| us);
+                            let us = p.bytes.len() as u64 * self.talk_us as u64 + stopped;
+                            self.buffer = p.bytes;
+                            self.work(IO_READ_DONE, 0, p.lead_us, us, true);
+                            self.pause = p.pause.map(|(at, us)| {
+                                let stop = self.data_from + at as u64 * self.talk_us as u64;
+                                (stop, stop + us)
+                            });
                         }
                         // No talker: the firmware waits its second and has no byte.
                         Err(_) => self.work(IO_READ_DONE, 0, TALKER_MS as u64 * 1000, 0, false),

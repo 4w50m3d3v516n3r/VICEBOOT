@@ -1443,6 +1443,46 @@ Found while making `ktest-vicereal` pass:
     against 209 ms in order.
   - *None of the fast way is measured on hardware yet.* The kernel log has the figures after a run (`real: drive 8:
     the whole disk is in memory ...`).
+- **Sixth try (2026-12-29): no hang, and a quarter of an hour of reading.** *Measured* (the owner's log): 679
+  blocks with `U1` at **1216 ms** each, the whole floppy after 835 s; VICE waited 125 s for 105 blocks. Per step:
+  `listen 8/15` 5 ms, a command of 11 bytes 51 to 102 ms, the wait for the drive (empty LISTEN) 139 to 444 ms,
+  `talk 8/15` 12 ms, the message 53 ms, the 256 bytes 788 ms (our 3 ms of silence a byte, not the drive's pace:
+  that is still unknown). Five LISTENs failed after a wait and went through when sent again; one block write
+  failed once. What it taught:
+  - **The fast way was refused, by our own list.** `$FF40` of the drive's ROM was compared with `AA AA` only.
+    OpenCBM (`lib/detect.c`) runs its 1541 programs on eight signatures (low byte first): `AA AA` 1540/1541,
+    `0F F0` 1541-II, `18 CD` 1541C, `CA 10` DolphinDOS, `10 6F` SpeedDOS, `10 27` Professional DOS, `85 80`
+    JiffyDOS, `EA AE` 64'er DOS. (`D7 FE` is a 1570, `AC 02` a 1571: not for these programs.) A refusal must
+    say which condition failed and with which bytes: `Turbo::unfit`, in the kernel log.
+  - **Where a 1541 stops while it talks** (read in `1541-rom-src/`, *not measured*). A byte goes out under `sei`;
+    between two bytes come `cli`, `jsr get`, `sei` (`ser.talk.s`). The disk jobs run in the timer interrupt, so
+    they only get their turn there. At a buffer switch `dblbuf` (`tst2.s`) starts reading the next block
+    (`rdab`) and waits for the *active* buffer's job (`watjob`): within the first bytes of every block of a
+    file the drive stops for as long as the next block needs to come under the head, 20 to 220 ms. Not after
+    the last block (link track 0). A directory is built entry by entry, a stop every 32 bytes. While it waits
+    for the listener the drive is under `sei`. For whoever fetches bytes with a time limit per byte (an
+    XU1541's host): end a request at the block's end, and give the first request of a block the stop on top.
+  - **The XU1541 puts EOI on the last byte of every write request** (`if((len == 1) && !atn)` in
+    `xu1541/firmware/xu1541.c`). One request is one "record": VICE's one `cbm_raw_write` per byte would end the
+    file at every byte. Collect until UNLISTEN (128 bytes at most, the firmware's buffer). What stays wrong: a
+    record of a relative file longer than 128 bytes gets an EOI in its middle.
+  - **A listener shows itself on DATA; a 1541 that refuses lets go without a word.** After LISTEN + secondary
+    address the addressed drive holds DATA low (see "Is a drive there?"); the XU1541 can read the line
+    (`IEC_POLL`: a set bit is a **low** line). But a 1541 addressed for a channel that is not open for writing
+    jumps to `ilerr` (`ser.listn.s`): it releases every line and sets no error. So a free DATA line means
+    "nobody" only on a channel that always listens (15), or after the line showed a listener there before.
+  - **Zero bytes and no EOI is not "the talker is late".** After bytes were lost, the adapter's read ended with
+    `io_buffer_fill = 0` and no EOI; our driver asked again and got the *following* bytes: a loaded program
+    with bytes missing from its byte 2032 on and nothing to show it. *Found in the simulation* (test
+    `lost_bytes_cost_time_not_the_load`), not on hardware. A talker that holds CLK is late (the line shows it);
+    a talker that was ready and sent nothing has lost its place: an error, and the file is read again.
+  - **Formatting holds the bus for a minute and a half; the firmware waits 20 s for a listener**
+    (`XU1541_W4L_TIMEOUT`) and then fails the LISTEN with nothing sent. Sending it again is harmless and is
+    what a C64 does by waiting. Resetting the bus instead ends the format. `Bridge::patience`.
+  - **A cache read on demand needs the look at the floppy before every read after a pause**, not only before
+    a write (the next note): blocks of two floppies in one picture of a disk are garbage that looks right.
+    `realfs` reads 18/0 before a block after 2 s of rest. Test `only_the_tracks_asked_for_are_read`.
+  - **VICE's log has every line twice** when it writes to a file and to stdout: count with that in tests.
 - **A drive at rest invites changing the floppy** (found by thinking a session through, 2026-12-29, before any
   hardware saw it). Once `/real` has a whole disk in memory, the real drive's motor stops and its light goes
   out: exactly when one changes the floppy at a C64. The emulated drive still holds the old blocks, and its

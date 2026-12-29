@@ -17,8 +17,8 @@
 //!
 //! **What it costs:** the drive listens to nothing else meanwhile, its motor stays on, and no
 //! second drive may be on the cable (ATN is the clock here, and every drive answers ATN). The
-//! programs use ROM routines of the 1541 by their addresses, so the drive must be a 1540, 1541
-//! or 1541-II ([`MAGIC_1541`]).
+//! programs use ROM routines of the 1541 by their addresses, so the drive must be a 1541 of
+//! some kind ([`MAGIC_1541`]).
 //!
 //! The steps on the bus are those of OpenCBM's d64copy (`libd64copy/s2.c`, `open_disk`,
 //! `read_block`, `close_disk`).
@@ -29,9 +29,24 @@ use crate::blocks::{self, command};
 use crate::drivecode::{S2, S2_AT, TURBO_READ, TURBO_READ_AT};
 use crate::{Bridge, Error, line};
 
-/// What two bytes at `$FF40` are in the ROM of a 1540, 1541 and 1541-II (OpenCBM's
-/// `cbm_identify`).
-pub const MAGIC_1541: [u8; 2] = [0xaa, 0xaa];
+/// What two bytes at `$FF40` are in the ROMs of the drives that are a 1541 inside, as OpenCBM
+/// knows them (`lib/detect.c`, `cbm_identify`, the ones it calls `cbm_dt_cbm1541` and runs
+/// these programs in): the 1540 and 1541, the 1541-II, the 1541C, and a 1541 with DolphinDOS,
+/// SpeedDOS, ProfessionalDOS, JiffyDOS or 64'er DOS.
+///
+/// The first real drive this met was refused for it: only `$AA $AA` was known here then.
+pub const MAGIC_1541: [[u8; 2]; 8] = [[0xaa, 0xaa], [0x0f, 0xf0], [0x18, 0xcd], [0xca, 0x10], [0x10, 0x6f], [0x10, 0x27], [0x85, 0x80], [0xea, 0xae]];
+
+/// Why the fast way is not for this adapter and drive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// The adapter cannot set single lines or has no `s2` transfer.
+    Adapter,
+    /// Not a 1541: these two bytes are at `$FF40` of its ROM.
+    Drive([u8; 2]),
+    /// A second drive answers, with this number.
+    Second(u8),
+}
 
 /// How long the drive may take to answer a line, in milliseconds. It answers in microseconds;
 /// this is for a drive that does not run our code after all.
@@ -101,18 +116,30 @@ pub struct Turbo {
 }
 
 impl Turbo {
-    /// Loads the two programs into the drive and starts them. `Err(Unsupported)`: the adapter
-    /// or the drive is not one this works with; nothing was changed. Any other error: the
-    /// drive may be anywhere, reset the bus.
-    pub fn start(b: &mut dyn Bridge, device: u8) -> Result<Turbo, Error> {
-        if !b.fast() || blocks::read_memory(b, device, 0xff40, 2)? != MAGIC_1541 {
-            return Err(Error::Unsupported);
+    /// Why [`start`](Self::start) would say `Unsupported`, for the log. None: it would go ahead.
+    pub fn unfit(b: &mut dyn Bridge, device: u8) -> Result<Option<Unfit>, Error> {
+        if !b.fast() {
+            return Ok(Some(Unfit::Adapter));
+        }
+        let magic = blocks::read_memory(b, device, 0xff40, 2)?;
+        if !MAGIC_1541.iter().any(|m| m[..] == magic[..]) {
+            return Ok(Some(Unfit::Drive([magic[0], magic[1]])));
         }
         // ATN is the clock of the transfer, and every drive answers ATN.
         for other in (8..=11).filter(|&d| d != device) {
             if blocks::present(b, other)? {
-                return Err(Error::Unsupported);
+                return Ok(Some(Unfit::Second(other)));
             }
+        }
+        Ok(None)
+    }
+
+    /// Loads the two programs into the drive and starts them. `Err(Unsupported)`: the adapter
+    /// or the drive is not one this works with; nothing was changed. Any other error: the
+    /// drive may be anywhere, reset the bus.
+    pub fn start(b: &mut dyn Bridge, device: u8) -> Result<Turbo, Error> {
+        if Self::unfit(b, device)?.is_some() {
+            return Err(Error::Unsupported);
         }
         upload(b, device, S2_AT, &S2)?;
         upload(b, device, TURBO_READ_AT, &TURBO_READ)?;
