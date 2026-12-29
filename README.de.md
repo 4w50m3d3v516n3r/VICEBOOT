@@ -276,8 +276,11 @@ Gut zu wissen:
   1,2 Sekunden, gemessen mit einem XU1541 und einer 1541: etwa 25 Sekunden für eine Spur. Ein
   XU1541 mit einer 1541 (1540, 1541, 1541C, 1541-II, auch mit JiffyDOS, SpeedDOS, DolphinDOS oder
   Professional DOS darin) als **einzigem Laufwerk am Kabel** nimmt stattdessen eine schnelle
-  Übertragung: etwa vier Sekunden für eine Spur, errechnet, noch nicht an einem echten Laufwerk
-  gemessen.
+  Übertragung: VICEBOOT schickt dem Laufwerk ein kleines Programm, das ganze Blöcke auf dem
+  eigenen, schnellen Weg des Adapters übergibt, so wie es die Kopierprogramme für den PC tun.
+  Etwa vier Sekunden für eine Spur, errechnet, noch nicht an einem echten Laufwerk gemessen. Sie
+  ändert nur, wie schnell eine Spur ankommt, nie, was Ihr C64-Programm sieht, und hat mit dem
+  Schnelllader eines Spiels nichts zu tun.
 - Was der C64 speichert, umbenennt oder löscht, ist sofort im Speicher und einen Moment später
   auf der echten Diskette. **Wählen Sie *Let go of the floppy*, bevor Sie die Diskette
   herausnehmen oder den PC ausschalten:** Der Eintrag wartet, bis alles auf der Diskette steht.
@@ -312,11 +315,12 @@ Für beide:
   Laden, Speichern, Formatieren, ein volles Inhaltsverzeichnis, eine gewechselte Diskette, ein
   langsames und ein ausgeschaltetes Laufwerk. **Mit einem echten XU1541 und einer 1541:** Das
   echte Laufwerk als Laufwerk 8 hat Inhaltsverzeichnisse gezeigt, ein Programm von 87 Blöcken
-  ohne ein verlorenes Byte geladen und einen Befehl angenommen; die emulierte 1541 hat ein Spiel
-  von der echten Diskette geladen, mit 1,2 Sekunden je Block. **Noch nicht an einem echten
-  Adapter gelaufen:** die schnelle Übertragung für die emulierte 1541, Formatieren und Speichern
-  über das echte Laufwerk als Laufwerk 8 (beides besteht mit dem simulierten) und die Taste F11
-  mit der emulierten 1541. Eine echte ZoomFloppy ist noch gar nicht ausprobiert. Alle
+  ohne ein verlorenes Byte geladen, ein Programm gespeichert und einen Befehl angenommen; die
+  emulierte 1541 hat ein Spiel von der echten Diskette geladen, mit 1,2 Sekunden je Block; die
+  Taste F11 hat ihre Arbeit getan. **Noch nicht an einem echten Adapter bestätigt:** die schnelle
+  Übertragung für die emulierte 1541 (oben) und das Formatieren über das echte Laufwerk als
+  Laufwerk 8 (es besteht mit dem simulierten). Eine echte ZoomFloppy ist noch gar nicht
+  ausprobiert. Alle
   Einzelheiten (auf Englisch): [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### Die Ordner auf dem Stick

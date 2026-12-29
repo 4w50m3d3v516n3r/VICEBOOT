@@ -194,8 +194,13 @@ Over all of it: 0 files opened again after lost bytes, 0 reads lost, 0 writes re
 1088 ms a block.
 
 **What the log does not show:** a SAVE, a format, the emulated 1541 with the fast way, F11 with the emulated 1541
-(F11 was pressed once, with the real drive as drive 8, where it only says that nothing is to do). They stay
-"simulated only" in the documentation.
+(F11 was pressed once, with the real drive as drive 8, where it only says that nothing is to do). They were
+"simulated only" in the documentation of v0.3.0.
+
+**The owner afterwards, the same day:** "I did the save, it worked, I did the F11, it worked." Both are now
+listed as run on hardware, on the owner's word: no log of them is here (the log is saved now and then, so the
+end of a session can be missing from it), and for F11 it is not recorded which of the two ways was on. Still
+open on hardware: a format, and the fast way.
 
 **Found in VICE's log, fixed before the release:** 22,612 lines `VSync: Sync reset`, 400 KB for one session.
 VICE's `realdevice.c` asks for a sync reset after every call to the real drive, which is right, and `vsync.c`
