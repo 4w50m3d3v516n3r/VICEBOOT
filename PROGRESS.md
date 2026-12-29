@@ -1737,8 +1737,18 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     in any of them, `SHA256SUMS` checked (`viceboot-v0.3.0.zip` `d91acca5…eecff38`).
   - [ ] Open: on real hardware only an XU1541 with a 1541 has run, and of that: directories, LOAD, one command
     (log), SAVE and F11 (owner, 2026-12-29 after the release: "I did the save, it worked, I did the F11, it
-    worked"; no log of them here, and not recorded with which way F11 was pressed). A format and the fast way
-    are simulated only; a ZoomFloppy is untried.
+    worked"; no log of the SAVE here; F11 with the real drive as drive 8 only, where it says "nothing to do":
+    asked, the owner said yes). F11 with the emulated 1541, a format and the fast way are simulated only; a
+    ZoomFloppy is untried.
+  - [x] **The pictures of the documentation** (owner, 2026-12-29: "we missed the screenshots ... there is no real
+    drive menu entry"): `docs/images/settings-menu.png` was of 2026-12-11. `vice-settings-menu-*` now also goes
+    to the real drive's menu (15 times cursor down, RETURN) and compares it with x64sc on Linux (screen `real` in
+    `vice::ui_screens`, so `ktest-vice` compares it too); its screenshots `-menu` and `-real` are the two
+    pictures, the new one `docs/images/real-drive-menu.png` in both READMEs. Seen in the new picture and
+    changed: the mark "there is more below" stood right behind an item's value ("Onv"); it is now in the
+    frame's bottom line (top line for "more above"), in the menus, the file browser and the text viewer.
+    Full suite on `57dc6fc` (`cargo xtask test qemu`, 2026-12-30): 586 passed, 0 failed. Not in the v0.3.0
+    files: they were built before.
   - [x] After the release: the owner asked what "fast transfer" means. The READMEs now say it in two sentences
     (a small program in the drive that hands over whole blocks; only how quickly a track arrives; not a game's
     fast loader), and SAVE and F11 moved to "run on hardware". Release notes on GitHub changed the same way;

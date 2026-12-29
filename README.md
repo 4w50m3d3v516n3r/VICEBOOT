@@ -189,6 +189,8 @@ Your own 1541 and its floppies work in VICEBOOT. You need a USB adapter for Comm
 cable, switch the drive on, and plug the adapter into the PC **before** you start the PC from the
 stick: VICEBOOT looks for it once, while it starts.
 
+![The menu for the real floppy drive](docs/images/real-drive-menu.png)
+
 There are two ways to use it. The first is the usual one: the drive simply is the C64's drive.
 
 **The real drive as drive 8.** The C64 talks to your drive itself, as if its cable were plugged
@@ -295,9 +297,10 @@ For both:
   saving, formatting, a full directory, a changed floppy, a drive that is slow or switched off.
   **With a real XU1541 and a 1541:** the real drive as drive 8 showed directories, loaded a
   program of 87 blocks without a lost byte, saved a program and took a command; the emulated 1541
-  loaded a game from the real floppy, at 1.2 seconds a block; the key F11 did its work. **Not yet
-  confirmed on a real adapter:** the fast transfer for the emulated 1541 (above), and formatting
-  through the real drive as drive 8 (it passes with the simulated one). A real ZoomFloppy has not
+  loaded a game from the real floppy, at 1.2 seconds a block. **Not yet confirmed on a real
+  adapter:** the fast transfer for the emulated 1541 (above), the key F11 with the emulated 1541
+  (with the real drive as drive 8 it answered as it should), and formatting through the real
+  drive as drive 8. All three pass with the simulated adapter. A real ZoomFloppy has not
   been tried at all. All details: [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### The folders on the stick

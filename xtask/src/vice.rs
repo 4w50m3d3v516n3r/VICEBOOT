@@ -656,6 +656,9 @@ pub fn reference_frame(x64sc: &Path) -> R<Option<Vec<u8>>> {
 /// section whose content doesn't depend on the machine: network (IP,
 /// monitor default), the file browser (directory contents) and system info
 /// are checked by their text on VICEBOOT instead (ktest-vice).
+/// The main menu's row of *Real floppy drive (USB)*, counted from 0.
+pub const REAL_MENU_ROW: usize = 15;
+
 pub fn ui_screens() -> Vec<(&'static str, String)> {
     let section = |n: usize| format!("{}RET", "DOWN,".repeat(n));
     vec![
@@ -673,6 +676,8 @@ pub fn ui_screens() -> Vec<(&'static str, String)> {
         ("printers", section(11)),
         ("rs232", section(12)),
         ("media", section(13)),
+        // the real floppy drive's menu (ADR 0086): the same without an adapter
+        ("real", section(REAL_MENU_ROW)),
         // one level deeper: VICE's own SID and model menus
         ("audio-sid", format!("{},DOWN,DOWN,DOWN,DOWN,RET", section(7))),
         ("machine-model", format!("{},RET", section(8))),

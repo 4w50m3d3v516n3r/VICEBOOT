@@ -200,6 +200,8 @@ Sie das Laufwerk über sein serielles Kabel mit dem Adapter, schalten Sie das La
 stecken Sie den Adapter an den PC, **bevor** Sie den PC vom Stick starten: VICEBOOT sucht ihn
 einmal, beim Start.
 
+![Das Menü für das echte Diskettenlaufwerk](docs/images/real-drive-menu.png)
+
 Es gibt zwei Wege. Der erste ist der übliche: Das Laufwerk ist einfach das Laufwerk des C64.
 
 **Das echte Laufwerk als Laufwerk 8.** Der C64 spricht selbst mit Ihrem Laufwerk, als steckte
@@ -316,10 +318,11 @@ Für beide:
   langsames und ein ausgeschaltetes Laufwerk. **Mit einem echten XU1541 und einer 1541:** Das
   echte Laufwerk als Laufwerk 8 hat Inhaltsverzeichnisse gezeigt, ein Programm von 87 Blöcken
   ohne ein verlorenes Byte geladen, ein Programm gespeichert und einen Befehl angenommen; die
-  emulierte 1541 hat ein Spiel von der echten Diskette geladen, mit 1,2 Sekunden je Block; die
-  Taste F11 hat ihre Arbeit getan. **Noch nicht an einem echten Adapter bestätigt:** die schnelle
-  Übertragung für die emulierte 1541 (oben) und das Formatieren über das echte Laufwerk als
-  Laufwerk 8 (es besteht mit dem simulierten). Eine echte ZoomFloppy ist noch gar nicht
+  emulierte 1541 hat ein Spiel von der echten Diskette geladen, mit 1,2 Sekunden je Block.
+  **Noch nicht an einem echten Adapter bestätigt:** die schnelle Übertragung für die emulierte
+  1541 (oben), die Taste F11 mit der emulierten 1541 (mit dem echten Laufwerk als Laufwerk 8 hat
+  sie geantwortet, wie sie soll) und das Formatieren über das echte Laufwerk als Laufwerk 8. Alle
+  drei bestehen mit dem simulierten Adapter. Eine echte ZoomFloppy ist noch gar nicht
   ausprobiert. Alle
   Einzelheiten (auf Englisch): [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 

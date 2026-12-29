@@ -367,11 +367,12 @@ static void text_view(const char *title, textbuf_t *t, int at_end)
         for (i = 0; i < rows && top + i < t->n; i++) {
             vbui_print(1, VBUI_ITEM_Y + i, t->lines[top + i], VBUI_TEXT, VBUI_COLS - 2);
         }
+        /* "there is more": in the frame's lines, as in the menus */
         if (top > 0) {
-            vbui_put(VBUI_COLS - 1, VBUI_ITEM_Y, SC_UP, VBUI_TITLE);
+            vbui_put(VBUI_COLS - 3, VBUI_ITEM_Y - 1, SC_UP, VBUI_TITLE);
         }
         if (top + rows < t->n) {
-            vbui_put(VBUI_COLS - 1, VBUI_ITEM_Y + rows - 1, 0x16, VBUI_TITLE);
+            vbui_put(VBUI_COLS - 3, VBUI_ITEM_Y + VBUI_ITEM_ROWS, 0x16, VBUI_TITLE);
         }
         vbui_present();
         k = vbui_wait_key();
