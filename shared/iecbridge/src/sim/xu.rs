@@ -28,6 +28,10 @@ pub struct XuDevice {
     late_left: u8,
     /// Waiting for a drive that never moves; only `RESET` ends that.
     hung: bool,
+    /// Stuck in the TALK turnaround for a drive that isn't there: the firmware waits for CLK
+    /// without a time limit and never polls USB again (`cbm_raw_write`), so nothing answers,
+    /// `RESET` neither. Only pulling the plug ends it.
+    pub wedged: bool,
     state: u8,
     result: u8,
     buffer: Vec<u8>,
@@ -36,7 +40,7 @@ pub struct XuDevice {
 
 impl XuDevice {
     pub fn new(bus: Bus) -> Self {
-        XuDevice { bus, version: (1, 0x18), capabilities: 0x00f7, gone: false, busy_polls: 0, busy_left: 0, late_talker: 0, late_left: 0, hung: false, state: IO_IDLE, result: 0, buffer: Vec::new(), eoi: false }
+        XuDevice { bus, version: (1, 0x18), capabilities: 0x00f7, gone: false, busy_polls: 0, busy_left: 0, late_talker: 0, late_left: 0, hung: false, wedged: false, state: IO_IDLE, result: 0, buffer: Vec::new(), eoi: false }
     }
 
     fn done(&mut self, state: u8, result: u8) {
@@ -49,6 +53,7 @@ impl XuDevice {
     fn address(&mut self, bytes: &[u8]) {
         self.eoi = false;
         match self.bus.atn(bytes) {
+            Ok(_) if self.bus.nobody_talks => self.wedged = true,
             Ok(n) => self.done(IO_RESULT, (n != bytes.len()) as u8),
             Err(_) => self.hung = true,
         }
@@ -59,6 +64,9 @@ impl Usb for XuDevice {
     fn control_in(&mut self, request: u8, value: u16, _index: u16, buf: &mut [u8], _ms: u32) -> Result<usize, UsbError> {
         if self.gone {
             return Err(UsbError::Gone);
+        }
+        if self.wedged {
+            return Err(UsbError::Timeout);
         }
         let (device, secondary) = (value as u8, (value >> 8) as u8);
         let mut answer = Vec::new();
@@ -135,6 +143,9 @@ impl Usb for XuDevice {
     fn control_out(&mut self, request: u8, value: u16, _index: u16, data: &[u8], _ms: u32) -> Result<(), UsbError> {
         if self.gone {
             return Err(UsbError::Gone);
+        }
+        if self.wedged {
+            return Err(UsbError::Timeout);
         }
         if self.hung {
             return Err(UsbError::Other);

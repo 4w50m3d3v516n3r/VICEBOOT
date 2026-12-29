@@ -54,18 +54,14 @@ fn device_of(path: &str) -> Option<u8> {
     DRIVES.contains(&n).then_some(n)
 }
 
-/// Does a drive answer to its number? With several drives on the bus every one of them
-/// answers under ATN, so this is only sure with one (docs/c64-notes.md, "Is a drive there?").
+/// Does a drive answer to its number? It must take a command (`blocks::present`): under ATN
+/// every drive that is on acknowledges every number (docs/c64-notes.md, "Is a drive there?"),
+/// and a TALK to a missing one would hang an XU1541 for good.
 fn answers(device: u8) -> bool {
     if iec::claimed(device) {
         return true;
     }
-    iec::with(|b| {
-        let r = b.listen(device, 15);
-        let _ = b.unlisten();
-        r.is_ok()
-    })
-    .unwrap_or(false)
+    iec::with(|b| blocks::present(b, device)).is_some_and(|r| r == Ok(true))
 }
 
 impl FileSystem for RealFs {
@@ -177,6 +173,7 @@ impl D64 {
                 match &r {
                     Some(Err(e)) if *e != iecbridge::Error::Gone => {
                         kprintln!("real: drive {}: block {t}/{s}: {e:?} (try {attempt} of {TRIES})", self.device);
+                        crate::logsave::request_drive();
                     }
                     _ => break,
                 }

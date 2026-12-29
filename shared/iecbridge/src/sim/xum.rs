@@ -100,6 +100,9 @@ impl Usb for XumDevice {
             self.eoi = false;
             let taken = if flags & WRITE_ATN != 0 { self.bus.atn(data) } else { self.bus.write(data) };
             match taken {
+                // The turnaround waits for a CLK nobody pulls ("Wait forever for device"); the
+                // host gives up, and INIT ends it.
+                Ok(_) if self.bus.nobody_talks => self.hung = true,
                 Ok(n) => self.status(n),
                 Err(_) => self.hung = true,
             }

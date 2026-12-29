@@ -1336,6 +1336,25 @@ Found while making `ktest-vicereal` pass:
   nothing to send (a missing file) lets go of the bus instead: the firmware sees EOI and no byte (ST $42 on a
   C64), so the two cases can be told apart. *Measured on the owner's XU1541; the waiting is in the host tests
   (`a_drive_that_is_slow_to_talk`), not yet on hardware.*
+- **Third try (2026-12-29): the drive spun on, nothing attached, and the kernel log stopped at 4.8 s** (it is saved
+  only when VICE makes a system call, and VICE sat in one, reading `/real`). Three faults found by reading, not
+  measured:
+  - **After `M-R` the drive sends a RETURN with EOI** (`geterc`, tst4.s: at the end of the error buffer it sends
+    CR and sets the message back to 00, OK; `memrd` leaves the pointer there, `ge15`). Our `read_memory` read
+    only the bytes, so the next status was a lone RETURN: `Protocol`, as on line 105 of the second log (the
+    write-protect check). *ROM source*; OpenCBM's `cbm_download` says "skip the trailing CR" too.
+  - **A LISTEN can't find a drive**: every drive that is on acknowledges every ATN byte, whatever the number
+    (see "Is a drive there?" above), so `/real` listed `drive9.d64` to `drive11.d64` too; and **a TALK to a
+    drive that isn't there hangs an XU1541 for good**: `cbm_raw_write` waits for CLK with no time limit and
+    never polls USB meanwhile. Only data shows a drive: `blocks::present` sends `M-R` and talks only to a drive
+    that took it (OpenCBM's `cbm_identify`).
+  - **usbtiny's interrupt runs for every USB packet, and an xHCI controller repeats a NAKed request at once**,
+    so a question for the result that waits while the XU1541 works the bus keeps it in its interrupt routine.
+    Only its bit reads are under `cli`; sending a byte and the turnaround (which the firmware's own comment
+    calls timing-critical: "must be reached in less than ~150us") are not, and the drive then sees a false
+    EOI. Now: wait as long as the work takes, then short questions (8 ms) with pauses (15 ms).
+  - Not the cause, checked: the XU1541's watchdog. Its delay routines reset it (`delay_wait`), and the
+    firmware's own `wdt_enable` is in a `main` that is compiled out (`#if 0`).
 - **picolibc's stdio refills 1 KB behind each block VICE reads**: an `fread` of 256 bytes after `fseek` became a read
   of 255 bytes and one of 1024. `setvbuf(fd, NULL, _IOFBF, 256)` changed nothing. The kernel answers such a read
   with only the blocks it has (a short read) instead of fetching four more. *Measured*: 68 blocks became 60.

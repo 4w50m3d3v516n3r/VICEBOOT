@@ -152,8 +152,14 @@ int main(void)
     command(8, "BOGUS");
     status(8);
 
-    printf("drive 9: listen %d, talk %d\n", cbm_listen(f, 9, 15), cbm_talk(f, 9, 15));
-    cbm_unlisten(f);
+    /* Drive 8 acknowledges the ATN bytes for drive 9 too: only data shows that nobody is
+       there. A TALK would wait for drive 9 forever (an XU1541 then needs unplugging). */
+    {
+        int listen = cbm_listen(f, 9, 15);
+        int takes = cbm_raw_write(f, "I", 1);
+        cbm_unlisten(f);
+        printf("drive 9: listen %d, takes %d\n", listen, takes);
+    }
 
     printf("reset: %d\n", cbm_reset(f));
     status(8);

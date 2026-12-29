@@ -6,6 +6,16 @@
 //! therefore asked for, then waited for by asking `GET_RESULT` again and
 //! again; transfers that fail in between are expected.
 //!
+//! **Ask gently.** Its USB is an interrupt routine (usbtiny) that runs for
+//! every packet sent to it and answers NAK while the firmware works the bus.
+//! An xHCI controller repeats a NAKed request at once, again and again (the
+//! USB 1.1 controllers the XU1541 was made with waited for the next frame), so
+//! a question that waits keeps the AVR in that routine, and only the bit reads
+//! are protected (`cli`). Sending a byte, and the turnaround after it that the
+//! firmware itself calls timing-critical, are not: a drive then sees a false
+//! EOI and a command arrives cut short. So: first wait as long as the bus work
+//! takes, then ask in short windows with pauses in between.
+//!
 //! ```text
 //! listen:        IN  req 4, value (secondary << 8) | device     then GET_RESULT until [6, 0 = fine]
 //! write n ≤ 128: OUT req 2, value n, data                       then GET_RESULT until [6, taken]
@@ -47,6 +57,17 @@ pub const MAX_TRANSFER: usize = 128;
 
 /// Time for one control request.
 pub const CONTROL_MS: u32 = 1000;
+/// Time for one question for the result: an idle XU1541 answers within a
+/// millisecond or two; one that is still at work makes the request wait, and
+/// it is taken back after this.
+pub const ASK_MS: u32 = 8;
+/// Pause after the adapter was still at work.
+pub const PAUSE_MS: u32 = 15;
+/// What a byte on the bus takes, in microseconds, to wait before the first
+/// question: sending (8 bits of 90 µs, the drive's handshake, 100 µs after)
+/// and receiving (the drive's own pace).
+pub const SEND_US: u32 = 1500;
+pub const RECEIVE_US: u32 = 1200;
 /// Time until a result must be there. The firmware itself gives up on a drive
 /// after 20 s (`XU1541_W4L_TIMEOUT`).
 pub const DRIVE_MS: u32 = 25_000;
@@ -87,33 +108,41 @@ impl<U: Usb> Xu1541<U> {
         Ok(Xu1541 { usb, info, drive_ms: DRIVE_MS })
     }
 
-    /// Asks for the result until the adapter is in state `want`. Returns the
+    /// Asks for the result until the adapter is in state `want`, after waiting
+    /// `bytes` bytes' worth of `us_each` (see the module text). Returns the
     /// result byte.
-    fn result(&mut self, want: u8) -> Result<u8, Error> {
-        let mut waited = 0;
+    fn result(&mut self, want: u8, bytes: usize, us_each: u32) -> Result<u8, Error> {
+        let first = ((bytes as u32 * us_each).div_ceil(1000)).max(POLL_MS);
+        self.usb.sleep_ms(first);
+        let mut waited = first;
         loop {
             let mut r = [0u8; 2];
-            match self.usb.control_in(GET_RESULT, 0, 0, &mut r, CONTROL_MS) {
+            let pause = match self.usb.control_in(GET_RESULT, 0, 0, &mut r, ASK_MS) {
                 Ok(2) if r[0] == want => return Ok(r[1]),
                 Err(UsbError::Gone) => return Err(Error::Gone),
-                // Busy, or deaf while it moves a byte.
-                Ok(_) => waited += POLL_MS,
-                Err(UsbError::Timeout) => waited += CONTROL_MS,
-                Err(_) => waited += POLL_MS,
-            }
+                // At work: it answered "not yet", made the question wait, or was
+                // deaf while it read a byte.
+                Ok(_) => PAUSE_MS,
+                Err(UsbError::Timeout) => {
+                    waited += ASK_MS;
+                    PAUSE_MS
+                }
+                Err(_) => PAUSE_MS,
+            };
+            waited += pause;
             if waited >= self.drive_ms {
                 // Free the bus for the next try; the adapter has no "give up".
                 let _ = self.usb.control_in(RESET, 0, 0, &mut [], CONTROL_MS);
                 return Err(Error::Timeout);
             }
-            self.usb.sleep_ms(POLL_MS);
+            self.usb.sleep_ms(pause);
         }
     }
 
-    /// One of the six address commands.
+    /// One of the six address commands: one or two bytes under ATN.
     fn address(&mut self, cmd: u8, device: u8, secondary: u8) -> Result<(), Error> {
         self.usb.control_in(cmd, (secondary as u16) << 8 | device as u16, 0, &mut [], CONTROL_MS)?;
-        if self.result(IO_RESULT)? == 0 { Ok(()) } else { Err(Error::NoDevice) }
+        if self.result(IO_RESULT, 2, SEND_US)? == 0 { Ok(()) } else { Err(Error::NoDevice) }
     }
 
     /// The USB side, for tests that change the simulated device.
@@ -155,7 +184,7 @@ impl<U: Usb> Bridge for Xu1541<U> {
             self.usb.control_out(WRITE, chunk.len() as u16, 0, chunk, CONTROL_MS)?;
             // The result is the number of bytes the drive took. (OpenCBM counts
             // the whole chunk even when the drive took none.)
-            let taken = self.result(IO_RESULT)? as usize;
+            let taken = self.result(IO_RESULT, chunk.len(), SEND_US)? as usize;
             done += taken.min(chunk.len());
             if taken < chunk.len() {
                 break;
@@ -169,7 +198,7 @@ impl<U: Usb> Bridge for Xu1541<U> {
         while done < buf.len() {
             let want = (buf.len() - done).min(MAX_TRANSFER);
             self.usb.control_in(REQUEST_READ, want as u16, 0, &mut [], CONTROL_MS)?;
-            self.result(IO_READ_DONE)?;
+            self.result(IO_READ_DONE, want, RECEIVE_US)?;
             let n = self.usb.control_in(READ, want as u16, 0, &mut buf[done..done + want], CONTROL_MS)?;
             done += n;
             if n < want {
@@ -295,7 +324,8 @@ mod tests {
         }
         steps.push(ControlIn(RESET, 0, 0, &[]));
         let mut x = opened(steps);
-        x.drive_ms = 3 * CONTROL_MS;
+        // The first wait (two bytes under ATN), then three questions that each waited.
+        x.drive_ms = (2 * SEND_US).div_ceil(1000).max(POLL_MS) + 3 * (ASK_MS + PAUSE_MS);
         assert_eq!(x.listen(8, 15), Err(Error::Timeout));
         x.into_usb().finish();
     }

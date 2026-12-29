@@ -564,6 +564,17 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
     read without EOI is asked again up to the drive's time limit (`Xu1541::read`); `/real` tries a block that
     fails on the way up to 3 times. Host tests `a_drive_that_is_slow_to_talk`, `a_talker_that_never_comes`
     (both fail with the old read). Waiting for the third try.
+  - Third try (owner, 2026-12-29): the drive spun on, nothing got attached; the kernel log ends at 4.8 s (VICE
+    was inside a system call reading `/real`, and the log is saved only between them). Found by reading the
+    1541 ROM, the XU1541 firmware and OpenCBM (not measured): the RETURN after `M-R` was left in the drive
+    (the next status: `Protocol`); the LISTEN probe listed drives 9 to 11 that aren't there, and a TALK to
+    one hangs an XU1541 for good; questions that wait make xHCI repeat NAKed packets, which disturbs the
+    XU1541's bus timing. Fixed: `blocks::read_memory` reads the RETURN, `blocks::present` probes with `M-R` as
+    data and talks only to a drive that took it, `Xu1541` waits as long as the bus work takes and then asks in
+    8 ms windows with 15 ms pauses. The simulated bus now acknowledges ATN bytes for any number and the
+    simulated XU1541 hangs in a TALK to nobody, as the real ones; the C test no longer TALKs to drive 9.
+    Host tests: `a_talk_to_a_drive_that_isnt_there`, `commands_and_the_drives_memory`,
+    `a_number_without_a_drive_and_a_drive_switched_off`.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
     loader from a real floppy, a SAVE onto a scratch disk. The kernel logs it when the disk is closed:
     `real: drive 8: disk closed; N blocks read in T ms (E ms each, slowest S ms), M written in ...`.

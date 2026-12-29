@@ -102,15 +102,24 @@ pub fn command(b: &mut dyn Bridge, device: u8, text: &[u8]) -> Result<(), Error>
     b.listen(device, 15)?;
     let n = b.write(text);
     b.unlisten()?;
-    if n? != text.len() {
-        return Err(Error::Protocol);
+    match n? {
+        // Nobody took the first byte: no drive has this number. (The LISTEN before it can't
+        // tell: every drive that is on acknowledges what comes under ATN.)
+        0 if !text.is_empty() => Err(Error::NoDevice),
+        n if n != text.len() => Err(Error::Protocol),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Reads the drive's message from channel 15, up to its RETURN (a message read only in
 /// part would give its rest to the next reader).
 pub fn status(b: &mut dyn Bridge, device: u8) -> Result<Status, Error> {
+    let text = message(b, device)?;
+    Status::parse(&text).ok_or(Error::Protocol)
+}
+
+/// What channel 15 gives, up to its RETURN.
+fn message(b: &mut dyn Bridge, device: u8) -> Result<Vec<u8>, Error> {
     b.talk(device, 15)?;
     let mut text = Vec::new();
     let r = loop {
@@ -126,22 +135,44 @@ pub fn status(b: &mut dyn Bridge, device: u8) -> Result<Status, Error> {
     };
     b.untalk()?;
     r?;
-    Status::parse(&text).ok_or(Error::Protocol)
+    Ok(text)
 }
 
 /// Reads `n` bytes (1 to 255) of the drive's memory with `M-R`. They come on channel 15, where the
-/// drive's message would.
+/// drive's message would, and a RETURN follows them as it follows every message there: `memrd`
+/// leaves the channel at the end of its buffer (`ge15`), and `geterc` sends RETURN with EOI and sets
+/// the message back to 00, OK (1541-rom-src/tst4.s; OpenCBM's `cbm_download` "skip the trailing
+/// CR"). That RETURN is read here too, or the next message would be only that.
 pub fn read_memory(b: &mut dyn Bridge, device: u8, address: u16, n: u8) -> Result<Vec<u8>, Error> {
     let [lo, hi] = address.to_le_bytes();
     command(b, device, &[b'M', b'-', b'R', lo, hi, n])?;
     b.talk(device, 15)?;
-    let mut buf = alloc::vec![0u8; n as usize];
+    let n = n as usize;
+    let mut buf = alloc::vec![0u8; n + 1];
     let got = b.read(&mut buf);
     b.untalk()?;
-    if got? != n as usize {
+    let got = got?;
+    if got < n {
         return Err(Error::Protocol);
     }
+    if got == n {
+        // The last byte came with EOI and the RETURN on its own.
+        message(b, device)?;
+    }
+    buf.truncate(n);
     Ok(buf)
+}
+
+/// Is drive `device` there? Only data can tell: every drive that is on acknowledges every byte under
+/// ATN, whichever number it is for, and a TALK to a drive that isn't there waits for it forever (an
+/// XU1541 then answers nothing until it is unplugged). So the drive must first take an `M-R`
+/// command, as in OpenCBM's `cbm_identify`; only then is it asked to talk.
+pub fn present(b: &mut dyn Bridge, device: u8) -> Result<bool, Error> {
+    match read_memory(b, device, 0xff40, 2) {
+        Ok(_) => Ok(true),
+        Err(Error::NoDevice) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// Is the disk write-protected (its notch covered)? Bit 4 of `$1C00`, port B of the drive's

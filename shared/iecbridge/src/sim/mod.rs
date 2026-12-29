@@ -334,6 +334,10 @@ impl Drive {
             // $1C00, port B of VIA 2: bit 4 is the write-protect sense, 1 for a writable disk.
             let wp = if self.write_protect { 0x00 } else { 0x10 };
             self.status = (0..n).map(|i| at.wrapping_add(i)).map(|a| if a == 0x1c00 { wp } else { self.memory.get(&a).copied().unwrap_or(0) }).collect();
+            // Then a RETURN with EOI, as at the end of every message on channel 15: `memrd`
+            // leaves the channel's pointer at the end of the error buffer (`ge15`), and `geterc`
+            // sends RETURN there and sets the message back to 00, OK (tst4.s).
+            self.status.push(b'\r');
             self.status_at = 0;
         } else if c.starts_with(b"M-W") && c.len() >= 6 {
             let at = u16::from_le_bytes([c[3], c[4]]);
@@ -442,12 +446,16 @@ pub struct Bus {
     addressed: Option<usize>,
     /// How often the RESET line was pulled.
     pub resets: u32,
+    /// The last ATN bytes made a drive talker that isn't there: every drive that is on
+    /// acknowledged them all the same (docs/c64-notes.md, "Is a drive there?"), and the
+    /// turnaround then waits for a CLK nobody pulls.
+    pub nobody_talks: bool,
 }
 
 impl Bus {
     /// A bus with one drive, number 8.
     pub fn with_drive() -> Self {
-        Bus { drives: alloc::vec![Drive::new(8)], addressed: None, resets: 0 }
+        Bus { drives: alloc::vec![Drive::new(8)], addressed: None, resets: 0, nobody_talks: false }
     }
 
     pub fn drive(&mut self, number: u8) -> &mut Drive {
@@ -474,6 +482,7 @@ impl Bus {
     /// Bytes under ATN. Returns how many were acknowledged: every drive that is
     /// switched on acknowledges an address, only the addressed one what follows.
     pub fn atn(&mut self, bytes: &[u8]) -> Result<usize, Stuck> {
+        self.nobody_talks = false;
         for (i, &b) in bytes.iter().enumerate() {
             if !self.present() {
                 return Ok(i);
@@ -491,8 +500,13 @@ impl Bus {
                     self.addressed = self.drives.iter().position(|d| d.powered && d.number == b & 0x1f);
                 }
                 _ => {
-                    let Some(d) = self.addressed else { return Ok(i) };
                     let talk = bytes[..i].iter().rev().find(|&&a| (0x20..0x60).contains(&a)).is_some_and(|&a| a & 0x40 != 0);
+                    // Every drive that is on acknowledges what comes under ATN, for whichever
+                    // number it is: a LISTEN to a missing drive looks fine until data comes.
+                    let Some(d) = self.addressed else {
+                        self.nobody_talks |= talk && b & 0xf0 == atn::DATA;
+                        continue;
+                    };
                     let d = &mut self.drives[d];
                     let sa = b & 0x0f;
                     d.mode = match b & 0xf0 {
@@ -837,7 +851,11 @@ mod tests {
             assert_eq!(status(b, 8).unwrap(), b"31,SYNTAX ERROR,00,00\r");
             command(b, 8, b"M-W\x00\x03\x03\xa9\x0d\x60").unwrap();
             command(b, 8, b"M-R\x00\x03\x03").unwrap();
-            assert_eq!(status(b, 8).unwrap(), [0xa9, 0x0d, 0x60]);
+            // The bytes, then the RETURN that ends every message on channel 15.
+            assert_eq!(status(b, 8).unwrap(), [0xa9, 0x0d, 0x60, 0x0d]);
+            assert_eq!(status(b, 8).unwrap(), b"00, OK,00,00\r");
+            assert_eq!(blocks::read_memory(b, 8, 0x0300, 3).unwrap(), [0xa9, 0x0d, 0x60]);
+            assert_eq!(status(b, 8).unwrap(), b"00, OK,00,00\r", "read_memory left the RETURN behind");
         }) {
             let names: Vec<&[u8]> = bus.drive(8).files.iter().map(|f| &f.name[..]).collect();
             assert_eq!(names, [b"PROGRAM"]);
@@ -847,11 +865,17 @@ mod tests {
     #[test]
     fn a_number_without_a_drive_and_a_drive_switched_off() {
         both(|b| {
-            assert_eq!(b.listen(9, 15), Err(Error::NoDevice));
-            assert_eq!(b.talk(9, 15), Err(Error::NoDevice));
-            assert_eq!(b.open(9, 0), Err(Error::NoDevice));
-            // Drive 8 is still fine afterwards.
+            // Drive 8 acknowledges what comes under ATN for any number: only data tells.
+            b.listen(9, 15).unwrap();
+            assert_eq!(b.write(b"I"), Ok(0));
             b.unlisten().unwrap();
+            b.open(9, 0).unwrap();
+            assert_eq!(b.write(b"X"), Ok(0));
+            b.unlisten().unwrap();
+            assert_eq!(blocks::present(b, 9), Ok(false));
+            assert_eq!(blocks::present(b, 8), Ok(true));
+            // Drive 8 is still fine afterwards, and its message is its own.
+            assert_eq!(status(b, 8).unwrap(), b"00, OK,00,00\r");
             assert_eq!(load(b, 8, b"NOTES", 1).unwrap(), b"HELLO");
         });
         let mut dark = bus();
@@ -860,6 +884,23 @@ mod tests {
         assert!(!xum.info().drive_seen);
         assert_eq!(xum.listen(8, 15), Err(Error::NoDevice));
         assert_eq!(xum.unlisten(), Err(Error::NoDevice));
+    }
+
+    /// Why the probe never talks first: the XU1541's TALK turnaround waits for the drive without
+    /// a time limit and stops answering USB meanwhile, `RESET` included. The xum1541 waits too,
+    /// but its host can give up.
+    #[test]
+    fn a_talk_to_a_drive_that_isnt_there() {
+        let mut x = Xu1541::open(XuDevice::new(bus())).ok().unwrap();
+        x.drive_ms = 200;
+        assert_eq!(x.talk(9, 15), Err(Error::Timeout));
+        assert_eq!(x.listen(8, 15), Err(Error::Timeout));
+        assert!(x.into_usb().wedged);
+        let mut z = Xum1541::open(XumDevice::new(bus())).ok().unwrap();
+        assert!(z.talk(9, 15).is_err());
+        // A new user starts the adapter afresh (INIT), and drive 8 is there again.
+        let mut z = Xum1541::open(z.into_usb()).ok().unwrap();
+        assert_eq!(blocks::present(&mut z, 8), Ok(true));
     }
 
     #[test]

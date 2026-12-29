@@ -60,6 +60,7 @@ fn log_failure(request: u8, value: u16, len: usize, e: UsbError, started_ns: u64
             "iec: control request {request} (value {value:#06x}, {len} B) failed after {took} ms of {ms}: {e:?}{}",
             if n + 1 == LOG_AT_MOST { "; no more of these are logged" } else { "" }
         );
+        crate::logsave::request_drive();
     }
 }
 
@@ -145,6 +146,9 @@ impl Usb for Xhci {
     }
 
     fn sleep_ms(&mut self, ms: u32) {
+        // VICE may wait here in a system call for a long time; the log is saved meanwhile.
+        // Safe: no transfer is pending, and nothing held here is needed for writing a file.
+        crate::logsave::poll();
         time::busy_wait_us(ms as u64 * 1000);
     }
 }

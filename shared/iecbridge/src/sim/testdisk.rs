@@ -50,7 +50,7 @@ pub fn transcript(adapter: &str) -> String {
          status: 63,FILE EXISTS,00,00\n\
          status: 01,FILES SCRATCHED,01,00\n\
          status: 31,SYNTAX ERROR,00,00\n\
-         drive 9: listen 1, talk 1\n\
+         drive 9: listen 0, takes 0\n\
          reset: 0\n\
          status: 73,CBM DOS V2.6 1541,00,00\n"
     )
@@ -174,8 +174,12 @@ mod tests {
         status(b, 8, &mut o);
         command(b, 8, b"BOGUS");
         status(b, 8, &mut o);
-        writeln!(o, "drive 9: listen {}, talk {}", b.listen(9, 15).is_err() as u8, b.talk(9, 15).is_err() as u8).unwrap();
+        // Drive 8 acknowledges the ATN bytes for drive 9 too; only data shows that nobody is there.
+        // (A TALK would wait for drive 9 forever.)
+        let listen = b.listen(9, 15).is_err() as u8;
+        let takes = b.write(b"I").unwrap_or(99);
         let _ = b.unlisten();
+        writeln!(o, "drive 9: listen {listen}, takes {takes}").unwrap();
         writeln!(o, "reset: {}", b.reset().is_err() as u8).unwrap();
         status(b, 8, &mut o);
         o

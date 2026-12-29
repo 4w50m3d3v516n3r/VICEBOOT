@@ -295,9 +295,27 @@ real 1541 is **not measured yet**.
 **Limits:** D64 only, 35 tracks of a 1541 (no 40-track disks, no 1571/1581 yet). No error bytes: a
 block the drive can't read is an empty block to the emulated drive, and protections that test for
 read errors or for details of the real tracks fail. A floppy changed while its file is open isn't
-noticed: attach the file again. With several drives on the bus, every drive answers an address, so
-`/real` may list one that isn't there; its file then can't be opened. VICE's autostart attaches the
-disk twice, and the second time reads the blocks it needs again.
+noticed: attach the file again. VICE's autostart attaches the disk twice, and the second time reads
+the blocks it needs again.
+
+**Which drives are there.** Every drive that is switched on acknowledges every byte sent under ATN,
+whatever number it is for, so a LISTEN can't tell whether drive 9 exists. And a TALK to a drive that
+isn't there waits for it forever: an XU1541 then stops answering USB until it is unplugged. So `/real`
+asks each number with a command as data, `M-R` of two bytes at `$FF40` (as OpenCBM's
+`cbm_identify`): a drive that isn't there takes no byte of it, and only a drive that took it is asked
+to talk.
+
+**The RETURN after `M-R`.** The drive sends the bytes asked for, then a RETURN with EOI, as at the end
+of every message on channel 15 (`geterc` in `1541-rom-src/tst4.s`). Reading only the bytes leaves the
+RETURN, and the next message read is just that.
+
+**The XU1541 needs gentle questions.** Its USB is done in software, in an interrupt routine that runs
+for every USB packet, and it answers "not yet" (NAK) while it works the bus. An xHCI controller asks
+again at once, again and again, so a question that waits keeps the adapter in that routine while it
+sends bytes with its own timing, and the drive sees a false end of message. So the kernel waits about
+as long as the bus work takes (1.5 ms a byte sent, 1.2 ms a byte received), then asks in windows of
+8 ms with pauses of 15 ms. Its firmware also gives up a read after 1 s without a talker, with no bytes
+and no EOI: such a read is asked again, up to 25 s.
 
 ## How it is tested
 
