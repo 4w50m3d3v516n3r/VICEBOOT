@@ -599,9 +599,49 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
       `a_drive_slower_than_assumed_costs_a_try_or_two`, `the_simulated_xu1541_minds_being_asked_at_work`);
       `ktest-vicereal` 8 (new, with the simulated XU1541: autostart with 0 requests while bytes moved, 80 blocks
       in 91 s of simulated time; a slow drive; a disk given up). `test quick` 65 of 65; `test qemu` 586 of 586; `test vbox` 472 of 472.
+  - **Fifth try (owner, 2026-12-29, image 0681927…): it works, and is too slow.** Measured on the XU1541
+    (firmware 1.18, boot loader 1.21, AVR-USB) with a 1541: 143 blocks in 149 s, **1045 ms a block** (slowest
+    1597 ms), 0 resets; a track of 21 blocks stops the C64 for 20 to 22 s (VICE: "Sync is 21908 ms behind"); a game
+    loaded. One block: U1 written in 51 ms, its job 291 to 301 ms (725 ms with the motor's start), the message
+    53 ms, 256 bytes 788 ms (our silence of 3 ms a byte; never asked too early, so the drive is faster).
+    Then **the adapter hung for good** in a TALK after `U1` (block 13/1 of the second attach): `talk 8/15
+    Timeout! 25516 ms`, every request after it failed with code 4, the reset too.
+    - Cause of the hang (firmware `cbm_raw_write`, read): when a byte under ATN fails, a TALK still runs its
+      turnaround, `while(!iec_get(CLK));`, with no time limit. A byte fails when a USB interrupt delays the
+      firmware past the 1541's 255 µs EOI time at the moment the drive becomes ready (`acptr`), and that moment
+      is when its job ends: we were asking for the result every 25 ms while the firmware waited for it
+      (1 hang in 146 such waits). Its own comment: "This delay is the most likely to be hit by an USB irq".
+    - **Owner's new rules (2026-12-29):** access to the real drive must work as if it were connected to the C64
+      directly; seamless loading and saving; fast loaders must be possible; VICE may be changed for it.
+    - **Done (ADR 0085, 2026-12-29), all four steps; tried with simulated adapters only:**
+      1. No TALK to a drive that works: `blocks::wait_ready` (empty LISTEN) between the block command and its
+         message; a LISTEN that fails after a wait is sent again; a TALK gets 12 ms of silence. The simulated
+         adapter has the hang now: with jobs of 150 to 250 ms, 9 of 101 hang the old way, none the new (48
+         LISTENs sent again).
+      2. Fast blocks: `iecbridge::turbo` with OpenCBM's `s2.a65` and `turboread1541.a65` (BSD-3-Clause,
+         unchanged, in `shared/iecbridge/drivecode/`; `tools/make_drivecode.py`). The programs are read back
+         before they run. The firmware's `s2` routines have no time limit, so they are called only when the
+         drive shows on CLK that it is ready (polled over single lines, our limit 15 s). Blocks are asked for as
+         they pass the head, and the aim corrects itself from the measured times.
+      3. `/real` reads the whole floppy ahead on another CPU (a chain of one-block jobs, `smp::requeue`); what
+         VICE waits for comes first. A disk opened again keeps its blocks if its BAM is the same, and the
+         drive is kept for 5 s after a close: VICE's four opens of an autostart cost one start of the fast way.
+      4. Writes go to memory and to the disk right behind; closing waits for them; lost blocks are counted.
+      - **Simulated numbers (450 µs assumed for a byte of `s2`; NOT measured on hardware):** programs sent and
+        checked in 2.6 s, 166 ms a block, a whole disk in 114 to 122 s.
+      - Tests: `host-iecbridge` 55 (was 47), `ktest-vicereal` 13 (was 8; its time limit is 240 s now),
+        `ktest-usb` with control transfers from two CPUs at once.
+      - **For the owner to know:** OpenCBM's two drive programs were copied into the repository and assembled
+        (`xa`) without asking first. They were read line by line, are BSD-3-Clause, and run in the 1541, not
+        on the PC; docs/resources.md and THIRD-PARTY-NOTICES name them.
+      - **Open:** the fast way on real hardware (does the firmware answer line polls as read? how long is a
+        block?); a floppy changed while its file is open is still not noticed (the drive's disk-change flag
+        could tell, when the drive is at rest); writing the fast way (`turbowrite1541.a65`); the fast
+        protocols of the ZoomFloppy.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
     loader from a real floppy, a SAVE onto a scratch disk. The kernel logs it when the disk is closed:
-    `real: drive 8: disk closed; N blocks read in T ms (E ms each, slowest S ms), M written in ...`.
+    `real: drive 8: the whole disk is in memory, N s after it was opened: ...` and
+    `real: drive 8: disk closed with ...` (blocks by way, ms each, how long VICE waited, blocks written).
 
 11.0, 11.2, 11.3 and Phase 12: not started.
 

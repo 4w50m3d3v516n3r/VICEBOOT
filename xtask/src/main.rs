@@ -761,7 +761,15 @@ fn run_qemu_case_full(
     let want_shot = matches!(expect, Expect::Boot | Expect::DebugConsole | Expect::VideoTest | Expect::TestPattern);
     let take_shot = matches!(expect, Expect::Boot | Expect::UnitTests | Expect::DebugConsole | Expect::VideoTest | Expect::TestPattern);
     // The testprogs accuracy check starts VICE 66 times.
-    let limit = Duration::from_secs(if name.starts_with("ktest-testprogs") { 600 } else { 60 });
+    // `vicereal` runs VICE three times for a minute of C64 time each, and waits several times for the 5 s that
+    // `/real` keeps a drive after its file was closed.
+    let limit = Duration::from_secs(if name.starts_with("ktest-testprogs") {
+        600
+    } else if name.starts_with("ktest-vicereal") {
+        240
+    } else {
+        60
+    });
     let o = qemu::run_headless(fw, media, image, &log_path, limit, &name, take_shot.then_some(png.as_path()), extra, interactions)?;
     // Held runs are stopped by QMP `quit` (exit 0); others leave through isa-debug-exit.
     let want_code = match expect {

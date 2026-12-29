@@ -1387,6 +1387,67 @@ Found while making `ktest-vicereal` pass:
     calls to the adapter with their times (`iec.trace:`) and the driver's counts (`iec.stats:`).
   - **The mistake worth not repeating:** the third try's numbers were an estimate, and the log of the second try
     already held the measurement that contradicted it. Look for a number in the logs before choosing one.
+- **Fifth try (2026-12-29): it works, slowly, and then the adapter hangs for good.** A game loaded from the real
+  floppy. *Measured* (the owner's log, 143 blocks): **1045 ms a block**, slowest 1597 ms; VICE's log says "Sync is
+  20310 ... 22138 ms behind" for each track. One block, from the trace of the last calls:
+
+  | step | time |
+  |---|---|
+  | the `U1` command, 11 bytes | 51 ms |
+  | TALK for the drive's message (the adapter waits for the drive's job) | 291 to 301 ms; 725 ms when the motor starts |
+  | the message, 13 bytes | 53 ms |
+  | the block, 256 bytes | 788 ms |
+  | an address with the drive idle | 5 ms |
+
+  - **The fourth try's model was half wrong.** "Any question while bytes move spoils them": the log has 143
+    commands written that were each asked about once too early, and none failed. *Receiving* is the fragile
+    direction (and was never asked about early, so the 3 ms of silence a byte are longer than needed; how much is
+    not measured).
+  - **The hang, read from `xu1541/firmware/xu1541.c`, `cbm_raw_write`:** when a byte under ATN fails, the function
+    still runs a TALK's turnaround (`iec_set(DATA); iec_release(CLK | ATN); while(!iec_get(CLK));`) and waits for a
+    drive that will never take the bus, with no time limit and without looking at USB again. A byte fails when the
+    drive is kept waiting more than 255 µs for it at the moment it becomes ready (`acptr` in
+    `1541-rom-src/ser.listn.s` takes that for an EOI); the firmware's own comment: "This delay is the most likely to
+    be hit by an USB irq". We sent the TALK while the drive was still reading the block, the adapter waited in
+    `wait_for_listener`, and we asked for the result every 25 ms. A question that is refused costs the adapter's
+    processor three packets in a row. **1 hang in 146 such waits.** After it: `talk 8/15 Timeout! 25516ms`, then
+    every request fails with code 4 at once, the reset too. *Not tried:* what frees it (pulling CLK low should, so
+    switching the drive off and on may; pulling the adapter's plug does).
+  - **The rule: a TALK never waits for the drive.** The wait is done with an empty LISTEN (LISTEN 8/15, UNLISTEN),
+    which the DOS ignores (`cmdwat` is only set by a byte with EOI, `1541-rom-src/tst2.s`). A LISTEN whose byte
+    fails is only an error, and is sent again. The simulated adapter has the hang now
+    (`XuDevice::disturbed_atn`, `wedged`): with jobs of 150 to 250 ms, 9 of 101 hang the old way and none the new,
+    while 48 LISTENs had to be sent again.
+- **The XU1541's `s2` transfer needs no timing, and that is why it is fast here** (ADR 0085). Read from
+  `xu1541/firmware/s2.c`, `main.c` and OpenCBM's `libd64copy/s2.a65`:
+  - A byte moves in four steps of two bits, low bit first. The sender puts a bit on DATA; the PC changes ATN, the
+    drive changes CLK, each waiting for the other. No step has a time limit on either side.
+  - USB: request 33, class, value 2 to write and 1 to read, **index = number of bytes** (at most 128); the bytes
+    move inside the data stage. Single lines: request 16 reads them (a bit is set when the line is low: DATA 1,
+    CLK 2, ATN 4), request 18 sets (low byte of the value) and lets go (high byte).
+  - **The firmware's `s2` routines wait for the drive without a time limit.** Call them only when the drive is
+    known to be ready. The drive's program shows it on the bus: between bytes it holds CLK low
+    (`lda #$08 : sta $1800`), and when it has a byte to send it lets go of CLK with the first bit on DATA
+    (`sbyte`). So: look at CLK over single lines before a block is asked for (low: the loop runs), and wait for
+    CLK high with a time limit of our own before the status byte is read.
+  - The drive side is OpenCBM's, unchanged (`shared/iecbridge/drivecode/`, 3-clause BSD): 142 bytes at `$0700`,
+    196 at `$0500`, sent with `M-W` (32 bytes a command) and read back with `M-R` before `U4:` starts them.
+    `$0700` is the DOS's BAM buffer: after any standard disk command the programs must be sent again.
+  - **ATN is the clock, and every drive on the cable answers ATN** (its hardware pulls DATA when ATN changes): one
+    drive only. And nothing else may be said on the bus while the loop runs.
+  - **Which block next matters.** The drive reads a block in one pass of the head; sending it takes longer than
+    half a turn, so the next block in order has just passed. Ask for the first wanted block the head has not
+    reached, reckoned from the moment the last status byte came (`turbo::next_sector`); when a block still takes
+    most of a turn, aim one further (`Turbo::lead`). *Simulated, with 450 µs assumed for a byte:* 166 ms a block
+    against 209 ms in order.
+  - *None of the fast way is measured on hardware yet.* The kernel log has the figures after a run (`real: drive 8:
+    the whole disk is in memory ...`).
+- **A second CPU for a slow device.** `/real` reads the disk ahead on another CPU as a chain of short jobs
+  (`smp::requeue`), one block each, so `run_on` from elsewhere still gets its turn within its 5 s. The xHCI
+  driver was made for this (`process_events` gives way if another CPU is at it; the completion table is under an
+  `IrqMutex`), and `ktest-usb` now does control transfers from two CPUs at once. Two things had to move: the log
+  is saved only by CPU 0 (`Xhci::sleep_ms`), and the menu's question "is there an adapter?" no longer takes the
+  adapter's lock, which the worker holds for a whole block.
 - **picolibc's stdio refills 1 KB behind each block VICE reads**: an `fread` of 256 bytes after `fseek` became a read
   of 255 bytes and one of 1024. `setvbuf(fd, NULL, _IOFBF, 256)` changed nothing. The kernel answers such a read
   with only the blocks it has (a short read) instead of fetching four more. *Measured*: 68 blocks became 60.

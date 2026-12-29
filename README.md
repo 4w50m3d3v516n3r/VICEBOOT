@@ -199,24 +199,32 @@ only the disk in it is your real floppy.
 
 Good to know:
 
-- **It is slow at first, and the C64 stands still meanwhile.** VICEBOOT reads a part of the floppy
-  the first time the emulated drive needs it, a track of about 20 blocks at a time. With an XU1541
-  a block takes about a second, so the directory comes after 20 to 30 seconds, and each new track of
-  a program takes as long. The drive's light is on and its motor runs during that time. A part that
-  was read once is not read again. (A ZoomFloppy is faster. These times are worked out, not yet
-  measured on a real drive.)
-- What the C64 saves, renames or deletes goes onto the real floppy. VICE writes a track back when
-  its drive moves on to another one, when you detach the disk and when VICE ends. **Choose *Let go
-  of it* in the same menu before you take the floppy out or switch the PC off.**
+- **The whole floppy is read into memory while the C64 runs.** You can type and load at once. The
+  drive's light is on and its motor runs until all of the floppy is in memory; what the C64 asks
+  for comes first. During that time a program may load in short steps (the C64 waits for the
+  blocks that are not there yet); afterwards nothing waits for the real drive any more.
+- **How long that takes.** An XU1541 with one 1541 (also 1540 and 1541-II) uses a fast transfer:
+  about two minutes for a whole floppy, worked out, not yet measured on a real drive. For it the
+  1541 must be the **only drive on the cable**. Everything else (a ZoomFloppy, other drives, two
+  drives) reads with the drive's own commands. With an XU1541 that is measured: a second a block,
+  twelve minutes for a floppy.
+- What the C64 saves, renames or deletes is in memory at once and on the real floppy a moment
+  later (VICE hands a track over when its drive moves on to another one). **Choose *Let go of it*
+  in the same menu before you take the floppy out or switch the PC off:** it waits until
+  everything is on the floppy. The drive's light goes out a few seconds later.
 - A write-protected floppy stays untouched: the C64 gets `WRITE PROTECT ON`.
-- After you change the floppy, choose *Use the floppy in real drive 8* again.
+- After you change the floppy, choose *Let go of it* and then *Use the floppy in real drive 8*
+  again. A floppy you take again is recognised and not read a second time.
 - Blocks the drive can't read count as empty. Copy protections that work with such blocks fail.
 - The long way does the same: F12 → *Disk drives* → *Attach disk image to drive 8*, go up (`..`) to
   the top, open `real` and pick `drive8.d64`.
 - If loading ends with an error or with garbage: VICEBOOT tries each block three times and gives a
   disk up after two blocks that failed every time. *Let go of it*, check the cable and the floppy,
-  and use it again. The file `logs/kernel.log` on the stick says what happened (lines starting with
-  `real:` and `iec`).
+  and use it again. If the menu then says that the drive doesn't answer, pull the adapter's plug
+  out of the PC and put it back in, switch the drive off and on, and start the PC from the stick
+  again. The file `logs/kernel.log` on the stick says what happened (lines starting with `real:`
+  and `iec`).
+- Don't switch the drive off while its light is on.
 
 **The real drive on the C64's bus.** The C64 talks to the real drive itself, byte by byte, as without
 an emulator: about as fast as a 1541 without a speeder (not measured yet), and **no fast loaders**.
@@ -233,8 +241,9 @@ For both:
   found no adapter: check F12 → *System info* → *Hardware and drivers* for a line starting with
   `iec:`.
 - **How far this is tested:** with simulated adapters, in every test run. With a real XU1541 and a
-  1541 the first four tries failed; this version talks to the adapter in a new way that no real
-  adapter has confirmed yet. A real ZoomFloppy has not been tried at all. All details:
+  1541: a game loaded from the real floppy, at a second a block. The fast transfer and the reading
+  in the background are new since then and no real adapter has confirmed them yet. A real
+  ZoomFloppy has not been tried at all. All details:
   [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### The folders on the stick

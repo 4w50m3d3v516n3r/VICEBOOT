@@ -152,10 +152,18 @@ impl Usb for Xhci {
         Ok(())
     }
 
+    fn now_ms(&self) -> u64 {
+        time::now_ns() / 1_000_000
+    }
+
     fn sleep_ms(&mut self, ms: u32) {
         // VICE may wait here in a system call for a long time; the log is saved meanwhile.
         // Safe: no transfer is pending, and nothing held here is needed for writing a file.
-        crate::logsave::poll();
+        // Only on VICE's CPU: `/real` reads its disks on another one (`fs/realfs.rs`), and the
+        // log is saved by one CPU.
+        if crate::percpu::current().index == 0 {
+            crate::logsave::poll();
+        }
         time::busy_wait_us(ms as u64 * 1000);
     }
 }
@@ -242,29 +250,69 @@ impl Bridge for Traced {
     fn report(&self) -> String {
         self.inner.report()
     }
+    fn fast(&self) -> bool {
+        self.inner.fast()
+    }
+    // Single lines are asked for hundreds of times a second while a block is waited for:
+    // they would push everything else out of the record.
+    fn lines(&mut self) -> core::result::Result<u8, Error> {
+        self.inner.lines()
+    }
+    fn set_lines(&mut self, set: u8, release: u8) -> core::result::Result<(), Error> {
+        let t0 = time::now_ns();
+        let r = self.inner.set_lines(set, release);
+        self.note("lines", (set as u16, release), t0, &r, |_| 0);
+        r
+    }
+    fn s2_write(&mut self, data: &[u8]) -> core::result::Result<(), Error> {
+        let t0 = time::now_ns();
+        let r = self.inner.s2_write(data);
+        self.note("fast write", (data.len() as u16, 0), t0, &r, |_| data.len());
+        r
+    }
+    fn s2_read(&mut self, buf: &mut [u8]) -> core::result::Result<(), Error> {
+        let t0 = time::now_ns();
+        let r = self.inner.s2_read(buf);
+        self.note("fast read", (buf.len() as u16, 0), t0, &r, |_| buf.len());
+        r
+    }
+    fn sleep_ms(&mut self, ms: u32) {
+        self.inner.sleep_ms(ms)
+    }
+    fn now_ms(&self) -> u64 {
+        self.inner.now_ms()
+    }
 }
 
 /// The adapter behind `/dev/iec0`, and what the menu shows for it.
 struct State {
     bridge: Traced,
-    name: String,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+/// The adapter's name, apart from it: the adapter is held for as long as a block takes, by
+/// another CPU (`fs/realfs.rs`), and the menu must not wait for that.
+static NAME: Mutex<Option<String>> = Mutex::new(None);
+/// The adapter can do the fast transfer, which needs the whole bus ([`bus_taken`]).
+static FAST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Puts an adapter behind `/dev/iec0`, and the disks of its drives at `/real`
 /// (`fs/realfs.rs`). Also the way in for the tests' simulated ones.
 pub fn install(bridge: Box<dyn Bridge + Send>, name: &str) {
-    *STATE.lock() = Some(State { bridge: Traced { inner: bridge, calls: VecDeque::new() }, name: name.into() });
     crate::fs::realfs::forget();
+    FAST.store(bridge.fast(), Ordering::Release);
+    *STATE.lock() = Some(State { bridge: Traced { inner: bridge, calls: VecDeque::new() } });
+    *NAME.lock() = Some(name.into());
     let _ = crate::fs::mount("/real", alloc::sync::Arc::new(crate::fs::realfs::RealFs));
 }
 
 /// Takes the adapter away again (tests).
 pub fn remove() {
     let _ = crate::fs::unmount("/real");
-    *STATE.lock() = None;
+    *NAME.lock() = None;
     crate::fs::realfs::forget();
+    *STATE.lock() = None;
+    FAST.store(false, Ordering::Release);
     CLAIMED.store(0, Ordering::Relaxed);
 }
 
@@ -291,14 +339,21 @@ pub fn any_claimed() -> bool {
     CLAIMED.load(Ordering::Acquire) != 0
 }
 
+/// `/real` has a disk open on an adapter that reads it the fast way. That way's clock is the
+/// ATN line, which every drive listens to: nothing else may be said on the bus meanwhile, to
+/// no drive.
+pub fn bus_taken() -> bool {
+    any_claimed() && FAST.load(Ordering::Acquire)
+}
+
 /// Is there an adapter?
 pub fn present() -> bool {
-    STATE.lock().is_some()
+    NAME.lock().is_some()
 }
 
 /// The adapter's name for the user, if there is one.
 pub fn name() -> Option<String> {
-    STATE.lock().as_ref().map(|s| s.name.clone())
+    NAME.lock().clone()
 }
 
 /// Runs `f` with the adapter. `None`: there is none.
@@ -317,12 +372,13 @@ pub fn log_trace(why: &str) {
         let first = s.bridge.calls.front().map_or(0, |c| c.at_ms);
         for c in &s.bridge.calls {
             let detail = match c.what {
-                "write" | "read" => format!(" {}", c.detail.0),
+                "write" | "read" | "fast write" | "fast read" => format!(" {}", c.detail.0),
                 "unlisten" | "untalk" | "reset" => String::new(),
                 _ => format!(" {}/{}", c.detail.0, c.detail.1),
             };
             let result = match &c.result {
                 Ok(n) if matches!(c.what, "write" | "read") => format!("={n}"),
+                Ok(_) if c.what.starts_with("fast") => String::new(),
                 Ok(_) => String::new(),
                 Err(e) => format!(" {e:?}!"),
             };
@@ -359,6 +415,7 @@ fn why(e: Error) -> String {
     match e {
         Error::Firmware(major, minor) => format!("its firmware {major}.{minor:02x} is too old"),
         Error::Mode => "it is in another mode (a tape drive is connected, or its boot loader runs)".into(),
+        Error::Unsupported => "it cannot do that".into(),
         Error::Timeout => "it does not answer".into(),
         e => format!("{e:?}"),
     }
@@ -392,7 +449,13 @@ fn attach(c: &'static Controller, d: &UsbDevice, kind: Kind) -> Result<(), Strin
                 (major, _) if major % 2 == 1 => "AVR-USB",
                 _ => "USBtiny",
             };
-            kprintln!("iec: {name}, boot loader {}.{} (USB code: {usb_code})", x.loader.0, x.loader.1);
+            kprintln!(
+                "iec: {name}, boot loader {}.{} (USB code: {usb_code}); what it says it can do: {:#06x}, the fast transfer for blocks {}",
+                x.loader.0,
+                x.loader.1,
+                x.capabilities,
+                if x.fast() { "included" } else { "not included" }
+            );
             install(Box::new(x), &name);
         }
     }

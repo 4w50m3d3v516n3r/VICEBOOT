@@ -23,9 +23,14 @@
 #![no_std]
 
 extern crate alloc;
+// For the tests' own lines of output (what something measured).
+#[cfg(test)]
+extern crate std;
 
 pub mod blocks;
+pub mod drivecode;
 pub mod sim;
+pub mod turbo;
 pub mod xu1541;
 pub mod xum1541;
 
@@ -58,6 +63,8 @@ pub trait Usb {
     fn clear_halt(&mut self) -> Result<(), UsbError>;
     /// Waits.
     fn sleep_ms(&mut self, ms: u32);
+    /// A clock, in milliseconds from anywhen.
+    fn now_ms(&self) -> u64;
 }
 
 /// What an operation on the bridge can fail with.
@@ -78,6 +85,9 @@ pub enum Error {
     /// The adapter sits in another mode (a tape drive is connected, or its
     /// boot loader runs).
     Mode,
+    /// The adapter, or this driver for it, cannot do that (single lines and the `s2` transfer of
+    /// [`turbo`]).
+    Unsupported,
 }
 
 impl From<UsbError> for Error {
@@ -161,6 +171,42 @@ pub trait Bridge {
     fn report(&self) -> alloc::string::String {
         alloc::string::String::new()
     }
+
+    /// Can it set single lines and move bytes with the `s2` transfer? Then [`turbo`] can read
+    /// blocks with code of its own in the drive.
+    fn fast(&self) -> bool {
+        false
+    }
+    /// The lines that are pulled low right now, by anyone: bits of [`line`].
+    fn lines(&mut self) -> Result<u8, Error> {
+        Err(Error::Unsupported)
+    }
+    /// Pulls the lines of `set` low and lets go of those of `release` (bits of [`line`]).
+    fn set_lines(&mut self, _set: u8, _release: u8) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
+    /// Sends bytes with the `s2` transfer: two bits at a time, each pair confirmed by the
+    /// drive's code. Waits for the drive as long as it takes, up to the adapter's time limit.
+    fn s2_write(&mut self, _data: &[u8]) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
+    /// Receives exactly `buf.len()` bytes with the `s2` transfer.
+    fn s2_read(&mut self, _buf: &mut [u8]) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
+    /// Waits without touching the adapter.
+    fn sleep_ms(&mut self, _ms: u32) {}
+    /// A clock, in milliseconds from anywhen. 0: it has none.
+    fn now_ms(&self) -> u64 {
+        0
+    }
+}
+
+/// The lines of the serial bus as bits (OpenCBM's `IEC_DATA`, `IEC_CLOCK`, `IEC_ATN`).
+pub mod line {
+    pub const DATA: u8 = 0x01;
+    pub const CLOCK: u8 = 0x02;
+    pub const ATN: u8 = 0x04;
 }
 
 /// The bytes sent under ATN.

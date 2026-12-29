@@ -31,6 +31,22 @@
 //! still at work then (a drive that seeks, a slow one) is asked again after a long pause.
 //! OpenCBM, made for the USB 1.1 controllers of its time, asks at once and lets the request
 //! wait; those controllers asked once a millisecond.
+//!
+//! **A TALK must never wait for the drive.** When a byte under ATN fails, the firmware still
+//! runs a TALK's turnaround and waits there for the drive to take the bus, with no time limit
+//! and without ever looking at USB again (`cbm_raw_write`): the adapter is dead until the
+//! drive is switched off or the plug pulled. A byte fails when the drive, at the moment it
+//! becomes ready, is kept waiting more than 255 µs for the byte to begin (it then takes that
+//! for the end of a message), and one of our questions costs the adapter's processor more than
+//! that. The moment a busy drive becomes ready is when its job ends, so a TALK sent to a drive
+//! at a job is a lottery with every question; the owner's adapter hung once in 146 of them.
+//! So: [`blocks::wait_ready`](crate::blocks::wait_ready) waits for a job with a LISTEN, which
+//! is tried again here when it fails after a wait, and a TALK gets [`TALK_MS`] of silence.
+//!
+//! **The fast way** needs no such care: single lines ([`Bridge::lines`]) are read and set
+//! inside the request, and the `s2` transfer ([`Bridge::s2_read`]) moves its bytes inside the
+//! data stage of one request, each pair of bits confirmed by the drive, at whatever pace USB
+//! leaves it ([`crate::turbo`]).
 
 use crate::{Bridge, Error, Info, Kind, Usb, UsbError};
 use alloc::string::String;
@@ -50,6 +66,15 @@ pub const GET_EOI: u8 = 10;
 pub const CLEAR_EOI: u8 = 11;
 pub const REQUEST_READ: u8 = 12;
 pub const GET_RESULT: u8 = 13;
+/// `XU1541_IEC_POLL`: one byte, the lines that are low.
+pub const IEC_POLL: u8 = 16;
+/// `XU1541_IEC_SETRELEASE`: value = lines to pull | lines to let go << 8.
+pub const IEC_SETRELEASE: u8 = 18;
+/// `XU1541_S2`: the `s2` transfer; value [`READ`] or [`WRITE`], index the number of bytes.
+pub const S2: u8 = 33;
+/// Capability bits of `INFO`: single lines, the `s2` transfer.
+pub const CAP_LINES: u16 = 0x0002;
+pub const CAP_S2: u16 = 0x0020;
 
 /// `GET_RESULT`, first byte: what the adapter is doing.
 pub const IO_READ_DONE: u8 = 2;
@@ -77,6 +102,15 @@ pub const ASK_MS: u32 = 6;
 pub const PAUSE_MS: u32 = 25;
 /// Silence after an address command: one or two bytes under ATN, about 1.2 ms each.
 pub const ATN_MS: u32 = 5;
+/// The same for a TALK, with room to spare: a question that reaches the adapter during a
+/// TALK's bytes can hang it for good (see the module text). Measured: an address takes less
+/// than 5 ms on an idle 1541.
+pub const TALK_MS: u32 = 12;
+/// How often a LISTEN is sent when it fails after the adapter had to wait for the drive.
+pub const LISTEN_TRIES: u32 = 3;
+/// Time limit of one `s2` request: the drive may have to start its motor, move its head and
+/// try a bad block several times before the first byte comes.
+pub const S2_MS: u32 = 30_000;
 /// Silence after a request that moves data, on top of the bytes' time.
 pub const SETTLE_MS: u32 = 3;
 /// What a byte takes at first, in microseconds. Sending: the firmware's eight bits of 90 µs
@@ -108,6 +142,10 @@ pub struct Stats {
     pub refused: u32,
     /// Resets of the bus.
     pub resets: u32,
+    /// LISTENs sent again because the first failed after a wait.
+    pub listens_again: u32,
+    /// Bytes moved with the `s2` transfer.
+    pub fast_bytes: u32,
 }
 
 /// The answer to an operation: the result byte, how long it took, and whether the first
@@ -125,6 +163,8 @@ pub struct Xu1541<U: Usb> {
     /// The version of its boot loader, which holds the USB code: an odd first number is
     /// AVR-USB, an even one USBtiny (`xu1541/bootloader/readme.txt`). (0, 0): not told.
     pub loader: (u8, u8),
+    /// What it can do: bits of `INFO` ([`CAP_LINES`], [`CAP_S2`]).
+    pub capabilities: u16,
     /// Time until a result must be there.
     pub drive_ms: u32,
     /// The firmware's own time limit for a drive that holds the bus.
@@ -154,7 +194,8 @@ impl<U: Usb> Xu1541<U> {
         }
         let info = Info { kind: Kind::Xu1541, firmware: (b[0], b[1]), drive_seen: true };
         let loader = if n >= 6 { (b[4], b[5]) } else { (0, 0) };
-        Ok(Xu1541 { usb, info, loader, drive_ms: DRIVE_MS, patience_ms: PATIENCE_MS, send_us: SEND_US, receive_us: RECEIVE_US, stats: Stats::default() })
+        let capabilities = u16::from_le_bytes([b[2], b[3]]);
+        Ok(Xu1541 { usb, info, loader, capabilities, drive_ms: DRIVE_MS, patience_ms: PATIENCE_MS, send_us: SEND_US, receive_us: RECEIVE_US, stats: Stats::default() })
     }
 
     /// What a byte is given, in microseconds: sent and received.
@@ -221,9 +262,22 @@ impl<U: Usb> Xu1541<U> {
 
     /// One of the six address commands: one or two bytes under ATN.
     fn address(&mut self, cmd: u8, device: u8, secondary: u8) -> Result<(), Error> {
-        self.usb.control_in(cmd, (secondary as u16) << 8 | device as u16, 0, &mut [], CONTROL_MS)?;
-        let a = self.result(IO_RESULT, ATN_MS)?;
-        if a.value == 0 { Ok(()) } else { Err(self.refused(&a, Error::NoDevice)) }
+        let mut tries = if cmd == LISTEN { LISTEN_TRIES } else { 1 };
+        loop {
+            self.usb.control_in(cmd, (secondary as u16) << 8 | device as u16, 0, &mut [], CONTROL_MS)?;
+            let a = self.result(IO_RESULT, if cmd == TALK { TALK_MS } else { ATN_MS })?;
+            if a.value == 0 {
+                return Ok(());
+            }
+            tries -= 1;
+            // It waited for a drive at work, and the byte that ended the wait failed: most
+            // likely through a question of ours at that very moment. The drive is ready now.
+            if a.early && tries > 0 && a.waited_ms < self.patience_ms / 2 {
+                self.stats.listens_again += 1;
+                continue;
+            }
+            return Err(self.refused(&a, Error::NoDevice));
+        }
     }
 
     /// The USB side, for tests that change the simulated device.
@@ -332,15 +386,55 @@ impl<U: Usb> Bridge for Xu1541<U> {
     fn report(&self) -> String {
         let s = &self.stats;
         alloc::format!(
-            "{} bus operations, {} questions for results ({} came too early, {} refused), {} resets; a byte gets {} us to send, {} us to receive",
+            "{} bus operations, {} questions for results ({} came too early, {} refused), {} resets, {} LISTENs sent again; a byte gets {} us to send, {} us to receive; {} bytes the fast way",
             s.operations,
             s.questions,
             s.early,
             s.refused,
             s.resets,
+            s.listens_again,
             self.send_us,
-            self.receive_us
+            self.receive_us,
+            s.fast_bytes
         )
+    }
+
+    fn fast(&self) -> bool {
+        self.capabilities & (CAP_LINES | CAP_S2) == CAP_LINES | CAP_S2
+    }
+    fn lines(&mut self) -> Result<u8, Error> {
+        let mut b = [0u8; 1];
+        match self.usb.control_in(IEC_POLL, 0, 0, &mut b, CONTROL_MS)? {
+            1 => Ok(b[0]),
+            _ => Err(Error::Protocol),
+        }
+    }
+    fn set_lines(&mut self, set: u8, release: u8) -> Result<(), Error> {
+        self.usb.control_in(IEC_SETRELEASE, set as u16 | (release as u16) << 8, 0, &mut [], CONTROL_MS)?;
+        Ok(())
+    }
+    fn s2_write(&mut self, data: &[u8]) -> Result<(), Error> {
+        for chunk in data.chunks(MAX_TRANSFER) {
+            self.usb.control_out(S2, WRITE as u16, chunk.len() as u16, chunk, S2_MS)?;
+            self.stats.fast_bytes += chunk.len() as u32;
+        }
+        Ok(())
+    }
+    fn s2_read(&mut self, buf: &mut [u8]) -> Result<(), Error> {
+        for chunk in buf.chunks_mut(MAX_TRANSFER) {
+            let want = chunk.len();
+            if self.usb.control_in(S2, READ as u16, want as u16, chunk, S2_MS)? != want {
+                return Err(Error::Protocol);
+            }
+            self.stats.fast_bytes += want as u32;
+        }
+        Ok(())
+    }
+    fn sleep_ms(&mut self, ms: u32) {
+        self.usb.sleep_ms(ms);
+    }
+    fn now_ms(&self) -> u64 {
+        self.usb.now_ms()
     }
 }
 
@@ -374,9 +468,10 @@ mod tests {
         x.close(8, 1).unwrap();
         x.unlisten().unwrap();
         x.untalk().unwrap();
-        // Silence before each question, and no pause: every first question was answered.
-        assert_eq!(x.usb_mut().slept_ms, 6 * ATN_MS);
-        assert_eq!(x.stats, Stats { operations: 6, questions: 6, early: 0, refused: 0, resets: 0 });
+        // Silence before each question (more for the TALK), and no pause: every first question
+        // was answered.
+        assert_eq!(x.usb_mut().slept_ms, 5 * ATN_MS + TALK_MS);
+        assert_eq!(x.stats, Stats { operations: 6, questions: 6, early: 0, refused: 0, resets: 0, ..Stats::default() });
         x.into_usb().finish();
     }
 
@@ -387,11 +482,15 @@ mod tests {
             ControlInFails(GET_RESULT, UsbError::Timeout), // at work: the question waited
             ControlInFails(GET_RESULT, UsbError::Other),   // refused: that question is still in its buffer
             ControlIn(GET_RESULT, 0, 0, &[7, 0]),          // still at it
-            ControlIn(GET_RESULT, 0, 0, &[6, 1]),          // done: nobody answered
+            ControlIn(GET_RESULT, 0, 0, &[6, 1]),          // done: the byte failed
+            // After a wait that may have been our own doing (a question at the moment the drive
+            // became ready): the LISTEN once more. This time the answer is there at once.
+            ControlIn(LISTEN, 0x0f08, 0, &[]),
+            ControlIn(GET_RESULT, 0, 0, &[6, 1]),          // nobody answers: no drive
         ]);
         assert_eq!(x.listen(8, 15), Err(Error::NoDevice));
-        assert_eq!(x.usb_mut().slept_ms, ATN_MS + 3 * PAUSE_MS);
-        assert_eq!(x.stats, Stats { operations: 1, questions: 4, early: 1, refused: 1, resets: 0 });
+        assert_eq!(x.usb_mut().slept_ms, ATN_MS + 3 * PAUSE_MS + ATN_MS);
+        assert_eq!(x.stats, Stats { operations: 2, questions: 5, early: 1, refused: 1, listens_again: 1, ..Stats::default() });
         x.into_usb().finish();
     }
 

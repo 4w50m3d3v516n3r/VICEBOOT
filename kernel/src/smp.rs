@@ -170,6 +170,15 @@ pub fn spawn_on(index: usize, f: impl FnOnce() + Send + 'static) {
     submit(target, Box::new(f));
 }
 
+/// From a job on an application processor: queue `f` on this same CPU, behind the jobs that
+/// wait there already. A long piece of work is done as a chain of short jobs this way, and
+/// `run_on` from elsewhere gets its turn in between.
+pub fn requeue(f: impl FnOnce() + Send + 'static) {
+    let me = percpu::current();
+    assert_ne!(me.index, 0, "requeue: the boot CPU runs no jobs");
+    submit(me, Box::new(f));
+}
+
 /// Run `f(cpu_index)` on every online CPU at the same time (the boot CPU too) and
 /// return the results in CPU order. Panics if a CPU doesn't finish within 30 s.
 pub fn parallel<R: Send + 'static>(f: impl Fn(usize) -> R + Send + Sync + 'static) -> alloc::vec::Vec<R> {

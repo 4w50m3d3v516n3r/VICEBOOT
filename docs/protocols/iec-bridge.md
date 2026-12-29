@@ -65,7 +65,7 @@ can never work (see [the limit](#the-limit-what-cannot-work)).
 |---|---|---|---|---|
 | ZoomFloppy (a board with the xum1541 firmware) | `16d0:0504` | product text contains "xum1541" | version 7 or newer | simulated adapter; **real one: not yet** (QUESTIONS.md Q9) |
 | xum1541 (self-built) | `16d0:0504` | as above | as above | as above |
-| XU1541 (ATmega8, hobbyist) | `0403:c632` | product text is exactly "xu1541" | minor version 8 or newer (as OpenCBM checks), not in boot loader mode | simulated adapter; **the owner's real one (firmware 1.18): four tries failed**, the fifth driver is not tried yet (PROGRESS.md, 11.1f) |
+| XU1541 (ATmega8, hobbyist) | `0403:c632` | product text is exactly "xu1541" | minor version 8 or newer (as OpenCBM checks), not in boot loader mode | simulated adapter; **the owner's real one (firmware 1.18): works since the fifth try** (a game loaded, 1045 ms a block); the fast way and the reading in the background are not tried on it yet (PROGRESS.md, 11.1f) |
 
 VICEBOOT looks for an adapter **once, while it starts** (`usb::init`): plug it in, with the drive
 on the cable, before switching the PC on. One adapter at a time: the first one found is `/dev/iec0`,
@@ -121,6 +121,9 @@ need, and only then asks.
 | `RESET` | 9 | |
 | `GET_EOI` | 10 | |
 | `GET_RESULT` | 13 | state, result |
+| `IEC_POLL` | 16 | IN, 1 byte, answered at once: the lines that are low (DATA 1, CLK 2, ATN 4) |
+| `IEC_SETRELEASE` | 18 | at once: value low byte = lines to pull low, high byte = lines to let go |
+| `S2` | 33 | the fast transfer, inside the request: value 2 = write (OUT), 1 = read (IN); **index = number of bytes**, at most 128. The firmware waits for the drive without a time limit |
 
 ### Time limits
 
@@ -273,11 +276,28 @@ written.
 **Writing** a block: `B-P:2,0` (the pointer to 0), the 256 bytes on channel 2, `U2:2,0,t,s`, the
 message.
 
-**Once, and only what is needed:**
+**In the background, and every block once** (ADR 0085):
 
-- The kernel keeps every block it read while the file is open, and writes back only blocks that
-  differ from what it read. VICE writes a whole track back each time its emulated head leaves a track
-  it wrote to; usually one or two of its blocks really changed.
+- The kernel reads the whole floppy into memory **on another CPU while the C64 runs**. A block VICE
+  waits for comes first, the rest of its track with it, then the tracks around it. When all of it is
+  in memory, nothing waits for the real drive any more, and the drive is left as it was found (no
+  channel open, its light off).
+- **The fast way.** An XU1541 with one 1541 reads blocks with two small programs in the drive
+  (OpenCBM's `s2.a65` and `turboread1541.a65`, unchanged) and the adapter's `s2` transfer: two bits
+  a step, the PC clocking with ATN, the drive answering with CLK, nothing timed. The programs are
+  sent with `M-W`, read back with `M-R`, and started with `U4:`. The kernel calls the adapter's `s2`
+  routines only when the drive shows on the CLK line that it is ready (the firmware would wait for
+  ever otherwise), and asks for the blocks in the order they pass the head. It needs the drive to be
+  the only one on the cable (ATN is the clock, and every drive answers ATN). When it fails twice,
+  or isn't possible, blocks come with `U1`, in the background all the same.
+- A write changes the block in memory and returns; the kernel sends it to the floppy right behind
+  (leaving the fast way for it), before it reads anything more ahead. Only blocks that differ from
+  what was read are sent. VICE writes a whole track back each time its emulated head leaves a track
+  it wrote to; usually one or two of its blocks really changed. Closing the file waits until every
+  block is on the floppy.
+- VICE opens a disk four times when it starts a program from it. The kernel keeps the drive for 5 s
+  after a close (reading on), and a floppy whose BAM (block 18/0) is still the same keeps its blocks
+  in memory: an open costs one block.
 - VICE converts a track of a slow file into its own format only when the emulated head first comes to
   it (patch 0009); for other disk images it converts all of them when they are attached, as before.
   The emulator waits meanwhile, so no program, however exactly it counts cycles, sees the delay.
@@ -287,8 +307,10 @@ message.
 Measured with the test program below: 60 blocks of the floppy for a LOAD, drive code, a rename, a
 scratch and a new file (one block for VICE's look at the file, then tracks 18, 19 and 17; the head
 visits track 19 at power-on). Without patch 0009 VICE read all 683 first. How long a block takes on a
-real 1541 is **not measured yet**; with an XU1541 the waiting times above make it about 1 to 1.5 s (a
-track of the directory: 20 to 30 s), with a ZoomFloppy much less.
+real 1541 with `U1` is **measured with the owner's XU1541** (2026-12-29, 143 blocks): 1045 ms, of
+which 51 ms the command, about 300 ms the drive's job, 53 ms its message and 788 ms the 256 bytes. The
+fast way is **not measured yet**; the simulation, which assumes 450 µs a byte, gives 166 ms a block
+and under two minutes for a floppy.
 
 **Safety of your floppy:**
 
@@ -298,15 +320,18 @@ track of the directory: 20 to 30 s), with a ZoomFloppy much less.
   drive's own test in `lcc.wrt.s`) is opened read-only. VICE then treats the disk as protected, and
   the C64 gets `26,WRITE PROTECT ON` at once, as from a real drive.
 - While `/real` has a drive's floppy open, `/dev/iec0` refuses that drive and any bus reset (EBUSY),
-  so the two ways never mix their channels on one drive.
-- VICE writes tracks back when its head moves on, when the disk is detached and when VICE ends:
-  detach the disk before you take the floppy out or switch off.
+  so the two ways never mix their channels on one drive. On an adapter that can do the fast way it
+  refuses everything but `INFO`: nothing else may be said on the bus while ATN is a clock.
+- VICE writes tracks back when its head moves on, when the disk is detached and when VICE ends, and
+  the kernel sends them on a moment later: let go of the disk (which waits for that) before you
+  take the floppy out or switch off. Blocks that could not be written are named in the log, in
+  capitals.
 
 **Limits:** D64 only, 35 tracks of a 1541 (no 40-track disks, no 1571/1581 yet). No error bytes: a
 block the drive can't read is an empty block to the emulated drive, and protections that test for
 read errors or for details of the real tracks fail. A floppy changed while its file is open isn't
-noticed: attach the file again. VICE's autostart attaches the disk twice, and the second time reads
-the blocks it needs again.
+noticed: let go of the disk and take it again (the BAM then tells the two apart). The fast way is
+for the 1540, 1541 and 1541-II on an XU1541; a ZoomFloppy reads with `U1`.
 
 **Which drives are there.** Every drive that is switched on acknowledges every byte sent under ATN,
 whatever number it is for, so a LISTEN can't tell whether drive 9 exists. And a TALK to a drive that
@@ -337,6 +362,14 @@ before it asks again. A read that ends early without EOI is an error, and the dr
 of later reads more time. The firmware also gives up a read after 1 s without a talker, with no
 bytes and no EOI: such a read is asked again, up to 25 s.
 
+**A TALK never waits for the drive.** When a byte under ATN fails, the XU1541's firmware still runs a
+TALK's turnaround and waits there for the drive, with no time limit and without looking at USB again:
+the adapter is dead until its plug is pulled. A byte fails when a question from USB reaches the
+adapter at the moment a busy drive becomes ready. This hung the owner's adapter once in 146 blocks.
+So after a block command the kernel waits for the drive with an empty LISTEN (LISTEN 8/15, UNLISTEN;
+the drive's DOS ignores it), sends a LISTEN again when it fails, and only then asks the drive to
+talk.
+
 **When a block fails on the way** (USB, the adapter, the bus; not a message of the drive), the drive
 may be in the middle of sending or receiving. `/real` then sends UNTALK and UNLISTEN, closes all of
 the drive's channels (a CLOSE of channel 15 does that on a 1541), opens `#` again and tries the block
@@ -349,23 +382,28 @@ on, instead of stopping the C64 for half a minute each. Detaching and attaching 
 
 | Line | Meaning |
 |---|---|
-| `iec: XU1541, firmware 1.18, boot loader 1.5 (USB code: AVR-USB)` | the adapter as found |
+| `iec: XU1541, firmware 1.18, boot loader 1.21 (USB code: AVR-USB); what it says it can do: 0x..., the fast transfer for blocks included` | the adapter as found |
 | `real: drive 8: answers` / `no answer` | what the question for the drive gave |
-| `real: drive 8: disk opened to read` | the channel for blocks is open |
-| `real: drive 8: the first block (18/0) came in 950 ms` | the first block is through |
+| `real: drive 8: disk opened to read in 1200 ms` | a disk is in the drive; `: the same disk as before, ...` if its blocks were kept |
+| `real: drive 8: the fast way is on: its programs were sent and checked in 2600 ms` | the drive runs our two programs |
+| `real: drive 8: no fast way here (...)` | blocks come with `U1` |
+| `real: drive 8: the first block (18/1) came in 180 ms, the fast way` | the first block is through |
+| `real: drive 8: the whole disk is in memory, 115 s after it was opened: ...` | how many blocks came which way, the time of one, and how long VICE waited |
+| `real: drive 8: the fast way: block 5/3: Timeout; the bus is reset` | the fast way failed; it is tried once more, then `U1` |
 | `real: drive 8: reading block 18/1: Protocol (try 1 of 3)` | a block failed on the way and is tried again |
 | `iec.trace: ...` | the last 48 calls to the adapter before a failure: time, call, result, duration |
 | `iec.stats: ...` | the driver's counts: operations, questions, how often the first question was early, refused requests, resets, the time given to a byte |
-| `real: drive 8: disk closed; 40 blocks read in ...` | the times of the whole session |
+| `real: drive 8: disk closed with 683 of its 683 blocks in memory; read: ...` | the numbers of the whole session, blocks written too |
+| `real: drive 8: the fast way was started 2 times (...); 1 blocks were missed by a turn, its aim is 2 blocks ahead now` | the fast way's own numbers |
 
 ## How it is tested
 
 | Case | What |
 |---|---|
-| `host-iecbridge` | 47 host tests: the bytes on the wire against lists from OpenCBM's host code; LOAD, directory, SAVE, commands, `M-R`/`M-W`, two drives, a missing file, timeouts, a pulled adapter, old firmware, tape mode, boot loader; both adapters against one simulated drive. Single blocks: every block of a disk, a write, a read error and the block after it, illegal blocks, no disk, no channel, a covered notch; a D64 directory. The simulated XU1541 has a clock and minds being asked while bytes move: no request may reach it then (a whole track read), a drive slower than assumed costs a try or two and is then given more time, a result that never comes ends in a reset |
+| `host-iecbridge` | 55 host tests: the bytes on the wire against lists from OpenCBM's host code; LOAD, directory, SAVE, commands, `M-R`/`M-W`, two drives, a missing file, timeouts, a pulled adapter, old firmware, tape mode, boot loader; both adapters against one simulated drive. Single blocks: every block of a disk, a write, a read error and the block after it, illegal blocks, no disk, no channel, a covered notch; a D64 directory. The simulated XU1541 has a clock and minds being asked while bytes move: no request may reach it then (a whole track read), a drive slower than assumed costs a try or two and is then given more time, a result that never comes ends in a reset. It hangs for good when a TALK waits for a drive's job and is asked about at the wrong moment: no block read may do that. The fast way: a whole disk with every byte compared, the blocks in the order they pass the head, read errors, no disk, a wrong byte in the drive's memory, a drive switched off or whose program dies (the adapter must not hang), another adapter, another drive, two drives |
 | `ktest-iec-bios`/`-uefi` | a C program on VICEBOOT through `/dev/iec0` and the OpenCBM functions: no adapter, simulated xum1541, simulated XU1541, a stuck drive; its output compared line by line with `iecbridge::sim::testdisk::transcript` |
 | `ktest-viceiec-bios`/`-uefi` | VICE with unit 8 on the real drive and a BASIC program (directory, LOAD with checksum, SEQ file, scratch, error channel): both adapters, the saved settings, the menu, KERNAL traps, and two cases without an adapter; each also checks that the adapter was asked |
-| `ktest-vicereal-bios`/`-uefi` | VICE's emulated 1541 on `/real/drive8.d64` of a simulated ZoomFloppy (`c64media::real_prg`): LOAD with checksum, drive code that reads a block through the job queue as fast loaders do, rename, scratch, a new file, then the simulated floppy's directory and files checked; no more than 60 blocks read; a program autostarted from the floppy; a write-protected floppy (the rename gets 26, nothing written); one user per drive; every block read once per open. With a simulated XU1541: a program autostarted from the floppy with no request while bytes moved; a slow drive whose blocks all arrive after retries; a drive that fails every try is given up after two blocks |
+| `ktest-vicereal-bios`/`-uefi` | VICE's emulated 1541 on `/real/drive8.d64` of a simulated ZoomFloppy (`c64media::real_prg`): LOAD with checksum, drive code that reads a block through the job queue as fast loaders do, rename, scratch, a new file, then the simulated floppy's directory and files checked; no more than 60 blocks read; a program autostarted from the floppy; a write-protected floppy (the rename gets 26, nothing written); one user per drive; every block read once per open. With a simulated XU1541: a program autostarted from the floppy with no request while bytes moved; a slow drive whose blocks all arrive after retries; a drive that fails every try is given up after two blocks. The fast way and the worker on another CPU: VICE's whole test again with reading ahead and writing behind, the whole disk into memory with nobody asking, a disk opened again (one block), the fast way failing in the middle (the rest comes with `U1`), a drive switched off |
 
 Not covered by any test: the xHCI side of the driver and a real adapter, because QEMU has no
 xum1541 or XU1541. The simulated XU1541 behaves as its firmware's source reads, not as measured: only

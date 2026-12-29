@@ -157,4 +157,7 @@ impl Usb for XumDevice {
     }
 
     fn sleep_ms(&mut self, _ms: u32) {}
+    fn now_ms(&self) -> u64 {
+        0
+    }
 }

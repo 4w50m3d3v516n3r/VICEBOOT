@@ -97,6 +97,9 @@ impl Usb for Script {
             s => panic!("step {at}: clear halt, expected {s:?}"),
         }
     }
+    fn now_ms(&self) -> u64 {
+        self.slept_ms as u64
+    }
     fn sleep_ms(&mut self, ms: u32) {
         self.slept_ms += ms;
     }

@@ -19,9 +19,32 @@ pub mod script;
 
 use crate::atn;
 use crate::blocks;
+use crate::drivecode::{S2, S2_AT, TURBO_READ, TURBO_READ_AT};
+use crate::line;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
+
+/// One turn of the simulated disk, in microseconds.
+pub const TURN_US: u64 = 200_000;
+
+/// Where a simulated 1541 is with the block loop of [`crate::turbo`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turbo {
+    /// At its commands, as always.
+    Off,
+    /// `U4` ran with both programs in memory: it waits for CLK to be let go.
+    Started,
+    /// It pulled CLK and waits for ATN.
+    WaitsForAtn,
+    /// In the loop: it waits for a track and a sector, or has a block to send.
+    Ready,
+    /// Track 0 came. The sector's four pairs of bits are still to come; `low`: it holds CLK.
+    Leaving { pairs: u8, low: bool },
+    /// `U4` ran without the programs, or the two sides lost step: it answers nothing until
+    /// it is reset.
+    Lost,
+}
 
 /// The drive holds the bus and will not move until it is reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,9 +104,28 @@ pub struct Drive {
     /// milliseconds. It answers nothing under ATN until then; an adapter waits.
     pub job_ms: u32,
     busy_ms: u32,
-    /// Blocks read with `U1` and written with `U2`, in order.
+    /// Blocks read (with `U1` or by the block loop) and written with `U2`, in order.
     pub block_reads: Vec<(u8, u8)>,
     pub block_writes: Vec<(u8, u8)>,
+    /// What two bytes at `$FF40` of its ROM are: `$AA $AA` on a 1541.
+    pub rom_magic: [u8; 2],
+    /// A byte written here with `M-W` arrives with a bit turned over.
+    pub memory_fault: Option<u16>,
+    /// The block loop takes the next block's place and is never heard of again.
+    pub turbo_dies: bool,
+    /// The block loop of [`crate::turbo`].
+    pub turbo: Turbo,
+    /// Blocks the loop read.
+    pub fast_reads: u32,
+    /// The loop was left with the last byte sent by the adapter's own `s2` routine, which on
+    /// a real one can wait for ever for a CLK it missed (`Turbo::stop` says why).
+    pub risky_exits: u32,
+    turbo_in: Vec<u8>,
+    turbo_out: VecDeque<u8>,
+    turbo_ready_us: u64,
+    /// Where the head is, and whether the motor has come up to speed.
+    head: u8,
+    spinning: bool,
     status: Vec<u8>,
     status_at: usize,
     chans: [Chan; 15],
@@ -129,6 +171,17 @@ impl Drive {
             busy_ms: 0,
             block_reads: Vec::new(),
             block_writes: Vec::new(),
+            rom_magic: [0xaa, 0xaa],
+            memory_fault: None,
+            turbo_dies: false,
+            turbo: Turbo::Off,
+            fast_reads: 0,
+            risky_exits: 0,
+            turbo_in: Vec::new(),
+            turbo_out: VecDeque::new(),
+            turbo_ready_us: 0,
+            head: 18,
+            spinning: false,
             status: POWER_ON.to_vec(),
             status_at: 0,
             chans: [const { Chan::Closed }; 15],
@@ -149,6 +202,11 @@ impl Drive {
 
     fn reset(&mut self) {
         self.stuck = false;
+        self.turbo = Turbo::Off;
+        self.turbo_in.clear();
+        self.turbo_out.clear();
+        self.spinning = false;
+        self.memory.clear();
         self.chans = [const { Chan::Closed }; 15];
         self.mode = Mode::Idle;
         self.text.clear();
@@ -340,7 +398,15 @@ impl Drive {
             let n = c.get(5).copied().unwrap_or(1).max(1) as u16;
             // $1C00, port B of VIA 2: bit 4 is the write-protect sense, 1 for a writable disk.
             let wp = if self.write_protect { 0x00 } else { 0x10 };
-            self.status = (0..n).map(|i| at.wrapping_add(i)).map(|a| if a == 0x1c00 { wp } else { self.memory.get(&a).copied().unwrap_or(0) }).collect();
+            let magic = self.rom_magic;
+            self.status = (0..n)
+                .map(|i| at.wrapping_add(i))
+                .map(|a| match a {
+                    0x1c00 => wp,
+                    0xff40 | 0xff41 => magic[(a - 0xff40) as usize],
+                    _ => self.memory.get(&a).copied().unwrap_or(0),
+                })
+                .collect();
             // Then a RETURN with EOI, as at the end of every message on channel 15: `memrd`
             // leaves the channel's pointer at the end of the error buffer (`ge15`), and `geterc`
             // sends RETURN there and sets the message back to 00, OK (tst4.s).
@@ -349,7 +415,8 @@ impl Drive {
         } else if c.starts_with(b"M-W") && c.len() >= 6 {
             let at = u16::from_le_bytes([c[3], c[4]]);
             for (i, &b) in c[6..].iter().take(c[5] as usize).enumerate() {
-                self.memory.insert(at.wrapping_add(i as u16), b);
+                let a = at.wrapping_add(i as u16);
+                self.memory.insert(a, if self.memory_fault == Some(a) { b ^ 0x04 } else { b });
             }
         } else if c.starts_with(b"U1") || c.starts_with(b"UA") || c.starts_with(b"U2") || c.starts_with(b"UB") {
             self.block(c[1] == b'2' || c[1] == b'B', &c);
@@ -359,6 +426,11 @@ impl Drive {
                 (Some(Chan::Buffer { at, .. }), Some(&p)) => *at = p,
                 _ => self.status_fmt(70, b"NO CHANNEL", 0),
             }
+        } else if c.starts_with(b"U4") || c.starts_with(b"UD") {
+            // A jump to $0503. With the two programs there, the block loop begins; with
+            // anything else the drive's processor is somewhere nobody knows.
+            let holds = |at: u16, code: &[u8]| code.iter().enumerate().all(|(i, b)| self.memory.get(&(at + i as u16)) == Some(b));
+            self.turbo = if holds(S2_AT, &S2) && holds(TURBO_READ_AT, &TURBO_READ) { Turbo::Started } else { Turbo::Lost };
         } else if c.starts_with(b"UI") || c.starts_with(b"UJ") {
             self.reset();
         } else if c[0] == b'I' {
@@ -386,6 +458,109 @@ impl Drive {
         } else {
             self.status_fmt(31, b"SYNTAX ERROR", 0);
         }
+    }
+
+    /// The lines the block loop pulls low. Between bytes it holds CLK; with a byte to send it
+    /// lets go of it (the first bit is on DATA then).
+    fn pulls(&self, now_us: u64) -> u8 {
+        match self.turbo {
+            Turbo::Ready if !self.turbo_out.is_empty() && now_us >= self.turbo_ready_us => 0,
+            Turbo::WaitsForAtn | Turbo::Ready | Turbo::Leaving { low: true, .. } => line::CLOCK,
+            _ => 0,
+        }
+    }
+
+    /// The adapter changed the lines it pulls.
+    fn host_lines(&mut self, now: u8) {
+        self.turbo = match self.turbo {
+            Turbo::Started if now & line::CLOCK == 0 => Turbo::WaitsForAtn,
+            Turbo::WaitsForAtn if now & line::ATN != 0 => Turbo::Ready,
+            // A pair of bits: ATN let go, the drive takes one and lets go of CLK; ATN pulled,
+            // it takes the other and pulls CLK. After the fourth pair it leaves the loop.
+            Turbo::Leaving { pairs, low: true } if now & line::ATN == 0 => Turbo::Leaving { pairs, low: false },
+            Turbo::Leaving { pairs: 1, low: false } if now & line::ATN != 0 => Turbo::Off,
+            Turbo::Leaving { pairs, low: false } if now & line::ATN != 0 => Turbo::Leaving { pairs: pairs - 1, low: true },
+            t => t,
+        };
+    }
+
+    /// Bytes from the adapter's `s2` routine. `Err`: the drive never confirms them.
+    fn s2_put(&mut self, now_us: u64, data: &[u8]) -> Result<(), Stuck> {
+        for &b in data {
+            match self.turbo {
+                Turbo::Ready if self.turbo_out.is_empty() => {
+                    self.turbo_in.push(b);
+                    if self.turbo_in[0] == 0 {
+                        self.turbo_in.clear();
+                        self.turbo = Turbo::Leaving { pairs: 4, low: true };
+                    } else if self.turbo_in.len() == 2 {
+                        let (t, s) = (self.turbo_in[0], self.turbo_in[1]);
+                        self.turbo_in.clear();
+                        if !self.turbo_dies {
+                            self.turbo_job(now_us, t, s);
+                        }
+                    }
+                }
+                Turbo::Leaving { .. } => {
+                    self.risky_exits += 1;
+                    self.turbo = Turbo::Off;
+                }
+                _ => {
+                    self.turbo = Turbo::Lost;
+                    return Err(Stuck);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The loop reads a block: the motor, the head, then the block must come round.
+    fn turbo_job(&mut self, now_us: u64, t: u8, s: u8) {
+        let mut at = now_us;
+        if !self.spinning {
+            self.spinning = true;
+            at += 400_000;
+        }
+        if t != self.head {
+            at += t.abs_diff(self.head) as u64 * 12_000 + 20_000;
+            self.head = t;
+        }
+        let mut data = [0u8; 256];
+        let (status, done) = match (&self.image, blocks::index(t, s)) {
+            (Some(image), Some(i)) => {
+                self.block_reads.push((t, s));
+                self.fast_reads += 1;
+                let slot = TURN_US / blocks::sectors(t) as u64;
+                let wait = (s as u64 * slot + TURN_US - at % TURN_US) % TURN_US;
+                // The block itself, and the ROM routine turning it into bytes.
+                let done = at + wait + slot + 15_000;
+                match self.bad.get(&(t, s)) {
+                    // Tried several times, the head bumped once.
+                    Some(&e) => (e - 18, done + 2_000_000),
+                    None => {
+                        data.copy_from_slice(&image[i * 256..][..256]);
+                        (0, done)
+                    }
+                }
+            }
+            // No disk (no sync mark ever comes), or a block that isn't on the disk (its
+            // header never comes).
+            (None, _) => (3, at + 2_500_000),
+            (_, None) => (2, at + 2_500_000),
+        };
+        self.turbo_out.push_back(status);
+        self.turbo_out.extend(data);
+        self.turbo_ready_us = done;
+    }
+
+    /// Bytes for the adapter's `s2` routine, and when the first is ready. `Err`: none ever
+    /// comes.
+    fn s2_get(&mut self, n: usize) -> Result<(Vec<u8>, u64), Stuck> {
+        if self.turbo != Turbo::Ready || self.turbo_out.len() < n {
+            self.turbo = Turbo::Lost;
+            return Err(Stuck);
+        }
+        Ok((self.turbo_out.drain(..n).collect(), self.turbo_ready_us))
     }
 
     fn unlisten(&mut self) {
@@ -480,7 +655,47 @@ impl Bus {
     }
 
     fn check(&self) -> Result<(), Stuck> {
-        if self.drives.iter().any(|d| d.powered && d.stuck) { Err(Stuck) } else { Ok(()) }
+        // A drive in the block loop hears no ATN.
+        if self.drives.iter().any(|d| d.powered && (d.stuck || d.turbo != Turbo::Off)) { Err(Stuck) } else { Ok(()) }
+    }
+
+    /// The drive that runs the block loop. The `s2` transfer clocks with ATN, which every
+    /// drive answers: with a second drive on the cable nothing works.
+    fn turbo_drive(&mut self) -> Result<&mut Drive, Stuck> {
+        if self.drives.iter().filter(|d| d.powered).count() != 1 {
+            return Err(Stuck);
+        }
+        self.drives.iter_mut().find(|d| d.powered && d.turbo != Turbo::Off).ok_or(Stuck)
+    }
+
+    /// The lines the drives pull low.
+    pub fn pulls(&self, now_us: u64) -> u8 {
+        self.drives.iter().filter(|d| d.powered).fold(0, |l, d| l | d.pulls(now_us))
+    }
+
+    /// The adapter pulls these lines now.
+    pub fn host_lines(&mut self, now: u8) {
+        for d in self.drives.iter_mut().filter(|d| d.powered) {
+            d.host_lines(now);
+        }
+    }
+
+    /// The adapter's `s2` routine sends bytes. `Err`: nobody confirms them, and it waits for
+    /// ever.
+    pub fn s2_put(&mut self, now_us: u64, data: &[u8]) -> Result<(), Stuck> {
+        self.turbo_drive()?.s2_put(now_us, data)
+    }
+
+    /// The adapter's `s2` routine wants `n` bytes: they, and when the first is ready.
+    pub fn s2_get(&mut self, n: usize) -> Result<(Vec<u8>, u64), Stuck> {
+        self.turbo_drive()?.s2_get(n)
+    }
+
+    /// The adapter took bytes nobody fetched: drive and PC are out of step.
+    pub fn lose_turbo(&mut self) {
+        for d in self.drives.iter_mut().filter(|d| d.turbo != Turbo::Off) {
+            d.turbo = Turbo::Lost;
+        }
     }
 
     /// Pulls RESET.
@@ -496,6 +711,7 @@ impl Bus {
     /// switched on acknowledges an address, only the addressed one what follows.
     pub fn atn(&mut self, bytes: &[u8]) -> Result<usize, Stuck> {
         self.nobody_talks = false;
+        self.check()?;
         for (i, &b) in bytes.iter().enumerate() {
             if !self.present() {
                 return Ok(i);
@@ -542,7 +758,6 @@ impl Bus {
                 }
             }
         }
-        self.check()?;
         Ok(bytes.len())
     }
 
@@ -779,6 +994,224 @@ mod tests {
         assert!((19 * 1000..19 * 1500).contains(&ms), "{ms} ms for a track");
     }
 
+    /// Reads the blocks of a track the fast way, in the order [`Turbo::next`] gives or in
+    /// their own. Returns the simulated milliseconds it took.
+    fn fast_track(x: &mut Xu1541<XuDevice>, turbo: &mut crate::turbo::Turbo, track: u8, ordered: bool) -> u64 {
+        let image = pattern();
+        let n = blocks::sectors(track) as usize;
+        let mut wanted = alloc::vec![true; n];
+        let t0 = x.usb_mut().now_ms();
+        for i in 0..n {
+            let s = if ordered { turbo.next(x, track, &wanted).unwrap() } else { i as u8 };
+            let mut buf = [0u8; 256];
+            assert_eq!(turbo.read(x, track, s, &mut buf), Ok(0), "block {track}/{s}");
+            assert_eq!(buf, block_of(&image, track, s), "block {track}/{s}");
+            wanted[s as usize] = false;
+        }
+        assert_eq!(turbo.next(x, track, &wanted), None);
+        x.usb_mut().now_ms() - t0
+    }
+
+    /// The fast way: our programs in the drive, blocks with the `s2` transfer. A whole disk,
+    /// every byte compared; then the drive is at its commands again.
+    #[test]
+    fn a_whole_disk_the_fast_way() {
+        use crate::turbo::Turbo;
+        let mut x = Xu1541::open(XuDevice::new(bus())).ok().unwrap();
+        let t0 = x.usb_mut().now_ms();
+        let mut turbo = Turbo::start(&mut x, 8).unwrap();
+        let start_ms = x.usb_mut().now_ms() - t0;
+        assert_eq!(x.usb_mut().bus.drive(8).turbo, super::Turbo::Ready);
+        let t0 = x.usb_mut().now_ms();
+        for track in 1..=blocks::TRACKS {
+            fast_track(&mut x, &mut turbo, track, true);
+        }
+        let ms = x.usb_mut().now_ms() - t0;
+        let turbo_missed = turbo.missed;
+        turbo.stop(&mut x).unwrap();
+        let d = x.usb_mut();
+        assert!(!d.wedged);
+        assert_eq!((d.disturbed, d.disturbed_atn), (0, 0));
+        // The firmware never had to wait for the drive inside a request.
+        assert_eq!(d.s2_waited, 0);
+        let drive = d.bus.drive(8);
+        assert_eq!((drive.turbo, drive.fast_reads, drive.risky_exits), (super::Turbo::Off, 683, 0));
+        // The drive listens to commands again.
+        assert_eq!(status(&mut x, 8).unwrap(), b"00, OK,00,00\r");
+        // What it costs with this simulated drive: the start (two programs sent and read
+        // back), and the disk. With `U1` the disk takes 683 x 1.05 s = 12 minutes on the
+        // owner's drive.
+        assert!((1500..4000).contains(&start_ms), "{start_ms} ms to start");
+        assert!(ms < 683 * 250, "{ms} ms for the disk");
+        std::println!("the fast way: {start_ms} ms to start, {ms} ms for 683 blocks ({} ms each), {} missed", ms / 683, turbo_missed);
+    }
+
+    /// The order of the blocks matters: asked for as 0, 1, 2 ..., each has just passed the head
+    /// when its turn comes, and the drive waits a whole turn of the disk for it.
+    #[test]
+    fn blocks_are_asked_for_as_they_come_round() {
+        use crate::turbo::Turbo;
+        let mut x = Xu1541::open(XuDevice::new(bus())).ok().unwrap();
+        let mut turbo = Turbo::start(&mut x, 8).unwrap();
+        let mut buf = [0u8; 256];
+        turbo.read(&mut x, 17, 0, &mut buf).unwrap(); // the motor, the head
+        let in_order = fast_track(&mut x, &mut turbo, 17, false);
+        let as_they_come = fast_track(&mut x, &mut turbo, 17, true);
+        std::println!("a track of 21 blocks: {in_order} ms in their order, {as_they_come} ms as they come round");
+        assert!(as_they_come * 5 < in_order * 4, "{as_they_come} ms against {in_order} ms");
+        assert!(as_they_come < 21 * 200);
+        // The first aim was short (this drive takes 15 ms from a block's end to its status):
+        // that cost a turn or two and was learnt.
+        assert!((1..=3).contains(&turbo.missed), "{} blocks missed, lead {}", turbo.missed, turbo.lead);
+        let missed = turbo.missed;
+        fast_track(&mut x, &mut turbo, 16, true);
+        assert_eq!(turbo.missed, missed);
+        turbo.stop(&mut x).unwrap();
+    }
+
+    /// A block the drive can't read costs its tries and comes with the error; the next one is
+    /// fine. No disk: every block is an error. Neither loses the loop.
+    #[test]
+    fn errors_the_fast_way() {
+        use crate::turbo::{Turbo, error_number};
+        let mut b = bus();
+        b.drive(8).bad.insert((18, 4), 23);
+        let mut x = Xu1541::open(XuDevice::new(b)).ok().unwrap();
+        let mut turbo = Turbo::start(&mut x, 8).unwrap();
+        let mut buf = [0u8; 256];
+        assert_eq!(turbo.read(&mut x, 18, 4, &mut buf).map(error_number), Ok(23));
+        assert_eq!(turbo.read(&mut x, 18, 5, &mut buf), Ok(0));
+        assert_eq!(buf, block_of(&pattern(), 18, 5));
+        // A place that isn't on the disk: the drive looks for it and gives up.
+        assert_eq!(turbo.read(&mut x, 18, 19, &mut buf).map(error_number), Ok(20));
+        x.usb_mut().bus.drive(8).image = None;
+        assert_eq!(turbo.read(&mut x, 18, 5, &mut buf).map(error_number), Ok(21));
+        turbo.stop(&mut x).unwrap();
+        assert!(!x.usb_mut().wedged);
+        assert_eq!(x.usb_mut().bus.drive(8).turbo, super::Turbo::Off);
+    }
+
+    /// The drive is switched off while its disk is read the fast way. The adapter's `s2`
+    /// routines would wait for it for ever; they are not called, because the bus shows that
+    /// the drive is not there. After a reset and with the drive on again, all is as before.
+    #[test]
+    fn a_drive_switched_off_the_fast_way() {
+        use crate::turbo::Turbo;
+        let mut x = Xu1541::open(XuDevice::new(bus())).ok().unwrap();
+        let mut turbo = Turbo::start(&mut x, 8).unwrap();
+        let mut buf = [0u8; 256];
+        assert_eq!(turbo.read(&mut x, 18, 0, &mut buf), Ok(0));
+        x.usb_mut().bus.drive(8).powered = false;
+        assert_eq!(turbo.read(&mut x, 18, 1, &mut buf), Err(Error::Protocol));
+        assert!(!x.usb_mut().wedged);
+        // Switched on again: it knows nothing of our programs.
+        let d = x.usb_mut().bus.drive(8);
+        d.powered = true;
+        d.reset();
+        x.reset().unwrap();
+        let mut turbo = Turbo::start(&mut x, 8).unwrap();
+        assert_eq!(turbo.read(&mut x, 18, 1, &mut buf), Ok(0));
+        assert_eq!(buf, block_of(&pattern(), 18, 1));
+        turbo.stop(&mut x).unwrap();
+        // A drive whose program died with a block asked for: our own time limit, not the
+        // firmware's endless wait.
+        let mut x = Xu1541::open(XuDevice::new(bus())).ok().unwrap();
+        let mut turbo = Turbo::start(&mut x, 8).unwrap();
+        x.usb_mut().bus.drive(8).turbo_dies = true;
+        let t0 = x.usb_mut().now_ms();
+        assert_eq!(turbo.read(&mut x, 18, 0, &mut buf), Err(Error::Timeout));
+        assert!(x.usb_mut().now_ms() - t0 >= crate::turbo::JOB_MS as u64);
+        assert!(!x.usb_mut().wedged);
+        assert_eq!(x.usb_mut().s2_waited, 0);
+    }
+
+    /// What the fast way refuses before it changes anything: an adapter that can't, a drive
+    /// that isn't a 1541, a second drive on the cable. And a byte that arrived wrong in the
+    /// drive's memory is found before the programs are started.
+    #[test]
+    fn the_fast_way_is_not_for_everything() {
+        use crate::turbo::Turbo;
+        let untouched = |x: &mut Xu1541<XuDevice>| {
+            let d = x.usb_mut().bus.drive(8);
+            assert_eq!(d.turbo, super::Turbo::Off);
+            assert!(d.memory.is_empty(), "something was written into the drive");
+        };
+        // The xum1541's driver has no such functions (yet).
+        let mut zoom = Xum1541::open(XumDevice::new(bus())).ok().unwrap();
+        assert_eq!(Turbo::start(&mut zoom, 8).err(), Some(Error::Unsupported));
+        // An XU1541 whose firmware says it can't.
+        let mut device = XuDevice::new(bus());
+        device.capabilities = 0x0001;
+        let mut x = Xu1541::open(device).ok().unwrap();
+        assert_eq!(Turbo::start(&mut x, 8).err(), Some(Error::Unsupported));
+        untouched(&mut x);
+        // A 1571: other ROM, other addresses.
+        let mut device = XuDevice::new(bus());
+        device.bus.drive(8).rom_magic = [0x18, 0xcd];
+        let mut x = Xu1541::open(device).ok().unwrap();
+        assert_eq!(Turbo::start(&mut x, 8).err(), Some(Error::Unsupported));
+        untouched(&mut x);
+        // Two drives.
+        let mut two = bus();
+        two.drives.push(Drive::new(9));
+        let mut x = Xu1541::open(XuDevice::new(two)).ok().unwrap();
+        assert_eq!(Turbo::start(&mut x, 8).err(), Some(Error::Unsupported));
+        untouched(&mut x);
+        // One bit wrong in the drive's memory: not started.
+        let mut device = XuDevice::new(bus());
+        device.bus.drive(8).memory_fault = Some(0x0533);
+        let mut x = Xu1541::open(device).ok().unwrap();
+        assert_eq!(Turbo::start(&mut x, 8).err(), Some(Error::Protocol));
+        assert_eq!(x.usb_mut().bus.drive(8).turbo, super::Turbo::Off);
+        assert!(!x.usb_mut().wedged);
+        // The simulated drive itself: started with a wrong byte, it is lost until a reset.
+        let mut device = XuDevice::new(bus());
+        device.bus.drive(8).memory.insert(0x0700, 0);
+        let mut x = Xu1541::open(device).ok().unwrap();
+        command(&mut x, 8, b"U4:").unwrap();
+        assert_eq!(x.usb_mut().bus.drive(8).turbo, super::Turbo::Lost);
+        x.reset().unwrap();
+        assert_eq!(x.usb_mut().bus.drive(8).turbo, super::Turbo::Off);
+    }
+
+    /// The hang of the owner's adapter (2026-12-29). A TALK sent to a drive that is still at
+    /// a job waits in the adapter, the driver asks for the result every 25 ms, and when a
+    /// question falls on the moment the drive becomes ready, the TALK's byte fails and the
+    /// firmware waits for ever. With jobs of 150 to 250 ms that happens for some of them.
+    /// A block read waits for the job with a LISTEN instead ([`blocks::wait_ready`]): the same
+    /// questions make some LISTENs fail, which are sent again, and no TALK ever waits.
+    #[test]
+    fn a_talk_never_waits_for_a_job() {
+        let mut hung = 0;
+        let (mut again, mut disturbed) = (0, 0);
+        for job_ms in 150..=250 {
+            // As it was: the command, then the TALK for the drive's message.
+            let mut device = XuDevice::new(bus());
+            device.bus.drive(8).job_ms = job_ms;
+            let mut x = Xu1541::open(device).ok().unwrap();
+            blocks::Blocks::open(&mut x, 8).unwrap();
+            command(&mut x, 8, b"U1:2,0,18,0").unwrap();
+            let _ = x.talk(8, 15);
+            hung += x.usb_mut().wedged as u32;
+            // As it is.
+            let mut device = XuDevice::new(bus());
+            device.bus.drive(8).job_ms = job_ms;
+            let mut x = Xu1541::open(device).ok().unwrap();
+            let (disk, _) = blocks::Blocks::open(&mut x, 8).unwrap();
+            let mut buf = [0u8; 256];
+            for s in 0..4 {
+                assert!(disk.read(&mut x, 18, s, &mut buf).unwrap().ok(), "a job of {job_ms} ms");
+                assert_eq!(buf, block_of(&pattern(), 18, s));
+            }
+            assert!(!x.usb_mut().wedged, "a job of {job_ms} ms");
+            again += x.stats.listens_again;
+            disturbed += x.usb_mut().disturbed_atn;
+        }
+        std::println!("jobs of 150 to 250 ms: {hung} of 101 TALKs hung the old way; the new way {again} LISTENs were sent again");
+        assert!(hung > 0, "the simulated adapter never hung: this test shows nothing");
+        assert!(again > 0 && again == disturbed, "{again} LISTENs again, {disturbed} disturbed");
+    }
+
     /// A drive that sends more slowly than assumed: the first read is asked for too early and
     /// loses its place (a real adapter then misses a bit). The time it took is the next one's
     /// silence, and after a new start of the channel all is well.
@@ -812,10 +1245,21 @@ mod tests {
         use crate::xu1541::{GET_RESULT, IO_READ_DONE, LISTEN, READ, REQUEST_READ, TALK};
         let mut d = XuDevice::new(bus());
         let mut r = [0u8; 2];
-        // A question that waits until the work is done is answered.
+        // A question that waits until the work is done is answered. But it kept the adapter's
+        // processor busy while the bytes under ATN went: the LISTEN failed.
         d.control_in(LISTEN, 0x0f08, 0, &mut [], 1000).unwrap();
         assert_eq!(d.control_in(GET_RESULT, 0, 0, &mut r, 1000), Ok(2));
-        assert_eq!((r, d.asked_at_work, d.refused), ([6, 0], 1, 0));
+        assert_eq!((r, d.asked_at_work, d.refused, d.disturbed_atn), ([6, 1], 1, 0, 1));
+        // Left alone for the bytes' time, it succeeds.
+        d.control_in(LISTEN, 0x0f08, 0, &mut [], 1000).unwrap();
+        d.sleep_ms(5);
+        assert_eq!(d.control_in(GET_RESULT, 0, 0, &mut r, 1000), Ok(2));
+        assert_eq!((r, d.asked_at_work, d.disturbed_atn), ([6, 0], 1, 1));
+        // The same question during a TALK: the firmware waits in the turnaround for ever.
+        let mut t = XuDevice::new(bus());
+        t.control_in(TALK, 0x0f08, 0, &mut [], 1000).unwrap();
+        assert_eq!(t.control_in(GET_RESULT, 0, 0, &mut r, 1000), Err(crate::UsbError::Timeout));
+        assert!(t.wedged);
         // One that is taken back stays in the adapter's buffer: the next is refused.
         d.bus.drive(8).stuck = true;
         d.control_in(LISTEN, 0x0f08, 0, &mut [], 1000).unwrap();

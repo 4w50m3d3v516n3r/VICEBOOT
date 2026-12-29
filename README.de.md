@@ -210,27 +210,36 @@ Schnelllader eingeschlossen; nur die Diskette darin ist Ihre echte.
 
 Gut zu wissen:
 
-- **Am Anfang ist es langsam, und der C64 steht währenddessen still.** VICEBOOT liest einen Teil der
-  Diskette, wenn das nachgebildete Laufwerk ihn zum ersten Mal braucht, jeweils eine Spur von etwa
-  20 Blöcken. Mit einem XU1541 dauert ein Block etwa eine Sekunde: Das Inhaltsverzeichnis kommt also
-  nach 20 bis 30 Sekunden, und jede neue Spur eines Programms dauert ebenso lange. Die Lampe des
-  Laufwerks leuchtet und sein Motor läuft in dieser Zeit. Was einmal gelesen ist, wird nicht noch
-  einmal gelesen. (Eine ZoomFloppy ist schneller. Diese Zeiten sind errechnet, an einem echten
-  Laufwerk noch nicht gemessen.)
-- Was der C64 speichert, umbenennt oder löscht, landet auf der echten Diskette. VICE schreibt eine
-  Spur zurück, wenn sein Laufwerk zu einer anderen weitergeht, wenn Sie die Diskette auswerfen und
-  wenn VICE endet. **Wählen Sie im selben Menü *Let go of it*, bevor Sie die Diskette herausnehmen
-  oder den PC ausschalten.**
+- **Die ganze Diskette wird in den Speicher gelesen, während der C64 läuft.** Sie können sofort
+  tippen und laden. Die Lampe des Laufwerks leuchtet und sein Motor läuft, bis die ganze Diskette
+  im Speicher ist; was der C64 verlangt, kommt zuerst. In dieser Zeit kann ein Programm in kurzen
+  Schritten laden (der C64 wartet auf die Blöcke, die noch fehlen); danach wartet nichts mehr auf
+  das echte Laufwerk.
+- **Wie lange das dauert.** Ein XU1541 mit einer 1541 (auch 1540 und 1541-II) nutzt eine schnelle
+  Übertragung: etwa zwei Minuten für eine ganze Diskette, errechnet, an einem echten Laufwerk noch
+  nicht gemessen. Dafür muss die 1541 das **einzige Laufwerk am Kabel** sein. Alles andere (eine
+  ZoomFloppy, andere Laufwerke, zwei Laufwerke) liest mit den eigenen Befehlen des Laufwerks. Mit
+  einem XU1541 ist das gemessen: eine Sekunde je Block, zwölf Minuten für eine Diskette.
+- Was der C64 speichert, umbenennt oder löscht, ist sofort im Speicher und einen Augenblick später
+  auf der echten Diskette (VICE übergibt eine Spur, wenn sein Laufwerk zu einer anderen
+  weitergeht). **Wählen Sie im selben Menü *Let go of it*, bevor Sie die Diskette herausnehmen oder
+  den PC ausschalten:** Das wartet, bis alles auf der Diskette ist. Die Lampe des Laufwerks
+  erlischt einige Sekunden später.
 - Eine schreibgeschützte Diskette bleibt unberührt: Der C64 bekommt `WRITE PROTECT ON`.
-- Wenn Sie die Diskette wechseln, wählen Sie *Use the floppy in real drive 8* noch einmal.
+- Wenn Sie die Diskette wechseln, wählen Sie *Let go of it* und dann wieder *Use the floppy in
+  real drive 8*. Eine Diskette, die Sie erneut nehmen, wird erkannt und kein zweites Mal gelesen.
 - Blöcke, die das Laufwerk nicht lesen kann, gelten als leer. Kopierschutz, der mit solchen Blöcken
   arbeitet, schlägt fehl.
 - Der lange Weg leistet dasselbe: F12 → *Disk drives* → *Attach disk image to drive 8*, im
   Dateibrowser nach oben (`..`) bis ganz oben, `real` öffnen und `drive8.d64` wählen.
 - Wenn das Laden mit einem Fehler oder mit Unsinn endet: VICEBOOT versucht jeden Block dreimal und
   gibt eine Diskette auf, wenn zwei Blöcke jedes Mal gescheitert sind. Wählen Sie *Let go of it*,
-  prüfen Sie Kabel und Diskette und benutzen Sie sie erneut. Die Datei `logs/kernel.log` auf dem
-  Stick sagt, was geschehen ist (Zeilen, die mit `real:` und `iec` beginnen).
+  prüfen Sie Kabel und Diskette und benutzen Sie sie erneut. Wenn das Menü dann meldet, dass das
+  Laufwerk nicht antwortet: Ziehen Sie den Stecker des Adapters aus dem PC und stecken Sie ihn
+  wieder ein, schalten Sie das Laufwerk aus und ein und starten Sie den PC erneut vom Stick. Die
+  Datei `logs/kernel.log` auf dem Stick sagt, was geschehen ist (Zeilen, die mit `real:` und `iec`
+  beginnen).
+- Schalten Sie das Laufwerk nicht aus, solange seine Lampe leuchtet.
 
 **Das echte Laufwerk am Bus des C64.** Der C64 spricht selbst mit dem echten Laufwerk, Byte für
 Byte, wie ohne Emulator: etwa so schnell wie eine 1541 ohne Beschleuniger (noch nicht gemessen), und
@@ -249,9 +258,10 @@ Für beide:
   hat VICEBOOT keinen Adapter gefunden: Sehen Sie unter F12 → *System info* → *Hardware and drivers*
   nach einer Zeile, die mit `iec:` beginnt.
 - **Wie weit das getestet ist:** mit simulierten Adaptern, in jedem Testlauf. Mit einem echten
-  XU1541 und einer 1541 sind die ersten vier Versuche gescheitert; diese Version spricht auf eine
-  neue Art mit dem Adapter, die noch kein echter Adapter bestätigt hat. Eine echte ZoomFloppy ist
-  noch gar nicht ausprobiert. Alle Einzelheiten (auf Englisch):
+  XU1541 und einer 1541: Ein Spiel hat von der echten Diskette geladen, mit einer Sekunde je Block.
+  Die schnelle Übertragung und das Lesen im Hintergrund sind seitdem neu, und noch kein echter
+  Adapter hat sie bestätigt. Eine echte ZoomFloppy ist noch gar nicht ausprobiert. Alle
+  Einzelheiten (auf Englisch):
   [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### Die Ordner auf dem Stick

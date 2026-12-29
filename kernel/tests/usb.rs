@@ -91,6 +91,46 @@ fn control_transfers_work_after_enumeration() {
     assert_eq!(cfg[0], kbd.config.value);
 }
 
+/// `/real` reads its disks on another CPU (`fs/realfs.rs`) while VICE's CPU uses USB as well (input in the timer
+/// tick, the log's stick): control transfers to two devices from two CPUs at the same time, and each gets its own
+/// answers.
+#[test_case]
+fn control_transfers_from_two_cpus_at_once() {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    const EACH: u32 = 400;
+    static DONE: AtomicU32 = AtomicU32::new(0);
+    static WRONG: AtomicU32 = AtomicU32::new(0);
+    let c = usb::controllers()[0];
+    let kbd = find("QEMU USB Keyboard", false);
+    let mouse = find("QEMU USB Mouse", false);
+    let other = (1..kernel::percpu::count()).rev().find(|&i| kernel::percpu::cpu(i).is_some_and(|c| c.online.load(Ordering::Relaxed))).expect("a second CPU");
+    let (slot, value) = (mouse.slot, mouse.config.value);
+    kernel::smp::spawn_on(other, move || {
+        for _ in 0..EACH {
+            let mut cfg = [0u8; 1];
+            if c.control(slot, 0x80, 8, 0, 0, Some(&mut cfg), false) != Ok(1) || cfg[0] != value {
+                WRONG.fetch_add(1, Ordering::Relaxed);
+            }
+            DONE.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    let mut together = 0;
+    for _ in 0..EACH {
+        let mut cfg = [0u8; 1];
+        c.control(kbd.slot, 0x80, 8, 0, 0, Some(&mut cfg), false).expect("GET_CONFIGURATION on the boot CPU");
+        assert_eq!(cfg[0], kbd.config.value);
+        together += (DONE.load(Ordering::Relaxed) < EACH) as u32;
+    }
+    let t0 = kernel::time::now_ns();
+    while DONE.load(Ordering::Relaxed) < EACH {
+        assert!(kernel::time::now_ns() - t0 < 10_000_000_000, "the other CPU did {} of {EACH} transfers", DONE.load(Ordering::Relaxed));
+        core::hint::spin_loop();
+    }
+    assert_eq!(WRONG.load(Ordering::Relaxed), 0, "transfers on CPU {other} that failed or got another device's answer");
+    kernel::kprintln!("usb: {EACH} control transfers on each of two CPUs; {together} of the boot CPU's ran while CPU {other} was at it");
+    assert!(together > 0, "the two CPUs were never at it together: this test shows nothing");
+}
+
 // Descriptor parsing (no hardware).
 
 #[test_case]

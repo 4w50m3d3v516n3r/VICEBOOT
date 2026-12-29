@@ -165,6 +165,33 @@ pub fn read_memory(b: &mut dyn Bridge, device: u8, address: u16, n: u8) -> Resul
     Ok(buf)
 }
 
+/// Writes `data` into the drive's memory with `M-W`, 32 bytes a command (the drive's command
+/// buffer holds 42; OpenCBM's `cbm_upload` takes 32 too).
+pub fn write_memory(b: &mut dyn Bridge, device: u8, address: u16, data: &[u8]) -> Result<(), Error> {
+    for (i, piece) in data.chunks(32).enumerate() {
+        let [lo, hi] = (address + i as u16 * 32).to_le_bytes();
+        let mut c = alloc::vec![b'M', b'-', b'W', lo, hi, piece.len() as u8];
+        c.extend_from_slice(piece);
+        command(b, device, &c)?;
+    }
+    Ok(())
+}
+
+/// Waits until the drive has done what the last command asked (a block read or written: the
+/// motor, the head, the block), with a LISTEN that says nothing.
+///
+/// A 1541 at a job answers ATN only when it is done, so the LISTEN takes that long. A TALK
+/// would wait as well, but **a TALK that goes wrong hangs an XU1541 for good**: its firmware
+/// then waits for the drive to take the bus, without a time limit (`cbm_raw_write`, the
+/// turnaround). And the moment a waiting byte goes wrong is the moment the drive becomes ready
+/// (docs/c64-notes.md, "Fifth try"). A LISTEN that goes wrong is an error like any other. The
+/// drive's code does nothing for a LISTEN without bytes (`cmdwat` is only set by a byte with
+/// EOI, 1541-rom-src/tst2.s).
+pub fn wait_ready(b: &mut dyn Bridge, device: u8) -> Result<(), Error> {
+    b.listen(device, 15)?;
+    b.unlisten()
+}
+
 /// Is drive `device` there? Only data can tell: every drive that is on acknowledges every byte under
 /// ATN, whichever number it is for, and a TALK to a drive that isn't there waits for it forever (an
 /// XU1541 then answers nothing until it is unplugged). So the drive must first take an `M-R`
@@ -226,6 +253,7 @@ impl Blocks {
     /// the channel would give, and where its EOI comes, is undefined.
     pub fn read(&self, b: &mut dyn Bridge, track: u8, sector: u8, buf: &mut [u8; 256]) -> Result<Status, Error> {
         command(b, self.device, &block_command(b"U1", track, sector))?;
+        wait_ready(b, self.device)?;
         let s = status(b, self.device)?;
         if !s.ok() {
             buf.fill(0);
@@ -250,6 +278,7 @@ impl Blocks {
             return Err(Error::Protocol);
         }
         command(b, self.device, &block_command(b"U2", track, sector))?;
+        wait_ready(b, self.device)?;
         status(b, self.device)
     }
 
