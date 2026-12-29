@@ -610,12 +610,16 @@ fn vice_audio_menu_case(name: &str, fw: Fw, img: &Path) -> CaseResult {
 
 /// Phase 10 (ADR 0019): the settings menu end to end. F12 over QMP (PS/2)
 /// opens it: the screen must be the main menu exactly as x64sc draws it on
-/// Linux; STOP (Esc) closes it and VICE's start screen comes back.
+/// Linux; cursor down and RETURN lead to the real floppy drive's menu (ADR
+/// 0086), again as on Linux; STOP (Esc) twice closes it and VICE's start
+/// screen comes back. Its screenshots `-menu` and `-real` are the pictures
+/// in `docs/images/` (docs/resources.md).
 fn vice_settings_menu_case(name: &str, fw: Fw, img: &Path) -> CaseResult {
     let log_path = qemu::log_path(name);
     let live = cache().join("serial").join(format!("{name}.log"));
     let (menu_png, back_png) = (qemu::png_path(&format!("{name}-menu")), qemu::png_path(&format!("{name}-back")));
-    let main = match vice_menu_reference() {
+    let real_png = qemu::png_path(&format!("{name}-real"));
+    let (main, real) = match vice_menu_reference("main").and_then(|m| Ok((m, vice_menu_reference("real")?))) {
         Ok(f) => f,
         Err(e) => return CaseResult { suite: "qemu", name: name.to_string(), ok: false, detail: e },
     };
@@ -644,28 +648,38 @@ fn vice_settings_menu_case(name: &str, fw: Fw, img: &Path) -> CaseResult {
         settle(q, &back_png, 20, &|p, l| screenshot::check_vice_screen(p, l, &start)).map_err(|e| format!("before F12: {e}"))?;
         key(q, "f12")?;
         let n = settle(q, &menu_png, 10, &|p, l| screenshot::check_vice_frame(p, l, &main, false).map(|n| n.to_string())).map_err(|e| format!("after F12: {e}"))?;
+        // One key at a time: QEMU holds a key for 100 ms, and the next one
+        // sent meanwhile would let go of it early.
+        for _ in 0..vice::REAL_MENU_ROW {
+            key(q, "down")?;
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        key(q, "ret")?;
+        settle(q, &real_png, 10, &|p, l| screenshot::check_vice_frame(p, l, &real, false).map(|n| n.to_string())).map_err(|e| format!("the real drive's menu: {e}"))?;
+        key(q, "esc")?;
+        std::thread::sleep(Duration::from_millis(500));
         key(q, "esc")?;
         settle(q, &back_png, 10, &|p, l| screenshot::check_vice_screen(p, l, &start)).map_err(|e| format!("after STOP: {e}"))?;
         Ok(n)
     });
     let (ok, detail) = match run {
         Err(e) => (false, e),
-        Ok((_, Err(e))) => (false, format!("{e} (screens: {}, {})", menu_png.display(), back_png.display())),
-        Ok((_, Ok(n))) => (true, format!("{:.1} s; F12: main menu as on Linux ({n} pixels); STOP: start screen back", t0.elapsed().as_secs_f64())),
+        Ok((_, Err(e))) => (false, format!("{e} (screens: {}, {}, {})", menu_png.display(), real_png.display(), back_png.display())),
+        Ok((_, Ok(n))) => (
+            true,
+            format!("{:.1} s; F12: main menu as on Linux ({n} pixels); the real drive's menu as on Linux; STOP twice: start screen back", t0.elapsed().as_secs_f64()),
+        ),
     };
     CaseResult { suite: "qemu", name: name.to_string(), ok, detail }
 }
 
-/// The settings menu's main screen as x64sc renders it on Linux. Once per
-/// run: `vice::x64sc()` syncs and makes VICE, which two cases running at the
-/// same time must not do.
-fn vice_menu_reference() -> R<Vec<u8>> {
-    static REF: std::sync::OnceLock<Result<Vec<u8>, String>> = std::sync::OnceLock::new();
-    REF.get_or_init(|| {
-        let refs = vice::x64sc().and_then(|x| vice::ui_reference_frames(&x))?;
-        refs.into_iter().find(|(n, _, _)| n == "main").map(|(_, _, f)| f).ok_or_else(|| "no `main` menu reference".to_string())
-    })
-    .clone()
+/// A screen of the settings menu (`vice::ui_screens`) as x64sc renders it on
+/// Linux. Once per run: `vice::x64sc()` syncs and makes VICE, which two cases
+/// running at the same time must not do.
+fn vice_menu_reference(screen: &str) -> R<Vec<u8>> {
+    static REF: std::sync::OnceLock<Result<Vec<(String, String, Vec<u8>)>, String>> = std::sync::OnceLock::new();
+    let refs = REF.get_or_init(|| vice::x64sc().and_then(|x| vice::ui_reference_frames(&x))).clone()?;
+    refs.into_iter().find(|(n, _, _)| n == screen).map(|(_, _, f)| f).ok_or_else(|| format!("no `{screen}` menu reference"))
 }
 
 /// VICE's start screen as x64sc renders it on Linux (Phase 9 boot checks).
@@ -2275,7 +2289,7 @@ fn qemu_suite(results: &mut Results, parallel: usize) -> R<()> {
         let _ = vice_reference();
     }
     if jobs.iter().any(|j| j.name.starts_with("vice-settings-menu")) {
-        let _ = vice_menu_reference();
+        let _ = vice_menu_reference("main");
     }
     // Base images only their variants were copied from: not needed any more.
     let booted: std::collections::HashSet<&PathBuf> = jobs.iter().flat_map(|j| &j.images).collect();

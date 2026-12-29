@@ -270,11 +270,13 @@ static void draw_menu(ui_menu_entry_t *menu, const char *title, int num, int off
     for (i = 0; i < VBUI_ITEM_ROWS && offset + i < num; i++) {
         draw_item(&menu[offset + i], VBUI_ITEM_Y + i, offset + i == cur);
     }
+    /* "There is more": in the frame's top and bottom line, not beside an
+     * item, where the mark stood right behind the item's value ("Onv"). */
     if (offset > 0) {
-        vbui_put(VBUI_COLS - 1, VBUI_ITEM_Y, SC_UP, VBUI_TITLE);
+        vbui_put(VBUI_COLS - 3, VBUI_ITEM_Y - 1, SC_UP, VBUI_TITLE);
     }
     if (offset + VBUI_ITEM_ROWS < num) {
-        vbui_put(VBUI_COLS - 1, VBUI_ITEM_Y + VBUI_ITEM_ROWS - 1, 0x16, VBUI_TITLE);
+        vbui_put(VBUI_COLS - 3, VBUI_ITEM_Y + VBUI_ITEM_ROWS, 0x16, VBUI_TITLE);
     }
     vbui_present();
 }

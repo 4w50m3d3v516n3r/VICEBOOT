@@ -355,11 +355,12 @@ char *sdl_ui_file_selection_dialog(const char *title, ui_menu_filereq_mode_t mod
                 draw_entry(y, f->isdir ? NULL : blocks, f->name, type, idx == cur);
             }
         }
+        /* "there is more": in the frame's lines, as in the menus */
         if (offset > 0) {
-            vbui_put(VBUI_COLS - 1, VBUI_ITEM_Y, SC_UP, VBUI_TITLE);
+            vbui_put(VBUI_COLS - 3, VBUI_ITEM_Y - 1, SC_UP, VBUI_TITLE);
         }
         if (offset + VBUI_ITEM_ROWS < total) {
-            vbui_put(VBUI_COLS - 1, VBUI_ITEM_Y + VBUI_ITEM_ROWS - 1, 0x16, VBUI_TITLE);
+            vbui_put(VBUI_COLS - 3, VBUI_ITEM_Y + VBUI_ITEM_ROWS, 0x16, VBUI_TITLE);
         }
         if (total == 0) {
             vbui_print(3, VBUI_ITEM_Y, "(empty)", VBUI_DIM, -1);
