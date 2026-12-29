@@ -231,8 +231,9 @@ Gut zu wissen:
 - Wenn Sie die Diskette wechseln, wählen Sie *Let go of it* und dann wieder *Use the floppy in
   real drive 8*. Eine Diskette, die Sie erneut nehmen, wird erkannt und kein zweites Mal gelesen.
   Wenn Sie es vergessen, sieht der C64 weiter die alte Diskette, aber auf die neue wird nichts
-  geschrieben: VICEBOOT sieht sich die Diskette vor dem Schreiben an, der C64 bekommt einen
-  Schreibfehler, und *How far is it?* sagt Ihnen, warum.
+  geschrieben: VICEBOOT sieht sich die Diskette vor dem Schreiben an. **Der C64 selbst meldet das
+  nicht** (sein SAVE endet ohne Fehler); *How far is it?* und *Let go of it* sagen Ihnen, dass
+  etwas keine Diskette erreicht hat.
 - Blöcke, die das Laufwerk nicht lesen kann, gelten als leer. Kopierschutz, der mit solchen Blöcken
   arbeitet, schlägt fehl.
 - Der lange Weg leistet dasselbe: F12 → *Disk drives* → *Attach disk image to drive 8*, im

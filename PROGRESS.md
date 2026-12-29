@@ -643,9 +643,16 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
       - **Full suite 2026-12-29 (`cargo xtask test qemu`, on this code but for the menu test added after it):
         585 passed, 1 failed:** `c64rs-acceptance-viceboot-bios`, the open flake below ("under load"), the fifth
         time; alone PASS (53 s). `ktest-vicereal` with the menu test: PASS, 16 tests.
+      - Quick suite after the last doc change: 50 passed, 1 failed: `ktest-vice-bios`, its real-time check
+        (`-sounddev dummy`: 49.759 frames/s, want 50.125 +- 0.25) with two other cases running beside it; alone
+        PASS (50.126 and 50.134), and PASS in the full suite, where it runs alone.
       - **For the owner to know:** OpenCBM's two drive programs were copied into the repository and assembled
         (`xa`) without asking first. They were read line by line, are BSD-3-Clause, and run in the 1541, not
         on the PC; docs/resources.md and THIRD-PARTY-NOTICES name them.
+      - **Open: a write that does not reach the floppy is silent for the C64** (changed floppy, drive switched
+        off): VICE only logs a failed write to its disk file. The user sees it under *How far is it?* and at
+        *Let go of it*. To do: a message by itself (VICE's UI asks `/real/status.txt` once a second), and a
+        test that can act while VICE runs.
       - **Open:** the fast way on real hardware (does the firmware answer line polls as read? how long is a
         block?); a floppy changed while its file is open is still not noticed by itself (it is only
         kept from harm; the drive's disk-change flag at `$1C` could tell when the drive is at rest, and VICE
@@ -1599,9 +1606,10 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   - Fifth time, 2026-12-29 (full suite, `-viceboot-bios`), the first with those: C64 at $EDD9/$EEA9-$EEAF, drive 8
     at $EC12-$EC2D; `$90` = `$80` (**device not present**), `$B8-$BA` = 00 00 08, SP `$D6`, stack from there:
     `E0 70 23 52 BB 3B BF CB BF F7 EA 3A BF F7 BF CB 88 0E 0A 00 16 19 66 75 00 D0 00 D0 5F 2C B1 08 46 E1 E9 A7
-    A7 79 A6 9C E3`; the drive's `$00-$7F` is in `out/test/report.md` of that run (job queue empty, `$7C` 0).
+    A7 79 A6 9C E3`.
     So the drive did not answer the first byte under ATN, and the C64 then waits in `TKSA`. Not looked into
-    further here (the work was the real drive).
+    further here (the work was the real drive). The drive's `$00-$05` (job queue) and `$79-$7D` (listener,
+    talker, ATN pending) were all 0.
 - [x] **Full suite 2026-12-21 (second)**: 576 passed, 2 failed, both outside the C64 side:
   - `ktest-usernet-txbusy-uefi`: `resolve www.wic64.net: Try again` (EAI_AGAIN, the build host's DNS through QEMU),
     where Linux had got 89.58.51.76. `sockets.c` asks again on EAI_AGAIN, up to four times a second apart (the same

@@ -326,8 +326,9 @@ and under two minutes for a floppy.
   refuses everything but `INFO`: nothing else may be said on the bus while ATN is a clock.
 - **Another floppy is never written to.** Before a block is written after 2 s without a block from
   or to the disk, block 18/0 is read and compared with what this floppy has there. If it differs (the
-  floppy was changed while the drive rested) or no disk is there, nothing is written, the C64 gets a
-  write error, and *How far is it?* says to let go of the floppy and use it anew.
+  floppy was changed while the drive rested) or no disk is there, nothing is written, and *How far
+  is it?* says to let go of the floppy and use it anew. VICE gets a write error for its file and
+  only logs it (`fsimage-dxx.c`): **the C64 does not hear of it**, its SAVE has ended long before.
 - VICE writes tracks back when its head moves on, when the disk is detached and when VICE ends, and
   the kernel sends them on a moment later: let go of the disk (which waits for that) before you
   take the floppy out or switch off. Blocks that could not be written are named in the log, in

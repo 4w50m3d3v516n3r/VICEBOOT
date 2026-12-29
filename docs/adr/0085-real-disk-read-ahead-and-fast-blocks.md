@@ -120,6 +120,11 @@ more for each SAVE). If not, or if the drive has no disk, **nothing is written**
 lost, VICE gets a write error, the log says it in capitals, and `status.txt` reads "the floppy in the drive is not
 the one that was read. Let go of it and use it anew." What is in memory is still served; nothing more is read.
 
+**The C64 does not hear of it.** VICE's drive has taken the blocks long before they go to the floppy, and VICE
+only logs a failed write to its disk file (`fsimage-dxx.c`). The user learns it from *How far is it?* and from
+*Let go of it*. Next step: VICE's UI asks for the status now and then and shows a message by itself (with the
+change of floppy noticed by itself, Limits).
+
 A copy with the same block 18/0 passes for the same floppy. Reading is not checked this way: a floppy changed
 while its disk is still being read mixes blocks of both in memory, which is wrong data for the C64 but no harm to a
 floppy, since the look comes before any write.

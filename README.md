@@ -218,7 +218,8 @@ Good to know:
 - After you change the floppy, choose *Let go of it* and then *Use the floppy in real drive 8*
   again. A floppy you take again is recognised and not read a second time. If you forget it, the
   C64 still sees the old floppy, but nothing is written onto the new one: VICEBOOT looks at the
-  floppy before it writes, the C64 gets a write error, and *How far is it?* tells you why.
+  floppy before it writes. **The C64 itself does not report that** (its SAVE ends without an
+  error); *How far is it?* and *Let go of it* tell you that something did not reach a floppy.
 - Blocks the drive can't read count as empty. Copy protections that work with such blocks fail.
 - The long way does the same: F12 → *Disk drives* → *Attach disk image to drive 8*, go up (`..`) to
   the top, open `real` and pick `drive8.d64`.
