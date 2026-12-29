@@ -302,7 +302,7 @@ USB transfer takes a millisecond or more, a bit on the IEC cable a few microseco
 | Use | Works? | Why | Tested |
 |---|---|---|---|
 | `LOAD"$",8`, `LOAD"name",8` | yes | KERNAL calls | simulated adapters through VICE (`ktest-viceiec`); **a real XU1541 and 1541** (seventh try) |
-| `SAVE`, `VERIFY` | yes | KERNAL calls | simulated XU1541 through VICE (`ktest-viceiec`, with and without KERNAL traps) |
+| `SAVE`, `VERIFY` | yes | KERNAL calls | simulated XU1541 through VICE (`ktest-viceiec`, with and without KERNAL traps); SAVE on **a real XU1541 and 1541** (the owner's report, 2026-12-29) |
 | `OPEN`, `GET#`, `INPUT#`, `PRINT#` with SEQ and PRG files | yes | KERNAL calls | simulated |
 | Command channel (`OPEN15,8,15`): status, `S:` scratch, `R:`, `C:`, `N:`, `I`, `V` | yes | ordinary channel traffic | status, scratch, `N:` (a format of 90 s), `R:`, `I`: simulated; `C:`, `V`: not yet |
 | `M-R`, `M-W`, `U1`/`U2`, `B-P` (sector access) | yes | ordinary channel traffic | `M-R`/`M-W` in the host tests; through VICE: not yet |

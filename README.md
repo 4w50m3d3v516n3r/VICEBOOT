@@ -258,8 +258,11 @@ Good to know:
 - **How long a track takes.** With the drive's own commands a block takes 1.2 seconds, measured
   with an XU1541 and a 1541: about 25 seconds for a track. An XU1541 with one 1541 (1540, 1541,
   1541C, 1541-II, also with JiffyDOS, SpeedDOS, DolphinDOS or Professional DOS inside) as the
-  **only drive on the cable** uses a fast transfer instead: about four seconds for a track, worked
-  out, not yet measured on a real drive.
+  **only drive on the cable** uses a fast transfer instead: VICEBOOT sends the drive a small
+  program that hands over whole blocks in the adapter's own quick way, as the copy programs for
+  the PC do. About four seconds for a track, worked out, not yet measured on a real drive. It
+  only changes how quickly a track arrives, never what your C64 program sees, and it has nothing
+  to do with a game's fast loader.
 - What the C64 saves, renames or deletes is in memory at once and on the real floppy a moment
   later. **Choose *Let go of the floppy* before you take it out or switch the PC off:** it waits
   until everything is on the floppy.
@@ -291,10 +294,10 @@ For both:
 - **How far this is tested:** with simulated adapters and drives, in every test run: loading,
   saving, formatting, a full directory, a changed floppy, a drive that is slow or switched off.
   **With a real XU1541 and a 1541:** the real drive as drive 8 showed directories, loaded a
-  program of 87 blocks without a lost byte and took a command; the emulated 1541 loaded a game
-  from the real floppy, at 1.2 seconds a block. **Not yet run on a real adapter:** the fast
-  transfer for the emulated 1541, formatting and saving through the real drive as drive 8 (both
-  pass with the simulated one), and the key F11 with the emulated 1541. A real ZoomFloppy has not
+  program of 87 blocks without a lost byte, saved a program and took a command; the emulated 1541
+  loaded a game from the real floppy, at 1.2 seconds a block; the key F11 did its work. **Not yet
+  confirmed on a real adapter:** the fast transfer for the emulated 1541 (above), and formatting
+  through the real drive as drive 8 (it passes with the simulated one). A real ZoomFloppy has not
   been tried at all. All details: [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### The folders on the stick

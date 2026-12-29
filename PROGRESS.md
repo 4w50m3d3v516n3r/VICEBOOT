@@ -1723,7 +1723,8 @@ Phases (each ends with its tests passing, its docs in English and German, and it
 - [x] **Release v0.3.0** (2026-12-29, owner: "prepare a new release and extend the documentation in german and
   english and push the code and the new release to github"; the version chosen here: a new feature, so v0.3.0): the
   real floppy drive on a USB adapter (Phase 11.1, ADRs 0031, 0084 to 0086). Tag `v0.3.0` on `59b57ab`, branch
-  `phase-11.1-iec` (`main` not moved).
+  `phase-11.1-iec`; merged into `main` on GitHub the same evening (owner: "do the merge on github"; pull request 3,
+  merge commit `f344fe7`).
   - **Documentation check (ADR 0078 addendum 1):** new since `v0.2.0` are the real drive (VICEBOOT) and the guide
     sections on REU/GeoRAM and the RAM disk written after that tag; the SDK's API has not changed (`git diff
     v0.2.0 -- c64-rs cargo-c64`: the `--small` fix and docs only). READMEs en+de: v0.3.0, the real drive under
@@ -1734,8 +1735,14 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     failed, 9 known skips.
   - **`cargo xtask release v0.3.0`:** zips of 6.0 MiB, installers 37.7 MiB (Linux) and 37.3 MiB (Windows), no ROM
     in any of them, `SHA256SUMS` checked (`viceboot-v0.3.0.zip` `d91acca5…eecff38`).
-  - [ ] Open: on real hardware only an XU1541 with a 1541 has run, and of that: directories, LOAD, one command.
-    SAVE, format, the fast way and F11 with the emulated 1541 are simulated only; a ZoomFloppy is untried.
+  - [ ] Open: on real hardware only an XU1541 with a 1541 has run, and of that: directories, LOAD, one command
+    (log), SAVE and F11 (owner, 2026-12-29 after the release: "I did the save, it worked, I did the F11, it
+    worked"; no log of them here, and not recorded with which way F11 was pressed). A format and the fast way
+    are simulated only; a ZoomFloppy is untried.
+  - [x] After the release: the owner asked what "fast transfer" means. The READMEs now say it in two sentences
+    (a small program in the drive that hands over whole blocks; only how quickly a track arrives; not a game's
+    fast loader), and SAVE and F11 moved to "run on hardware". Release notes on GitHub changed the same way;
+    the READMEs inside the v0.3.0 zips are the earlier ones.
 - [x] **`--small` with debug information** (reported by the ClockCycleIDE session 2026-12-20, checked and fixed
   2026-12-21). Confirmed: with `debug = 2` the shrink step saved 8,315 bytes of the shop instead of 9,704, and the shop
   was 217 bytes too big. Cause, as they read it: `.loc` lines and `.Ltmp` labels between the instructions end the
