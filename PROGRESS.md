@@ -703,6 +703,19 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
           initialise, with and without KERNAL traps), `ktest-vicereal` (18 tests: only the tracks asked for,
           the changed floppy, the menu's six entries, F11). **Not tested: any of it on the real adapter.**
         - Quick suite on this tree (`cargo xtask test quick`, 2026-12-29): 81 passed, 0 failed.
+        - **Full suite 2026-12-29 (`cargo xtask test qemu`, commit 9be9073): 585 passed, 1 failed:**
+          `c64rs-acceptance-viceboot-bios`, the open flake below ("under load"), the sixth time; alone PASS.
+        - **`cargo xtask test vbox` 2026-12-29 (commit 9be9073): 472 passed, 0 failed, 9 known skips.** The
+          F11 test ran there for real (enough CPUs), `ktest-vicereal-efi` in 157 s.
+        - **Image for the owner's seventh try:** `out/viceboot-mbr.img`, sha256
+          `898bcc3e0d73a12bc437dcf1f84ddbbfebc86c506361c971ce1483478153e68c` (debug image `fa0f278e…0e3ae2`),
+          built 2026-12-29 from commit 9be9073. It contains the ROMs: private. What to try, in this order:
+          1. F12 → *Real floppy drive (USB)* → *Use the real drive as drive 8*; `LOAD"$",8`, a LOAD, a SAVE
+             and a format on a scratch floppy. The log has a line `iec: drive 8, channel N closed: ...` for
+             every file (bytes and the time the drive took): the first measurement of this way.
+          2. *Emulated 1541 on the floppy* with a game that has a fast loader; change the floppy with F11.
+             The log says whether the fast way started (`real: drive 8: the fast way is on`) or why not
+             (`no fast way here (...)`, with the ROM's two bytes).
         - **Worked out, not measured:** about a second a block on the first way (simulated 1088 ms; a C64
           0.6 s); about 4 s a track with the fast way on the second, 25 s without (1.2 s a block measured).
         - Open: a relative file's record over 128 bytes on an XU1541; the ZoomFloppy path (unchanged, one
