@@ -1483,6 +1483,17 @@ Found while making `ktest-vicereal` pass:
     a write (the next note): blocks of two floppies in one picture of a disk are garbage that looks right.
     `realfs` reads 18/0 before a block after 2 s of rest. Test `only_the_tracks_asked_for_are_read`.
   - **VICE's log has every line twice** when it writes to a file and to stdout: count with that in tests.
+- **Seventh try (2026-12-29): the real drive as the C64's drive 8 works.** *Measured* (the owner's log, XU1541
+  firmware 1.18, a 1541): a program of 22,105 bytes (87 blocks) in 95,876 ms: **1.10 s a block, 230 bytes a
+  second**; directories of 160 bytes in 1499 and 1199 ms, of 64 bytes in 815 and 738 ms; 9 bytes to channel 15 in
+  121 ms. No file opened again, no read lost, no write refused. The simulation (a drive of 2 ms a byte that
+  stops 150 ms a block) had said 1088 ms: **a simulation built from the ROM's and the firmware's source was
+  right to 2 %**; worth the work before the next hardware try. Not in that log: SAVE, format, the fast way.
+  - **`VSync: Sync reset` once for every byte.** VICE's `realdevice.c` calls `vsync_suspend_speed_eval()` after
+    every OpenCBM call (the call took real time; VICE must not try to catch it up), and `vsync.c` logs each
+    reset: 22,612 lines, 400 KB, for a LOAD of 22 KB, onto the boot stick. Patch `0010-quiet-sync-reset.patch`
+    makes the line `log_verbose`. A log line in a path that runs per byte is a flood: look at the size of the
+    logs a hardware try brings back, not only at their content.
 - **A drive at rest invites changing the floppy** (found by thinking a session through, 2026-12-29, before any
   hardware saw it). Once `/real` has a whole disk in memory, the real drive's motor stops and its light goes
   out: exactly when one changes the floppy at a C64. The emulated drive still holds the old blocks, and its

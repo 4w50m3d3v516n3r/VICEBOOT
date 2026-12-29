@@ -142,8 +142,8 @@ assumption; it is the next step once a log shows the fast way working.
 ## What it costs
 
 - **Speed:** a block of 254 bytes takes about a second on the first way (simulated: 1088 ms with a drive that
-  sends a byte in 2 ms and stops 150 ms a block; on the real adapter a single 256-byte read took 788 ms). A C64
-  takes 0.6 s. The adapter's 3 ms of silence a byte is the cost; it can come down once a real drive's pace is
+  sends a byte in 2 ms and stops 150 ms a block; **measured afterwards on the owner's XU1541, addendum 1: 1.1 s**).
+  A C64 takes 0.6 s. The adapter's 3 ms of silence a byte is the cost; it can come down once a real drive's pace is
   measured.
 - **The emulator stands still** while a request is out: VICE waits in the call. During a LOAD the C64 would wait
   for the drive anyway; a program that plays music while it loads through the KERNAL will stutter.
@@ -164,8 +164,8 @@ assumption; it is the next step once a log shows the fast way working.
   the menu's six entries pressed by a key script, the real drive picked while the emulated one holds the floppy;
   F11 pressed while the C64 runs, through the kernel's input queue as a real key comes.
 
-**Not tested: a real adapter.** Neither the layer nor the fast way has run on the owner's XU1541. The simulated
-adapter behaves as its firmware's source reads. The numbers above say which are measured and which worked out.
+**Not tested when this was written: a real adapter.** The simulated adapter behaves as its firmware's source
+reads. The numbers above say which are measured and which worked out. Addendum 1 has the first run on hardware.
 
 ## Open
 
@@ -176,3 +176,33 @@ adapter behaves as its firmware's source reads. The numbers above say which are 
   have to ask the drive for its disk-change flag (`$1C`) now and then, and VICE would have to act on it.
 - A write that misses the floppy on the second way is still silent for the C64 (ADR 0085).
 - The speeder of our own for LOAD (above).
+
+## Addendum 1 (2026-12-29): the seventh try on hardware, and release v0.3.0
+
+The owner ran the image of commit 9be9073 with the XU1541 (firmware 1.18) and a 1541: "It works."
+
+What the log shows (`iec: drive 8, channel N closed: ...`, one line for every file):
+
+| What | Bytes | Time | |
+|---|---|---|---|
+| a directory, twice | 160 | 1499 ms, 1199 ms | |
+| a program of 87 blocks | 22,105 | 95,876 ms | 1.10 s a block, 230 bytes a second |
+| a command on channel 15 | 9 to the drive | 121 ms | the log does not say which |
+| a directory, twice | 64 | 815 ms, 738 ms | a floppy without files |
+
+Over all of it: 0 files opened again after lost bytes, 0 reads lost, 0 writes refused. The simulation had said
+1088 ms a block.
+
+**What the log does not show:** a SAVE, a format, the emulated 1541 with the fast way, F11 with the emulated 1541
+(F11 was pressed once, with the real drive as drive 8, where it only says that nothing is to do). They stay
+"simulated only" in the documentation.
+
+**Found in VICE's log, fixed before the release:** 22,612 lines `VSync: Sync reset`, 400 KB for one session.
+VICE's `realdevice.c` asks for a sync reset after every call to the real drive, which is right, and `vsync.c`
+logs every one; with a call per byte that is a line per byte, written to the boot stick. Patch
+`vice-port/patches/0010-quiet-sync-reset.patch` makes the line a verbose message. The alternative, not asking
+for the reset, would let VICE try to catch up the time the drive took: wrong.
+
+**Release v0.3.0** carries this to users: the READMEs (English and German) explain both ways with the measured
+speed, what is tested on hardware and what is not, and the commands for a floppy for those new to a C64; the SDK
+guide says which parts of the SDK work on which way.

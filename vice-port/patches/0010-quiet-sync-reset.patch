@@ -1,0 +1,25 @@
+vsync: "Sync reset" is a verbose message
+
+realdevice.c asks for a sync reset after every call to a real drive (OpenCBM),
+which is right: the call took as long as the drive did. But every reset is
+logged, and a real drive is asked for every byte: loading a file of 22 KB
+wrote 22,612 lines "VSync: Sync reset" into the log, 400 KB, more than
+eighteen times the file. On VICEBOOT the log is saved to the boot stick.
+
+The line says nothing a user can act on ("Sync is ... ms behind" still tells
+of a real stall), so it becomes a verbose message.
+
+Applied by xtask (vice-port/patches/, docs/adr/0086-the-real-drive-is-the-c64s-drive.md,
+Phase 11.1f). Upstreamable; GPL-2.0-or-later like the file.
+
+--- a/src/vsync.c
++++ b/src/vsync.c
+@@ -525,7 +525,7 @@
+     tick_now = tick_now_after(last_sync_tick);
+ 
+     if (sync_reset) {
+-        log_message(vsync_log, "Sync reset");
++        log_verbose(vsync_log, "Sync reset");
+         sync_reset = false;
+         metrics_reset = true;
+ 
