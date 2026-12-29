@@ -84,6 +84,7 @@ pub fn third_party_notices() -> R<String> {
         ("curl 8.23.0 (libcurl, WiC64): curl".into(), c.join("curl-8.23.0/curl-8.23.0/COPYING")),
         ("Mbed TLS 3.6.8 (WiC64 HTTPS): Apache-2.0 OR GPL-2.0-or-later, used under GPL-2.0-or-later".into(), c.join("mbedtls-3.6.8/mbedtls-3.6.8/LICENSE")),
         ("smoltcp 0.14.0 (TCP/IP, vendored): 0BSD".into(), root().join("kernel/vendor/smoltcp-0.14.0/LICENSE-0BSD.txt")),
+        ("OpenCBM's programs for the 1541 (s2.a65, turboread1541.a65; sent to a real drive to read its blocks): BSD-3-Clause".into(), root().join("shared/iecbridge/drivecode/LICENSE")),
     ];
     // The kernel's other Rust crates, with the licence file each ships.
     for (name, version, license, dir) in rust_crates(&root().join("kernel"), &["--target", "x86_64-unknown-none"])? {

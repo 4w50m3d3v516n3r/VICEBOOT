@@ -897,7 +897,12 @@ real C64 yet.
   build tree. A worktree of the commit before copied its `vice/` there, and VICE's configure failed (the C compiler of
   `out/` is missing in a worktree): 343 cases failed, and the shared tree was marked unbuilt until a run from the main
   checkout built it again. For a comparison with an older commit, build its programs with cargo directly (its own
-  `CARGO_TARGET_DIR`) and run them in the existing x64sc. *Measured* (2026-12-18).
+  `CARGO_TARGET_DIR`) and run them in the existing x64sc. *Measured* (2026-12-18). It also left a trap that went off
+  ten days later: the kernel's build script had run in the worktree (`/home/hack/wt187`) and cargo kept its output,
+  `-T/home/hack/wt187/kernel/linker-x86_64.ld`, because its hashes don't depend on where the checkout is and the
+  script watched only a relative path. The first change that relinked the kernel (Phase 11.1) failed with "cannot
+  find linker script". `kernel/build.rs` now watches the absolute path, so a vanished path makes it run again.
+  *Measured* (2026-12-28).
 - **The `--small` run (ADR 0057) had not been made for months**, and timing tests added since then failed there with
   Rust 1.87 already (`fx_lines`, `fx_wander` on NTSC, `irq_stable` on the old NTSC machine). A run that is made only
   "after a change of X" falls behind; PROGRESS.md has the list.
@@ -1244,6 +1249,268 @@ real C64 yet.
   The 1541's hardware answers ATN by itself (its ATNA gate), so a drive that doesn't then become the talker leaves the C64
   there for ever. Seen once (`c64rs-acceptance-linux`, the demo's `Loader::install`, drive in its idle loop), not yet
   explained. *Seen* (2026-12-21).
+
+## VICE's real drive (OpenCBM, Phase 11.1c)
+
+A real 1541 on a ZoomFloppy or XU1541 reaches the C64 in VICE through `src/serial/realdevice.c`, which calls 13
+OpenCBM functions (ours: `vice-port/vbui/opencbm_vb.c` → `/dev/iec0`). Found while making `ktest-viceiec` pass:
+
+- **The unit's serial device type decides, not the setting.** `serial-iec-bus.c` sends a unit to the real drive only
+  while `serial_device_type_get(unit)` is `SERIAL_DEVICE_REAL`. Attaching a disk image sets the type to `VIRT` *before*
+  trying the image, and nothing set it back. Autostart tries every file as a disk image first ("Unknown image device"
+  in the log), so autostarting a PRG cut the real drive off: the C64 talked to an empty virtual drive. Fixed in
+  `vice-port/patches/0007-attach-real-device-type.patch`. *Happened*: exit 11, the adapter got 2 resets and nothing
+  else.
+- **VICE's own file-system drive answers too, with "73" as well.** The program's first check (status 73) passed with
+  no call to the adapter at all. A test of a real drive must check that the *adapter* was asked:
+  `ktest-viceiec` wraps the simulated adapter and counts TALK, LISTEN and reads. *Happened*.
+- **The SDL menu's "Real drive" left true drive emulation on** (the default for unit 8): the emulated 1541 kept
+  answering and the menu showed the type as "????". `vice-port/patches/0008-sdl-menu-real-drive-tde.patch`.
+- **vbui builds its own copies of VICE's SDL menus** (`vice-port/vbui/sdl-files.txt`). A patch to one of them reached
+  `src/arch/sdl/` but not the copy that is compiled; `xtask/src/vice.rs` now takes the patched text for the copy.
+  *Happened*: patch 0008 had no effect at first.
+- **Without an adapter VICE falls back to its file-system device** ("Falling back to fs device"): unit 8 still answers,
+  as a directory. Not a read timeout, as ADR 0031 first expected. *Tested* (two cases).
+- **Two ways onto the bus, both tested.** `TrapDevice8` is off by default; then the KERNAL drives the bus itself and
+  VICE's bus device (`BusDevice8`, `serial-iec-device.c`) answers it. With `-trapdevice8` VICE catches the KERNAL's
+  routines first. The same calls reach the adapter either way.
+- **Each BASIC `GET#` talks to the drive again**: the test program makes 121 TALKs, one for each of the 116 bytes it
+  reads with `GET#`, one for each of its 4 `INPUT#` lines and one for the LOAD. A BASIC
+  loop of `GET#` is slow over USB for this reason, not because of the bytes.
+- **VICEBOOT's fast cold start reaches READY in warp**, so `-autostart-delay 3` (C64 seconds) delays nothing a menu
+  script can see: the script opens the menu 10 frames after READY, when the autostarted program is already running.
+  The menu test's program waits a second by `TI` first (`iec-wait.prg`). *Happened*.
+- **The debug cartridge ends VICE at the write to `$D7FF`**, at once: a later `POKE55295` can't overwrite an exit code.
+- **`-keybuf` typed nothing here** (x64sc `-default` on VICEBOOT, no autostart): cycle limit, no bus call. Not
+  investigated; the tests autostart instead.
+- **VICE's log under VICEBOOT**: only its errors came out on stdout; `-logfile <file>` gives the whole log, and
+  `-verbose` floods it with VIC-II tables.
+- **Looking inside VICE for one run**: a patch `vice-port/patches/9999-*.patch` with `log_message(LOG_DEFAULT, ...)`
+  lines (the build copies only patched files; an edit in the build tree is overwritten by `rsync`). Delete it before
+  committing. My mistake on the way: when the test didn't compile, I read the *previous* run's log three times and
+  drew conclusions from it. Check the run's summary line or the log's time first.
+
+## A real disk behind VICE's emulated drive (Phase 11.1f, ADR 0084)
+
+`/real/drive8.d64` is the floppy of a real drive as a D64 file, block by block; VICE's emulated 1541 works on it.
+Found while making `ktest-vicereal` pass:
+- **Single blocks with the 1541's own commands**, on a channel opened with `#`: `U1:2,0,t,s` reads a block and sets
+  the buffer pointer to 0 with the last byte at 255, so the channel gives all 256 bytes, the last with EOI (`ublkrd`
+  in `block.s`). `B-R` is different: it takes byte 0 of the block as the number of bytes. To write: `B-P:2,0`, the
+  256 bytes on the channel, `U2:2,0,t,s` (`ublkwt`: the buffer as it is). *Read* in the ROM; *tested* against the
+  simulated drive only.
+- **After a read error, `U1` leaves through `cmderr` before it sets the pointer**: what the channel then gives, and
+  where its EOI comes, is undefined. Don't read the data after an error. *Read* in `block.s`.
+- **The write-protect notch is bit 4 of `$1C00`** (VIA 2 port B), 1 for a writable disk: `lcc.wrt.s` tests it before
+  each write and gives error 26 (job code 8). `M-R` of `$1C00` reads it from the C64 side. *Read* in the ROM.
+- **VICE opens a disk image read-write first and read-only when that fails** (`fsimage_open`), and then treats the
+  disk as write-protected: its emulated drive answers `26,WRITE PROTECT ON`. *Tested* (`a_write_protected_real_disk`).
+- **VICE converts the whole image into its track format when it attaches a D64** (`fsimage_read_dxx_image`: all 683
+  blocks), after a probe that opened the file and read 5 blocks. *Measured*: 688 block reads before the program ran.
+- **VICE writes a track back each time the emulated head leaves it** (`drive_move_head` → `drive_gcr_data_writeback`,
+  only if the drive wrote to it), and every dirty track when it detaches the disk, also at its exit
+  (`machine_shutdown` → `file_system_detach_disk_shutdown`). It writes all blocks of the track: compare to see which
+  changed. A rename, a scratch and a SEQ file of one block wrote blocks 18/0, 18/1 and 17/2, six writes in all, while
+  the DOS went between tracks 18 and 17. *Measured*.
+- **VICE's D64 probe reads every byte of the file** with `fgetc` to "test" it (`fsimage-probe.c`), before anything
+  else. For the real disk that alone was the whole floppy; patch 0009 skips it for slow files. *Measured* (the
+  kernel's log of the reads: from offset 0 to the end, 1 KB at a time).
+- **The emulated 1541's head leaves track 18 at power-on** (a step to 18.5, `via2d.c`: "can in fact be observed at
+  real 1541-II drives as well"), and VICE converted track 19 too before the program's first access. With
+  `/real` that is 19 more blocks from the floppy. *Measured* (the order of the blocks read).
+- **The XU1541 on real hardware (owner, 2026-12-28, firmware 1.18):** found and its `INFO` read at boot, then every
+  control request timed out from the first bus job on, and our xHCI driver could not take the timed-out transfers
+  off EP0 ("could not be stopped"), so the endpoint stayed stuck. From its firmware (OpenCBM `xu1541/firmware`):
+  the IEC work runs in the main loop, where `usbPoll` isn't called, so USB is NAKed meanwhile (and not answered at
+  all inside `cli()` while it reads a byte); `RESET` runs inside the setup handler (up to 2 s); and after TALK
+  `cbm_raw_write` waits for the drive to take CLK **without a time limit**: a TALK nobody answers hangs the adapter
+  until it is unplugged. The driver now resets a halted endpoint before moving its dequeue pointer and logs each
+  step; `iec:` lines log the first 40 failed requests.
+- **Second try (2026-12-29): the abort works, and the XU1541's read waits only 1 s for a talker.** The log showed
+  `GET_RESULT` failing with completion code 4 (USB transaction error) after 0 ms, dozens of times: the adapter is
+  deaf inside `cli()` while it reads a byte, the driver resets EP0 and asks again, as intended. One block read
+  came through in 621 ms; the others ended in `Protocol`. The firmware's read waits at most 1 s (50000 × 20 µs)
+  for the drive to release CLK, then ends with **no bytes and no EOI** ("typically times out during directory
+  read"). After `U1` a 1541 starts its motor, seeks and finds the block: often more than a second. Such an empty
+  read is not an answer; ask again, as a C64 would wait on (`Xu1541::read`, up to `drive_ms`). A drive with
+  nothing to send (a missing file) lets go of the bus instead: the firmware sees EOI and no byte (ST $42 on a
+  C64), so the two cases can be told apart. *Measured on the owner's XU1541; the waiting is in the host tests
+  (`a_drive_that_is_slow_to_talk`), not yet on hardware.*
+- **Third try (2026-12-29): the drive spun on, nothing attached, and the kernel log stopped at 4.8 s** (it is saved
+  only when VICE makes a system call, and VICE sat in one, reading `/real`). Three faults found by reading, not
+  measured:
+  - **After `M-R` the drive sends a RETURN with EOI** (`geterc`, tst4.s: at the end of the error buffer it sends
+    CR and sets the message back to 00, OK; `memrd` leaves the pointer there, `ge15`). Our `read_memory` read
+    only the bytes, so the next status was a lone RETURN: `Protocol`, as on line 105 of the second log (the
+    write-protect check). *ROM source*; OpenCBM's `cbm_download` says "skip the trailing CR" too.
+  - **A LISTEN can't find a drive**: every drive that is on acknowledges every ATN byte, whatever the number
+    (see "Is a drive there?" above), so `/real` listed `drive9.d64` to `drive11.d64` too; and **a TALK to a
+    drive that isn't there hangs an XU1541 for good**: `cbm_raw_write` waits for CLK with no time limit and
+    never polls USB meanwhile. Only data shows a drive: `blocks::present` sends `M-R` and talks only to a drive
+    that took it (OpenCBM's `cbm_identify`).
+  - **usbtiny's interrupt runs for every USB packet, and an xHCI controller repeats a NAKed request at once**,
+    so a question for the result that waits while the XU1541 works the bus keeps it in its interrupt routine.
+    Only its bit reads are under `cli`; sending a byte and the turnaround (which the firmware's own comment
+    calls timing-critical: "must be reached in less than ~150us") are not, and the drive then sees a false
+    EOI. Now: wait as long as the work takes, then short questions (8 ms) with pauses (15 ms).
+  - Not the cause, checked: the XU1541's watchdog. Its delay routines reset it (`delay_wait`), and the
+    firmware's own `wdt_enable` is in a `main` that is compiled out (`#if 0`).
+- **Fourth try (2026-12-29): not one block, and the third try's cure was the disease.** The log: `GET_RESULT`
+  failed with completion code 4 after 0 ms, timed out after 8 ms, then failed with code 4 again and again; no
+  `real:` line at all. Read once more, this time the boot loader too, where the firmware's main loop and its USB
+  code live (`xu1541/bootloader/main.c`: `usbPoll(); if (use_firmware && usb_idle()) firmware_handle_idle();`):
+  - **Wrong above: the USB code is AVR-USB (V-USB), not usbtiny.** Odd major versions of firmware and boot loader
+    mean AVR-USB, even ones USBtiny (`bootloader/readme.txt`); the owner's firmware is 1.18. `INFO` answers 6
+    bytes, the last two are the boot loader's version; the kernel logs it now (`iec: XU1541, firmware 1.18, boot
+    loader ...`).
+  - **V-USB keeps one received packet until the main loop takes it** (`usbRxLen`), and the main loop is away while
+    the adapter works the bus. Until then it answers every further data packet with NAK, the eight bytes of a new
+    request included. A host may not get NAK there, so xHCI reports a transaction error (code 4) at once. So: a
+    question the adapter took and the host then gave up on (our 8 ms window) stays in that buffer, and **every
+    later request fails with code 4 until the bus work is over. Code 4 "after 0 ms" means "still at work"**, not
+    "deaf" as the second try's note says.
+  - **Every USB packet costs the adapter an interrupt**, and only the eight bits of a byte are protected (`cli`).
+    A question while bytes move can stretch a pause between bytes into an EOI or lose the place in a byte. Our
+    waiting time before the first question was 1.2 ms a byte; the second try had the real number in its log (one
+    block in 621 ms: 2 ms a byte and more). So every read was asked about in the middle.
+  - **The rule now: leave it alone while it works.** After a request the driver is silent for the time the bytes
+    need (2 ms a byte sent, 3 ms a byte received, 5 ms for an address), asks once (6 ms), and after "not yet", a
+    timeout or code 4 pauses 25 ms (OpenCBM's `TIMEOUT_DELAY`) before it asks again. A read cut short without EOI
+    is an error (`Protocol`), and the driver gives the bytes more time from then on (up to 6 ms each).
+  - **A failed transfer leaves the drive in the middle of something**: `Blocks::recover` sends UNTALK and
+    UNLISTEN, closes every channel (CLOSE of channel 15 does that on a 1541) and opens `#` again; `/real` then
+    tries the block again, three times. Two blocks in a row that fail every try: the disk is given up, so the C64
+    doesn't stand still for half a minute per block.
+  - *All of this is read from the firmware's source and from two logs, none of it measured on hardware.* The
+    simulated XU1541 (`iecbridge::sim::XuDevice`) now has a clock and behaves as read: it counts requests that
+    reach it while bytes move (`disturbed`) and spoils that transfer. On a failure the kernel log gets the last 48
+    calls to the adapter with their times (`iec.trace:`) and the driver's counts (`iec.stats:`).
+  - **The mistake worth not repeating:** the third try's numbers were an estimate, and the log of the second try
+    already held the measurement that contradicted it. Look for a number in the logs before choosing one.
+- **Fifth try (2026-12-29): it works, slowly, and then the adapter hangs for good.** A game loaded from the real
+  floppy. *Measured* (the owner's log, 143 blocks): **1045 ms a block**, slowest 1597 ms; VICE's log says "Sync is
+  20310 ... 22138 ms behind" for each track. One block, from the trace of the last calls:
+
+  | step | time |
+  |---|---|
+  | the `U1` command, 11 bytes | 51 ms |
+  | TALK for the drive's message (the adapter waits for the drive's job) | 291 to 301 ms; 725 ms when the motor starts |
+  | the message, 13 bytes | 53 ms |
+  | the block, 256 bytes | 788 ms |
+  | an address with the drive idle | 5 ms |
+
+  - **The fourth try's model was half wrong.** "Any question while bytes move spoils them": the log has 143
+    commands written that were each asked about once too early, and none failed. *Receiving* is the fragile
+    direction (and was never asked about early, so the 3 ms of silence a byte are longer than needed; how much is
+    not measured).
+  - **The hang, read from `xu1541/firmware/xu1541.c`, `cbm_raw_write`:** when a byte under ATN fails, the function
+    still runs a TALK's turnaround (`iec_set(DATA); iec_release(CLK | ATN); while(!iec_get(CLK));`) and waits for a
+    drive that will never take the bus, with no time limit and without looking at USB again. A byte fails when the
+    drive is kept waiting more than 255 µs for it at the moment it becomes ready (`acptr` in
+    `1541-rom-src/ser.listn.s` takes that for an EOI); the firmware's own comment: "This delay is the most likely to
+    be hit by an USB irq". We sent the TALK while the drive was still reading the block, the adapter waited in
+    `wait_for_listener`, and we asked for the result every 25 ms. A question that is refused costs the adapter's
+    processor three packets in a row. **1 hang in 146 such waits.** After it: `talk 8/15 Timeout! 25516ms`, then
+    every request fails with code 4 at once, the reset too. *Not tried:* what frees it (pulling CLK low should, so
+    switching the drive off and on may; pulling the adapter's plug does).
+  - **The rule: a TALK never waits for the drive.** The wait is done with an empty LISTEN (LISTEN 8/15, UNLISTEN),
+    which the DOS ignores (`cmdwat` is only set by a byte with EOI, `1541-rom-src/tst2.s`). A LISTEN whose byte
+    fails is only an error, and is sent again. The simulated adapter has the hang now
+    (`XuDevice::disturbed_atn`, `wedged`): with jobs of 150 to 250 ms, 9 of 101 hang the old way and none the new,
+    while 48 LISTENs had to be sent again.
+- **The XU1541's `s2` transfer needs no timing, and that is why it is fast here** (ADR 0085). Read from
+  `xu1541/firmware/s2.c`, `main.c` and OpenCBM's `libd64copy/s2.a65`:
+  - A byte moves in four steps of two bits, low bit first. The sender puts a bit on DATA; the PC changes ATN, the
+    drive changes CLK, each waiting for the other. No step has a time limit on either side.
+  - USB: request 33, class, value 2 to write and 1 to read, **index = number of bytes** (at most 128); the bytes
+    move inside the data stage. Single lines: request 16 reads them (a bit is set when the line is low: DATA 1,
+    CLK 2, ATN 4), request 18 sets (low byte of the value) and lets go (high byte).
+  - **The firmware's `s2` routines wait for the drive without a time limit.** Call them only when the drive is
+    known to be ready. The drive's program shows it on the bus: between bytes it holds CLK low
+    (`lda #$08 : sta $1800`), and when it has a byte to send it lets go of CLK with the first bit on DATA
+    (`sbyte`). So: look at CLK over single lines before a block is asked for and before the loop is ended (low:
+    the loop runs), and wait for CLK high with a time limit of our own before the status byte is read. After a
+    failure, reset the bus; do not send the loop its end (track 0) with `s2`.
+  - The drive side is OpenCBM's, unchanged (`shared/iecbridge/drivecode/`, 3-clause BSD): 142 bytes at `$0700`,
+    196 at `$0500`, sent with `M-W` (32 bytes a command) and read back with `M-R` before `U4:` starts them.
+    `$0700` is the DOS's BAM buffer: after any standard disk command the programs must be sent again.
+  - **ATN is the clock, and every drive on the cable answers ATN** (its hardware pulls DATA when ATN changes): one
+    drive only. And nothing else may be said on the bus while the loop runs.
+  - **Which block next matters.** The drive reads a block in one pass of the head; sending it takes longer than
+    half a turn, so the next block in order has just passed. Ask for the first wanted block the head has not
+    reached, reckoned from the moment the last status byte came (`turbo::next_sector`); when a block still takes
+    most of a turn, aim one further (`Turbo::lead`). *Simulated, with 450 µs assumed for a byte:* 166 ms a block
+    against 209 ms in order.
+  - *None of the fast way is measured on hardware yet.* The kernel log has the figures after a run (`real: drive 8:
+    the whole disk is in memory ...`).
+- **Sixth try (2026-12-29): no hang, and a quarter of an hour of reading.** *Measured* (the owner's log): 679
+  blocks with `U1` at **1216 ms** each, the whole floppy after 835 s; VICE waited 125 s for 105 blocks. Per step:
+  `listen 8/15` 5 ms, a command of 11 bytes 51 to 102 ms, the wait for the drive (empty LISTEN) 139 to 444 ms,
+  `talk 8/15` 12 ms, the message 53 ms, the 256 bytes 788 ms (our 3 ms of silence a byte, not the drive's pace:
+  that is still unknown). Five LISTENs failed after a wait and went through when sent again; one block write
+  failed once. What it taught:
+  - **The fast way was refused, by our own list.** `$FF40` of the drive's ROM was compared with `AA AA` only.
+    OpenCBM (`lib/detect.c`) runs its 1541 programs on eight signatures (low byte first): `AA AA` 1540/1541,
+    `0F F0` 1541-II, `18 CD` 1541C, `CA 10` DolphinDOS, `10 6F` SpeedDOS, `10 27` Professional DOS, `85 80`
+    JiffyDOS, `EA AE` 64'er DOS. (`D7 FE` is a 1570, `AC 02` a 1571: not for these programs.) A refusal must
+    say which condition failed and with which bytes: `Turbo::unfit`, in the kernel log.
+  - **Where a 1541 stops while it talks** (read in `1541-rom-src/`, *not measured*). A byte goes out under `sei`;
+    between two bytes come `cli`, `jsr get`, `sei` (`ser.talk.s`). The disk jobs run in the timer interrupt, so
+    they only get their turn there. At a buffer switch `dblbuf` (`tst2.s`) starts reading the next block
+    (`rdab`) and waits for the *active* buffer's job (`watjob`): within the first bytes of every block of a
+    file the drive stops for as long as the next block needs to come under the head, 20 to 220 ms. Not after
+    the last block (link track 0). A directory is built entry by entry, a stop every 32 bytes. While it waits
+    for the listener the drive is under `sei`. For whoever fetches bytes with a time limit per byte (an
+    XU1541's host): end a request at the block's end, and give the first request of a block the stop on top.
+  - **The XU1541 puts EOI on the last byte of every write request** (`if((len == 1) && !atn)` in
+    `xu1541/firmware/xu1541.c`). One request is one "record": VICE's one `cbm_raw_write` per byte would end the
+    file at every byte. Collect until UNLISTEN (128 bytes at most, the firmware's buffer). What stays wrong: a
+    record of a relative file longer than 128 bytes gets an EOI in its middle.
+  - **A listener shows itself on DATA; a 1541 that refuses lets go without a word.** After LISTEN + secondary
+    address the addressed drive holds DATA low (see "Is a drive there?"); the XU1541 can read the line
+    (`IEC_POLL`: a set bit is a **low** line). But a 1541 addressed for a channel that is not open for writing
+    jumps to `ilerr` (`ser.listn.s`): it releases every line and sets no error. So a free DATA line means
+    "nobody" only on a channel that always listens (15), or after the line showed a listener there before.
+  - **Zero bytes and no EOI is not "the talker is late".** After bytes were lost, the adapter's read ended with
+    `io_buffer_fill = 0` and no EOI; our driver asked again and got the *following* bytes: a loaded program
+    with bytes missing from its byte 2032 on and nothing to show it. *Found in the simulation* (test
+    `lost_bytes_cost_time_not_the_load`), not on hardware. A talker that holds CLK is late (the line shows it);
+    a talker that was ready and sent nothing has lost its place: an error, and the file is read again.
+  - **Formatting holds the bus for a minute and a half; the firmware waits 20 s for a listener**
+    (`XU1541_W4L_TIMEOUT`) and then fails the LISTEN with nothing sent. Sending it again is harmless and is
+    what a C64 does by waiting. Resetting the bus instead ends the format. `Bridge::patience`.
+  - **A cache read on demand needs the look at the floppy before every read after a pause**, not only before
+    a write (the next note): blocks of two floppies in one picture of a disk are garbage that looks right.
+    `realfs` reads 18/0 before a block after 2 s of rest. Test `only_the_tracks_asked_for_are_read`.
+  - **VICE's log has every line twice** when it writes to a file and to stdout: count with that in tests.
+- **Seventh try (2026-12-29): the real drive as the C64's drive 8 works.** *Measured* (the owner's log, XU1541
+  firmware 1.18, a 1541): a program of 22,105 bytes (87 blocks) in 95,876 ms: **1.10 s a block, 230 bytes a
+  second**; directories of 160 bytes in 1499 and 1199 ms, of 64 bytes in 815 and 738 ms; 9 bytes to channel 15 in
+  121 ms. No file opened again, no read lost, no write refused. The simulation (a drive of 2 ms a byte that
+  stops 150 ms a block) had said 1088 ms: **a simulation built from the ROM's and the firmware's source was
+  right to 2 %**; worth the work before the next hardware try. Not in that log: SAVE, format, the fast way.
+  - **`VSync: Sync reset` once for every byte.** VICE's `realdevice.c` calls `vsync_suspend_speed_eval()` after
+    every OpenCBM call (the call took real time; VICE must not try to catch it up), and `vsync.c` logs each
+    reset: 22,612 lines, 400 KB, for a LOAD of 22 KB, onto the boot stick. Patch `0010-quiet-sync-reset.patch`
+    makes the line `log_verbose`. A log line in a path that runs per byte is a flood: look at the size of the
+    logs a hardware try brings back, not only at their content.
+- **A drive at rest invites changing the floppy** (found by thinking a session through, 2026-12-29, before any
+  hardware saw it). Once `/real` has a whole disk in memory, the real drive's motor stops and its light goes
+  out: exactly when one changes the floppy at a C64. The emulated drive still holds the old blocks, and its
+  next SAVE writes the old directory and BAM, track 18, onto the new floppy. A cache of a removable medium
+  needs a look at the medium before it writes: `/real` reads block 18/0 and compares it after 2 s without a
+  block from or to the disk (`SAME_DISK_NS`), and writes nothing if it differs. Test
+  `a_changed_floppy_is_not_written_to`. The 1541 itself knows a change by its write-protect light barrier (the
+  disk's edge passes it; flag at `$1C`), which is the way to notice it without being asked.
+- **A second CPU for a slow device.** `/real` reads the disk ahead on another CPU as a chain of short jobs
+  (`smp::requeue`), one block each, so `run_on` from elsewhere still gets its turn within its 5 s. The xHCI
+  driver was made for this (`process_events` gives way if another CPU is at it; the completion table is under an
+  `IrqMutex`), and `ktest-usb` now does control transfers from two CPUs at once. Two things had to move: the log
+  is saved only by CPU 0 (`Xhci::sleep_ms`), and the menu's question "is there an adapter?" no longer takes the
+  adapter's lock, which the worker holds for a whole block.
+- **picolibc's stdio refills 1 KB behind each block VICE reads**: an `fread` of 256 bytes after `fseek` became a read
+  of 255 bytes and one of 1024. `setvbuf(fd, NULL, _IOFBF, 256)` changed nothing. The kernel answers such a read
+  with only the blocks it has (a short read) instead of fetching four more. *Measured*: 68 blocks became 60.
 
 ## Testing on the C64
 

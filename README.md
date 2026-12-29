@@ -18,7 +18,7 @@ from a USB stick: no Windows, no Linux, no installation. About two seconds after
 
 ## Status
 
-This is an early release (`v0.2.0`). It works on the PCs it was tested on, but many PCs have not
+This is an early release (`v0.3.0`). It works on the PCs it was tested on, but many PCs have not
 been tried yet.
 
 Works today:
@@ -29,6 +29,8 @@ Works today:
 - the settings menu on **F12**, in C64 style: drives, cartridges, joysticks, video, sound,
   machine model, network, snapshots, a file browser that starts programs and disk images;
 - settings, snapshots, saved disks, printer output and logs are stored on the stick;
+- a real Commodore floppy drive on a USB adapter (XU1541, ZoomFloppy) as the C64's drive 8: load,
+  save and format real floppies;
 - network over Ethernet (Intel, Realtek, virtio, USB adapters with CDC ECM): WiC64, RS232 over TCP,
   VICE's remote monitor.
   The binary monitor is **on** from the start, so that `cargo c64 run --target` reaches the machine.
@@ -39,7 +41,10 @@ Works today:
 
 *The settings menu on F12.*
 
-Not yet: real C64 hardware on USB (floppy drives, cartridges), Wi-Fi, USB sound cards.
+New in v0.3.0: **your own 1541 floppy drive and its floppies** on a USB adapter, as the C64's
+drive 8 or under VICE's emulated 1541 for fast loaders ([below](#a-real-floppy-drive)). It works with
+a real XU1541 and a 1541; a ZoomFloppy has not been tried yet. Not yet: other C64 hardware on USB (cartridges), Wi-Fi, USB sound
+cards.
 Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## What you need
@@ -51,8 +56,8 @@ Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## Quick start
 
-1. Download `viceboot-v0.2.0.zip` from the release page and unpack it.
-2. Write `viceboot-v0.2.0.img` to the USB stick with [Rufus](https://rufus.ie).
+1. Download `viceboot-v0.3.0.zip` from the release page and unpack it.
+2. Write `viceboot-v0.3.0.img` to the USB stick with [Rufus](https://rufus.ie).
 3. Download VICE for Windows and copy its folders `C64` and `DRIVES` into the folder `roms` on
    the stick.
 4. Boot the PC from the stick.
@@ -61,17 +66,17 @@ The steps in detail:
 
 ## Step 1: Write the image to the USB stick
 
-1. Download `viceboot-v0.2.0.zip` from the release page (*Assets*) and unpack it
-   (right-click → *Extract All*). It contains `viceboot-v0.2.0.img`.
+1. Download `viceboot-v0.3.0.zip` from the release page (*Assets*) and unpack it
+   (right-click → *Extract All*). It contains `viceboot-v0.3.0.img`.
 2. Download Rufus from <https://rufus.ie> (the portable version is fine) and start it.
 3. *Device*: select your USB stick. Check the drive letter and size carefully: this drive will
    be erased.
-4. *Boot selection*: **SELECT** → `viceboot-v0.2.0.img`. If Rufus asks how to write the image,
+4. *Boot selection*: **SELECT** → `viceboot-v0.3.0.img`. If Rufus asks how to write the image,
    choose **"Write in DD Image mode"**.
 5. **START**, confirm the warning, wait until Rufus says *READY*.
 
 Instead of Rufus you can use [balenaEtcher](https://etcher.balena.io) ("Flash from file" → the
-`.img` → the stick → "Flash!"). On Linux: `sudo dd if=viceboot-v0.2.0.img of=/dev/sdX bs=4M
+`.img` → the stick → "Flash!"). On Linux: `sudo dd if=viceboot-v0.3.0.img of=/dev/sdX bs=4M
 conv=fsync status=progress` (`/dev/sdX` is the whole stick, not a partition).
 
 Afterwards Windows shows the stick as a drive named **VICEBOOT**. Open it: you see the folders
@@ -177,6 +182,121 @@ and German keyboards. The full table: [docs/keymap.md](docs/keymap.md).
 - **Network:** with an Ethernet cable VICEBOOT gets an address from your router (DHCP). A fixed
   address can be set in F12 → *Network*.
 
+### A real floppy drive
+
+Your own 1541 and its floppies work in VICEBOOT. You need a USB adapter for Commodore drives: a
+**ZoomFloppy**, or a self-built xum1541 or XU1541. Connect the drive to the adapter with its serial
+cable, switch the drive on, and plug the adapter into the PC **before** you start the PC from the
+stick: VICEBOOT looks for it once, while it starts.
+
+There are two ways to use it. The first is the usual one: the drive simply is the C64's drive.
+
+**The real drive as drive 8.** The C64 talks to your drive itself, as if its cable were plugged
+into the C64. Nothing is copied, nothing is read ahead: the drive works when the C64 asks it to.
+
+1. F12 → *Real floppy drive (USB)* → *Use the real drive as drive 8*. A message says that drive 8
+   is your real drive now, or what is missing (no adapter, the drive doesn't answer).
+2. Close the menu. `LOAD"$",8` and `LIST` show the directory of the floppy in the drive,
+   `LOAD"NAME",8` and `RUN` start a program, `SAVE"NAME",8` saves one.
+
+What you type, for those new to a C64 (BASIC has no word for "delete" or "format": such commands
+are sent to the drive as text on its channel 15):
+
+| You want to | Type |
+|---|---|
+| see what is on the floppy | `LOAD"$",8` then `LIST` |
+| load and start a BASIC program | `LOAD"NAME",8` then `RUN` |
+| load the first program of a floppy, as most games want it | `LOAD"*",8,1` then `RUN` |
+| save your program | `SAVE"NAME",8` |
+| delete a file | `OPEN15,8,15,"S0:NAME":CLOSE15` |
+| rename a file | `OPEN15,8,15,"R0:NEWNAME=OLDNAME":CLOSE15` |
+| format a new floppy (**everything on it is lost**; a minute and a half) | `OPEN15,8,15,"N0:DISKNAME,01":CLOSE15` |
+| empty a floppy that was formatted before (seconds) | `OPEN15,8,15,"N0:DISKNAME":CLOSE15` |
+| tidy up a floppy after an error ("validate") | `OPEN15,8,15,"V0":CLOSE15` |
+| know why the drive's light blinks | `10 OPEN15,8,15:INPUT#15,A,B$,C,D:PRINT A;B$;C;D:CLOSE15` then `RUN` |
+
+`01` in the format command is the floppy's ID: any two characters, best different for each floppy.
+The last line is a small program because `INPUT#` only works inside one; `0 OK 0 0` means all is
+well. A name may have 16 characters.
+
+Good to know:
+
+- **Everything the drive can do, it does**, because its own DOS does the work: formatting
+  (`OPEN15,8,15,"N0:NAME,ID":CLOSE15`), deleting, renaming, validating, sequential and relative
+  files, the block and memory commands, the error channel. That holds for every drive that speaks
+  the serial bus, a 1571 or 1581 included.
+- **Change floppies whenever you like**, as at a C64. Nothing needs to be told to VICEBOOT (the
+  key for a new floppy, F11, is for the second way).
+- **The choice is saved with the settings**: after the next start drive 8 is the real drive again.
+  *Back to VICE's own drive 8* in the same menu is for disk images. A program started from the
+  file browser puts its own disk into drive 8 for the moment; F12 → *Disk drives* → *Detach disk
+  image from drive 8* brings the real drive back.
+- **Speed:** 1.1 seconds for a block of 254 bytes with an XU1541 and a 1541, measured: a program
+  of 87 blocks loads in 96 seconds, a short directory comes in a second and a half. A C64 takes
+  0.6 seconds a block. **The C64's picture and sound stand still while the drive works**: while a
+  piece of a file comes, and for the minute and a half a format takes. That is the emulator
+  waiting for the drive, not a crash.
+- **What can't work this way: fast loaders.** A speeder cartridge, JiffyDOS in the C64, or a game
+  that brings its own loader talks to the drive's processor in its own timing, a few millionths of
+  a second per bit. No USB adapter can pass that on; USB itself answers a thousand times slower.
+  Such programs stop or fall back to the normal speed. For them there is the second way.
+
+**VICE's emulated 1541 on the real floppy.** For programs with their own fast loader: VICE's
+emulated 1541 does all the work, and only the blocks of the disk come from your floppy.
+
+1. Put the floppy into the drive and close its door.
+2. F12 → *Real floppy drive (USB)* → *Emulated 1541 on the floppy*. A message says that VICE's
+   1541 now works on your floppy, or what is missing.
+3. Close the menu and load as on a C64: `LOAD"*",8,1` and `RUN`.
+
+Good to know:
+
+- **Only what the C64 asks for is read**: the directory's track when you choose the entry, then
+  each track when VICE's drive first comes to it. The C64 stands still while a track is fetched
+  and runs on from memory afterwards. ***How far is it?*** tells how many of the floppy's 683
+  blocks are in memory and whether everything the C64 wrote is on the floppy.
+- **How long a track takes.** With the drive's own commands a block takes 1.2 seconds, measured
+  with an XU1541 and a 1541: about 25 seconds for a track. An XU1541 with one 1541 (1540, 1541,
+  1541C, 1541-II, also with JiffyDOS, SpeedDOS, DolphinDOS or Professional DOS inside) as the
+  **only drive on the cable** uses a fast transfer instead: about four seconds for a track, worked
+  out, not yet measured on a real drive.
+- What the C64 saves, renames or deletes is in memory at once and on the real floppy a moment
+  later. **Choose *Let go of the floppy* before you take it out or switch the PC off:** it waits
+  until everything is on the floppy.
+- **Another floppy: change it and press F11**, also in the middle of a game that asks for its
+  second disk. VICE's 1541 lets go of the old floppy and takes the one that is in the drive now,
+  and a message says so (RETURN closes it). The same is in the menu: *New floppy is in (F11)*.
+  If F11 is your key for the menu, the key is F12. If you forget it, VICEBOOT notices at the next
+  block it fetches: nothing of the new floppy is mixed into the old one and nothing is written
+  onto it; the C64 gets read errors until you press F11. A SAVE onto the wrong floppy ends
+  **without an error on the C64**; the message after F11, *How far is it?* and *Let go of the
+  floppy* tell you that something did not reach a floppy.
+- A write-protected floppy stays untouched: the C64 gets `WRITE PROTECT ON`.
+- Blocks the drive can't read count as empty. Copy protections that work with such blocks fail.
+- If loading ends with an error or with garbage: VICEBOOT tries each block three times and gives a
+  disk up after two blocks that failed every time. *Let go of the floppy*, check the cable and the
+  floppy, and use it again. If the menu then says that the drive doesn't answer, pull the
+  adapter's plug out of the PC and put it back in, switch the drive off and on, and start the PC
+  from the stick again.
+- Would you rather have the whole floppy read into memory ahead, as earlier versions did? Add the
+  word `real.ahead` to the line `cmdline:` in `limine.conf` on the stick.
+- Don't switch the drive off while its light is on.
+
+For both:
+
+- If the menu says that no adapter was found: check F12 → *System info* → *Hardware and drivers*
+  for a line starting with `iec:`.
+- The file `logs/kernel.log` on the stick says what happened with the drive (lines starting with
+  `real:` and `iec`). Please send it along when something goes wrong.
+- **How far this is tested:** with simulated adapters and drives, in every test run: loading,
+  saving, formatting, a full directory, a changed floppy, a drive that is slow or switched off.
+  **With a real XU1541 and a 1541:** the real drive as drive 8 showed directories, loaded a
+  program of 87 blocks without a lost byte and took a command; the emulated 1541 loaded a game
+  from the real floppy, at 1.2 seconds a block. **Not yet run on a real adapter:** the fast
+  transfer for the emulated 1541, formatting and saving through the real drive as drive 8 (both
+  pass with the simulated one), and the key F11 with the emulated 1541. A real ZoomFloppy has not
+  been tried at all. All details: [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
+
 ### The folders on the stick
 
 | Folder | What's in it |
@@ -195,7 +315,7 @@ and German keyboards. The full table: [docs/keymap.md](docs/keymap.md).
 - **The PC doesn't start from the stick:** Secure Boot must be off; pick the stick in the boot
   menu; try the other entry (UEFI / non-UEFI) of the same stick.
 - **Black screen:** after 8 seconds VICEBOOT shows a blue screen "boot stalled" with details; take a
-  photo. The release also contains `viceboot-v0.2.0-debug.zip`: the same system, but it shows its
+  photo. The release also contains `viceboot-v0.3.0-debug.zip`: the same system, but it shows its
   log on screen while starting. Write that image the same way (and copy the ROMs again).
 
   ![The debug image's start log](docs/images/debug-log.png)
@@ -238,7 +358,7 @@ folder; the documentation, in English and German, is `doc/index.html` there.
 
 VICEBOOT is built on Windows 11 with WSL2 (Ubuntu 24.04): [SETUP.md](SETUP.md). Put the ROM
 files into `roms/` (see [roms/README.md](roms/README.md)) for development images, then
-`cargo xtask build`. `cargo xtask release v0.2.0` makes the release images **without** ROMs, and
+`cargo xtask build`. `cargo xtask release v0.3.0` makes the release images **without** ROMs, and
 `cargo xtask test qemu` runs the test suite. Design decisions are in [docs/adr/](docs/adr/),
 progress in [PROGRESS.md](PROGRESS.md).
 

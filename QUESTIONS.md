@@ -70,3 +70,48 @@ is public and goes out under your account or a new one.
 
 - **Report it** with a small program that shows it (if I can make one; so far it appeared in one of 1,883 programs).
 - **Don't** (as now): the check stays.
+
+## Q8 (ANSWERED 2026-12-28: option B, continue on the PC that has the toolchain): the build tools are not installed in this PC's WSL
+
+On the PC where Phase 11.1 was started (`C:\src\VICEBOOT`, WSL user `hack`), Ubuntu-24.04 has
+no `cargo`, no `clang`, no QEMU and no `~/.cache/viceboot`; `sudo` asks for a password, so I
+cannot install them. Without them `cargo xtask` does not run at all: no kernel build, no
+`test quick`, no `test qemu`. What I can run here is the host test of one crate with Windows'
+cargo (`cargo test -p iecbridge`), and that is all that has been run for Phase 11.1 so far.
+
+Either:
+- **A** run SETUP.md §3 and §4 in this WSL (the `sudo apt install` block needs your password),
+  then tell me; or
+- **B** continue this phase on the PC that has the toolchain (SETUP.md names `F:\src\c64power`).
+
+Until then every kernel, VICE and xtask change of this phase is written but **not built**, and
+PROGRESS says so line by line.
+
+## Q9 (for the hardware test of Phase 11.1, not blocking the code): your adapters and drives
+
+- Which drives can you connect (1541, 1541-II, 1571, 1581)?
+- The ZoomFloppy's firmware version (`cbmctrl detect` prints it, or the label). The driver
+  takes version 7 and newer.
+- May the hardware runs write to a disk (a scratch disk)?
+- Do you have an XU1541? The SPEC says ZoomFloppy/xum1541 only. Without one, its driver is
+  tested against a simulated adapter and nothing else (ADR 0031 addendum 1).
+  **Answered by the hardware tries (2026-12-28/29): the owner has an XU1541 (firmware 1.18) and a
+  1541, and it works (ADR 0086 addendum 1).** Still open: a ZoomFloppy, other drives.
+
+## Q10 (ANSWERED 2026-12-28: neither as written; a middle layer, the real disk behind VICE's emulated drive, sector by sector: Phase 11.1f, ADR 0084): fast loaders from real disks, which way? (docs/protocols/iec-bridge-advanced.md)
+
+The bridge works at KERNAL level, so games and demos with their own fast loader don't load from a
+real drive. The design document compares two ways:
+
+- **A (recommended): read the disk, then emulate it.** The ZoomFloppy's stock firmware already has
+  fast transfers for disk copying; VICEBOOT reads the disk into a D64 (or G64) and VICE's emulated
+  1541 runs every fast loader. Costs a wait per disk; saves go into the image (writing back only on
+  request). About as much work as Phase 11.1.
+- **B (the SPEC's idea): the adapter speaks each loader's protocol.** Needs our own firmware on the
+  adapter and four pieces per loader; covers only the loaders done. Not recommended, except later for
+  our own SDK loader on our own adapter.
+
+Questions:
+- Build A next, later, or not at all?
+- Does your drive have a parallel cable (XP1541/XP1571)? It is needed for G64 copies of protected
+  disks; D64 copies work with the normal cable.

@@ -412,7 +412,334 @@ Audit and work list: `docs/vice-features.md` (order agreed with the owner).
 - [ ] Owner checks pending: MBR stick on LAPTOP-VEGA with a new build (files in `disks` visible, settings saved).
 - [x] Owner check, real WiC64 programs on LAPTOP-VEGA: done 2026-12-06. The owner reports that WiC64 programs ran in all three start modes tested (`linux`, `link`, `twice`), cable in (W1/W2 owner test above).
 
-Phases 11–12: not started.
+## Phase 11: Hardware bridges for real C64 peripherals over USB
+
+### 11.1 Real drives through a ZoomFloppy / xum1541 or an XU1541 (ADR 0031, accepted 2026-12-28)
+
+Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC that has it (owner,
+2026-12-28). Everything below now runs in the pipeline, except where it says otherwise.
+
+- [x] **Built and run on the PC with the toolchain** (2026-12-28). Two fixes were needed:
+  - the kernel didn't link: its build script's cached output still named a deleted worktree
+    (`/home/hack/wt187`, from 2026-12-18), not a mistake of this phase; `kernel/build.rs` now watches
+    its linker script by absolute path (docs/c64-notes.md);
+  - VICE didn't build: `opencbm_vb.h` was not in the overlay (`xtask/src/vice.rs`), as `viceboot.h` is.
+
+  Then `test quick --area usb` 29 of 29: `host-iecbridge` 31 tests, `ktest-iec-bios`/`-uefi` 4 of 4
+  (no adapter; simulated xum1541 and XU1541 through the OpenCBM functions, output compared line by
+  line with the transcript; a stuck drive). Negative control: one word of the program's output
+  changed (`bytez`), `ktest-iec-bios` failed on exactly that line; restored. `test quick` 85 of 85.
+  Full suite (`test qemu`): 578 of 579. The one failure is the known demo hang of `c64rs-acceptance-*`
+  under load (below; the fifth time, again `-viceboot-bios`; C64 in TKSA $EDD6/$EDD9, drive idle,
+  `$90` = $80); passed alone. No case of the USB start-up or the image changed its result.
+
+- [x] Protocol facts checked against OpenCBM's sources (ADR 0031 addendum 1, `docs/resources.md`).
+  ZoomFloppy = a board with the xum1541 firmware: one driver for both. The XU1541 is a second
+  protocol (low speed, control transfers only).
+- [x] **11.1a `shared/iecbridge`** (2026-12-28; host tests only, see above): trait `Usb` (what the kernel must give), trait
+  `Bridge` (listen, talk, open, close, unlisten, untalk, write, read, eoi, reset), host side
+  `Xum1541` and `Xu1541`, simulated `XumDevice`, `XuDevice`, `Bus`, `Drive`.
+  - Tested: 30 host tests pass with Windows' cargo. The bytes on the wire against lists taken
+    from OpenCBM's host code; LOAD (byte by byte and in blocks), directory, SAVE, commands,
+    `M-R`/`M-W`, a missing file, a number without a drive, two drives, reset, a drive that
+    never answers (timeout, bus reset, next command works), an adapter pulled out, firmware
+    too old, tape mode, boot loader. Two mistakes put in on purpose made 2 and 7 tests fail.
+  - Not tested: the case `host-iecbridge` itself (registered in `xtask/src/main.rs`, which does
+    not compile on Windows), any real adapter, any real drive.
+  - The simulated adapters were written by me from the firmware sources. They can share a
+    misreading with the host code that the wire lists do not catch; only hardware settles that.
+- [x] **11.1b kernel and C side** (2026-12-28). Written without the toolchain, run since on the PC
+  with it (`ktest-iec-bios`/`-uefi` 4 of 4, "Built and run" above).
+  - `xhci::control_timed`: its own time limit, the real length of a short answer (Interrupt on
+    Short Packet on the data stage), an error in any stage ends the wait and EP0 is reset
+    (`recover_ep0`). The old `control`, which enumeration uses, is unchanged on purpose: its
+    errors still cost 1 s and leave EP0 halted; worth moving over once this one has run.
+  - `usb/iec.rs`: `iecbridge::Usb` on xHCI, attach by `iecbridge::identify`, one adapter behind
+    `/dev/iec0`, `iec:` lines in the log and in Hardware and drivers. A pulled adapter is told by
+    the root port's connect bit (the kernel has no unplug events).
+  - `/dev/iec0` (`user/dev.rs`): ioctls `0x5642_0040`..`4A`; `ENXIO` no drive answered, `ENODEV`
+    adapter gone, `ETIMEDOUT`. Not one opener at a time as ADR 0031 planned: `open` cannot answer
+    `EBUSY` today and only VICE opens it; every call holds the adapter's lock.
+  - `vice-port/vbui/opencbm_vb.c` + `include/opencbm_vb.h`: the 13 OpenCBM functions. Not yet
+    linked into VICE's real-device code (11.1c).
+  - `userland/iectests/iec.c` → `/bin/iectests/iec`, and `kernel/tests/iec.rs` (4 tests: no
+    adapter, simulated xum1541, simulated XU1541, a stuck drive). What the program must print
+    is `iecbridge::sim::testdisk::transcript`; a host test does the program's calls in Rust
+    against both simulated adapters and gets exactly that text (31 host tests pass).
+  - Not covered by any test, even once the pipeline runs: the xHCI side of `usb/iec.rs` and
+    `control_timed` (QEMU has no xum1541 or XU1541). That needs the owner's ZoomFloppy, or
+    QEMU's usb-redir with a simulated device (ADR 0031, "USB path in QEMU").
+- [x] **11.1c VICE** (2026-12-28; ADR 0031 addendum 2, docs/c64-notes.md "VICE's real drive"):
+  `--enable-realdevice`; `vice-port/arch/shared/dynlib.c` gives VICE's `opencbmlib.c` the 13 functions of
+  `opencbm_vb.c` (VICE opens `/dev/iec0` through `cbm_driver_open`, also from the saved settings).
+  - Two VICE bugs found and fixed by patches:
+    - `0007`: autostart's look at a PRG as a disk image left unit 8 a virtual drive, so the real drive
+      was cut off;
+    - `0008`: the menu's "Real drive" left true drive emulation on.
+  - xtask now gives vbui's copies of the SDL menus their patched text.
+  - `ktest-viceiec-bios`/`-uefi`, 7 of 7. A BASIC program (directory 111 bytes, LOAD with checksum, SEQ
+    file written and read back, scratch, error channel; exit code through the debug cartridge) runs:
+    - through a simulated ZoomFloppy and a simulated XU1541;
+    - from the saved settings;
+    - after picking "Real drive" in the menu by key script (TDE then Off, "real drive" shown);
+    - with KERNAL traps on.
+  - Each of those also checks that the adapter was asked (121 TALK, 2 LISTEN, 1,207 reads), because
+    VICE's own drive also answers "73".
+  - Without an adapter (saved settings, command line), VICE falls back to its file-system device and
+    unit 8 answers as a directory. That's not the read timeout planned; it's VICE's design.
+  - Negative controls from the way there:
+    - before patch 0007, exit 11 with two resets as the only calls;
+    - before 0008 reached vbui, TDE "On" and the type "????".
+  - `ktest-iec` still 4 of 4; `test quick` 74 of 74. Full suite (`test qemu`) 583 of 584: the one failure is
+    the known `-sounddev dummy` frame-rate flake of `ktest-vice-bios` (50.376 frames/s, tolerance 0.25; open item
+    below); alone it passed 3 of 3 (50.123 to 50.200).
+  - Not tested:
+    - autostart in VICE's default PRG mode with the real drive (the image stands in front of it until
+      it is detached; for the manual);
+    - `-keybuf` typed nothing on VICEBOOT, not investigated;
+    - real hardware (11.1e).
+- [x] **11.1d documentation** (2026-12-28):
+  - `docs/protocols/iec-bridge.md`, the reference: a glossary for newcomers, the layers from BASIC to
+    the cable, both USB protocols, time limits, `/dev/iec0`, VICE's side, a directory call by call
+    (from the test's real call trace), the compatibility table (what works, what can't, what is
+    tested and how) and the tests.
+  - README.md / README.de.md (and with them the stick's README.txt / LIESMICH.txt): "A real floppy
+    drive" in three steps, with the limits, and the "Not yet" line.
+  - `docs/hardware-compat.md` and `docs/vice-features.md`: the adapters.
+  - Checked against the code before writing: the bytes, the time limits, the log line, the fallback
+    folder (`/output`, VICE's working directory) and System info's `iec:` lines.
+  - Every claim not tested is marked so: speed, 1571/1581, REL, autostart in disk mode, speeders.
+  - `test quick` 49 of 49.
+- [ ] 11.1e hardware: the owner's ZoomFloppy with a real drive (QUESTIONS.md Q9). XU1541: no
+  hardware here.
+- [x] **Design document "advanced IEC bridge"** (2026-12-28, `docs/protocols/iec-bridge-advanced.md`, SPEC §11.1,
+  no implementation): why fast loaders can't pass (13 µs per bit against USB frames of 125 µs to 1 ms), design B
+  (the adapter plays the C64's half of a known loader's wire protocol, VICE plays the drive's half from a block
+  buffer; latency hides between blocks), worked through on our own `c64-loader`; estimate: not worth it for game
+  loaders. Recommended instead: A, read the disk into a D64/G64 with the fast transfers the stock ZoomFloppy firmware
+  already has (OpenCBM `xum1541_types.h`, read 2026-12-28), then let VICE's emulated 1541 run every loader. Owner's
+  choice: QUESTIONS.md Q10.
+- [ ] **11.1f the real disk behind VICE's emulated drive** (owner, 2026-12-28: "a middle layer ... reads the raw
+  data from the connected USB floppy, and sends the right serial commands to the drive ... fast-loaders handled by
+  VICE"; ADR 0084). VICE's own 1541 (true drive emulation) runs everything; only its disk is real: sectors read with
+  `U1`, written with `B-P` + `U2` on a `#` channel (checked in `1541-rom-src/block.s`). Rename, scratch, SAVE are
+  sector writes of the emulated DOS, nothing of their own. Steps:
+  - [x] a (2026-12-28): `iecbridge::blocks`: geometry, the drive's message, blocks read and written, `M-R`, the
+    write-protect sense, a D64 directory reader. The simulated drive got a D64 behind `#`, `U1`, `U2`, `B-P` and
+    `M-R $1C00`, with read errors and write protection. Host tests with both adapters: every block of a disk, a
+    write, an error 23 and the next block, illegal blocks, no disk, no channel, a covered notch (39 tests).
+  - [x] b (2026-12-28): the kernel's `/real` file system (`fs/realfs.rs`): `drive8.d64` ... for each drive that
+    answers; blocks read once per open, only changed blocks written, unreadable blocks never written, a protected
+    disk not opened for writing; `/dev/iec0` says EBUSY for a drive whose disk is open, and for a bus reset.
+    `ktest-vicereal` (bios, uefi): the C64 program `c64media::real_prg` with VICE's true drive emulation on
+    `/real/drive8.d64` of a simulated ZoomFloppy: LOAD, drive code reading 18/0 through the job queue, rename,
+    scratch, a SEQ file; the simulated disk afterwards has `DATA`, `NEW`, `NOTE` with the right bytes, and only
+    18/0, 18/1 and NOTE's block were written. A write-protected disk: the rename gives 26 (exit 53), nothing
+    written. Every block read once per open; one user per drive. VICE read all 683 blocks at attach (+5 for its
+    probe): step c.
+  - [x] c (2026-12-28): `vice-port/patches/0009-lazy-slow-disk-images.patch`: an image the port calls slow
+    (`archdep_file_is_slow`: `/real/`) gets its tracks made but not converted at attach; `drive_set_half_track`
+    converts one when the head first comes to it, a drive snapshot all of them first; the D64 probe no longer reads
+    every byte of it. The kernel answers stdio's 1 KB read-ahead with a short read. `ktest-vicereal`: 60 blocks read
+    (1 for the probe, tracks 18, 19, 17) instead of 688, all steps as before. Other images: the code path unchanged.
+  - [x] d (with b and c): `ktest-vicereal`, 6 cases. Instead of our SDK loader (its build would make every
+    kernel test image depend on rust-mos), drive code written with `M-W` and started with `M-E` reads block 18/0
+    through the job queue, as fast loaders do; what such a loader then sends over the emulated cable is VICE's
+    emulation alone and never touches the real disk. Also: a program autostarted from `/real/drive8.d64` (exit
+    44; VICE attaches twice: 80 blocks).
+  - [x] e docs (2026-12-28): iec-bridge.md "The real floppy in VICE's own drive" (the bytes of a block, what is
+    read and written, safety, limits, tests), README.md / README.de.md "A real floppy drive" with both ways, the
+    design document's decision, vice-features.md, ADR 0084's measured numbers.
+  - Full suite after a to e (2026-12-28): 586 of 586 passed. Pushed.
+  - First hardware try (owner, 2026-12-28, XU1541 firmware 1.18, not a ZoomFloppy): **failed**. The adapter was
+    found; from the first bus job on every control request timed out, the xHCI driver could not take the timed-out
+    transfers off EP0, and opening `drive8.d64` ended in `real: drive 8: Timeout` after 25 s. Changed: the abort
+    resets a halted endpoint first and logs its steps (`usb: slot N endpoint 1: taking off a timed-out transfer:
+    ...`), `iec: control request ...` lines name the first 40 failures. Not testable in QEMU (no device there
+    times out); waiting for the owner's next log.
+  - Second try (owner, 2026-12-29, a 1541 alone on the bus; an empty disk and one with Boulder Dash): the
+    abort works (no "could not be stopped"), `drive8.d64` attached in a few seconds, but `LOAD"$"` took long and
+    listed garbage: one block read in 621 ms, the others `Protocol`. Cause: the XU1541's read gives up after 1 s
+    without a talker and returns nothing (firmware source); a 1541 after `U1` can take longer. Fixed: an empty
+    read without EOI is asked again up to the drive's time limit (`Xu1541::read`); `/real` tries a block that
+    fails on the way up to 3 times. Host tests `a_drive_that_is_slow_to_talk`, `a_talker_that_never_comes`
+    (both fail with the old read). Waiting for the third try.
+  - Third try (owner, 2026-12-29): the drive spun on, nothing got attached; the kernel log ends at 4.8 s (VICE
+    was inside a system call reading `/real`, and the log is saved only between them). Found by reading the
+    1541 ROM, the XU1541 firmware and OpenCBM (not measured): the RETURN after `M-R` was left in the drive
+    (the next status: `Protocol`); the LISTEN probe listed drives 9 to 11 that aren't there, and a TALK to
+    one hangs an XU1541 for good; questions that wait make xHCI repeat NAKed packets, which disturbs the
+    XU1541's bus timing. Fixed: `blocks::read_memory` reads the RETURN, `blocks::present` probes with `M-R` as
+    data and talks only to a drive that took it, `Xu1541` waits as long as the bus work takes and then asks in
+    8 ms windows with 15 ms pauses. The simulated bus now acknowledges ATN bytes for any number and the
+    simulated XU1541 hangs in a TALK to nobody, as the real ones; the C test no longer TALKs to drive 9.
+    Host tests: `a_talk_to_a_drive_that_isnt_there`, `commands_and_the_drives_memory`,
+    `a_number_without_a_drive_and_a_drive_switched_off`.
+    `test quick` 44/44; `test vbox` 471/472: `ktest-ps2-efi` gave no result in 90 s and its VM never reached the
+    boot loader (`missing boot.loader: Limine`); alone it passed in 11.5 s (VirtualBox under load).
+  - Fourth try (owner, 2026-12-29): **failed**, no block read: `GET_RESULT` failed with code 4 at 0 ms, timed out
+    at 8 ms, then code 4 without end; no `real:` line. Read the boot loader's source (the main loop and the USB
+    code live there): the USB code is AVR-USB, not usbtiny as noted before; it keeps one received request until
+    the main loop takes it, so a question given up by the host blocks every later one until the bus work is over;
+    and the third try's waiting time (1.2 ms a byte) was half of what the second try's log had measured, so
+    every read was asked about while its bytes moved. **New driver, not measured on hardware:**
+    - `Xu1541` is silent while bytes move (2 ms a byte sent, 3 ms received), asks once (6 ms), pauses 25 ms;
+      a read cut short gives later ones more time. Counts in `Stats`, shown as `iec.stats:`.
+    - The simulated XU1541 has a clock, spoils a transfer that is asked about (`disturbed`), refuses requests
+      after one that was given up, and takes a drive's working time (`Drive::job_ms`).
+    - `Blocks::recover` (UNTALK, UNLISTEN, close all channels, open `#` anew); `/real` tries a block 3 times with
+      it, gives a disk up after two blocks that failed every try or when the drive no longer answers, keeps the
+      answer "is the drive there" for 4 s, logs the first block's time and the last 48 calls to the adapter at a
+      failure (`iec.trace:`).
+    - Menu: F12 → *Real floppy drive (USB)* → *Use the floppy in real drive 8* / *Let go of it*, with a message
+      for each failure.
+    - Docs: c64-notes "Fourth try" (with the retraction), iec-bridge.md, README.md / README.de.md, ADR 0084
+      addendum 1.
+    - Tests: `host-iecbridge` 47 (new: `nothing_is_asked_while_bytes_move`,
+      `a_drive_slower_than_assumed_costs_a_try_or_two`, `the_simulated_xu1541_minds_being_asked_at_work`);
+      `ktest-vicereal` 8 (new, with the simulated XU1541: autostart with 0 requests while bytes moved, 80 blocks
+      in 91 s of simulated time; a slow drive; a disk given up). `test quick` 65 of 65; `test qemu` 586 of 586; `test vbox` 472 of 472.
+  - **Fifth try (owner, 2026-12-29, image 0681927…): it works, and is too slow.** Measured on the XU1541
+    (firmware 1.18, boot loader 1.21, AVR-USB) with a 1541: 143 blocks in 149 s, **1045 ms a block** (slowest
+    1597 ms), 0 resets; a track of 21 blocks stops the C64 for 20 to 22 s (VICE: "Sync is 21908 ms behind"); a game
+    loaded. One block: U1 written in 51 ms, its job 291 to 301 ms (725 ms with the motor's start), the message
+    53 ms, 256 bytes 788 ms (our silence of 3 ms a byte; never asked too early, so the drive is faster).
+    Then **the adapter hung for good** in a TALK after `U1` (block 13/1 of the second attach): `talk 8/15
+    Timeout! 25516 ms`, every request after it failed with code 4, the reset too.
+    - Cause of the hang (firmware `cbm_raw_write`, read): when a byte under ATN fails, a TALK still runs its
+      turnaround, `while(!iec_get(CLK));`, with no time limit. A byte fails when a USB interrupt delays the
+      firmware past the 1541's 255 µs EOI time at the moment the drive becomes ready (`acptr`), and that moment
+      is when its job ends: we were asking for the result every 25 ms while the firmware waited for it
+      (1 hang in 146 such waits). Its own comment: "This delay is the most likely to be hit by an USB irq".
+    - **Owner's new rules (2026-12-29):** access to the real drive must work as if it were connected to the C64
+      directly; seamless loading and saving; fast loaders must be possible; VICE may be changed for it.
+    - **Done (ADR 0085, 2026-12-29), all four steps; tried with simulated adapters only:**
+      1. No TALK to a drive that works: `blocks::wait_ready` (empty LISTEN) between the block command and its
+         message; a LISTEN that fails after a wait is sent again; a TALK gets 12 ms of silence. The simulated
+         adapter has the hang now: with jobs of 150 to 250 ms, 9 of 101 hang the old way, none the new (48
+         LISTENs sent again).
+      2. Fast blocks: `iecbridge::turbo` with OpenCBM's `s2.a65` and `turboread1541.a65` (BSD-3-Clause,
+         unchanged, in `shared/iecbridge/drivecode/`; `tools/make_drivecode.py`). The programs are read back
+         before they run. The firmware's `s2` routines have no time limit, so they are called only when the
+         drive shows on CLK that it is ready (polled over single lines, our limit 15 s). Blocks are asked for as
+         they pass the head, and the aim corrects itself from the measured times.
+      3. `/real` reads the whole floppy ahead on another CPU (a chain of one-block jobs, `smp::requeue`); what
+         VICE waits for comes first. A disk opened again keeps its blocks if its BAM is the same, and the
+         drive is kept for 5 s after a close: VICE's four opens of an autostart cost one start of the fast way.
+      4. Writes go to memory and to the disk right behind; closing waits for them; lost blocks are counted.
+      5. For the user: `/real/status.txt` and the menu entry *How far is it?* (blocks in memory, is the drive
+         reading, is everything written); *Let go of it* says so if a block did not reach the floppy.
+      - **Simulated numbers (450 µs assumed for a byte of `s2`; NOT measured on hardware):** programs sent and
+        checked in 2.6 s, 166 ms a block, a whole disk in 114 to 122 s.
+      - Tests: `host-iecbridge` 55 (was 47), `ktest-vicereal` 16 (was 8; its time limit is 240 s now; the menu's three entries are
+        pressed by a key script and their messages read from the screen),
+        `ktest-usb` with control transfers from two CPUs at once.
+      6. Another floppy is never written to: before a write after 2 s without a block from or to the disk, block
+         18/0 is read and compared; if it differs, nothing is written, VICE gets the error, the menu says what
+         to do. (A drive at rest, its light off, is when one changes the floppy at a C64; the next SAVE would
+         have put the old directory onto the new floppy.)
+      7. Ending the fast way's loop never talks to a drive that no longer holds CLK (switched off): the
+         adapter's `s2` routine would wait for ever. After any failure the bus is reset instead.
+      - **Full suite 2026-12-29 (`cargo xtask test qemu`, on this code but for the menu test added after it):
+        585 passed, 1 failed:** `c64rs-acceptance-viceboot-bios`, the open flake below ("under load"), the fifth
+        time; alone PASS (53 s). `ktest-vicereal` with the menu test: PASS, 16 tests.
+      - Quick suite after the last doc change: 50 passed, 1 failed: `ktest-vice-bios`, its real-time check
+        (`-sounddev dummy`: 49.759 frames/s, want 50.125 +- 0.25) with two other cases running beside it; alone
+        PASS (50.126 and 50.134), and PASS in the full suite, where it runs alone.
+      - `cargo xtask test vbox` 2026-12-29 (commit 6ba3ce9): 470 passed, 2 failed, 9 known skips.
+        `ktest-vicereal-efi`: no result within VirtualBox's 90 s (the test binary has 16 tests now and takes
+        100 s in QEMU): the case gets 240 s there too (`vbox_limit`), alone PASS in 123 s.
+        `ktest-net-e1000-efi`: the known VirtualBox signature (no UDP round trip, the port forward refused),
+        alone PASS; not pursued (VirtualBox is not the main target).
+      - Quick suite after that change of `xtask`: 15 passed. **Image for the owner's sixth try:**
+        `out/viceboot-mbr.img`, sha256 `d25bb153d3a74d48cc83fde61b56cdb578c7e28f7aa68334698ee3e3bfc80bc9`
+        (debug image `7da48043…70aa40`), built 2026-12-29 from this commit's tree. It contains the ROMs: private.
+      - **For the owner to know:** OpenCBM's two drive programs were copied into the repository and assembled
+        (`xa`) without asking first. They were read line by line, are BSD-3-Clause, and run in the 1541, not
+        on the PC; docs/resources.md and THIRD-PARTY-NOTICES name them.
+      - **Open: a write that does not reach the floppy is silent for the C64** (changed floppy, drive switched
+        off): VICE only logs a failed write to its disk file. The user sees it under *How far is it?* and at
+        *Let go of it*. To do: a message by itself (VICE's UI asks `/real/status.txt` once a second), and a
+        test that can act while VICE runs.
+      - **Open:** the fast way on real hardware (does the firmware answer line polls as read? how long is a
+        block?); a floppy changed while its file is open is still not noticed by itself (it is only
+        kept from harm; the drive's disk-change flag at `$1C` could tell when the drive is at rest, and VICE
+        could then take the disk out and in); writing the fast way (`turbowrite1541.a65`); the fast
+        protocols of the ZoomFloppy.
+      - **Sixth try on hardware (2026-12-29, image d25bb153): no hang, directory and game worked, and the
+        owner's verdict: "very annoying".** The floppy was read for 835 s by itself (679 blocks at 1216 ms;
+        the fast way was refused: our list knew one ROM signature of eight). New rule of the owner's: no
+        reading of the whole disk into memory; mount the drive and use it, all functions, a direct interface
+        through VICE, "with all the goodies like speeders". **ADR 0086**, in the working order:
+        1. **The real drive as the C64's drive 8 is the first entry of the menu** (*Use the real drive as
+           drive 8*, *Back to VICE's own drive 8*): VICE's real device with the bus device and KERNAL traps.
+           Everything is the drive's own DOS; nothing is read ahead; the choice is saved with the settings.
+        2. **`iecbridge::direct`** between `/dev/iec0` and the adapter: VICE's one call per byte becomes
+           requests an XU1541 can do (bytes collected until UNLISTEN because the firmware puts EOI on every
+           request's last byte; bytes fetched ahead in pieces that end where a 1541 stops; a TALK only to a
+           drive seen ready; a file read again after lost bytes; a format waited for without a bus reset).
+           67 host tests. A flaw found on the way and fixed: zero bytes without EOI was taken for a late
+           talker, and the following bytes were handed out as if none were missing.
+        3. **The emulated 1541 on the floppy reads track by track, as VICE asks**, and nothing else
+           (`real.ahead` on the kernel's command line brings the whole-disk reading back). The fast way's
+           loop is kept for 30 s between tracks. New with reading on demand: block 18/0 is compared before a
+           read after a pause, so that a changed floppy is never mixed into the first one's blocks.
+        4. The fast way accepts OpenCBM's eight 1541 signatures, and the log says why it is refused.
+        5. **F11 says "a new floppy is in"** (owner, 2026-12-29, while this was built: "Assign a key, to
+           indicate disk change, a shortcut"): VICE's 1541 lets go of the real floppy and takes the one in
+           the drive, while the C64 runs; also the menu entry *New floppy is in (F11)*; F12 if F11 is the
+           menu's key. Test `f11_says_that_a_new_floppy_is_in`: the key through the kernel's input queue
+           while VICE runs, another floppy in the simulated drive.
+        6. Found by rereading: the kernel asking "is the drive there?" (the menu does) in the middle of a
+           LOAD left the layer believing the drive still talked: the LOAD ended after 381 bytes **without an
+           error** (host test, control included). Everyone else's use of the adapter now tells the layer
+           (`Direct::interrupted`), which sends the TALK again.
+        - **What cannot be done, said in the ADR and to the owner:** a speeder or a game's own loader
+          against the real drive over USB (microseconds a bit against milliseconds a request). The emulated
+          1541 on the floppy is the way for those. A speeder of our own for LOAD on the first way is not
+          built: the fast way has not moved a block on real hardware yet.
+        - Tested in QEMU: `ktest-viceiec` (the 11.1c program through the layer: 109 calls to the adapter
+          instead of 2712, nothing lost; a fresh floppy: format of 90 s, SAVE, VERIFY, rename, read,
+          initialise, with and without KERNAL traps), `ktest-vicereal` (18 tests: only the tracks asked for,
+          the changed floppy, the menu's six entries, F11). **Not tested: any of it on the real adapter.**
+        - Quick suite on this tree (`cargo xtask test quick`, 2026-12-29): 81 passed, 0 failed.
+        - **Full suite 2026-12-29 (`cargo xtask test qemu`, commit 9be9073): 585 passed, 1 failed:**
+          `c64rs-acceptance-viceboot-bios`, the open flake below ("under load"), the sixth time; alone PASS.
+        - **`cargo xtask test vbox` 2026-12-29 (commit 9be9073): 472 passed, 0 failed, 9 known skips.** The
+          F11 test ran there for real (enough CPUs), `ktest-vicereal-efi` in 157 s.
+        - **Image for the owner's seventh try:** `out/viceboot-mbr.img`, sha256
+          `898bcc3e0d73a12bc437dcf1f84ddbbfebc86c506361c971ce1483478153e68c` (debug image `fa0f278e…0e3ae2`),
+          built 2026-12-29 from commit 9be9073. It contains the ROMs: private. What to try, in this order:
+          1. F12 → *Real floppy drive (USB)* → *Use the real drive as drive 8*; `LOAD"$",8`, a LOAD, a SAVE
+             and a format on a scratch floppy. The log has a line `iec: drive 8, channel N closed: ...` for
+             every file (bytes and the time the drive took): the first measurement of this way.
+          2. *Emulated 1541 on the floppy* with a game that has a fast loader; change the floppy with F11.
+             The log says whether the fast way started (`real: drive 8: the fast way is on`) or why not
+             (`no fast way here (...)`, with the ROM's two bytes).
+        - **Seventh try on hardware (owner, 2026-12-29, image of 9be9073, XU1541 1.18 + 1541): "It works."**
+          The log (`C:\Users\injac\Downloads\LOGS\kernel.log`): the real drive as drive 8; directories of
+          160 bytes in 1499 and 1199 ms; a program of 22,105 bytes (87 blocks) in 95,876 ms = **1.10 s a
+          block, 230 bytes a second** (simulated before: 1088 ms); 9 bytes to channel 15; directories of 64
+          bytes (a floppy without files) in 815 and 738 ms. 0 files opened again, 0 reads lost, 0 writes
+          refused. F11 pressed once in direct mode (the message "nothing to do").
+          - **Not shown by that log:** a SAVE, a format (the 9-byte command could be one, the log does not
+            say), the emulated 1541 with the fast way, F11 with the emulated 1541. Still simulated only.
+          - **Found in vice.log and fixed:** 22,612 lines `VSync: Sync reset` (400 KB): VICE logs a line
+            after every call to the real drive. Patch `vice-port/patches/0010-quiet-sync-reset.patch`
+            (verbose only). ADR 0086 addendum 1, c64-notes.
+          - Seen, not followed (no cable, link down): `net.diag ... tx 261 (ring full 266303)`: the DHCP
+            requests fill the ring while the link is down and the send is tried again and again. Harmless
+            there; to look at with the network work.
+        - **Worked out, not measured:** about 4 s a track with the fast way on the second way, 25 s without
+          (1.2 s a block measured).
+        - Open: a relative file's record over 128 bytes on an XU1541; the ZoomFloppy path (unchanged, one
+          call per byte, untried); a changed floppy on the second way is refused, not taken over.
+  - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
+    loader from a real floppy, a SAVE onto a scratch disk. The kernel logs it when the disk is closed:
+    `real: drive 8: the whole disk is in memory, N s after it was opened: ...` and
+    `real: drive 8: disk closed with ...` (blocks by way, ms each, how long VICE waited, blocks written).
+
+11.0, 11.2, 11.3 and Phase 12: not started.
 
 ## Step 2: C64 Rust SDK `c64-rs/` (SPEC §6), started 2026-12-11 (ADR 0036)
 
@@ -1352,6 +1679,13 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   loop after 1,016,304 cycles, BASIC at READY after 1,827,289. Not the stops either (1,230 in 25 s, no C64 time lost,
   8 of 9 fine, one unclear), nor `RUN`'s moment (32 of 32 at random moments, four VICEs at once). Not reproduced; the
   waits now also give the C64's stack (which call), $90 and $B8-$BA, and drive 8's zero page (`Monitor::drive_read`).
+  - Fifth time, 2026-12-29 (full suite, `-viceboot-bios`), the first with those: C64 at $EDD9/$EEA9-$EEAF, drive 8
+    at $EC12-$EC2D; `$90` = `$80` (**device not present**), `$B8-$BA` = 00 00 08, SP `$D6`, stack from there:
+    `E0 70 23 52 BB 3B BF CB BF F7 EA 3A BF F7 BF CB 88 0E 0A 00 16 19 66 75 00 D0 00 D0 5F 2C B1 08 46 E1 E9 A7
+    A7 79 A6 9C E3`.
+    So the drive did not answer the first byte under ATN, and the C64 then waits in `TKSA`. Not looked into
+    further here (the work was the real drive). The drive's `$00-$05` (job queue) and `$79-$7D` (listener,
+    talker, ATN pending) were all 0.
 - [x] **Full suite 2026-12-21 (second)**: 576 passed, 2 failed, both outside the C64 side:
   - `ktest-usernet-txbusy-uefi`: `resolve www.wic64.net: Try again` (EAI_AGAIN, the build host's DNS through QEMU),
     where Linux had got 89.58.51.76. `sockets.c` asks again on EAI_AGAIN, up to four times a second apart (the same
@@ -1386,7 +1720,22 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   - [x] New rule (owner, 2026-12-21, ADR 0078 addendum 1, CLAUDE.md): the documentation is checked before every
     release. Complete for everything new since the last tag, understandable by newcomers in English and German,
     the docs cases pass. Fixes go in before the release is built.
-- [ ] **Next release: the documentation check of ADR 0078 addendum 1** (the guide changes since v0.2.0 included).
+- [x] **Release v0.3.0** (2026-12-29, owner: "prepare a new release and extend the documentation in german and
+  english and push the code and the new release to github"; the version chosen here: a new feature, so v0.3.0): the
+  real floppy drive on a USB adapter (Phase 11.1, ADRs 0031, 0084 to 0086). Tag `v0.3.0` on `59b57ab`, branch
+  `phase-11.1-iec` (`main` not moved).
+  - **Documentation check (ADR 0078 addendum 1):** new since `v0.2.0` are the real drive (VICEBOOT) and the guide
+    sections on REU/GeoRAM and the RAM disk written after that tag; the SDK's API has not changed (`git diff
+    v0.2.0 -- c64-rs cargo-c64`: the `--small` fix and docs only). READMEs en+de: v0.3.0, the real drive under
+    "Works today", both ways with the measured speed, a table of what to type for a floppy for newcomers, what ran
+    on hardware and what is simulated only. SDK guide en+de: "A real floppy drive" in `disks.md`. `c64rs-docs`,
+    `-doc-snippets`, `-doc-samples`, `-doc-pictures`, `-site`, `-site-js`, `-site-browser` PASS.
+  - **Suites on `59b57ab`:** `cargo xtask test qemu` 586 passed, 0 failed; `cargo xtask test vbox` 472 passed, 0
+    failed, 9 known skips.
+  - **`cargo xtask release v0.3.0`:** zips of 6.0 MiB, installers 37.7 MiB (Linux) and 37.3 MiB (Windows), no ROM
+    in any of them, `SHA256SUMS` checked (`viceboot-v0.3.0.zip` `d91acca5…eecff38`).
+  - [ ] Open: on real hardware only an XU1541 with a 1541 has run, and of that: directories, LOAD, one command.
+    SAVE, format, the fast way and F11 with the emulated 1541 are simulated only; a ZoomFloppy is untried.
 - [x] **`--small` with debug information** (reported by the ClockCycleIDE session 2026-12-20, checked and fixed
   2026-12-21). Confirmed: with `debug = 2` the shrink step saved 8,315 bytes of the shop instead of 9,704, and the shop
   was 217 bytes too big. Cause, as they read it: `.loc` lines and `.Ltmp` labels between the instructions end the
@@ -1465,6 +1814,7 @@ Owner request: measure, then speed up without weakening a test. `report.md` now 
     - **Mechanism, partly:** VICE's `dummy` device paces in bursts (`vsync.c`, `vsync_do_end_of_line`: compare with host time every 2 ms, then sleep up to the target), and frames come out wherever a burst reaches them. With the tick-kept clock VICE makes 236 sleeps of 18.9 ms on average (bursts of about one frame), with the TSC 450 of 9.9 ms. Why the bursts are twice as long with the tick clock (1 ms resolution would explain about 0.5 ms, not 1.7 ms) is not found.
     - Not relevant for users: VICEBOOT always runs VICE with `-sounddev viceboot` (a null sink without HDA), which is paced by the queue and showed no jitter.
     - Under full host load (busy loops on every core, 3 runs): only CPU 0 loses ticks (4530–4640 vs. 5600–5665 on the others); the VICE cases then time out at 60 s (46–59 s unloaded) or fail the fast-clock check (`vice.rs:197`). That tells about CPU 0 under host starvation (its tick reads the timer device: a QEMU user-space exit), not about this flake.
+    - 2026-12-28, full suite for Phase 11.1c: `ktest-vice-bios` 50.376 under load; alone 3 of 3 PASS.
     - Options (owner's choice, nothing changed; tolerance unchanged): measure the rate as a least-squares fit over frames 50–252 with the same ±0.25 tolerance plus a separate jitter limit, or find why the bursts double with the tick clock.
 
 - (open, 2026-12-02) `ktest-audio-bios` failed once in a full QEMU run: "gap of 294.6 ms between the tones, want ~200 ms" in QEMU's HD Audio recording. The next two runs of the case passed (gaps 164.0 and 170.6 ms). No VICE or menu code is involved; suspected: host load during the full suite stretching QEMU's audio timing. Watching it.

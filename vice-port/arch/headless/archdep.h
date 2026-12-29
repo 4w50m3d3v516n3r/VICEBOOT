@@ -93,4 +93,20 @@ int archdep_register_cbmfont(void);
 /* Unregister CBM font */
 void archdep_unregister_cbmfont(void);
 
+/* VICEBOOT (ADR 0084, vice-port/patches/0009): files under /real/ are the floppies
+   in real drives behind a USB adapter, read block by block through drive commands.
+   VICE converts such a disk image one track at a time, when the drive's head first
+   comes to it. */
+#define ARCHDEP_HAVE_SLOW_FILES 1
+static inline int archdep_file_is_slow(const char *path)
+{
+    const char *prefix = "/real/";
+
+    while (*prefix != 0 && *path == *prefix) {
+        path++;
+        prefix++;
+    }
+    return *prefix == 0;
+}
+
 #endif

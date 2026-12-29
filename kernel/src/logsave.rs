@@ -6,7 +6,11 @@
 //! (`net::report`) first:
 //! - when VICE starts and when it ends or crashes (`vicerun`);
 //! - 15, 30, 60 and 120 s after boot, then every 10 minutes;
-//! - soon after network events (link up/down, DHCP lease), `request`.
+//! - soon after network events (link up/down, DHCP lease), `request`;
+//! - soon after a failure on a real drive's adapter, `request_drive`, also
+//!   while VICE waits in a system call for the drive: `usb/iec.rs` calls
+//!   `poll` in its pauses, where it holds no lock that saving needs (the
+//!   owner's third XU1541 try left a log that ended before the problem).
 //!
 //! Writing to the stick takes a while, so it never happens in an interrupt:
 //! `poll` runs at the start of VICE's system calls (process context, no
@@ -21,6 +25,8 @@ pub const PATH: &str = "/logs/kernel.log";
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static SAVING: AtomicBool = AtomicBool::new(false);
 static EVENT: AtomicBool = AtomicBool::new(false);
+/// The event is the drive's (for the log line only).
+static DRIVE: AtomicBool = AtomicBool::new(false);
 /// Next scheduled save (ms since boot).
 static NEXT_MS: AtomicU64 = AtomicU64::new(15_000);
 /// Earliest save after an event (ms since boot): events come in bursts.
@@ -46,6 +52,12 @@ pub fn request() {
     }
 }
 
+/// A failure on a real drive's adapter (any context).
+pub fn request_drive() {
+    DRIVE.store(true, Ordering::SeqCst);
+    request();
+}
+
 /// Saves if a save is due. Cheap when none is (two atomic loads).
 pub fn poll() {
     if !ENABLED.load(Ordering::Relaxed) {
@@ -62,7 +74,12 @@ pub fn poll() {
         let next = SCHEDULE_MS.iter().copied().find(|&t| t > ms).unwrap_or(ms + LATER_MS);
         NEXT_MS.store(next, Ordering::SeqCst);
     }
-    save(if event { "network event" } else { "scheduled" });
+    let why = match (event, DRIVE.swap(false, Ordering::SeqCst) && event) {
+        (true, true) => "drive event",
+        (true, false) => "network event",
+        _ => "scheduled",
+    };
+    save(why);
 }
 
 /// Writes the log now (with the network state).

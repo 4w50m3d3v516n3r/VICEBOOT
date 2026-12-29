@@ -88,6 +88,11 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.file(&format!("bin/nettests/{}", t.name), &t.elf).map_err(wr)?;
         w.file(&format!("bin/nettests/{}.expected", t.name), t.expected.as_bytes()).map_err(wr)?;
     }
+    // Phase 11.1: the program that talks to a real drive's adapter (ADR 0031).
+    w.dir("bin/iectests").map_err(wr)?;
+    for (name, elf) in crate::userland::iec_tests()? {
+        w.file(&format!("bin/iectests/{name}"), elf).map_err(wr)?;
+    }
     // Phase 9: VICE x64sc and its data files (ADR 0018).
     let x64sc = crate::vice::x64sc()?;
     w.file("bin/x64sc", &std::fs::read(&x64sc).map_err(|e| format!("read {}: {e}", x64sc.display()))?).map_err(wr)?;
@@ -124,6 +129,12 @@ pub fn write_ramdisk(path: &Path) -> R<Vec<String>> {
         w.file("vice-test/media/wic64-offline.prg", &crate::wic64test::offline_program()).map_err(wr)?;
         w.file("vice-test/media/printer.prg", &crate::c64media::printer_prg()).map_err(wr)?;
         w.file("vice-test/media/rs232.prg", &crate::c64media::rs232_prg()).map_err(wr)?;
+        w.file("vice-test/media/iec.prg", &crate::c64media::iec_prg(false)).map_err(wr)?;
+        w.file("vice-test/media/iec-wait.prg", &crate::c64media::iec_prg(true)).map_err(wr)?;
+        w.file("vice-test/media/iec-none.prg", &crate::c64media::iec_none_prg()).map_err(wr)?;
+        w.file("vice-test/media/iec-direct.prg", &crate::c64media::iec_direct_prg()).map_err(wr)?;
+        w.file("vice-test/media/real.d64", &crate::c64media::real_d64()).map_err(wr)?;
+        w.file("vice-test/media/real.prg", &crate::c64media::real_prg()).map_err(wr)?;
         // The testprogs accuracy check (ktest-testprogs): the programs and, per
         // test, the Linux exit code and the arguments (tab-separated).
         let progs = crate::testprogs::fetch()?;

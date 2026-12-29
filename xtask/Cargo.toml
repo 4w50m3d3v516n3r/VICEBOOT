@@ -13,6 +13,8 @@ testpattern = { path = "../shared/testpattern" }
 ustar = { path = "../shared/ustar" }
 gpt = { path = "../shared/gpt" }
 video = { path = "../shared/video" }
+# The simulated drive of Phase 11.1: what the C64 test program must find on it.
+iecbridge = { path = "../shared/iecbridge" }
 
 [dev-dependencies]
 # The WAV check's own tests generate tones with the kernel's generator.

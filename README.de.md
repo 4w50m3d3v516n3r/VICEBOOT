@@ -19,7 +19,7 @@ automatischen Tests, QEMU mit 1280×800).*
 
 ## Stand
 
-Dies ist eine frühe Version (`v0.2.0`). Sie läuft auf den PCs, auf denen sie getestet wurde, viele
+Dies ist eine frühe Version (`v0.3.0`). Sie läuft auf den PCs, auf denen sie getestet wurde, viele
 PCs sind aber noch nicht ausprobiert.
 
 Was heute funktioniert:
@@ -31,6 +31,8 @@ Was heute funktioniert:
   C64-Modell, Netzwerk, Snapshots und ein Datei-Browser, der Programme und Disk-Images startet;
 - Einstellungen, Snapshots, gespeicherte Disks, Druckerausgaben und Protokolle landen auf dem
   Stick;
+- ein echtes Commodore-Diskettenlaufwerk an einem USB-Adapter (XU1541, ZoomFloppy) als Laufwerk 8
+  des C64: echte Disketten laden, speichern und formatieren;
 - Netzwerk über Ethernet (Intel, Realtek, virtio, USB-Adapter mit CDC ECM): WiC64, RS232 über
   TCP, VICEs Fern-Monitor.
   Der Binär-Monitor ist von Anfang an **an**, damit `cargo c64 run --target` die Maschine erreicht.
@@ -42,7 +44,11 @@ Was heute funktioniert:
 
 *Das Einstellungsmenü auf F12.*
 
-Noch nicht: echte C64-Hardware über USB (Diskettenlaufwerke, Module), WLAN, USB-Soundkarten.
+Neu in v0.3.0: **Ihr eigenes 1541-Diskettenlaufwerk und seine Disketten** an einem USB-Adapter,
+als Laufwerk 8 des C64 oder unter VICEs emulierter 1541 für Schnelllader
+([unten](#ein-echtes-diskettenlaufwerk)). Es läuft mit einem echten XU1541 und einer 1541; eine
+ZoomFloppy ist noch nicht ausprobiert. Noch nicht: weitere C64-Hardware über USB
+(Module), WLAN, USB-Soundkarten.
 Getestete Rechner: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## Was Sie brauchen
@@ -55,8 +61,8 @@ Getestete Rechner: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## Kurzfassung
 
-1. `viceboot-v0.2.0.zip` von der Release-Seite laden und entpacken.
-2. `viceboot-v0.2.0.img` mit [Rufus](https://rufus.ie) auf den USB-Stick schreiben.
+1. `viceboot-v0.3.0.zip` von der Release-Seite laden und entpacken.
+2. `viceboot-v0.3.0.img` mit [Rufus](https://rufus.ie) auf den USB-Stick schreiben.
 3. VICE für Windows laden und dessen Ordner `C64` und `DRIVES` in den Ordner `roms` auf dem Stick
    kopieren.
 4. Den PC vom Stick starten.
@@ -65,17 +71,17 @@ Die Schritte im Einzelnen:
 
 ## Schritt 1: Das Image auf den USB-Stick schreiben
 
-1. `viceboot-v0.2.0.zip` von der Release-Seite (*Assets*) herunterladen und entpacken
-   (Rechtsklick → *Alle extrahieren*). Darin ist `viceboot-v0.2.0.img`.
+1. `viceboot-v0.3.0.zip` von der Release-Seite (*Assets*) herunterladen und entpacken
+   (Rechtsklick → *Alle extrahieren*). Darin ist `viceboot-v0.3.0.img`.
 2. Rufus von <https://rufus.ie> laden (die portable Version genügt) und starten.
 3. *Laufwerk*: Ihren USB-Stick auswählen. Laufwerksbuchstaben und Größe genau prüfen: dieses
    Laufwerk wird gelöscht.
-4. *Startart*: **AUSWAHL** → `viceboot-v0.2.0.img`. Fragt Rufus, wie das Image geschrieben werden
+4. *Startart*: **AUSWAHL** → `viceboot-v0.3.0.img`. Fragt Rufus, wie das Image geschrieben werden
    soll, **„Im DD-Abbild-Modus schreiben“** wählen.
 5. **START**, die Warnung bestätigen und warten, bis Rufus *BEREIT* meldet.
 
 Statt Rufus geht auch [balenaEtcher](https://etcher.balena.io) („Flash from file“ → die `.img` →
-der Stick → „Flash!“). Unter Linux: `sudo dd if=viceboot-v0.2.0.img of=/dev/sdX bs=4M
+der Stick → „Flash!“). Unter Linux: `sudo dd if=viceboot-v0.3.0.img of=/dev/sdX bs=4M
 conv=fsync status=progress` (`/dev/sdX` ist der ganze Stick, keine Partition).
 
 Danach zeigt Windows den Stick als Laufwerk **VICEBOOT**. Öffnen Sie es: Sie sehen die Ordner
@@ -186,6 +192,133 @@ was auf ihr steht) und zwischen US- und deutscher Tastatur. Die vollständige Ta
 - **Netzwerk:** mit Netzwerkkabel bekommt VICEBOOT eine Adresse von Ihrem Router (DHCP). Eine
   feste Adresse lässt sich unter F12 → *Network* einstellen.
 
+### Ein echtes Diskettenlaufwerk
+
+Ihre eigene 1541 und ihre Disketten arbeiten in VICEBOOT. Sie brauchen einen USB-Adapter für
+Commodore-Laufwerke: eine **ZoomFloppy** oder einen selbst gebauten xum1541 oder XU1541. Verbinden
+Sie das Laufwerk über sein serielles Kabel mit dem Adapter, schalten Sie das Laufwerk ein und
+stecken Sie den Adapter an den PC, **bevor** Sie den PC vom Stick starten: VICEBOOT sucht ihn
+einmal, beim Start.
+
+Es gibt zwei Wege. Der erste ist der übliche: Das Laufwerk ist einfach das Laufwerk des C64.
+
+**Das echte Laufwerk als Laufwerk 8.** Der C64 spricht selbst mit Ihrem Laufwerk, als steckte
+dessen Kabel im C64. Nichts wird kopiert, nichts im Voraus gelesen: Das Laufwerk arbeitet, wenn
+der C64 es darum bittet.
+
+1. F12 → *Real floppy drive (USB)* → *Use the real drive as drive 8*. Eine Meldung sagt, dass
+   Laufwerk 8 jetzt Ihr echtes Laufwerk ist, oder was fehlt (kein Adapter, das Laufwerk antwortet
+   nicht).
+2. Schließen Sie das Menü. `LOAD"$",8` und `LIST` zeigen das Inhaltsverzeichnis der Diskette im
+   Laufwerk, `LOAD"NAME",8` und `RUN` starten ein Programm, `SAVE"NAME",8` speichert eines.
+
+Was Sie eintippen, falls der C64 neu für Sie ist (BASIC hat kein Wort für „löschen“ oder
+„formatieren“: Solche Befehle gehen als Text an das Laufwerk, auf dessen Kanal 15):
+
+| Sie möchten | Tippen Sie |
+|---|---|
+| sehen, was auf der Diskette ist | `LOAD"$",8`, dann `LIST` |
+| ein BASIC-Programm laden und starten | `LOAD"NAME",8`, dann `RUN` |
+| das erste Programm einer Diskette laden, wie die meisten Spiele es wollen | `LOAD"*",8,1`, dann `RUN` |
+| Ihr Programm speichern | `SAVE"NAME",8` |
+| eine Datei löschen | `OPEN15,8,15,"S0:NAME":CLOSE15` |
+| eine Datei umbenennen | `OPEN15,8,15,"R0:NEUERNAME=ALTERNAME":CLOSE15` |
+| eine neue Diskette formatieren (**alles darauf geht verloren**; anderthalb Minuten) | `OPEN15,8,15,"N0:DISKNAME,01":CLOSE15` |
+| eine schon formatierte Diskette leeren (Sekunden) | `OPEN15,8,15,"N0:DISKNAME":CLOSE15` |
+| eine Diskette nach einem Fehler aufräumen („validieren“) | `OPEN15,8,15,"V0":CLOSE15` |
+| wissen, warum die Lampe des Laufwerks blinkt | `10 OPEN15,8,15:INPUT#15,A,B$,C,D:PRINT A;B$;C;D:CLOSE15`, dann `RUN` |
+
+`01` im Formatierbefehl ist die ID der Diskette: zwei beliebige Zeichen, am besten für jede
+Diskette andere. Die letzte Zeile ist ein kleines Programm, weil `INPUT#` nur in einem Programm
+arbeitet; `0 OK 0 0` heißt: alles in Ordnung. Ein Name darf 16 Zeichen haben.
+
+Gut zu wissen:
+
+- **Alles, was das Laufwerk kann, tut es auch**, denn sein eigenes DOS erledigt die Arbeit:
+  Formatieren (`OPEN15,8,15,"N0:NAME,ID":CLOSE15`), Löschen, Umbenennen, Validieren, sequentielle
+  und relative Dateien, die Block- und Speicherbefehle, der Fehlerkanal. Das gilt für jedes
+  Laufwerk am seriellen Bus, auch für eine 1571 oder 1581.
+- **Wechseln Sie die Diskette, wann Sie wollen**, wie am C64. VICEBOOT muss davon nichts erfahren
+  (die Taste für eine neue Diskette, F11, gehört zum zweiten Weg).
+- **Die Wahl wird mit den Einstellungen gespeichert**: Nach dem nächsten Start ist Laufwerk 8
+  wieder das echte Laufwerk. *Back to VICE's own drive 8* im selben Menü ist für Disk-Images. Ein
+  Programm, das Sie aus dem Dateibrowser starten, legt für den Moment seine eigene Disk in
+  Laufwerk 8; F12 → *Disk drives* → *Detach disk image from drive 8* bringt das echte Laufwerk
+  zurück.
+- **Geschwindigkeit:** 1,1 Sekunden für einen Block von 254 Bytes mit einem XU1541 und einer
+  1541, gemessen: Ein Programm von 87 Blöcken lädt in 96 Sekunden, ein kurzes Inhaltsverzeichnis
+  kommt in anderthalb Sekunden. Ein C64 braucht 0,6 Sekunden je Block. **Bild und Ton des C64
+  stehen still, während das Laufwerk arbeitet**: während ein Stück einer Datei kommt und während
+  der anderthalb Minuten, die ein Formatieren dauert. Das ist der Emulator, der auf das Laufwerk
+  wartet, kein Absturz.
+- **Was auf diesem Weg nicht gehen kann: Schnelllader.** Ein Speeder-Modul, JiffyDOS im C64 oder
+  ein Spiel mit eigenem Lader spricht mit dem Prozessor des Laufwerks in seinem eigenen Takt,
+  wenige Millionstelsekunden je Bit. Kein USB-Adapter kann das weiterreichen; USB selbst antwortet
+  tausendmal langsamer. Solche Programme bleiben stehen oder fallen auf die normale
+  Geschwindigkeit zurück. Für sie gibt es den zweiten Weg.
+
+**VICEs emulierte 1541 auf der echten Diskette.** Für Programme mit eigenem Schnelllader: VICEs
+emulierte 1541 erledigt die ganze Arbeit, und nur die Blöcke der Disk kommen von Ihrer Diskette.
+
+1. Legen Sie die Diskette ins Laufwerk und schließen Sie die Klappe.
+2. F12 → *Real floppy drive (USB)* → *Emulated 1541 on the floppy*. Eine Meldung sagt, dass VICEs
+   1541 jetzt auf Ihrer Diskette arbeitet, oder was fehlt.
+3. Schließen Sie das Menü und laden Sie wie am C64: `LOAD"*",8,1` und `RUN`.
+
+Gut zu wissen:
+
+- **Gelesen wird nur, wonach der C64 fragt**: die Spur des Inhaltsverzeichnisses, wenn Sie den
+  Eintrag wählen, danach jede Spur, wenn VICEs Laufwerk zum ersten Mal zu ihr kommt. Der C64 steht
+  still, während eine Spur geholt wird, und läuft danach aus dem Speicher weiter. ***How far is
+  it?*** sagt, wie viele der 683 Blöcke der Diskette im Speicher sind und ob alles, was der C64
+  geschrieben hat, auf der Diskette steht.
+- **Wie lange eine Spur dauert.** Mit den eigenen Befehlen des Laufwerks braucht ein Block
+  1,2 Sekunden, gemessen mit einem XU1541 und einer 1541: etwa 25 Sekunden für eine Spur. Ein
+  XU1541 mit einer 1541 (1540, 1541, 1541C, 1541-II, auch mit JiffyDOS, SpeedDOS, DolphinDOS oder
+  Professional DOS darin) als **einzigem Laufwerk am Kabel** nimmt stattdessen eine schnelle
+  Übertragung: etwa vier Sekunden für eine Spur, errechnet, noch nicht an einem echten Laufwerk
+  gemessen.
+- Was der C64 speichert, umbenennt oder löscht, ist sofort im Speicher und einen Moment später
+  auf der echten Diskette. **Wählen Sie *Let go of the floppy*, bevor Sie die Diskette
+  herausnehmen oder den PC ausschalten:** Der Eintrag wartet, bis alles auf der Diskette steht.
+- **Eine andere Diskette: wechseln und F11 drücken**, auch mitten in einem Spiel, das nach seiner
+  zweiten Diskette fragt. VICEs 1541 lässt die alte Diskette los und nimmt die, die jetzt im
+  Laufwerk liegt; eine Meldung sagt es (RETURN schließt sie). Dasselbe steht im Menü: *New floppy
+  is in (F11)*. Wenn F11 Ihre Taste für das Menü ist, ist es F12. Wenn Sie es vergessen, merkt
+  VICEBOOT es beim nächsten Block, den es holt: Nichts von der neuen Diskette wird unter die alte
+  gemischt, und nichts wird auf sie geschrieben; der C64 bekommt Lesefehler, bis Sie F11 drücken.
+  Ein SAVE auf die falsche Diskette endet **am C64 ohne Fehler**; die Meldung nach F11, *How far
+  is it?* und *Let go of the floppy* sagen Ihnen, dass etwas keine Diskette erreicht hat.
+- Eine schreibgeschützte Diskette bleibt unberührt: Der C64 bekommt `WRITE PROTECT ON`.
+- Blöcke, die das Laufwerk nicht lesen kann, gelten als leer. Kopierschutz, der mit solchen
+  Blöcken arbeitet, schlägt fehl.
+- Wenn das Laden mit einem Fehler oder mit Unsinn endet: VICEBOOT versucht jeden Block dreimal und
+  gibt eine Disk auf, wenn zwei Blöcke jedes Mal fehlgeschlagen sind. *Let go of the floppy*,
+  Kabel und Diskette prüfen, und noch einmal nehmen. Sagt das Menü dann, dass das Laufwerk nicht
+  antwortet: Ziehen Sie den Stecker des Adapters am PC ab und stecken Sie ihn wieder ein, schalten
+  Sie das Laufwerk aus und ein und starten Sie den PC neu vom Stick.
+- Möchten Sie lieber wie in früheren Versionen die ganze Diskette im Voraus in den Speicher lesen
+  lassen? Ergänzen Sie in `limine.conf` auf dem Stick die Zeile `cmdline:` um das Wort
+  `real.ahead`.
+- Schalten Sie das Laufwerk nicht aus, während seine Lampe leuchtet.
+
+Für beide:
+
+- Wenn das Menü sagt, dass kein Adapter gefunden wurde: Sehen Sie unter F12 → *System info* →
+  *Hardware and drivers* nach einer Zeile, die mit `iec:` beginnt.
+- Die Datei `logs/kernel.log` auf dem Stick sagt, was mit dem Laufwerk geschehen ist (Zeilen, die
+  mit `real:` und `iec` beginnen). Bitte schicken Sie sie mit, wenn etwas nicht klappt.
+- **Wie weit das getestet ist:** mit simulierten Adaptern und Laufwerken, in jedem Testlauf:
+  Laden, Speichern, Formatieren, ein volles Inhaltsverzeichnis, eine gewechselte Diskette, ein
+  langsames und ein ausgeschaltetes Laufwerk. **Mit einem echten XU1541 und einer 1541:** Das
+  echte Laufwerk als Laufwerk 8 hat Inhaltsverzeichnisse gezeigt, ein Programm von 87 Blöcken
+  ohne ein verlorenes Byte geladen und einen Befehl angenommen; die emulierte 1541 hat ein Spiel
+  von der echten Diskette geladen, mit 1,2 Sekunden je Block. **Noch nicht an einem echten
+  Adapter gelaufen:** die schnelle Übertragung für die emulierte 1541, Formatieren und Speichern
+  über das echte Laufwerk als Laufwerk 8 (beides besteht mit dem simulierten) und die Taste F11
+  mit der emulierten 1541. Eine echte ZoomFloppy ist noch gar nicht ausprobiert. Alle
+  Einzelheiten (auf Englisch): [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
+
 ### Die Ordner auf dem Stick
 
 | Ordner | Inhalt |
@@ -205,7 +338,7 @@ was auf ihr steht) und zwischen US- und deutscher Tastatur. Die vollständige Ta
   den anderen Eintrag (UEFI / nicht UEFI) desselben Sticks probieren.
 - **Schwarzer Bildschirm:** nach 8 Sekunden zeigt VICEBOOT einen blauen Bildschirm „boot stalled“
   mit Einzelheiten; bitte fotografieren. Das Release enthält außerdem
-  `viceboot-v0.2.0-debug.zip`: dasselbe System, das beim Start sein Protokoll auf dem Bildschirm
+  `viceboot-v0.3.0-debug.zip`: dasselbe System, das beim Start sein Protokoll auf dem Bildschirm
   zeigt. Dieses Image genauso schreiben (und die ROMs erneut kopieren).
 
   ![Das Startprotokoll des Debug-Images](docs/images/debug-log.png)
@@ -248,7 +381,7 @@ Englisch), die Dokumentation auf Deutsch und Englisch `doc/index.html` dort.
 
 VICEBOOT wird unter Windows 11 mit WSL2 (Ubuntu 24.04) gebaut: [SETUP.md](SETUP.md). Für
 Entwicklungs-Images die ROM-Dateien nach `roms/` legen (siehe [roms/README.md](roms/README.md)),
-dann `cargo xtask build`. `cargo xtask release v0.2.0` erzeugt die Release-Images **ohne** ROMs,
+dann `cargo xtask build`. `cargo xtask release v0.3.0` erzeugt die Release-Images **ohne** ROMs,
 `cargo xtask test qemu` startet die Testsuite. Entwurfsentscheidungen stehen in
 [docs/adr/](docs/adr/), der Fortschritt in [PROGRESS.md](PROGRESS.md) (alles auf Englisch).
 

@@ -89,7 +89,8 @@ All of VICE's cartridge types are in the build (CRT attach works, `ktest-vicemed
 | Virtual file-system drive (host directory as drive 8–11) | in the build | check it with `/disks` and make it a menu default option |
 | Drive sound emulation | in the build | needs `vice/data/DRIVES/*.wav`-style samples? check; menu item |
 | Datasette (TAP), tape port devices | **works** | – |
-| Real drives over USB (xum1541) | Phase 11 (`--disable-realdevice` until then) | – |
+| Real drives over USB (ZoomFloppy / xum1541, XU1541) as the C64's drive 8: the drive's own DOS, every command | **works with simulated adapters** (Phase 11.1, ADR 0086, `ktest-viceiec`); menu *Real floppy drive (USB)* → *Use the real drive as drive 8* | a test with a real ZoomFloppy (11.1e); [docs/protocols/iec-bridge.md](protocols/iec-bridge.md) |
+| A real floppy in VICE's emulated drive (for fast loaders), read track by track; F11 for a new floppy | **works with simulated adapters**, a game loaded on a real XU1541 (Phase 11.1f, `ktest-vicereal`); menu *Emulated 1541 on the floppy* | the fast transfer on a real drive; ADRs 0084 to 0086 |
 
 ## 7. Machine, memory, debugging
 

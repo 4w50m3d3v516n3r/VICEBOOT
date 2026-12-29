@@ -39,3 +39,5 @@ DESKTOP-ORION (desktop) has not booted VICEBOOT yet.
 | RTL8125 `10ec:8125` | DESKTOP-ORION | 7 | not in SPEC list (QUESTIONS.md Q3) |
 | RTL8852BE Wi-Fi `10ec:b852` | LAPTOP-VEGA | — | out of scope (no Wi-Fi in SPEC); owner decision 2026-12-03: network stays Ethernet-only, no Wi-Fi or USB tethering |
 | Framebuffer (GOP) | both | 1 | works (1920×1080×32 on LAPTOP-VEGA) |
+| ZoomFloppy / xum1541 `16d0:0504` (USB) | — (not tried yet) | 11.1 | driver done, tested with a simulated adapter only ([iec-bridge.md](protocols/iec-bridge.md)) |
+| XU1541 `0403:c632` (USB, low speed), firmware 1.18, with a 1541 | LAPTOP-VEGA | 11.1 | **works** (owner, 2026-12-29): the real drive as the C64's drive 8, directories and a LOAD of 87 blocks at 1.1 s a block with nothing lost; the emulated 1541 on the real floppy loaded a game. Not run on it yet: the fast transfer, SAVE and format in the log (ADR 0086 addendum 1) |

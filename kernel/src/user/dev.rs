@@ -1,5 +1,6 @@
 //! Device files for VICE (Phase 9, ADR 0018): `/dev/vbvideo`, `/dev/vbaudio`,
-//! `/dev/vbinput`, plus `/dev/null` and `/dev/zero`. The C side of the
+//! `/dev/vbinput`, plus `/dev/null` and `/dev/zero`, and `/dev/iec0` for real
+//! disk drives on a USB adapter (Phase 11.1, ADR 0031). The C side of the
 //! interface is `vice-port/include/viceboot.h`; keep both in sync.
 //!
 //! Input is translated here, in Rust, with the tested `c64keymap` (ADR 0011):
@@ -12,7 +13,7 @@ use alloc::collections::VecDeque;
 
 use spin::Mutex;
 
-use super::sys::{EINVAL, EIO, ENOENT, ENOTTY, R, get, put, ubuf, ubuf_mut};
+use super::sys::{EBUSY, EINVAL, EIO, ENODEV, ENOENT, ENOTTY, ENXIO, ETIMEDOUT, R, get, put, ubuf, ubuf_mut};
 use crate::gfx::{self, Frame, Options, Rect, Standard};
 use crate::input::{self, Event};
 
@@ -23,7 +24,29 @@ pub enum Dev {
     Input,
     Null,
     Zero,
+    /// The serial bus of a real drive, `/dev/iec0`. It exists only while an
+    /// adapter is there.
+    Iec,
 }
+
+/// `/dev/iec0`: what the adapter is. Writes 4 bytes: kind (1 xum1541 and
+/// ZoomFloppy, 2 XU1541), firmware major, minor, 1 if a drive answered.
+pub const VB_IOC_IEC_INFO: u64 = 0x5642_0040;
+/// Argument for the next four: device number | secondary address << 8.
+pub const VB_IOC_IEC_LISTEN: u64 = 0x5642_0041;
+pub const VB_IOC_IEC_TALK: u64 = 0x5642_0042;
+pub const VB_IOC_IEC_OPEN: u64 = 0x5642_0043;
+pub const VB_IOC_IEC_CLOSE: u64 = 0x5642_0044;
+pub const VB_IOC_IEC_UNLISTEN: u64 = 0x5642_0045;
+pub const VB_IOC_IEC_UNTALK: u64 = 0x5642_0046;
+/// Argument: `struct vb_buf`. Returns the number of bytes the drive took.
+pub const VB_IOC_IEC_WRITE: u64 = 0x5642_0047;
+/// Argument: `struct vb_buf`. Returns the number of bytes read.
+pub const VB_IOC_IEC_READ: u64 = 0x5642_0048;
+/// Returns 1 if the last byte read came with EOI.
+pub const VB_IOC_IEC_EOI: u64 = 0x5642_0049;
+/// Resets every drive on the bus.
+pub const VB_IOC_IEC_RESET: u64 = 0x5642_004A;
 
 pub const VB_IOC_PRESENT: u64 = 0x5642_0001;
 pub const VB_IOC_SCREEN_INFO: u64 = 0x5642_0002;
@@ -76,6 +99,7 @@ pub fn open(path: &str) -> Option<Dev> {
         "/dev/vbinput" => Dev::Input,
         "/dev/null" => Dev::Null,
         "/dev/zero" => Dev::Zero,
+        "/dev/iec0" if crate::usb::iec::present() => Dev::Iec,
         _ => return None,
     })
 }
@@ -558,8 +582,129 @@ fn net_state() -> i64 {
     }
 }
 
+/// The time the drives took for the C64 since the last line in the log, and what had moved then.
+static IEC_SPENT_NS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static IEC_MOVED: spin::Mutex<(u64, u64)> = spin::Mutex::new((0, 0));
+static IEC_LINES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The log of the C64's use of a real drive: a line when a file is closed (how many bytes went
+/// which way since the last line, and how long the drive took for them), and a line with the
+/// last calls to the adapter when one fails. A missing drive is no failure, and neither is a
+/// file that is not there.
+fn iec_log(req: u64, device: u8, secondary: u8, t0: u64, failed: Option<iecbridge::Error>) {
+    use core::sync::atomic::Ordering;
+    let spent = IEC_SPENT_NS.fetch_add(crate::time::now_ns() - t0, Ordering::Relaxed) + crate::time::now_ns() - t0;
+    let quiet = IEC_LINES.load(Ordering::Relaxed) >= 400;
+    if let Some(e) = failed.filter(|e| !matches!(e, iecbridge::Error::NoDevice) && !quiet) {
+        IEC_LINES.fetch_add(1, Ordering::Relaxed);
+        crate::usb::iec::log_trace(&alloc::format!("the C64's call {} to drive {device}, channel {secondary}, failed ({e:?})", req & 0xff));
+    }
+    if req != VB_IOC_IEC_CLOSE || quiet {
+        return;
+    }
+    let Some(s) = crate::usb::iec::direct_stats() else { return };
+    let mut moved = IEC_MOVED.lock();
+    let (from, to) = (s.given - moved.0.min(s.given), s.sent - moved.1.min(s.sent));
+    *moved = (s.given, s.sent);
+    drop(moved);
+    IEC_SPENT_NS.store(0, Ordering::Relaxed);
+    if from + to > 0 {
+        IEC_LINES.fetch_add(1, Ordering::Relaxed);
+        let ms = (spent / 1_000_000).max(1);
+        crate::kprintln!(
+            "iec: drive {device}, channel {secondary} closed: {from} bytes from the drive and {to} to it since the last such line, the drive took {ms} ms for them ({} bytes a second); {} files opened again after lost bytes, {} reads lost, {} writes refused so far",
+            (from + to) * 1000 / ms,
+            s.again,
+            s.lost,
+            s.refused
+        );
+    }
+}
+
+/// One request on `/dev/iec0`. `ENXIO`: no drive answered. `ENODEV`: the
+/// adapter is gone. `ETIMEDOUT`: the drive did not finish; the bus was reset.
+/// `EBUSY`: the drive's disk is open as `/real/drive<n>.d64` (`fs/realfs.rs`);
+/// a reset of the bus is refused while any is, and everything but `INFO` while one is read
+/// the fast way (`usb::iec::bus_taken`).
+fn iec(req: u64, arg: u64) -> R {
+    use crate::usb::iec::{MAX_IO, any_claimed, bus_taken, claimed, with_direct};
+    use iecbridge::direct::Direct;
+    use iecbridge::{Bridge, Error, Kind};
+    let (device, secondary) = (arg as u8 & 0x1f, (arg >> 8) as u8 & 0x0f);
+    let addresses = matches!(req, VB_IOC_IEC_LISTEN | VB_IOC_IEC_TALK | VB_IOC_IEC_OPEN | VB_IOC_IEC_CLOSE);
+    if (addresses && claimed(device)) || (req == VB_IOC_IEC_RESET && any_claimed()) || (req != VB_IOC_IEC_INFO && bus_taken()) {
+        return Err(EBUSY);
+    }
+    let mut data = alloc::vec::Vec::new();
+    // User memory is read before and written after the call: the adapter is
+    // not held while a fault is handled.
+    let buf = match req {
+        VB_IOC_IEC_WRITE | VB_IOC_IEC_READ => {
+            let [buf, len] = get::<[u64; 2]>(arg)?;
+            let len = (len as usize).min(MAX_IO);
+            if req == VB_IOC_IEC_WRITE {
+                data.extend_from_slice(ubuf(buf, len as u64)?);
+            } else {
+                ubuf_mut(buf, len as u64)?;
+                data.resize(len, 0);
+            }
+            buf
+        }
+        _ => 0,
+    };
+    let mut info = None;
+    // The C64's calls go through `iecbridge::direct`: it collects the bytes VICE sends one by
+    // one and fetches ahead what the drive sends (ADR 0086).
+    let t0 = crate::time::now_ns();
+    let r = with_direct(|d: &mut Direct, b: &mut dyn Bridge| -> Result<i64, Error> {
+        let r = match req {
+            VB_IOC_IEC_INFO => {
+                info = Some(b.info());
+                Ok(0)
+            }
+            VB_IOC_IEC_LISTEN => d.listen(b, device, secondary).map(|_| 0),
+            VB_IOC_IEC_TALK => d.talk(b, device, secondary).map(|_| 0),
+            VB_IOC_IEC_OPEN => d.open(b, device, secondary).map(|_| 0),
+            VB_IOC_IEC_CLOSE => d.close(b, device, secondary).map(|_| 0),
+            VB_IOC_IEC_UNLISTEN => d.unlisten(b).map(|_| 0),
+            VB_IOC_IEC_UNTALK => d.untalk(b).map(|_| 0),
+            VB_IOC_IEC_WRITE => d.write(b, &data).map(|n| n as i64),
+            VB_IOC_IEC_READ => d.read(b, &mut data).map(|n| n as i64),
+            VB_IOC_IEC_EOI => d.eoi(b).map(|e| e as i64),
+            VB_IOC_IEC_RESET => d.reset(b).map(|_| 0),
+            _ => Err(Error::Protocol),
+        };
+        // A drive that never finished: the adapter has reset the bus, nothing is open any more.
+        if r == Err(Error::Timeout) {
+            d.forget();
+        }
+        r
+    });
+    iec_log(req, device, secondary, t0, r.as_ref().and_then(|r| r.as_ref().err().copied()));
+    let n = match r {
+        None | Some(Err(Error::Gone)) => return Err(ENODEV),
+        Some(Err(Error::Protocol)) if !(VB_IOC_IEC_INFO..=VB_IOC_IEC_RESET).contains(&req) => return Err(ENOTTY),
+        Some(Err(Error::NoDevice)) => return Err(ENXIO),
+        Some(Err(Error::Timeout)) => return Err(ETIMEDOUT),
+        Some(Err(_)) => return Err(EIO),
+        Some(Ok(n)) => n,
+    };
+    if req == VB_IOC_IEC_READ {
+        ubuf_mut(buf, n as u64)?.copy_from_slice(&data[..n as usize]);
+    }
+    if let Some(i) = info {
+        let kind = match i.kind {
+            Kind::Xum1541 => 1u8,
+            Kind::Xu1541 => 2,
+        };
+        put(arg, [kind, i.firmware.0, i.firmware.1, i.drive_seen as u8])?;
+    }
+    Ok(n)
+}
+
 pub fn ioctl(d: Dev, req: u64, arg: u64) -> R {
     match (d, req) {
+        (Dev::Iec, _) => iec(req, arg),
         (Dev::Video, VB_IOC_PRESENT) => {
             let r = present(arg);
             after_present();

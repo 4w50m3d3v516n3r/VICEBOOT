@@ -1,0 +1,21 @@
+SDL drive menu: "Real drive" switches true drive emulation off
+
+The item set BusDevice and FileSystemDevice to the real drive (OpenCBM) but left
+true drive emulation on, which is the default for unit 8: the emulated drive
+went on answering the C64 on the unit, the real drive was never asked, and the
+menu showed the drive type as "????" (get_drive_type_string() expects TDE off
+for a real drive, like the "Directory" item, which does switch it off).
+
+Applied by xtask (vice-port/patches/, docs/adr/0031-iec-bridge-xum1541.md,
+Phase 11.1c). Upstreamable; GPL-2.0-or-later like the file.
+
+--- a/src/arch/sdl/menu_drive.c
++++ b/src/arch/sdl/menu_drive.c
+@@ -678,6 +678,7 @@
+             if (parameter == ATTACH_DEVICE_REAL) {
+ #ifdef HAVE_REALDEVICE
+                 resources_set_int_sprintf("BusDevice%i", 1, drive);
++                resources_set_int_sprintf("Drive%iTrueEmulation", 0, drive);
+                 resources_set_int_sprintf("FileSystemDevice%i", parameter, drive);
+ #endif
+             } else if (parameter == ATTACH_DEVICE_FS) {

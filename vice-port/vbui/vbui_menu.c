@@ -457,7 +457,9 @@ static void vbui_trap(uint16_t addr, void *data)
     if (data == NULL) {
         menu_display(main_menu, "Main menu");
     } else {
+        /* One entry, by a key of its own: what it does is no setting to save. */
         item_activate((ui_menu_entry_t *)data);
+        changed = 0;
     }
 
     vbui_input_close();
@@ -493,6 +495,19 @@ void vbui_open_menu(void)
         ui_pause_disable();
     }
     interrupt_maincpu_trigger_trap(vbui_trap, NULL);
+}
+
+void vbui_open_item(const struct ui_menu_entry_s *item)
+{
+    if (menu_open || main_menu == NULL || item == NULL) {
+        return;
+    }
+    menu_open = 1;
+    sdl_pause_state = ui_pause_active();
+    if (sdl_pause_state) {
+        ui_pause_disable();
+    }
+    interrupt_maincpu_trigger_trap(vbui_trap, (void *)item);
 }
 
 void sdl_ui_activate(void)

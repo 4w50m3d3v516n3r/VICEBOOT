@@ -761,7 +761,15 @@ fn run_qemu_case_full(
     let want_shot = matches!(expect, Expect::Boot | Expect::DebugConsole | Expect::VideoTest | Expect::TestPattern);
     let take_shot = matches!(expect, Expect::Boot | Expect::UnitTests | Expect::DebugConsole | Expect::VideoTest | Expect::TestPattern);
     // The testprogs accuracy check starts VICE 66 times.
-    let limit = Duration::from_secs(if name.starts_with("ktest-testprogs") { 600 } else { 60 });
+    // `vicereal` runs VICE three times for a minute of C64 time each, and waits several times for the 5 s that
+    // `/real` keeps a drive after its file was closed.
+    let limit = Duration::from_secs(if name.starts_with("ktest-testprogs") {
+        600
+    } else if name.starts_with("ktest-vicereal") {
+        240
+    } else {
+        60
+    });
     let o = qemu::run_headless(fw, media, image, &log_path, limit, &name, take_shot.then_some(png.as_path()), extra, interactions)?;
     // Held runs are stopped by QMP `quit` (exit 0); others leave through isa-debug-exit.
     let want_code = match expect {
@@ -2565,10 +2573,17 @@ fn vbox_extra_for(name: &str) -> Vec<&'static str> {
     }
 }
 
+/// How long a VirtualBox case may take. `vicereal` runs VICE four times for up to a minute of C64 time each, and
+/// waits several times for the seconds `/real` keeps a drive (as in QEMU, where it has 240 s too).
+fn vbox_limit(name: &str) -> u64 {
+    if name.starts_with("ktest-vicereal") { 240 } else { 90 }
+}
+
 fn run_vbox_case(name: &str, fw: Fw, media: Media, image: &Path) -> R<vbox::Outcome> {
     let keys = vbox_keys_for(name);
     let extra = vbox_extra_for(name);
-    let o = timing::time(Phase::Vbox, name, || vbox::run_case_full(name, fw, media, image, Duration::from_secs(90), &keys, &extra))?;
+    let limit = Duration::from_secs(vbox_limit(name));
+    let o = timing::time(Phase::Vbox, name, || vbox::run_case_full(name, fw, media, image, limit, &keys, &extra))?;
     if o.got_result || !o.log.trim().is_empty() {
         return Ok(o);
     }
@@ -2581,7 +2596,7 @@ fn run_vbox_case(name: &str, fw: Fw, media: Media, image: &Path) -> R<vbox::Outc
     }
     eprintln!("xtask: vbox {name}: no output at all (VM firmware hang?), retrying once");
     VBOX_RETRIES.lock().unwrap().push(name.to_string());
-    timing::time(Phase::Vbox, name, || vbox::run_case_full(name, fw, media, image, Duration::from_secs(90), &keys, &extra))
+    timing::time(Phase::Vbox, name, || vbox::run_case_full(name, fw, media, image, limit, &keys, &extra))
 }
 
 fn vbox_suite(results: &mut Results) -> R<()> {
@@ -2753,7 +2768,7 @@ fn vbox_suite(results: &mut Results) -> R<()> {
             Ok(o) => {
                 let mut problems = Vec::new();
                 if !o.got_result {
-                    problems.push("no VICEBOOT-RESULT line within 90 s".to_string());
+                    problems.push(format!("no VICEBOOT-RESULT line within {} s", vbox_limit(&name)));
                 }
                 if let Err(e) = check_log(&o.log, Fw::Uefi, Expect::UnitTests) {
                     problems.push(e);
@@ -2854,7 +2869,7 @@ const AREAS: &[(&str, &[&str], &[&str])] = &[
         &["kernel/src/net/", "userland/nettests/", "xtask/src/nethost.rs", "xtask/src/sockhost.rs", "tools/rx_blaster.py"],
         &["ktest-net-", "ktest-usernet", "ktest-tcprto", "net-failover", "nonet-", "nonic-", "ktest-rxtest", "boot-kernel-log", "ktest-wic64"],
     ),
-    ("usb", &["kernel/src/usb/"], &["ktest-usb-", "ktest-hid-", "ktest-storage-", "boot-bios-usb", "boot-uefi-usb", "ktest-net-usb-net"]),
+    ("usb", &["kernel/src/usb/", "shared/iecbridge/", "userland/iectests/", "vice-port/vbui/opencbm_vb.c", "vice-port/include/opencbm_vb.h", "vice-port/arch/shared/dynlib.c", "kernel/tests/iec.rs", "kernel/tests/viceiec.rs", "kernel/tests/vicereal.rs", "kernel/src/fs/realfs.rs", "vice-port/patches/0009-lazy-slow-disk-images.patch"], &["ktest-usb-", "ktest-iec", "ktest-viceiec", "ktest-vicereal", "host-iecbridge", "ktest-hid-", "ktest-storage-", "boot-bios-usb", "boot-uefi-usb", "ktest-net-usb-net"]),
     ("audio", &["kernel/src/audio/", "shared/hda/", "xtask/src/wav.rs"], &["ktest-audio", "vice-audio-menu", "debug-console-", "ktest-vicemedia"]),
     (
         "vice",
@@ -2922,7 +2937,7 @@ fn preserve_failure_logs(results: &[CaseResult]) {
 
 /// `cargo test` of the host-testable shared crates; one result row per crate.
 fn host_suite(results: &mut Results) {
-    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "romset", "cargo-c64", "xtask", "c64-data"] {
+    for krate in ["testpattern", "c64keymap", "ustar", "gpt", "fat32", "video", "hda", "chacha", "romset", "iecbridge", "cargo-c64", "xtask", "c64-data"] {
         let name = format!("host-{krate}");
         if !selected(&name) {
             continue;
