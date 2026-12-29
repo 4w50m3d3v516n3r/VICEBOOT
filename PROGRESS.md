@@ -1747,6 +1747,8 @@ Phases (each ends with its tests passing, its docs in English and German, and it
     pictures, the new one `docs/images/real-drive-menu.png` in both READMEs. Seen in the new picture and
     changed: the mark "there is more below" stood right behind an item's value ("Onv"); it is now in the
     frame's bottom line (top line for "more above"), in the menus, the file browser and the text viewer.
+    Full suite on `57dc6fc` (`cargo xtask test qemu`, 2026-12-30): 586 passed, 0 failed. Not in the v0.3.0
+    files: they were built before.
   - [x] After the release: the owner asked what "fast transfer" means. The READMEs now say it in two sentences
     (a small program in the drive that hands over whole blocks; only how quickly a track arrives; not a game's
     fast loader), and SAVE and F11 moved to "run on hardware". Release notes on GitHub changed the same way;
