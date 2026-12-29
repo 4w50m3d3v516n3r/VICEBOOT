@@ -69,7 +69,7 @@ can never work (see [the limit](#the-limit-what-cannot-work)).
 |---|---|---|---|---|
 | ZoomFloppy (a board with the xum1541 firmware) | `16d0:0504` | product text contains "xum1541" | version 7 or newer | simulated adapter; **real one: not yet** (QUESTIONS.md Q9) |
 | xum1541 (self-built) | `16d0:0504` | as above | as above | as above |
-| XU1541 (ATmega8, hobbyist) | `0403:c632` | product text is exactly "xu1541" | minor version 8 or newer (as OpenCBM checks), not in boot loader mode | simulated adapter; **the owner's real one (firmware 1.18): works since the fifth try** (a game loaded, 1045 ms a block); the fast way and the reading in the background are not tried on it yet (PROGRESS.md, 11.1f) |
+| XU1541 (ATmega8, hobbyist) | `0403:c632` | product text is exactly "xu1541" | minor version 8 or newer (as OpenCBM checks), not in boot loader mode | simulated adapter; **the owner's real one (firmware 1.18) with a 1541: works** (seventh try: as the C64's drive 8, directories and a LOAD of 87 blocks at 1.1 s a block, nothing lost; fifth try: a game loaded through the emulated 1541); the fast way has not run on it yet (PROGRESS.md, 11.1f) |
 
 VICEBOOT looks for an adapter **once, while it starts** (`usb::init`): plug it in, with the drive
 on the cable, before switching the PC on. One adapter at a time: the first one found is `/dev/iec0`,
@@ -301,7 +301,7 @@ USB transfer takes a millisecond or more, a bit on the IEC cable a few microseco
 
 | Use | Works? | Why | Tested |
 |---|---|---|---|
-| `LOAD"$",8`, `LOAD"name",8` | yes | KERNAL calls | simulated adapters through VICE (`ktest-viceiec`) |
+| `LOAD"$",8`, `LOAD"name",8` | yes | KERNAL calls | simulated adapters through VICE (`ktest-viceiec`); **a real XU1541 and 1541** (seventh try) |
 | `SAVE`, `VERIFY` | yes | KERNAL calls | simulated XU1541 through VICE (`ktest-viceiec`, with and without KERNAL traps) |
 | `OPEN`, `GET#`, `INPUT#`, `PRINT#` with SEQ and PRG files | yes | KERNAL calls | simulated |
 | Command channel (`OPEN15,8,15`): status, `S:` scratch, `R:`, `C:`, `N:`, `I`, `V` | yes | ordinary channel traffic | status, scratch, `N:` (a format of 90 s), `R:`, `I`: simulated; `C:`, `V`: not yet |
@@ -315,11 +315,12 @@ USB transfer takes a millisecond or more, a bit on the IEC cable a few microseco
 | Copy protections that check the drive's timing, nibblers (half tracks, GCR) | **no** | need the drive's raw disk access and exact timing | — |
 | Burst mode of 1571/1581, parallel cables | **no** | other wires or timing | — |
 
-Speed with an XU1541: about a second for a block of 254 bytes, where a C64 takes 0.6 s. **Worked
-out, not measured**: the simulated drive (2 ms a byte, 150 ms for the block it reads ahead) gives
-1088 ms a block; on the real adapter a single block of 256 bytes took 788 ms with the 3 ms of
-silence a byte gets (sixth try, docs/c64-notes.md). The emulator stands still while a request is
-out: VICE waits inside the call.
+Speed with an XU1541: **1.1 s for a block of 254 bytes, measured** (seventh try, the owner's
+XU1541 and 1541, 2026-12-29): a program of 22,105 bytes, 87 blocks, in 95.9 s, 230 bytes a second;
+a directory of 160 bytes in 1.2 to 1.5 s. Not one file was opened again, no read was lost, no
+write refused. A C64 takes 0.6 s a block. The simulated drive (2 ms a byte, 150 ms for the block
+it reads ahead) had given 1088 ms a block: the simulation was right to 2 %. The emulator stands
+still while a request is out: VICE waits inside the call.
 
 **Why the speeders of the request cannot be had on this way** (owner, 2026-12-29: "with all the
 goodies like speeders"): a speeder is a second protocol on the same wires, two bits at a time in

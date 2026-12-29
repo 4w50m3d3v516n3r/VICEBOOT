@@ -18,7 +18,7 @@ from a USB stick: no Windows, no Linux, no installation. About two seconds after
 
 ## Status
 
-This is an early release (`v0.2.0`). It works on the PCs it was tested on, but many PCs have not
+This is an early release (`v0.3.0`). It works on the PCs it was tested on, but many PCs have not
 been tried yet.
 
 Works today:
@@ -29,6 +29,8 @@ Works today:
 - the settings menu on **F12**, in C64 style: drives, cartridges, joysticks, video, sound,
   machine model, network, snapshots, a file browser that starts programs and disk images;
 - settings, snapshots, saved disks, printer output and logs are stored on the stick;
+- a real Commodore floppy drive on a USB adapter (XU1541, ZoomFloppy) as the C64's drive 8: load,
+  save and format real floppies;
 - network over Ethernet (Intel, Realtek, virtio, USB adapters with CDC ECM): WiC64, RS232 over TCP,
   VICE's remote monitor.
   The binary monitor is **on** from the start, so that `cargo c64 run --target` reaches the machine.
@@ -39,9 +41,9 @@ Works today:
 
 *The settings menu on F12.*
 
-New: your own 1541 floppy drive and its floppies on a USB adapter, as the C64's drive 8 or under
-VICE's emulated 1541 for fast loaders ([below](#a-real-floppy-drive)); tried on real hardware with an
-XU1541 only in part, with a ZoomFloppy not yet. Not yet: other C64 hardware on USB (cartridges), Wi-Fi, USB sound
+New in v0.3.0: **your own 1541 floppy drive and its floppies** on a USB adapter, as the C64's
+drive 8 or under VICE's emulated 1541 for fast loaders ([below](#a-real-floppy-drive)). It works with
+a real XU1541 and a 1541; a ZoomFloppy has not been tried yet. Not yet: other C64 hardware on USB (cartridges), Wi-Fi, USB sound
 cards.
 Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
 
@@ -54,8 +56,8 @@ Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## Quick start
 
-1. Download `viceboot-v0.2.0.zip` from the release page and unpack it.
-2. Write `viceboot-v0.2.0.img` to the USB stick with [Rufus](https://rufus.ie).
+1. Download `viceboot-v0.3.0.zip` from the release page and unpack it.
+2. Write `viceboot-v0.3.0.img` to the USB stick with [Rufus](https://rufus.ie).
 3. Download VICE for Windows and copy its folders `C64` and `DRIVES` into the folder `roms` on
    the stick.
 4. Boot the PC from the stick.
@@ -64,17 +66,17 @@ The steps in detail:
 
 ## Step 1: Write the image to the USB stick
 
-1. Download `viceboot-v0.2.0.zip` from the release page (*Assets*) and unpack it
-   (right-click → *Extract All*). It contains `viceboot-v0.2.0.img`.
+1. Download `viceboot-v0.3.0.zip` from the release page (*Assets*) and unpack it
+   (right-click → *Extract All*). It contains `viceboot-v0.3.0.img`.
 2. Download Rufus from <https://rufus.ie> (the portable version is fine) and start it.
 3. *Device*: select your USB stick. Check the drive letter and size carefully: this drive will
    be erased.
-4. *Boot selection*: **SELECT** → `viceboot-v0.2.0.img`. If Rufus asks how to write the image,
+4. *Boot selection*: **SELECT** → `viceboot-v0.3.0.img`. If Rufus asks how to write the image,
    choose **"Write in DD Image mode"**.
 5. **START**, confirm the warning, wait until Rufus says *READY*.
 
 Instead of Rufus you can use [balenaEtcher](https://etcher.balena.io) ("Flash from file" → the
-`.img` → the stick → "Flash!"). On Linux: `sudo dd if=viceboot-v0.2.0.img of=/dev/sdX bs=4M
+`.img` → the stick → "Flash!"). On Linux: `sudo dd if=viceboot-v0.3.0.img of=/dev/sdX bs=4M
 conv=fsync status=progress` (`/dev/sdX` is the whole stick, not a partition).
 
 Afterwards Windows shows the stick as a drive named **VICEBOOT**. Open it: you see the folders
@@ -197,6 +199,26 @@ into the C64. Nothing is copied, nothing is read ahead: the drive works when the
 2. Close the menu. `LOAD"$",8` and `LIST` show the directory of the floppy in the drive,
    `LOAD"NAME",8` and `RUN` start a program, `SAVE"NAME",8` saves one.
 
+What you type, for those new to a C64 (BASIC has no word for "delete" or "format": such commands
+are sent to the drive as text on its channel 15):
+
+| You want to | Type |
+|---|---|
+| see what is on the floppy | `LOAD"$",8` then `LIST` |
+| load and start a BASIC program | `LOAD"NAME",8` then `RUN` |
+| load the first program of a floppy, as most games want it | `LOAD"*",8,1` then `RUN` |
+| save your program | `SAVE"NAME",8` |
+| delete a file | `OPEN15,8,15,"S0:NAME":CLOSE15` |
+| rename a file | `OPEN15,8,15,"R0:NEWNAME=OLDNAME":CLOSE15` |
+| format a new floppy (**everything on it is lost**; a minute and a half) | `OPEN15,8,15,"N0:DISKNAME,01":CLOSE15` |
+| empty a floppy that was formatted before (seconds) | `OPEN15,8,15,"N0:DISKNAME":CLOSE15` |
+| tidy up a floppy after an error ("validate") | `OPEN15,8,15,"V0":CLOSE15` |
+| know why the drive's light blinks | `10 OPEN15,8,15:INPUT#15,A,B$,C,D:PRINT A;B$;C;D:CLOSE15` then `RUN` |
+
+`01` in the format command is the floppy's ID: any two characters, best different for each floppy.
+The last line is a small program because `INPUT#` only works inside one; `0 OK 0 0` means all is
+well. A name may have 16 characters.
+
 Good to know:
 
 - **Everything the drive can do, it does**, because its own DOS does the work: formatting
@@ -209,10 +231,11 @@ Good to know:
   *Back to VICE's own drive 8* in the same menu is for disk images. A program started from the
   file browser puts its own disk into drive 8 for the moment; F12 → *Disk drives* → *Detach disk
   image from drive 8* brings the real drive back.
-- **Speed:** about a second for a block of 254 bytes is expected with an XU1541, worked out from
-  what a real one measured for single blocks. A C64 takes 0.6 seconds. **The C64's picture and
-  sound stand still while the drive works**: while a piece of a file comes, and for the minute
-  and a half a format takes. That is the emulator waiting for the drive, not a crash.
+- **Speed:** 1.1 seconds for a block of 254 bytes with an XU1541 and a 1541, measured: a program
+  of 87 blocks loads in 96 seconds, a short directory comes in a second and a half. A C64 takes
+  0.6 seconds a block. **The C64's picture and sound stand still while the drive works**: while a
+  piece of a file comes, and for the minute and a half a format takes. That is the emulator
+  waiting for the drive, not a crash.
 - **What can't work this way: fast loaders.** A speeder cartridge, JiffyDOS in the C64, or a game
   that brings its own loader talks to the drive's processor in its own timing, a few millionths of
   a second per bit. No USB adapter can pass that on; USB itself answers a thousand times slower.
@@ -266,11 +289,13 @@ For both:
 - The file `logs/kernel.log` on the stick says what happened with the drive (lines starting with
   `real:` and `iec`). Please send it along when something goes wrong.
 - **How far this is tested:** with simulated adapters and drives, in every test run: loading,
-  saving, formatting, a full directory, a drive that is slow or switched off. With a real XU1541
-  and a 1541: the emulated 1541 loaded a game from the real floppy, at 1.2 seconds a block.
-  **Not yet run on a real adapter:** the real drive as drive 8 in its new form, and the fast
-  transfer. A real ZoomFloppy has not been tried at all. All details:
-  [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
+  saving, formatting, a full directory, a changed floppy, a drive that is slow or switched off.
+  **With a real XU1541 and a 1541:** the real drive as drive 8 showed directories, loaded a
+  program of 87 blocks without a lost byte and took a command; the emulated 1541 loaded a game
+  from the real floppy, at 1.2 seconds a block. **Not yet run on a real adapter:** the fast
+  transfer for the emulated 1541, formatting and saving through the real drive as drive 8 (both
+  pass with the simulated one), and the key F11 with the emulated 1541. A real ZoomFloppy has not
+  been tried at all. All details: [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### The folders on the stick
 
@@ -290,7 +315,7 @@ For both:
 - **The PC doesn't start from the stick:** Secure Boot must be off; pick the stick in the boot
   menu; try the other entry (UEFI / non-UEFI) of the same stick.
 - **Black screen:** after 8 seconds VICEBOOT shows a blue screen "boot stalled" with details; take a
-  photo. The release also contains `viceboot-v0.2.0-debug.zip`: the same system, but it shows its
+  photo. The release also contains `viceboot-v0.3.0-debug.zip`: the same system, but it shows its
   log on screen while starting. Write that image the same way (and copy the ROMs again).
 
   ![The debug image's start log](docs/images/debug-log.png)
@@ -333,7 +358,7 @@ folder; the documentation, in English and German, is `doc/index.html` there.
 
 VICEBOOT is built on Windows 11 with WSL2 (Ubuntu 24.04): [SETUP.md](SETUP.md). Put the ROM
 files into `roms/` (see [roms/README.md](roms/README.md)) for development images, then
-`cargo xtask build`. `cargo xtask release v0.2.0` makes the release images **without** ROMs, and
+`cargo xtask build`. `cargo xtask release v0.3.0` makes the release images **without** ROMs, and
 `cargo xtask test qemu` runs the test suite. Design decisions are in [docs/adr/](docs/adr/),
 progress in [PROGRESS.md](PROGRESS.md).
 

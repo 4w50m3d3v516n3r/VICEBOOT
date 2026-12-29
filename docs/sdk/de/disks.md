@@ -145,6 +145,28 @@ bei `$CE00`–`$CFFF`; Ihr Programm hält diesen Bereich also frei.
 übersteht sie ein Programm, das mitten im Schreiben stehen bleibt. Das Öffnen dauert 0,04 Sekunden statt 3 auf einer
 1541, das Schließen 0,16 statt 17. Kopieren Sie sie auf eine Diskette, bevor Sie ausschalten.
 
+## Ein echtes Diskettenlaufwerk {#a-real-floppy-drive}
+
+Ihr Programm kann einer echten 1541 begegnen, ganz ohne C64. VICEBOOT, der startfähige C64, zu dem dieses SDK
+gehört, nimmt ein Diskettenlaufwerk an einem USB-Adapter (XU1541, ZoomFloppy) als Laufwerk 8 des C64, und
+`cargo c64 run --target <Adresse>` schickt Ihr Programm wie immer dorthin. Dann dreht sich eine echte Diskette,
+mit dem Geräusch und der Geduld eines echten Laufwerks. In VICEBOOTs Menü (F12, *Real floppy drive (USB)*) gibt
+es zwei Wege, und welcher passt, hängt davon ab, was Ihr Programm benutzt:
+
+| Weg | Wofür | Geschwindigkeit |
+|---|---|---|
+| *Use the real drive as drive 8* | alles, was das Laufwerk über das KERNAL fragt: [`file`], [`disk`], [`drive::Records`], [`drive::Sectors`], [`data`] | 1,1 Sekunden je Block, gemessen mit einem XU1541 (ein C64: 0,6) |
+| *Emulated 1541 on the floppy* | Programme mit einem eigenen Protokoll auf dem Kabel: [`loader::Loader`] und [`drive::run`] mit einem Programm, das selbst über das Kabel antwortet | jede Spur wird geholt, wenn sie zum ersten Mal gebraucht wird |
+
+Warum zwei? Ein USB-Adapter antwortet in Millisekunden, und die Bits des Laders werden in Mikrosekunden gezählt:
+Sie können nicht durch USB reisen. Auf dem zweiten Weg ist VICEs emulierte 1541 das Laufwerk, mit dem Ihr Programm
+spricht, in voller Geschwindigkeit, und das echte Laufwerk reicht nur Blöcke herüber und nimmt sie zurück. Wenn
+Sie dort die Diskette wechseln, drücken Sie F11.
+
+Bisher ist das mit BASIC-Programmen und Spielen gelaufen, in jedem Testlauf mit simulierten Adaptern und mit
+einem echten XU1541 an einer 1541; Programme dieses SDK sind an einem echten Laufwerk noch nicht ausprobiert.
+Die ganze Geschichte steht in VICEBOOTs README.
+
 ## Dateien auf dem PC {#files-on-the-pc}
 
 Die Laufwerke von VICE können statt einer Diskette auch ein Ordner Ihres PCs sein: in seinen Einstellungen unter

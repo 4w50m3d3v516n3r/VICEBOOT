@@ -19,7 +19,7 @@ automatischen Tests, QEMU mit 1280×800).*
 
 ## Stand
 
-Dies ist eine frühe Version (`v0.2.0`). Sie läuft auf den PCs, auf denen sie getestet wurde, viele
+Dies ist eine frühe Version (`v0.3.0`). Sie läuft auf den PCs, auf denen sie getestet wurde, viele
 PCs sind aber noch nicht ausprobiert.
 
 Was heute funktioniert:
@@ -31,6 +31,8 @@ Was heute funktioniert:
   C64-Modell, Netzwerk, Snapshots und ein Datei-Browser, der Programme und Disk-Images startet;
 - Einstellungen, Snapshots, gespeicherte Disks, Druckerausgaben und Protokolle landen auf dem
   Stick;
+- ein echtes Commodore-Diskettenlaufwerk an einem USB-Adapter (XU1541, ZoomFloppy) als Laufwerk 8
+  des C64: echte Disketten laden, speichern und formatieren;
 - Netzwerk über Ethernet (Intel, Realtek, virtio, USB-Adapter mit CDC ECM): WiC64, RS232 über
   TCP, VICEs Fern-Monitor.
   Der Binär-Monitor ist von Anfang an **an**, damit `cargo c64 run --target` die Maschine erreicht.
@@ -42,9 +44,10 @@ Was heute funktioniert:
 
 *Das Einstellungsmenü auf F12.*
 
-Neu: Ihr eigenes 1541-Diskettenlaufwerk und seine Disketten an einem USB-Adapter, als Laufwerk 8
-des C64 oder unter VICEs emulierter 1541 für Schnelllader ([unten](#ein-echtes-diskettenlaufwerk));
-mit echter Hardware erst zum Teil ausprobiert (XU1541), mit einer ZoomFloppy noch nicht. Noch nicht: weitere C64-Hardware über USB
+Neu in v0.3.0: **Ihr eigenes 1541-Diskettenlaufwerk und seine Disketten** an einem USB-Adapter,
+als Laufwerk 8 des C64 oder unter VICEs emulierter 1541 für Schnelllader
+([unten](#ein-echtes-diskettenlaufwerk)). Es läuft mit einem echten XU1541 und einer 1541; eine
+ZoomFloppy ist noch nicht ausprobiert. Noch nicht: weitere C64-Hardware über USB
 (Module), WLAN, USB-Soundkarten.
 Getestete Rechner: [docs/hardware-compat.md](docs/hardware-compat.md).
 
@@ -58,8 +61,8 @@ Getestete Rechner: [docs/hardware-compat.md](docs/hardware-compat.md).
 
 ## Kurzfassung
 
-1. `viceboot-v0.2.0.zip` von der Release-Seite laden und entpacken.
-2. `viceboot-v0.2.0.img` mit [Rufus](https://rufus.ie) auf den USB-Stick schreiben.
+1. `viceboot-v0.3.0.zip` von der Release-Seite laden und entpacken.
+2. `viceboot-v0.3.0.img` mit [Rufus](https://rufus.ie) auf den USB-Stick schreiben.
 3. VICE für Windows laden und dessen Ordner `C64` und `DRIVES` in den Ordner `roms` auf dem Stick
    kopieren.
 4. Den PC vom Stick starten.
@@ -68,17 +71,17 @@ Die Schritte im Einzelnen:
 
 ## Schritt 1: Das Image auf den USB-Stick schreiben
 
-1. `viceboot-v0.2.0.zip` von der Release-Seite (*Assets*) herunterladen und entpacken
-   (Rechtsklick → *Alle extrahieren*). Darin ist `viceboot-v0.2.0.img`.
+1. `viceboot-v0.3.0.zip` von der Release-Seite (*Assets*) herunterladen und entpacken
+   (Rechtsklick → *Alle extrahieren*). Darin ist `viceboot-v0.3.0.img`.
 2. Rufus von <https://rufus.ie> laden (die portable Version genügt) und starten.
 3. *Laufwerk*: Ihren USB-Stick auswählen. Laufwerksbuchstaben und Größe genau prüfen: dieses
    Laufwerk wird gelöscht.
-4. *Startart*: **AUSWAHL** → `viceboot-v0.2.0.img`. Fragt Rufus, wie das Image geschrieben werden
+4. *Startart*: **AUSWAHL** → `viceboot-v0.3.0.img`. Fragt Rufus, wie das Image geschrieben werden
    soll, **„Im DD-Abbild-Modus schreiben“** wählen.
 5. **START**, die Warnung bestätigen und warten, bis Rufus *BEREIT* meldet.
 
 Statt Rufus geht auch [balenaEtcher](https://etcher.balena.io) („Flash from file“ → die `.img` →
-der Stick → „Flash!“). Unter Linux: `sudo dd if=viceboot-v0.2.0.img of=/dev/sdX bs=4M
+der Stick → „Flash!“). Unter Linux: `sudo dd if=viceboot-v0.3.0.img of=/dev/sdX bs=4M
 conv=fsync status=progress` (`/dev/sdX` ist der ganze Stick, keine Partition).
 
 Danach zeigt Windows den Stick als Laufwerk **VICEBOOT**. Öffnen Sie es: Sie sehen die Ordner
@@ -209,6 +212,26 @@ der C64 es darum bittet.
 2. Schließen Sie das Menü. `LOAD"$",8` und `LIST` zeigen das Inhaltsverzeichnis der Diskette im
    Laufwerk, `LOAD"NAME",8` und `RUN` starten ein Programm, `SAVE"NAME",8` speichert eines.
 
+Was Sie eintippen, falls der C64 neu für Sie ist (BASIC hat kein Wort für „löschen“ oder
+„formatieren“: Solche Befehle gehen als Text an das Laufwerk, auf dessen Kanal 15):
+
+| Sie möchten | Tippen Sie |
+|---|---|
+| sehen, was auf der Diskette ist | `LOAD"$",8`, dann `LIST` |
+| ein BASIC-Programm laden und starten | `LOAD"NAME",8`, dann `RUN` |
+| das erste Programm einer Diskette laden, wie die meisten Spiele es wollen | `LOAD"*",8,1`, dann `RUN` |
+| Ihr Programm speichern | `SAVE"NAME",8` |
+| eine Datei löschen | `OPEN15,8,15,"S0:NAME":CLOSE15` |
+| eine Datei umbenennen | `OPEN15,8,15,"R0:NEUERNAME=ALTERNAME":CLOSE15` |
+| eine neue Diskette formatieren (**alles darauf geht verloren**; anderthalb Minuten) | `OPEN15,8,15,"N0:DISKNAME,01":CLOSE15` |
+| eine schon formatierte Diskette leeren (Sekunden) | `OPEN15,8,15,"N0:DISKNAME":CLOSE15` |
+| eine Diskette nach einem Fehler aufräumen („validieren“) | `OPEN15,8,15,"V0":CLOSE15` |
+| wissen, warum die Lampe des Laufwerks blinkt | `10 OPEN15,8,15:INPUT#15,A,B$,C,D:PRINT A;B$;C;D:CLOSE15`, dann `RUN` |
+
+`01` im Formatierbefehl ist die ID der Diskette: zwei beliebige Zeichen, am besten für jede
+Diskette andere. Die letzte Zeile ist ein kleines Programm, weil `INPUT#` nur in einem Programm
+arbeitet; `0 OK 0 0` heißt: alles in Ordnung. Ein Name darf 16 Zeichen haben.
+
 Gut zu wissen:
 
 - **Alles, was das Laufwerk kann, tut es auch**, denn sein eigenes DOS erledigt die Arbeit:
@@ -222,11 +245,12 @@ Gut zu wissen:
   Programm, das Sie aus dem Dateibrowser starten, legt für den Moment seine eigene Disk in
   Laufwerk 8; F12 → *Disk drives* → *Detach disk image from drive 8* bringt das echte Laufwerk
   zurück.
-- **Geschwindigkeit:** Mit einem XU1541 ist etwa eine Sekunde für einen Block von 254 Bytes zu
-  erwarten, errechnet aus dem, was ein echter für einzelne Blöcke gemessen hat. Ein C64 braucht
-  0,6 Sekunden. **Bild und Ton des C64 stehen still, während das Laufwerk arbeitet**: während ein
-  Stück einer Datei kommt und während der anderthalb Minuten, die ein Formatieren dauert. Das ist
-  der Emulator, der auf das Laufwerk wartet, kein Absturz.
+- **Geschwindigkeit:** 1,1 Sekunden für einen Block von 254 Bytes mit einem XU1541 und einer
+  1541, gemessen: Ein Programm von 87 Blöcken lädt in 96 Sekunden, ein kurzes Inhaltsverzeichnis
+  kommt in anderthalb Sekunden. Ein C64 braucht 0,6 Sekunden je Block. **Bild und Ton des C64
+  stehen still, während das Laufwerk arbeitet**: während ein Stück einer Datei kommt und während
+  der anderthalb Minuten, die ein Formatieren dauert. Das ist der Emulator, der auf das Laufwerk
+  wartet, kein Absturz.
 - **Was auf diesem Weg nicht gehen kann: Schnelllader.** Ein Speeder-Modul, JiffyDOS im C64 oder
   ein Spiel mit eigenem Lader spricht mit dem Prozessor des Laufwerks in seinem eigenen Takt,
   wenige Millionstelsekunden je Bit. Kein USB-Adapter kann das weiterreichen; USB selbst antwortet
@@ -285,12 +309,15 @@ Für beide:
 - Die Datei `logs/kernel.log` auf dem Stick sagt, was mit dem Laufwerk geschehen ist (Zeilen, die
   mit `real:` und `iec` beginnen). Bitte schicken Sie sie mit, wenn etwas nicht klappt.
 - **Wie weit das getestet ist:** mit simulierten Adaptern und Laufwerken, in jedem Testlauf:
-  Laden, Speichern, Formatieren, ein volles Inhaltsverzeichnis, ein langsames und ein
-  ausgeschaltetes Laufwerk. Mit einem echten XU1541 und einer 1541: Die emulierte 1541 hat ein
-  Spiel von der echten Diskette geladen, mit 1,2 Sekunden je Block. **Noch nicht an einem echten
-  Adapter gelaufen:** das echte Laufwerk als Laufwerk 8 in seiner neuen Form und die schnelle
-  Übertragung. Eine echte ZoomFloppy ist noch gar nicht ausprobiert. Alle Einzelheiten (auf
-  Englisch): [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
+  Laden, Speichern, Formatieren, ein volles Inhaltsverzeichnis, eine gewechselte Diskette, ein
+  langsames und ein ausgeschaltetes Laufwerk. **Mit einem echten XU1541 und einer 1541:** Das
+  echte Laufwerk als Laufwerk 8 hat Inhaltsverzeichnisse gezeigt, ein Programm von 87 Blöcken
+  ohne ein verlorenes Byte geladen und einen Befehl angenommen; die emulierte 1541 hat ein Spiel
+  von der echten Diskette geladen, mit 1,2 Sekunden je Block. **Noch nicht an einem echten
+  Adapter gelaufen:** die schnelle Übertragung für die emulierte 1541, Formatieren und Speichern
+  über das echte Laufwerk als Laufwerk 8 (beides besteht mit dem simulierten) und die Taste F11
+  mit der emulierten 1541. Eine echte ZoomFloppy ist noch gar nicht ausprobiert. Alle
+  Einzelheiten (auf Englisch): [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### Die Ordner auf dem Stick
 
@@ -311,7 +338,7 @@ Für beide:
   den anderen Eintrag (UEFI / nicht UEFI) desselben Sticks probieren.
 - **Schwarzer Bildschirm:** nach 8 Sekunden zeigt VICEBOOT einen blauen Bildschirm „boot stalled“
   mit Einzelheiten; bitte fotografieren. Das Release enthält außerdem
-  `viceboot-v0.2.0-debug.zip`: dasselbe System, das beim Start sein Protokoll auf dem Bildschirm
+  `viceboot-v0.3.0-debug.zip`: dasselbe System, das beim Start sein Protokoll auf dem Bildschirm
   zeigt. Dieses Image genauso schreiben (und die ROMs erneut kopieren).
 
   ![Das Startprotokoll des Debug-Images](docs/images/debug-log.png)
@@ -354,7 +381,7 @@ Englisch), die Dokumentation auf Deutsch und Englisch `doc/index.html` dort.
 
 VICEBOOT wird unter Windows 11 mit WSL2 (Ubuntu 24.04) gebaut: [SETUP.md](SETUP.md). Für
 Entwicklungs-Images die ROM-Dateien nach `roms/` legen (siehe [roms/README.md](roms/README.md)),
-dann `cargo xtask build`. `cargo xtask release v0.2.0` erzeugt die Release-Images **ohne** ROMs,
+dann `cargo xtask build`. `cargo xtask release v0.3.0` erzeugt die Release-Images **ohne** ROMs,
 `cargo xtask test qemu` startet die Testsuite. Entwurfsentscheidungen stehen in
 [docs/adr/](docs/adr/), der Fortschritt in [PROGRESS.md](PROGRESS.md) (alles auf Englisch).
 

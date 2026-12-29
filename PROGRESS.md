@@ -716,8 +716,22 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
           2. *Emulated 1541 on the floppy* with a game that has a fast loader; change the floppy with F11.
              The log says whether the fast way started (`real: drive 8: the fast way is on`) or why not
              (`no fast way here (...)`, with the ROM's two bytes).
-        - **Worked out, not measured:** about a second a block on the first way (simulated 1088 ms; a C64
-          0.6 s); about 4 s a track with the fast way on the second, 25 s without (1.2 s a block measured).
+        - **Seventh try on hardware (owner, 2026-12-29, image of 9be9073, XU1541 1.18 + 1541): "It works."**
+          The log (`C:\Users\injac\Downloads\LOGS\kernel.log`): the real drive as drive 8; directories of
+          160 bytes in 1499 and 1199 ms; a program of 22,105 bytes (87 blocks) in 95,876 ms = **1.10 s a
+          block, 230 bytes a second** (simulated before: 1088 ms); 9 bytes to channel 15; directories of 64
+          bytes (a floppy without files) in 815 and 738 ms. 0 files opened again, 0 reads lost, 0 writes
+          refused. F11 pressed once in direct mode (the message "nothing to do").
+          - **Not shown by that log:** a SAVE, a format (the 9-byte command could be one, the log does not
+            say), the emulated 1541 with the fast way, F11 with the emulated 1541. Still simulated only.
+          - **Found in vice.log and fixed:** 22,612 lines `VSync: Sync reset` (400 KB): VICE logs a line
+            after every call to the real drive. Patch `vice-port/patches/0010-quiet-sync-reset.patch`
+            (verbose only). ADR 0086 addendum 1, c64-notes.
+          - Seen, not followed (no cable, link down): `net.diag ... tx 261 (ring full 266303)`: the DHCP
+            requests fill the ring while the link is down and the send is tried again and again. Harmless
+            there; to look at with the network work.
+        - **Worked out, not measured:** about 4 s a track with the fast way on the second way, 25 s without
+          (1.2 s a block measured).
         - Open: a relative file's record over 128 bytes on an XU1541; the ZoomFloppy path (unchanged, one
           call per byte, untried); a changed floppy on the second way is refused, not taken over.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast

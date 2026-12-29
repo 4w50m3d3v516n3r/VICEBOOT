@@ -95,6 +95,8 @@ PROGRESS says so line by line.
 - May the hardware runs write to a disk (a scratch disk)?
 - Do you have an XU1541? The SPEC says ZoomFloppy/xum1541 only. Without one, its driver is
   tested against a simulated adapter and nothing else (ADR 0031 addendum 1).
+  **Answered by the hardware tries (2026-12-28/29): the owner has an XU1541 (firmware 1.18) and a
+  1541, and it works (ADR 0086 addendum 1).** Still open: a ZoomFloppy, other drives.
 
 ## Q10 (ANSWERED 2026-12-28: neither as written; a middle layer, the real disk behind VICE's emulated drive, sector by sector: Phase 11.1f, ADR 0084): fast loaders from real disks, which way? (docs/protocols/iec-bridge-advanced.md)
 

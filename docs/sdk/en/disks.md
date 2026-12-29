@@ -143,6 +143,26 @@ program keeps that free.
 survives a program that stops in the middle of writing. Opening takes 0.04 seconds instead of 3 on a 1541, closing
 0.16 instead of 17. Copy it to a disk before you switch off.
 
+## A real floppy drive
+
+Your program can meet a real 1541 without a C64. VICEBOOT, the bootable C64 this SDK comes with, takes a floppy
+drive on a USB adapter (XU1541, ZoomFloppy) as the C64's drive 8, and `cargo c64 run --target <address>` sends
+your program there as always. Then it is a real floppy that turns, with a real drive's noise and a real drive's
+patience. In VICEBOOT's menu (F12, *Real floppy drive (USB)*) there are two ways, and which one fits depends on
+what your program uses:
+
+| Way | For | Speed |
+|---|---|---|
+| *Use the real drive as drive 8* | everything that asks the drive through the KERNAL: [`file`], [`disk`], [`drive::Records`], [`drive::Sectors`], [`data`] | 1.1 seconds a block, measured with an XU1541 (a C64: 0.6) |
+| *Emulated 1541 on the floppy* | programs with a protocol of their own on the cable: [`loader::Loader`], and [`drive::run`] with a program that answers over the cable itself | each track is fetched when it is first needed |
+
+Why two? A USB adapter answers in milliseconds, and the loader's bits are counted in microseconds: they cannot
+travel through USB. On the second way VICE's emulated 1541 is the drive your program talks to, at full speed, and
+the real drive only hands over and takes back blocks. If you change the floppy there, press F11.
+
+So far this has run with BASIC programs and games, on simulated adapters in every test run and on a real XU1541
+with a 1541; programs of this SDK have not been tried on a real drive yet. VICEBOOT's README has the whole story.
+
 ## Files on the PC
 
 VICE's drives can also be a folder of your PC instead of a disk: in its settings, *Peripheral devices*, *Drive*,
