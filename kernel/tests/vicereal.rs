@@ -21,7 +21,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use iecbridge::blocks;
-use iecbridge::sim::{Bus, XumDevice};
+use iecbridge::sim::{Bus, XuDevice, XumDevice};
+use iecbridge::xu1541::Xu1541;
 use iecbridge::xum1541::Xum1541;
 use iecbridge::{Bridge, Error};
 use kernel::usb::iec;
@@ -32,11 +33,12 @@ use spin::Mutex;
 kernel::test_entry!(test_main);
 
 type Sim = Arc<Mutex<Xum1541<XumDevice>>>;
+type XuSim = Arc<Mutex<Xu1541<XuDevice>>>;
 
 /// The adapter, shared: the kernel uses it through `/real`, the test looks at its disk afterwards.
-struct Shared(Sim);
+struct Shared<B>(Arc<Mutex<B>>);
 
-impl Bridge for Shared {
+impl<B: Bridge + Send> Bridge for Shared<B> {
     fn info(&self) -> iecbridge::Info {
         self.0.lock().info()
     }
@@ -73,6 +75,22 @@ impl Bridge for Shared {
     fn shutdown(&mut self) {
         self.0.lock().shutdown()
     }
+    fn report(&self) -> String {
+        self.0.lock().report()
+    }
+}
+
+/// A simulated XU1541 with drive 8, holding the test disk. Its drive takes 200 ms for a block, and it minds being
+/// asked while bytes move, as the real one does (`iecbridge::sim::XuDevice`).
+fn xu_adapter() -> XuSim {
+    let image = fs::read("/vice-test/media/real.d64").expect("the test disk");
+    let mut bus = Bus::with_drive();
+    bus.drive(8).image = Some(image);
+    bus.drive(8).job_ms = 200;
+    let x = Xu1541::open(XuDevice::new(bus)).ok().expect("open the simulated XU1541");
+    let sim = Arc::new(Mutex::new(x));
+    iec::install(Box::new(Shared(sim.clone())), "simulated XU1541");
+    sim
 }
 
 /// A simulated ZoomFloppy with drive 8, holding the test disk.
@@ -263,5 +281,85 @@ fn every_block_is_read_once() {
     drop(f);
     assert_eq!(all, disk(&sim));
     assert_eq!(sim.lock().usb_mut().bus.drive(8).block_reads.len(), blocks::BLOCKS);
+    iec::remove();
+}
+
+/// The owner's adapter is an XU1541: the same user's path with it. Its simulation counts every USB request that
+/// reaches it while data bytes are on the serial bus, which costs the real one bytes: there must be none.
+#[test_case]
+fn a_program_starts_from_the_real_disk_on_an_xu1541() {
+    let sim = xu_adapter();
+    let (code, log) = run_vice(&["/real/drive8.d64"]);
+    if code != 44 {
+        show_log(&log);
+    }
+    assert_eq!(code, 44, "the program on the real disk didn't run (exit {code})");
+    let mut s = sim.lock();
+    let stats = s.stats;
+    let pace = s.pace();
+    let d = s.usb_mut();
+    kprintln!(
+        "vicereal: XU1541: {} blocks read in {} s of the drive's time; {stats:?}; asked at work {} times, {} while bytes moved",
+        d.bus.drive(8).block_reads.len(),
+        d.now_ms() / 1000,
+        d.asked_at_work,
+        d.disturbed
+    );
+    assert_eq!(d.disturbed, 0);
+    assert_eq!(pace, (iecbridge::xu1541::SEND_US, iecbridge::xu1541::RECEIVE_US));
+    drop(s);
+    iec::remove();
+}
+
+/// A drive that sends more slowly than assumed: the first tries lose their place, the kernel gives its bytes more
+/// time and tries again. Every block is right in the end.
+#[test_case]
+fn a_slow_drive_costs_tries_not_blocks() {
+    let sim = xu_adapter();
+    sim.lock().usb_mut().talk_us = 4000;
+    let image = sim.lock().usb_mut().bus.drive(8).image.clone().unwrap();
+    let mut f = fs::open("/real/drive8.d64", fs::OpenMode::Read).expect("open the real disk with a slow drive");
+    let at = blocks::index(18, 0).unwrap() * 256;
+    let mut track = alloc::vec![0u8; 19 * 256];
+    let mut done = 0;
+    while done < track.len() {
+        let n = f.read_at((at + done) as u64, &mut track[done..]).expect("a block of the slow drive");
+        assert!(n > 0);
+        done += n;
+    }
+    drop(f);
+    assert_eq!(track[..], image[at..at + 19 * 256]);
+    let mut s = sim.lock();
+    assert!(s.pace().1 > 4000, "{:?}", s.pace());
+    let pace = s.pace().1;
+    kprintln!("vicereal: a slow drive: {} requests spoilt a transfer, then a byte got {pace} us", s.usb_mut().disturbed);
+    drop(s);
+    iec::remove();
+}
+
+/// A drive whose blocks fail every try (here: far slower than any drive) is given up after two of them: the blocks
+/// after that fail at once, instead of stopping the C64 for half a minute each.
+#[test_case]
+fn a_disk_that_keeps_failing_is_given_up() {
+    let sim = xu_adapter();
+    let mut f = fs::open("/real/drive8.d64", fs::OpenMode::Read).expect("open the real disk");
+    let mut block = [0u8; 256];
+    assert_eq!(f.read_at(0, &mut block), Ok(256));
+    sim.lock().usb_mut().talk_us = 50_000;
+    assert_eq!(f.read_at(256, &mut block), Err(fs::Error::Io));
+    assert_eq!(f.read_at(512, &mut block), Err(fs::Error::Io));
+    let asked = sim.lock().stats.operations;
+    for i in 3..20 {
+        assert_eq!(f.read_at(i * 256, &mut block), Err(fs::Error::Io));
+    }
+    assert_eq!(sim.lock().stats.operations, asked, "a disk given up is not asked again");
+    // What was read before stays.
+    assert_eq!(f.read_at(0, &mut block), Ok(256));
+    drop(f);
+    // A new open starts afresh.
+    sim.lock().usb_mut().talk_us = 2000;
+    let mut f = fs::open("/real/drive8.d64", fs::OpenMode::Read).expect("open the real disk again");
+    assert_eq!(f.read_at(256, &mut block), Ok(256));
+    drop(f);
     iec::remove();
 }

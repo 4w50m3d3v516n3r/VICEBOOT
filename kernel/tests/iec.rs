@@ -63,10 +63,7 @@ fn a_zoomfloppy_through_the_opencbm_functions() {
 
 #[test_case]
 fn an_xu1541_through_the_opencbm_functions() {
-    let mut device = XuDevice::new(bus());
-    // Every result takes three questions, some of them unanswered.
-    device.busy_polls = 3;
-    let x = Xu1541::open(device).ok().expect("open the simulated XU1541");
+    let x = Xu1541::open(XuDevice::new(bus())).ok().expect("open the simulated XU1541");
     iec::install(Box::new(x), "simulated XU1541");
     run_program("XU1541, simulated", "XU1541 (VICEBOOT)");
     iec::remove();

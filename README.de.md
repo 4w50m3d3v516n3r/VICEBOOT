@@ -201,24 +201,36 @@ Es gibt zwei Wege. Der erste ist der für Spiele und Demos.
 **Die echte Diskette in VICEs Laufwerk.** VICEs nachgebildete 1541 erledigt die ganze Arbeit,
 Schnelllader eingeschlossen; nur die Diskette darin ist Ihre echte.
 
-1. F12 → *Disk drives* → *Attach disk image to drive 8*.
-2. Gehen Sie im Dateibrowser nach oben (`..`) bis ganz oben, öffnen Sie `real` und wählen Sie
-   `drive8.d64`. Der Browser zeigt das Inhaltsverzeichnis der Diskette in Ihrem Laufwerk: Wählen Sie
-   ein Programm, um es zu starten.
+1. Legen Sie eine Diskette ins Laufwerk und schließen Sie die Klappe.
+2. F12 → *Real floppy drive (USB)* → *Use the floppy in real drive 8*. Eine Meldung sagt, dass
+   Laufwerk 8 jetzt mit Ihrer Diskette arbeitet, oder was fehlt (kein Adapter, das Laufwerk antwortet
+   nicht, keine Diskette).
+3. Schließen Sie das Menü und tippen Sie `LOAD"$",8` und dann `LIST` für das Inhaltsverzeichnis oder
+   `LOAD"*",8,1` und `RUN` für das erste Programm, wie am C64.
 
 Gut zu wissen:
 
-- VICEBOOT liest einen Teil der Diskette, wenn das nachgebildete Laufwerk ihn zum ersten Mal braucht,
-  jeweils eine Spur von etwa 20 Blöcken. Währenddessen steht der C64 still; wie lange das an einem
-  echten Laufwerk dauert, ist noch nicht gemessen.
+- **Am Anfang ist es langsam, und der C64 steht währenddessen still.** VICEBOOT liest einen Teil der
+  Diskette, wenn das nachgebildete Laufwerk ihn zum ersten Mal braucht, jeweils eine Spur von etwa
+  20 Blöcken. Mit einem XU1541 dauert ein Block etwa eine Sekunde: Das Inhaltsverzeichnis kommt also
+  nach 20 bis 30 Sekunden, und jede neue Spur eines Programms dauert ebenso lange. Die Lampe des
+  Laufwerks leuchtet und sein Motor läuft in dieser Zeit. Was einmal gelesen ist, wird nicht noch
+  einmal gelesen. (Eine ZoomFloppy ist schneller. Diese Zeiten sind errechnet, an einem echten
+  Laufwerk noch nicht gemessen.)
 - Was der C64 speichert, umbenennt oder löscht, landet auf der echten Diskette. VICE schreibt eine
   Spur zurück, wenn sein Laufwerk zu einer anderen weitergeht, wenn Sie die Diskette auswerfen und
-  wenn VICE endet. **Werfen Sie die Diskette aus (F12 → *Disk drives* → *Detach disk image from
-  drive 8*), bevor Sie sie herausnehmen oder den PC ausschalten.**
+  wenn VICE endet. **Wählen Sie im selben Menü *Let go of it*, bevor Sie die Diskette herausnehmen
+  oder den PC ausschalten.**
 - Eine schreibgeschützte Diskette bleibt unberührt: Der C64 bekommt `WRITE PROTECT ON`.
-- Wenn Sie die Diskette wechseln, wählen Sie `drive8.d64` noch einmal.
+- Wenn Sie die Diskette wechseln, wählen Sie *Use the floppy in real drive 8* noch einmal.
 - Blöcke, die das Laufwerk nicht lesen kann, gelten als leer. Kopierschutz, der mit solchen Blöcken
   arbeitet, schlägt fehl.
+- Der lange Weg leistet dasselbe: F12 → *Disk drives* → *Attach disk image to drive 8*, im
+  Dateibrowser nach oben (`..`) bis ganz oben, `real` öffnen und `drive8.d64` wählen.
+- Wenn das Laden mit einem Fehler oder mit Unsinn endet: VICEBOOT versucht jeden Block dreimal und
+  gibt eine Diskette auf, wenn zwei Blöcke jedes Mal gescheitert sind. Wählen Sie *Let go of it*,
+  prüfen Sie Kabel und Diskette und benutzen Sie sie erneut. Die Datei `logs/kernel.log` auf dem
+  Stick sagt, was geschehen ist (Zeilen, die mit `real:` und `iec` beginnen).
 
 **Das echte Laufwerk am Bus des C64.** Der C64 spricht selbst mit dem echten Laufwerk, Byte für
 Byte, wie ohne Emulator: etwa so schnell wie eine 1541 ohne Beschleuniger (noch nicht gemessen), und
@@ -236,8 +248,10 @@ Für beide:
 - Wenn `real` fehlt oder Laufwerk 8 stattdessen die Dateien des Ordners `output` auf dem Stick zeigt,
   hat VICEBOOT keinen Adapter gefunden: Sehen Sie unter F12 → *System info* → *Hardware and drivers*
   nach einer Zeile, die mit `iec:` beginnt.
-- Bisher ist das nur mit simulierten Adaptern getestet; der erste Test mit einer echten ZoomFloppy
-  steht noch aus. Alle Einzelheiten (auf Englisch):
+- **Wie weit das getestet ist:** mit simulierten Adaptern, in jedem Testlauf. Mit einem echten
+  XU1541 und einer 1541 sind die ersten vier Versuche gescheitert; diese Version spricht auf eine
+  neue Art mit dem Adapter, die noch kein echter Adapter bestätigt hat. Eine echte ZoomFloppy ist
+  noch gar nicht ausprobiert. Alle Einzelheiten (auf Englisch):
   [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### Die Ordner auf dem Stick

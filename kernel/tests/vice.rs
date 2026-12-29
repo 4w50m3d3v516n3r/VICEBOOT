@@ -278,8 +278,8 @@ fn settings_menu_screens_are_the_same_as_on_linux() {
 /// The system info screen shows what the kernel logged (text dump).
 #[test_case]
 fn settings_menu_system_info_shows_the_kernel_log() {
-    // System info is the 13th main menu item; its first entry is "Hardware and drivers".
-    let (e, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", &format!("{}RET,RET", "DOWN,".repeat(15))], &[]);
+    // System info is the 17th main menu item; its first entry is "Hardware and drivers".
+    let (e, log) = run_vice(&["-default", "-sounddev", "dummy", "-vbuiscript", &format!("{}RET,RET", "DOWN,".repeat(16))], &[]);
     assert!(log.contains("VICEBOOT: UI script done"), "script did not finish (exit {})", e.code);
     let rows: Vec<&str> = log.lines().filter(|r| r.starts_with("VBUI|")).collect();
     for r in &rows {

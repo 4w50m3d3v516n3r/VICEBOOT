@@ -77,6 +77,10 @@ pub struct Drive {
     pub bad: BTreeMap<(u8, u8), u8>,
     /// The notch of the disk is covered: `U2` gives `26,WRITE PROTECT ON`.
     pub write_protect: bool,
+    /// How long a block command keeps the drive at work (motor, seek, the block), in
+    /// milliseconds. It answers nothing under ATN until then; an adapter waits.
+    pub job_ms: u32,
+    busy_ms: u32,
     /// Blocks read with `U1` and written with `U2`, in order.
     pub block_reads: Vec<(u8, u8)>,
     pub block_writes: Vec<(u8, u8)>,
@@ -121,6 +125,8 @@ impl Drive {
             image: None,
             bad: BTreeMap::new(),
             write_protect: false,
+            job_ms: 0,
+            busy_ms: 0,
             block_reads: Vec::new(),
             block_writes: Vec::new(),
             status: POWER_ON.to_vec(),
@@ -198,6 +204,7 @@ impl Drive {
         } else {
             self.block_reads.push((t, s));
         }
+        self.busy_ms = self.job_ms;
         let bad = self.bad.get(&(t, s)).copied();
         let error: Option<(u8, &[u8])> = match (&mut self.image, &mut self.chans[sa as usize]) {
             (None, _) => Some((21, b"READ ERROR")),
@@ -466,6 +473,12 @@ impl Bus {
         self.drives.iter().any(|d| d.powered)
     }
 
+    /// How long the drives are still at a job, in milliseconds; asked once, by the adapter
+    /// that then waits for them.
+    pub fn take_busy_ms(&mut self) -> u32 {
+        self.drives.iter_mut().map(|d| core::mem::take(&mut d.busy_ms)).max().unwrap_or(0)
+    }
+
     fn check(&self) -> Result<(), Stuck> {
         if self.drives.iter().any(|d| d.powered && d.stuck) { Err(Stuck) } else { Ok(()) }
     }
@@ -715,13 +728,14 @@ mod tests {
         assert_eq!(block_of(bus.drives[0].image.as_ref().unwrap(), 2, 0), block_of(&pattern(), 2, 0));
     }
 
-    /// The real XU1541 (owner, 2026-12-28): after `U1` the 1541 takes longer than the firmware's
-    /// 1 s wait for a talker, the read came back empty, and every block failed. Reads must wait on.
+    /// A talker that takes longer than the firmware's 1 s wait: the read comes back empty, and
+    /// reads must wait on. And a drive that is at its job (motor, seek, the block) when the
+    /// next command comes: the adapter waits for it, and is asked again after a pause.
     #[test]
     fn a_drive_that_is_slow_to_talk() {
         let mut slow = XuDevice::new(bus());
         slow.late_talker = 3;
-        slow.busy_polls = 3;
+        slow.bus.drive(8).job_ms = 700;
         let mut x = Xu1541::open(slow).ok().unwrap();
         let (disk, s) = blocks::Blocks::open(&mut x, 8).unwrap();
         assert!(s.ok(), "{s:?}");
@@ -733,6 +747,96 @@ mod tests {
             assert_eq!(buf[..], image[i * 256..i * 256 + 256], "block {t}/{s}");
         }
         assert_eq!(load(&mut x, 8, b"TEST", 254).unwrap().len(), 1002);
+        assert!(x.stats.early >= 3, "{:?}", x.stats);
+        assert_eq!(x.usb_mut().disturbed, 0);
+    }
+
+    /// The rule of `xu1541.rs`: nothing is asked while data bytes move. Here a whole track is
+    /// read from a drive that takes 300 ms for each block; the simulated adapter counts every
+    /// request that reaches it while bytes are on the bus.
+    #[test]
+    fn nothing_is_asked_while_bytes_move() {
+        let mut device = XuDevice::new(bus());
+        device.bus.drive(8).job_ms = 300;
+        let mut x = Xu1541::open(device).ok().unwrap();
+        let (disk, _) = blocks::Blocks::open(&mut x, 8).unwrap();
+        let image = pattern();
+        let mut buf = [0u8; 256];
+        let t0 = x.usb_mut().now_ms();
+        for s in 0..19 {
+            assert!(disk.read(&mut x, 18, s, &mut buf).unwrap().ok());
+            assert_eq!(buf, block_of(&image, 18, s));
+        }
+        let ms = x.usb_mut().now_ms() - t0;
+        assert!(disk.write(&mut x, 18, 7, &[3; 256]).unwrap().ok());
+        disk.close(&mut x).unwrap();
+        assert_eq!(x.pace(), (crate::xu1541::SEND_US, crate::xu1541::RECEIVE_US));
+        let d = x.usb_mut();
+        assert_eq!(d.disturbed, 0);
+        // Each block's job made one command wait: asked too early there, which is harmless.
+        assert!(d.asked_at_work >= 19, "{}", d.asked_at_work);
+        // What a track costs: the directory's, for LOAD"$". About 1.3 s a block with this drive.
+        assert!((19 * 1000..19 * 1500).contains(&ms), "{ms} ms for a track");
+    }
+
+    /// A drive that sends more slowly than assumed: the first read is asked for too early and
+    /// loses its place (a real adapter then misses a bit). The time it took is the next one's
+    /// silence, and after a new start of the channel all is well.
+    #[test]
+    fn a_drive_slower_than_assumed_costs_a_try_or_two() {
+        let mut device = XuDevice::new(bus());
+        device.talk_us = 4000;
+        let mut x = Xu1541::open(device).ok().unwrap();
+        // The drive's message after opening the channel is the first thing read: its last
+        // byte was still on the bus when the question came.
+        assert_eq!(blocks::Blocks::open(&mut x, 8).err(), Some(Error::Protocol));
+        assert_eq!(x.usb_mut().disturbed, 1);
+        let disk = blocks::Blocks { device: 8 };
+        assert!(disk.recover(&mut x).unwrap().ok());
+        // A block's 128 bytes need more than the message's 13 did.
+        let mut buf = [0u8; 256];
+        assert_eq!(disk.read(&mut x, 18, 0, &mut buf), Err(Error::Protocol));
+        assert!(x.pace().1 > 4000, "{:?}", x.pace());
+        assert!(disk.recover(&mut x).unwrap().ok());
+        let before = x.usb_mut().disturbed;
+        for s in 0..5 {
+            assert!(disk.read(&mut x, 18, s, &mut buf).unwrap().ok());
+            assert_eq!(buf, block_of(&pattern(), 18, s));
+        }
+        assert_eq!(x.usb_mut().disturbed, before);
+    }
+
+    /// The simulated adapter itself, as the real one was found to be.
+    #[test]
+    fn the_simulated_xu1541_minds_being_asked_at_work() {
+        use crate::xu1541::{GET_RESULT, IO_READ_DONE, LISTEN, READ, REQUEST_READ, TALK};
+        let mut d = XuDevice::new(bus());
+        let mut r = [0u8; 2];
+        // A question that waits until the work is done is answered.
+        d.control_in(LISTEN, 0x0f08, 0, &mut [], 1000).unwrap();
+        assert_eq!(d.control_in(GET_RESULT, 0, 0, &mut r, 1000), Ok(2));
+        assert_eq!((r, d.asked_at_work, d.refused), ([6, 0], 1, 0));
+        // One that is taken back stays in the adapter's buffer: the next is refused.
+        d.bus.drive(8).stuck = true;
+        d.control_in(LISTEN, 0x0f08, 0, &mut [], 1000).unwrap();
+        assert_eq!(d.control_in(GET_RESULT, 0, 0, &mut r, 6), Err(crate::UsbError::Timeout));
+        assert_eq!(d.control_in(GET_RESULT, 0, 0, &mut r, 6), Err(crate::UsbError::Other));
+        assert_eq!(d.control_in(crate::xu1541::RESET, 0, 0, &mut [], 4000), Err(crate::UsbError::Other));
+        assert_eq!(d.refused, 2);
+        // After the firmware's 20 s it is back, and says that the drive did not answer.
+        d.sleep_ms(20_000);
+        assert_eq!(d.control_in(GET_RESULT, 0, 0, &mut r, 6), Ok(2));
+        assert_eq!(r, [6, 1]);
+        d.control_in(crate::xu1541::RESET, 0, 0, &mut [], 4000).unwrap();
+        // Asked while it reads: the bytes are spoilt.
+        d.control_in(TALK, 0x0f08, 0, &mut [], 1000).unwrap();
+        d.sleep_ms(5);
+        d.control_in(REQUEST_READ, 20, 0, &mut [], 1000).unwrap();
+        assert_eq!(d.control_in(GET_RESULT, 0, 0, &mut r, 1000), Ok(2));
+        assert_eq!((r[0], d.disturbed), (IO_READ_DONE, 1));
+        let mut text = [0u8; 20];
+        let n = d.control_in(READ, 20, 0, &mut text, 1000).unwrap();
+        assert!(n < 20 && b"73,CBM DOS V2.6 1541,00,00\r".starts_with(&text[..n]), "{n}");
     }
 
     #[test]
@@ -770,9 +874,11 @@ mod tests {
         let mut xum = Xum1541::open(XumDevice::new(bus())).ok().unwrap();
         f(&mut xum);
         let mut slow = XuDevice::new(bus());
-        slow.busy_polls = 3;
+        slow.bus.drive(8).job_ms = 250;
         let mut xu = Xu1541::open(slow).ok().unwrap();
         f(&mut xu);
+        // The rule of `xu1541.rs`: nothing was asked while data bytes moved.
+        assert_eq!(xu.usb_mut().disturbed, 0);
         [xum.into_usb().bus, xu.into_usb().bus]
     }
 
@@ -894,7 +1000,10 @@ mod tests {
         let mut x = Xu1541::open(XuDevice::new(bus())).ok().unwrap();
         x.drive_ms = 200;
         assert_eq!(x.talk(9, 15), Err(Error::Timeout));
-        assert_eq!(x.listen(8, 15), Err(Error::Timeout));
+        // What comes after is refused at once: nobody waits 25 s again.
+        let t0 = x.usb_mut().now_ms();
+        assert_eq!(x.listen(8, 15), Err(Error::Usb));
+        assert!(x.usb_mut().now_ms() - t0 < 10);
         assert!(x.into_usb().wedged);
         let mut z = Xum1541::open(XumDevice::new(bus())).ok().unwrap();
         assert!(z.talk(9, 15).is_err());
@@ -935,11 +1044,14 @@ mod tests {
         assert_eq!(xum.usb_mut().bus.resets, 1);
         assert_eq!(load(&mut xum, 8, b"NOTES", 1).unwrap(), b"HELLO");
 
+        // The XU1541 can't be told to give up: its firmware waits 20 s for the drive, then says
+        // that it failed. That late "failed" is the stuck drive, and the bus is reset.
         let mut xu = Xu1541::open(XuDevice::new(bus())).ok().unwrap();
-        xu.drive_ms = 50;
         xu.listen(8, 15).unwrap();
         xu.usb_mut().bus.drive(8).stuck = true;
+        let t0 = xu.usb_mut().now_ms();
         assert_eq!(xu.write(b"I"), Err(Error::Timeout));
+        assert!((20_000..23_000).contains(&(xu.usb_mut().now_ms() - t0)));
         assert_eq!(xu.usb_mut().bus.resets, 1);
         assert_eq!(load(&mut xu, 8, b"NOTES", 1).unwrap(), b"HELLO");
     }

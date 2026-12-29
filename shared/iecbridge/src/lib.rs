@@ -157,6 +157,10 @@ pub trait Bridge {
     fn reset(&mut self) -> Result<(), Error>;
     /// Tells the adapter that we are done (its light changes).
     fn shutdown(&mut self);
+    /// What the adapter was asked and how it went, in a line for the log. Empty: nothing to tell.
+    fn report(&self) -> alloc::string::String {
+        alloc::string::String::new()
+    }
 }
 
 /// The bytes sent under ATN.

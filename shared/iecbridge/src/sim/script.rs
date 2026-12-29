@@ -21,11 +21,13 @@ pub enum Step {
 pub struct Script {
     steps: Vec<Step>,
     at: usize,
+    /// The waits asked for, added up.
+    pub slept_ms: u32,
 }
 
 impl Script {
     pub fn new(steps: Vec<Step>) -> Self {
-        Script { steps, at: 0 }
+        Script { steps, at: 0, slept_ms: 0 }
     }
     fn next(&mut self, what: &str) -> &Step {
         let s = self.steps.get(self.at).unwrap_or_else(|| panic!("step {}: {what}, but the script is over", self.at));
@@ -95,5 +97,7 @@ impl Usb for Script {
             s => panic!("step {at}: clear halt, expected {s:?}"),
         }
     }
-    fn sleep_ms(&mut self, _ms: u32) {}
+    fn sleep_ms(&mut self, ms: u32) {
+        self.slept_ms += ms;
+    }
 }

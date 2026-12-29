@@ -11,13 +11,15 @@
 //! (the limits are in `iecbridge`).
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use iecbridge::xu1541::Xu1541;
 use iecbridge::xum1541::Xum1541;
-use iecbridge::{Bridge, Error, Kind, Usb, UsbError as E};
+use iecbridge::{Bridge, Error, Info, Kind, Usb, UsbError as E};
 use spin::Mutex;
 
 use super::desc::EndpointDesc;
@@ -51,8 +53,13 @@ struct Xhci {
 static LOGGED: AtomicU32 = AtomicU32::new(0);
 const LOG_AT_MOST: u32 = 40;
 
-/// Logs a failed control transfer: which request, how it failed, and when.
+/// Logs a failed control transfer: which request, how it failed, and when. Not the XU1541's
+/// question for a result: that one fails whenever the adapter is still at work, which is how
+/// its protocol goes (`iecbridge::xu1541`); the bridge counts those ([`Bridge::report`]).
 fn log_failure(request: u8, value: u16, len: usize, e: UsbError, started_ns: u64, ms: u32) {
+    if request == iecbridge::xu1541::GET_RESULT && ms <= iecbridge::xu1541::ASK_MS {
+        return;
+    }
     let n = LOGGED.fetch_add(1, Ordering::Relaxed);
     if n < LOG_AT_MOST {
         let took = (time::now_ns() - started_ns) / 1_000_000;
@@ -153,9 +160,93 @@ impl Usb for Xhci {
     }
 }
 
+/// One call to the adapter, for the log.
+struct Call {
+    at_ms: u64,
+    what: &'static str,
+    /// Device and secondary address, or the number of bytes.
+    detail: (u16, u8),
+    took_ms: u32,
+    result: core::result::Result<usize, Error>,
+}
+
+/// How many calls are kept.
+const TRACE: usize = 48;
+
+/// The adapter with a record of the last calls: when something fails with a real drive, the
+/// log shows what was asked of it, in order, and how long each call took.
+struct Traced {
+    inner: Box<dyn Bridge + Send>,
+    calls: VecDeque<Call>,
+}
+
+impl Traced {
+    fn note<T>(&mut self, what: &'static str, detail: (u16, u8), t0: u64, r: &core::result::Result<T, Error>, n: impl Fn(&T) -> usize) {
+        if self.calls.len() == TRACE {
+            self.calls.pop_front();
+        }
+        self.calls.push_back(Call { at_ms: t0 / 1_000_000, what, detail, took_ms: ((time::now_ns() - t0) / 1_000_000) as u32, result: r.as_ref().map(n).map_err(|e| *e) });
+    }
+
+    fn address(&mut self, what: &'static str, device: u8, secondary: u8, f: impl FnOnce(&mut dyn Bridge) -> core::result::Result<(), Error>) -> core::result::Result<(), Error> {
+        let t0 = time::now_ns();
+        let r = f(&mut *self.inner);
+        self.note(what, (device as u16, secondary), t0, &r, |_| 0);
+        r
+    }
+}
+
+impl Bridge for Traced {
+    fn info(&self) -> Info {
+        self.inner.info()
+    }
+    fn listen(&mut self, device: u8, secondary: u8) -> core::result::Result<(), Error> {
+        self.address("listen", device, secondary, |b| b.listen(device, secondary))
+    }
+    fn talk(&mut self, device: u8, secondary: u8) -> core::result::Result<(), Error> {
+        self.address("talk", device, secondary, |b| b.talk(device, secondary))
+    }
+    fn open(&mut self, device: u8, secondary: u8) -> core::result::Result<(), Error> {
+        self.address("open", device, secondary, |b| b.open(device, secondary))
+    }
+    fn close(&mut self, device: u8, secondary: u8) -> core::result::Result<(), Error> {
+        self.address("close", device, secondary, |b| b.close(device, secondary))
+    }
+    fn unlisten(&mut self) -> core::result::Result<(), Error> {
+        self.address("unlisten", 0, 0, |b| b.unlisten())
+    }
+    fn untalk(&mut self) -> core::result::Result<(), Error> {
+        self.address("untalk", 0, 0, |b| b.untalk())
+    }
+    fn write(&mut self, data: &[u8]) -> core::result::Result<usize, Error> {
+        let t0 = time::now_ns();
+        let r = self.inner.write(data);
+        self.note("write", (data.len() as u16, 0), t0, &r, |n| *n);
+        r
+    }
+    fn read(&mut self, buf: &mut [u8]) -> core::result::Result<usize, Error> {
+        let t0 = time::now_ns();
+        let r = self.inner.read(buf);
+        self.note("read", (buf.len() as u16, 0), t0, &r, |n| *n);
+        r
+    }
+    fn eoi(&mut self) -> core::result::Result<bool, Error> {
+        self.inner.eoi()
+    }
+    fn reset(&mut self) -> core::result::Result<(), Error> {
+        self.address("reset", 0, 0, |b| b.reset())
+    }
+    fn shutdown(&mut self) {
+        self.inner.shutdown()
+    }
+    fn report(&self) -> String {
+        self.inner.report()
+    }
+}
+
 /// The adapter behind `/dev/iec0`, and what the menu shows for it.
 struct State {
-    bridge: Box<dyn Bridge + Send>,
+    bridge: Traced,
     name: String,
 }
 
@@ -164,7 +255,8 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// Puts an adapter behind `/dev/iec0`, and the disks of its drives at `/real`
 /// (`fs/realfs.rs`). Also the way in for the tests' simulated ones.
 pub fn install(bridge: Box<dyn Bridge + Send>, name: &str) {
-    *STATE.lock() = Some(State { bridge, name: name.into() });
+    *STATE.lock() = Some(State { bridge: Traced { inner: bridge, calls: VecDeque::new() }, name: name.into() });
+    crate::fs::realfs::forget();
     let _ = crate::fs::mount("/real", alloc::sync::Arc::new(crate::fs::realfs::RealFs));
 }
 
@@ -172,6 +264,7 @@ pub fn install(bridge: Box<dyn Bridge + Send>, name: &str) {
 pub fn remove() {
     let _ = crate::fs::unmount("/real");
     *STATE.lock() = None;
+    crate::fs::realfs::forget();
     CLAIMED.store(0, Ordering::Relaxed);
 }
 
@@ -210,7 +303,56 @@ pub fn name() -> Option<String> {
 
 /// Runs `f` with the adapter. `None`: there is none.
 pub fn with<R>(f: impl FnOnce(&mut dyn Bridge) -> R) -> Option<R> {
-    STATE.lock().as_mut().map(|s| f(&mut *s.bridge))
+    STATE.lock().as_mut().map(|s| f(&mut s.bridge))
+}
+
+/// Writes the last calls to the adapter into the log, and what the adapter itself counted:
+/// for a failure with a real drive. Not from inside [`with`].
+pub fn log_trace(why: &str) {
+    let (lines, report) = {
+        let state = STATE.lock();
+        let Some(s) = state.as_ref() else { return };
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        let first = s.bridge.calls.front().map_or(0, |c| c.at_ms);
+        for c in &s.bridge.calls {
+            let detail = match c.what {
+                "write" | "read" => format!(" {}", c.detail.0),
+                "unlisten" | "untalk" | "reset" => String::new(),
+                _ => format!(" {}/{}", c.detail.0, c.detail.1),
+            };
+            let result = match &c.result {
+                Ok(n) if matches!(c.what, "write" | "read") => format!("={n}"),
+                Ok(_) => String::new(),
+                Err(e) => format!(" {e:?}!"),
+            };
+            let one = format!("+{} {}{detail}{result} {}ms", c.at_ms - first, c.what, c.took_ms);
+            if line.len() + one.len() > 150 {
+                lines.push(core::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push_str("; ");
+            }
+            line.push_str(&one);
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+        (lines, s.bridge.report())
+    };
+    kprintln!("iec.trace: {why}: the last {} calls (start, call, result, time taken):", TRACE);
+    for l in lines {
+        kprintln!("iec.trace: {l}");
+    }
+    if !report.is_empty() {
+        kprintln!("iec.stats: {report}");
+    }
+    crate::logsave::request_drive();
+}
+
+/// What the adapter counted so far, for the log.
+pub fn report() -> String {
+    STATE.lock().as_ref().map(|s| s.bridge.report()).unwrap_or_default()
 }
 
 fn why(e: Error) -> String {
@@ -243,8 +385,14 @@ fn attach(c: &'static Controller, d: &UsbDevice, kind: Kind) -> Result<(), Strin
             let x = Xu1541::open(usb).map_err(|(e, _)| why(e))?;
             let info = x.info();
             let name = format!("XU1541, firmware {}.{:02x}", info.firmware.0, info.firmware.1);
-            // ADR 0031 addendum 1: nobody has tried a real one with this driver.
-            kprintln!("iec: {name} (this adapter is tested with a simulated one only)");
+            // Its boot loader holds the USB code: an odd first number is AVR-USB, an even one
+            // USBtiny (`xu1541/bootloader/readme.txt`).
+            let usb_code = match x.loader {
+                (0, 0) => "not told",
+                (major, _) if major % 2 == 1 => "AVR-USB",
+                _ => "USBtiny",
+            };
+            kprintln!("iec: {name}, boot loader {}.{} (USB code: {usb_code})", x.loader.0, x.loader.1);
             install(Box::new(x), &name);
         }
     }

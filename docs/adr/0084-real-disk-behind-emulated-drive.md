@@ -73,3 +73,40 @@ work only for programs that use the KERNAL, not for drive code.
   Opening its file then fails.
 - A floppy changed while its file is open is not noticed: VICE keeps what it read. Attach the file again after
   changing the disk.
+
+## Addendum 1 (2026-12-29): the XU1541 is left alone while it works, and a failing disk is given up
+
+**What happened.** Four tries on the owner's XU1541 (firmware 1.18) with a 1541 failed (PROGRESS.md, 11.1f). The
+fourth read no block at all. Reading the adapter's boot loader, where its main loop and its USB code live, showed
+why (docs/c64-notes.md, "Fourth try"): a question that reaches the adapter while bytes move on the serial bus costs
+it time it doesn't have, and a question it took and the host gave up on blocks every later request until the bus
+work is over.
+
+**Decision.**
+
+- `iecbridge::xu1541`: after a request the driver is silent for the time the bytes need, then asks once (6 ms); after
+  "not yet", a timeout or a transaction error it pauses 25 ms. No request during the bytes, ever, if the drive keeps
+  the assumed pace (2 ms a byte sent, 3 ms received); a read cut short gives the next ones more time (up to 6 ms a
+  byte).
+- `/real`: a block that fails on the way is tried three times, with the channel opened anew before each new try
+  (`Blocks::recover`). Two blocks in a row that fail every try, or a time limit that runs out while the channel is
+  opened anew: the disk is given up and its blocks fail at once.
+  Without that, a disk that can't be read stops the C64 for 25 s × 3 tries for each of a track's 21 blocks.
+- The kernel keeps the last 48 calls to the adapter and logs them at the first failure (`iec.trace:`), with the
+  driver's counts (`iec.stats:`): the next log of a real adapter then shows the timing instead of leaving it to
+  reading the firmware.
+- One menu entry attaches the real floppy (F12 → *Real floppy drive (USB)*), with a message for each way it can
+  fail. The file browser's path `/real/drive8.d64` stays.
+
+**Alternatives.**
+
+- *Ask at once with a long timeout, as OpenCBM does* (1000 ms): the second try did that; an xHCI controller repeats
+  the NAKed request without pause, and most blocks failed.
+- *Short questions with pauses from the start* (the third try's driver): the questions fell into the bytes; no block
+  came through.
+- *The firmware's fast transfers (s1, s2, pp)*: they need drive code and the same USB path, so they don't solve this.
+- *Retry without giving up*: simple, but a bad cable then looks like a frozen PC.
+
+**Not known.** Whether a real XU1541 confirms any of this. The simulated one behaves as the source reads
+(`iecbridge::sim::XuDevice`: a clock, requests during bytes spoil the transfer). The cost is known: about 1 to 1.5 s
+a block, 20 to 30 s for the directory track.

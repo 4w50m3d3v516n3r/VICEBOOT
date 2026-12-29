@@ -123,7 +123,9 @@ fn message(b: &mut dyn Bridge, device: u8) -> Result<Vec<u8>, Error> {
     b.talk(device, 15)?;
     let mut text = Vec::new();
     let r = loop {
-        let mut buf = [0u8; 48];
+        // In pieces of 16: `00, OK,00,00` with its RETURN is 13 bytes, and an XU1541 is left
+        // alone for the time all the bytes asked for would take.
+        let mut buf = [0u8; 16];
         let n = match b.read(&mut buf) {
             Ok(n) => n,
             Err(e) => break Err(e),
@@ -202,7 +204,13 @@ pub struct Blocks {
 impl Blocks {
     /// Opens channel [`CHANNEL`] with the name `#`. The drive answers with its message:
     /// `70, NO CHANNEL` when its buffers are taken.
+    ///
+    /// First the command channel is closed, which closes every channel of a 1541 (`close.s`,
+    /// `clsall`): a channel left open by whoever used the drive before (a C64 program, this
+    /// code before a restart) would keep one of its few buffers, or the number 2 itself.
     pub fn open(b: &mut dyn Bridge, device: u8) -> Result<(Blocks, Status), Error> {
+        b.close(device, 15)?;
+        b.unlisten()?;
         b.open(device, CHANNEL)?;
         let n = b.write(b"#");
         b.unlisten()?;
@@ -248,6 +256,20 @@ impl Blocks {
     pub fn close(self, b: &mut dyn Bridge) -> Result<(), Error> {
         b.close(self.device, CHANNEL)?;
         b.unlisten()
+    }
+
+    /// After a block failed on the way (not with a message of the drive): ends whatever the
+    /// bus was in the middle of and opens the channel anew. The drive may still be talker, or
+    /// have a half command; UNTALK and UNLISTEN end both. If the bus itself does not answer,
+    /// it is reset first, which starts every drive again.
+    pub fn recover(&self, b: &mut dyn Bridge) -> Result<Status, Error> {
+        let calm = b.untalk().and_then(|()| b.unlisten());
+        match calm {
+            Ok(()) | Err(Error::NoDevice) => {}
+            Err(Error::Gone) => return Err(Error::Gone),
+            Err(_) => b.reset()?,
+        }
+        Blocks::open(b, self.device).map(|(_, s)| s)
     }
 }
 

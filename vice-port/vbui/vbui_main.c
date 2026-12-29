@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "archdep.h"
+#include "attach.h"
 #include "c64iec.h"
 #include "cmdline.h"
 #include "lib.h"
@@ -1050,6 +1051,65 @@ static const ui_menu_entry_t network_menu_vb[] = {
     SDL_MENU_LIST_END
 };
 
+/* ------------------------------------------------------------------ */
+/* The real floppy drive on a USB adapter (Phase 11.1f, ADR 0084)      */
+
+/* The disk in real drive 8 as the kernel shows it: a D64 file whose blocks
+ * come from the drive (kernel/src/fs/realfs.rs). */
+#define VB_REAL_DIR "/real"
+#define VB_REAL_DISK VB_REAL_DIR "/drive8.d64"
+
+/* One step instead of the file browser: VICE's drive 8 gets the real disk.
+ * Each failure says what to look at; the kernel log has the details. */
+static UI_MENU_CALLBACK(real_attach_callback)
+{
+    if (activated) {
+        const char *title = "Real floppy drive";
+        struct stat st;
+
+        if (stat(VB_REAL_DIR, &st) != 0) {
+            message_box(title, "No adapter found. Plug the XU1541 or ZoomFloppy in before you switch the PC on.", MESSAGE_OK);
+        } else if (stat(VB_REAL_DISK, &st) != 0) {
+            message_box(title, "Drive 8 does not answer. Is it switched on, its cable in, its number 8?", MESSAGE_OK);
+        } else if (file_system_attach_disk(8, 0, VB_REAL_DISK) < 0) {
+            message_box(title, "The disk could not be opened. Is a floppy in the drive and its door closed? Details: System info, Kernel log.", MESSAGE_OK);
+        } else {
+            log_message(LOG_DEFAULT, "VICEBOOT: the real disk is in drive 8");
+            message_box(title, "Drive 8 now works on your real floppy. The first reading is slow, and the C64 stands still meanwhile: LOAD\"$\",8 takes about half a minute.", MESSAGE_OK);
+        }
+    }
+    return NULL;
+}
+
+static UI_MENU_CALLBACK(real_detach_callback)
+{
+    if (activated) {
+        const char *name = file_system_get_disk_name(8, 0);
+
+        if (name != NULL && strncmp(name, VB_REAL_DIR "/", sizeof VB_REAL_DIR) == 0) {
+            file_system_detach_disk(8, 0);
+            log_message(LOG_DEFAULT, "VICEBOOT: the real disk was taken out of drive 8");
+            message_box("Real floppy drive", "Drive 8 has let go of the real floppy. What the C64 wrote is on it.", MESSAGE_OK);
+        } else {
+            message_box("Real floppy drive", "Drive 8 does not hold the real floppy.", MESSAGE_OK);
+        }
+    }
+    return NULL;
+}
+
+static const ui_menu_entry_t real_menu[] = {
+    DIALOG("Use the floppy in real drive 8", real_attach_callback),
+    DIALOG("Let go of it", real_detach_callback),
+    SDL_MENU_ITEM_SEPARATOR,
+    { .string = "VICE's drive 8 then reads and", .type = MENU_ENTRY_TEXT },
+    { .string = "writes your real floppy, fast", .type = MENU_ENTRY_TEXT },
+    { .string = "loaders included. The drive is", .type = MENU_ENTRY_TEXT },
+    { .string = "as slow as on a C64, and the", .type = MENU_ENTRY_TEXT },
+    { .string = "C64 stands still while it reads.", .type = MENU_ENTRY_TEXT },
+    { .string = "Changed the floppy? Use it anew.", .type = MENU_ENTRY_TEXT },
+    SDL_MENU_LIST_END
+};
+
 static const ui_menu_entry_t sysinfo_menu[] = {
     DIALOG("Hardware and drivers", sysinfo_callback),
     DIALOG("Kernel log", kernel_log_callback),
@@ -1187,6 +1247,7 @@ static ui_menu_entry_t vbui_main_menu[] = {
     SUBMENU("Screenshots and recording", media_menu_vb),
     { .string = "File browser (autostart)", .type = MENU_ENTRY_DIALOG, .callback = autostart_callback,
       .activated = MENU_EXIT_UI_STRING },
+    SUBMENU("Real floppy drive (USB)", real_menu),
     SUBMENU("System info", sysinfo_menu),
     SDL_MENU_ITEM_SEPARATOR,
     DIALOG("Save settings", save_callback),

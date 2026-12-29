@@ -1355,6 +1355,38 @@ Found while making `ktest-vicereal` pass:
     EOI. Now: wait as long as the work takes, then short questions (8 ms) with pauses (15 ms).
   - Not the cause, checked: the XU1541's watchdog. Its delay routines reset it (`delay_wait`), and the
     firmware's own `wdt_enable` is in a `main` that is compiled out (`#if 0`).
+- **Fourth try (2026-12-29): not one block, and the third try's cure was the disease.** The log: `GET_RESULT`
+  failed with completion code 4 after 0 ms, timed out after 8 ms, then failed with code 4 again and again; no
+  `real:` line at all. Read once more, this time the boot loader too, where the firmware's main loop and its USB
+  code live (`xu1541/bootloader/main.c`: `usbPoll(); if (use_firmware && usb_idle()) firmware_handle_idle();`):
+  - **Wrong above: the USB code is AVR-USB (V-USB), not usbtiny.** Odd major versions of firmware and boot loader
+    mean AVR-USB, even ones USBtiny (`bootloader/readme.txt`); the owner's firmware is 1.18. `INFO` answers 6
+    bytes, the last two are the boot loader's version; the kernel logs it now (`iec: XU1541, firmware 1.18, boot
+    loader ...`).
+  - **V-USB keeps one received packet until the main loop takes it** (`usbRxLen`), and the main loop is away while
+    the adapter works the bus. Until then it answers every further data packet with NAK, the eight bytes of a new
+    request included. A host may not get NAK there, so xHCI reports a transaction error (code 4) at once. So: a
+    question the adapter took and the host then gave up on (our 8 ms window) stays in that buffer, and **every
+    later request fails with code 4 until the bus work is over. Code 4 "after 0 ms" means "still at work"**, not
+    "deaf" as the second try's note says.
+  - **Every USB packet costs the adapter an interrupt**, and only the eight bits of a byte are protected (`cli`).
+    A question while bytes move can stretch a pause between bytes into an EOI or lose the place in a byte. Our
+    waiting time before the first question was 1.2 ms a byte; the second try had the real number in its log (one
+    block in 621 ms: 2 ms a byte and more). So every read was asked about in the middle.
+  - **The rule now: leave it alone while it works.** After a request the driver is silent for the time the bytes
+    need (2 ms a byte sent, 3 ms a byte received, 5 ms for an address), asks once (6 ms), and after "not yet", a
+    timeout or code 4 pauses 25 ms (OpenCBM's `TIMEOUT_DELAY`) before it asks again. A read cut short without EOI
+    is an error (`Protocol`), and the driver gives the bytes more time from then on (up to 6 ms each).
+  - **A failed transfer leaves the drive in the middle of something**: `Blocks::recover` sends UNTALK and
+    UNLISTEN, closes every channel (CLOSE of channel 15 does that on a 1541) and opens `#` again; `/real` then
+    tries the block again, three times. Two blocks in a row that fail every try: the disk is given up, so the C64
+    doesn't stand still for half a minute per block.
+  - *All of this is read from the firmware's source and from two logs, none of it measured on hardware.* The
+    simulated XU1541 (`iecbridge::sim::XuDevice`) now has a clock and behaves as read: it counts requests that
+    reach it while bytes move (`disturbed`) and spoils that transfer. On a failure the kernel log gets the last 48
+    calls to the adapter with their times (`iec.trace:`) and the driver's counts (`iec.stats:`).
+  - **The mistake worth not repeating:** the third try's numbers were an estimate, and the log of the second try
+    already held the measurement that contradicted it. Look for a number in the logs before choosing one.
 - **picolibc's stdio refills 1 KB behind each block VICE reads**: an `fread` of 256 bytes after `fseek` became a read
   of 255 bytes and one of 1024. `setvbuf(fd, NULL, _IOFBF, 256)` changed nothing. The kernel answers such a read
   with only the blocks it has (a short read) instead of fetching four more. *Measured*: 68 blocks became 60.

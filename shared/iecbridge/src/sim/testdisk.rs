@@ -189,9 +189,8 @@ mod tests {
     fn the_transcript_is_what_the_calls_give_with_both_adapters() {
         let mut xum = Xum1541::open(XumDevice::new(bus())).ok().unwrap();
         assert_eq!(the_program(&mut xum, "A"), transcript("A"));
-        let mut device = XuDevice::new(bus());
-        device.busy_polls = 3;
-        let mut xu = Xu1541::open(device).ok().unwrap();
+        let mut xu = Xu1541::open(XuDevice::new(bus())).ok().unwrap();
         assert_eq!(the_program(&mut xu, "B"), transcript("B"));
+        assert_eq!(xu.usb_mut().disturbed, 0);
     }
 }

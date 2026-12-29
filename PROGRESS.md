@@ -577,6 +577,28 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
     `a_number_without_a_drive_and_a_drive_switched_off`.
     `test quick` 44/44; `test vbox` 471/472: `ktest-ps2-efi` gave no result in 90 s and its VM never reached the
     boot loader (`missing boot.loader: Limine`); alone it passed in 11.5 s (VirtualBox under load).
+  - Fourth try (owner, 2026-12-29): **failed**, no block read: `GET_RESULT` failed with code 4 at 0 ms, timed out
+    at 8 ms, then code 4 without end; no `real:` line. Read the boot loader's source (the main loop and the USB
+    code live there): the USB code is AVR-USB, not usbtiny as noted before; it keeps one received request until
+    the main loop takes it, so a question given up by the host blocks every later one until the bus work is over;
+    and the third try's waiting time (1.2 ms a byte) was half of what the second try's log had measured, so
+    every read was asked about while its bytes moved. **New driver, not measured on hardware:**
+    - `Xu1541` is silent while bytes move (2 ms a byte sent, 3 ms received), asks once (6 ms), pauses 25 ms;
+      a read cut short gives later ones more time. Counts in `Stats`, shown as `iec.stats:`.
+    - The simulated XU1541 has a clock, spoils a transfer that is asked about (`disturbed`), refuses requests
+      after one that was given up, and takes a drive's working time (`Drive::job_ms`).
+    - `Blocks::recover` (UNTALK, UNLISTEN, close all channels, open `#` anew); `/real` tries a block 3 times with
+      it, gives a disk up after two blocks that failed every try or when the drive no longer answers, keeps the
+      answer "is the drive there" for 4 s, logs the first block's time and the last 48 calls to the adapter at a
+      failure (`iec.trace:`).
+    - Menu: F12 → *Real floppy drive (USB)* → *Use the floppy in real drive 8* / *Let go of it*, with a message
+      for each failure.
+    - Docs: c64-notes "Fourth try" (with the retraction), iec-bridge.md, README.md / README.de.md, ADR 0084
+      addendum 1.
+    - Tests: `host-iecbridge` 47 (new: `nothing_is_asked_while_bytes_move`,
+      `a_drive_slower_than_assumed_costs_a_try_or_two`, `the_simulated_xu1541_minds_being_asked_at_work`);
+      `ktest-vicereal` 8 (new, with the simulated XU1541: autostart with 0 requests while bytes moved, 80 blocks
+      in 91 s of simulated time; a slow drive; a disk given up). `test quick` 65 of 65; `test qemu` 586 of 586.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
     loader from a real floppy, a SAVE onto a scratch disk. The kernel logs it when the disk is closed:
     `real: drive 8: disk closed; N blocks read in T ms (E ms each, slowest S ms), M written in ...`.
