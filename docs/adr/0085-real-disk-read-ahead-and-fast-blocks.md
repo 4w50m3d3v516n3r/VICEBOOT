@@ -1,3 +1,7 @@
+> **Changed by ADR 0086 (2026-12-29):** the whole floppy is no longer read ahead by itself (owner's rule). Blocks
+> come track by track as VICE asks for them; `real.ahead` on the kernel's command line brings this ADR's reading
+> ahead back. The fast way, the worker on another CPU and the writing behind stand as described.
+
 # ADR 0085: the real disk is read ahead in the background, the fast way where that is possible
 
 Status: accepted, 2026-12-29 (Phase 11.1f, after the owner's fifth try on real hardware). Two new rules of the

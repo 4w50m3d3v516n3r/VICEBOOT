@@ -255,6 +255,23 @@ pub fn real_prg() -> Vec<u8> {
     basic_prg(&numbered)
 }
 
+/// The real drive as the C64's own drive 8 (ADR 0086): what a user does with a fresh floppy. The disk is formatted
+/// (the drive is busy for a minute and a half, and the C64 waits for it as it does at home), the program saves
+/// itself, verifies what the drive wrote (a `?VERIFY ERROR` stops it: the test then runs into its time limit), renames
+/// the file, reads its first two bytes back (the load address, $0801) and initialises the drive. Every step asks the
+/// drive for its message. Exit 42, or 10 to 15 for the step that went wrong.
+pub fn iec_direct_prg() -> Vec<u8> {
+    basic_prg(&[
+        (10, "OPEN15,8,15,\"N0:FRESH,AB\":INPUT#15,E,E$,T,S:IFE<>0THENPOKE55295,10"),
+        (20, "SAVE\"PROG\",8:INPUT#15,E,E$,T,S:IFE<>0THENPOKE55295,11"),
+        (30, "VERIFY\"PROG\",8"),
+        (40, "PRINT#15,\"R0:GAME=PROG\":INPUT#15,E,E$,T,S:IFE<>0THENPOKE55295,13"),
+        (50, "OPEN2,8,2,\"GAME,P,R\":GET#2,A$,B$:CLOSE2:IFASC(A$+CHR$(0))<>1ORASC(B$+CHR$(0))<>8THENPOKE55295,14"),
+        (60, "PRINT#15,\"I0\":INPUT#15,E,E$,T,S:IFE<>0THENPOKE55295,15"),
+        (70, "CLOSE15:POKE55295,42"),
+    ])
+}
+
 /// The length of the simulated drive's directory as `LOAD"$",8` gets it (`testdisk::transcript`: "directory: 111 bytes").
 pub const DIRECTORY_BYTES: u32 = 111;
 
@@ -387,6 +404,10 @@ mod basic_tests {
         assert_eq!((waiting[0].0, waiting[1].0), (1, 2));
         assert_eq!(&waiting[2..], &lines[..]);
         assert_eq!(listed(&iec_none_prg()).len(), 2);
+        // SAVE ($94) and VERIFY ($95) are tokens, not letters the C64 would take for variables.
+        let direct = listed(&iec_direct_prg());
+        assert_eq!(direct.len(), 7);
+        assert!(direct[1].1.starts_with(&[0x94, b'"']) && direct[2].1.starts_with(&[0x95, b'"']), "{:?}", &direct[1..3]);
     }
 
     #[test]

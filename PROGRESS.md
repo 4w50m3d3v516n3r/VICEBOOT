@@ -666,6 +666,47 @@ Started on a PC without the toolchain (QUESTIONS.md Q8), continued on the PC tha
         kept from harm; the drive's disk-change flag at `$1C` could tell when the drive is at rest, and VICE
         could then take the disk out and in); writing the fast way (`turbowrite1541.a65`); the fast
         protocols of the ZoomFloppy.
+      - **Sixth try on hardware (2026-12-29, image d25bb153): no hang, directory and game worked, and the
+        owner's verdict: "very annoying".** The floppy was read for 835 s by itself (679 blocks at 1216 ms;
+        the fast way was refused: our list knew one ROM signature of eight). New rule of the owner's: no
+        reading of the whole disk into memory; mount the drive and use it, all functions, a direct interface
+        through VICE, "with all the goodies like speeders". **ADR 0086**, in the working order:
+        1. **The real drive as the C64's drive 8 is the first entry of the menu** (*Use the real drive as
+           drive 8*, *Back to VICE's own drive 8*): VICE's real device with the bus device and KERNAL traps.
+           Everything is the drive's own DOS; nothing is read ahead; the choice is saved with the settings.
+        2. **`iecbridge::direct`** between `/dev/iec0` and the adapter: VICE's one call per byte becomes
+           requests an XU1541 can do (bytes collected until UNLISTEN because the firmware puts EOI on every
+           request's last byte; bytes fetched ahead in pieces that end where a 1541 stops; a TALK only to a
+           drive seen ready; a file read again after lost bytes; a format waited for without a bus reset).
+           67 host tests. A flaw found on the way and fixed: zero bytes without EOI was taken for a late
+           talker, and the following bytes were handed out as if none were missing.
+        3. **The emulated 1541 on the floppy reads track by track, as VICE asks**, and nothing else
+           (`real.ahead` on the kernel's command line brings the whole-disk reading back). The fast way's
+           loop is kept for 30 s between tracks. New with reading on demand: block 18/0 is compared before a
+           read after a pause, so that a changed floppy is never mixed into the first one's blocks.
+        4. The fast way accepts OpenCBM's eight 1541 signatures, and the log says why it is refused.
+        5. **F11 says "a new floppy is in"** (owner, 2026-12-29, while this was built: "Assign a key, to
+           indicate disk change, a shortcut"): VICE's 1541 lets go of the real floppy and takes the one in
+           the drive, while the C64 runs; also the menu entry *New floppy is in (F11)*; F12 if F11 is the
+           menu's key. Test `f11_says_that_a_new_floppy_is_in`: the key through the kernel's input queue
+           while VICE runs, another floppy in the simulated drive.
+        6. Found by rereading: the kernel asking "is the drive there?" (the menu does) in the middle of a
+           LOAD left the layer believing the drive still talked: the LOAD ended after 381 bytes **without an
+           error** (host test, control included). Everyone else's use of the adapter now tells the layer
+           (`Direct::interrupted`), which sends the TALK again.
+        - **What cannot be done, said in the ADR and to the owner:** a speeder or a game's own loader
+          against the real drive over USB (microseconds a bit against milliseconds a request). The emulated
+          1541 on the floppy is the way for those. A speeder of our own for LOAD on the first way is not
+          built: the fast way has not moved a block on real hardware yet.
+        - Tested in QEMU: `ktest-viceiec` (the 11.1c program through the layer: 109 calls to the adapter
+          instead of 2712, nothing lost; a fresh floppy: format of 90 s, SAVE, VERIFY, rename, read,
+          initialise, with and without KERNAL traps), `ktest-vicereal` (18 tests: only the tracks asked for,
+          the changed floppy, the menu's six entries, F11). **Not tested: any of it on the real adapter.**
+        - Quick suite on this tree (`cargo xtask test quick`, 2026-12-29): 81 passed, 0 failed.
+        - **Worked out, not measured:** about a second a block on the first way (simulated 1088 ms; a C64
+          0.6 s); about 4 s a track with the fast way on the second, 25 s without (1.2 s a block measured).
+        - Open: a relative file's record over 128 bytes on an XU1541; the ZoomFloppy path (unchanged, one
+          call per byte, untried); a changed floppy on the second way is refused, not taken over.
   - [ ] f: the owner's measurement on hardware (with 11.1e): seconds per block and per track, a game with a fast
     loader from a real floppy, a SAVE onto a scratch disk. The kernel logs it when the disk is closed:
     `real: drive 8: the whole disk is in memory, N s after it was opened: ...` and

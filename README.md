@@ -39,8 +39,9 @@ Works today:
 
 *The settings menu on F12.*
 
-New and not yet tried with real hardware: your own 1541 floppy drive and its disks on a ZoomFloppy
-USB adapter, fast loaders included ([below](#a-real-floppy-drive)). Not yet: other C64 hardware on USB (cartridges), Wi-Fi, USB sound
+New: your own 1541 floppy drive and its floppies on a USB adapter, as the C64's drive 8 or under
+VICE's emulated 1541 for fast loaders ([below](#a-real-floppy-drive)); tried on real hardware with an
+XU1541 only in part, with a ZoomFloppy not yet. Not yet: other C64 hardware on USB (cartridges), Wi-Fi, USB sound
 cards.
 Tested machines: [docs/hardware-compat.md](docs/hardware-compat.md).
 
@@ -186,69 +187,89 @@ Your own 1541 and its floppies work in VICEBOOT. You need a USB adapter for Comm
 cable, switch the drive on, and plug the adapter into the PC **before** you start the PC from the
 stick: VICEBOOT looks for it once, while it starts.
 
-There are two ways to use it. The first is the one for games and demos.
+There are two ways to use it. The first is the usual one: the drive simply is the C64's drive.
 
-**The real floppy in VICE's drive.** VICE's emulated 1541 does all the work, fast loaders included;
-only the disk in it is your real floppy.
+**The real drive as drive 8.** The C64 talks to your drive itself, as if its cable were plugged
+into the C64. Nothing is copied, nothing is read ahead: the drive works when the C64 asks it to.
 
-1. Put a floppy into the drive and close its door.
-2. F12 → *Real floppy drive (USB)* → *Use the floppy in real drive 8*. A message says that drive 8
-   now works on your floppy, or what is missing (no adapter, the drive doesn't answer, no disk).
-3. Close the menu and type `LOAD"$",8` and then `LIST` for the directory, or `LOAD"*",8,1` and `RUN`
-   for the first program, as on a C64.
+1. F12 → *Real floppy drive (USB)* → *Use the real drive as drive 8*. A message says that drive 8
+   is your real drive now, or what is missing (no adapter, the drive doesn't answer).
+2. Close the menu. `LOAD"$",8` and `LIST` show the directory of the floppy in the drive,
+   `LOAD"NAME",8` and `RUN` start a program, `SAVE"NAME",8` saves one.
 
 Good to know:
 
-- **The whole floppy is read into memory while the C64 runs.** You can type and load at once. The
-  drive's light is on and its motor runs until all of the floppy is in memory; what the C64 asks
-  for comes first. During that time a program may load in short steps (the C64 waits for the
-  blocks that are not there yet); afterwards nothing waits for the real drive any more.
-- ***How far is it?*** in the same menu tells how many of the floppy's 683 blocks are in memory
-  and whether everything the C64 wrote is on the floppy.
-- **How long that takes.** An XU1541 with one 1541 (also 1540 and 1541-II) uses a fast transfer:
-  about two minutes for a whole floppy, worked out, not yet measured on a real drive. For it the
-  1541 must be the **only drive on the cable**. Everything else (a ZoomFloppy, other drives, two
-  drives) reads with the drive's own commands. With an XU1541 that is measured: a second a block,
-  twelve minutes for a floppy.
+- **Everything the drive can do, it does**, because its own DOS does the work: formatting
+  (`OPEN15,8,15,"N0:NAME,ID":CLOSE15`), deleting, renaming, validating, sequential and relative
+  files, the block and memory commands, the error channel. That holds for every drive that speaks
+  the serial bus, a 1571 or 1581 included.
+- **Change floppies whenever you like**, as at a C64. Nothing needs to be told to VICEBOOT (the
+  key for a new floppy, F11, is for the second way).
+- **The choice is saved with the settings**: after the next start drive 8 is the real drive again.
+  *Back to VICE's own drive 8* in the same menu is for disk images. A program started from the
+  file browser puts its own disk into drive 8 for the moment; F12 → *Disk drives* → *Detach disk
+  image from drive 8* brings the real drive back.
+- **Speed:** about a second for a block of 254 bytes is expected with an XU1541, worked out from
+  what a real one measured for single blocks. A C64 takes 0.6 seconds. **The C64's picture and
+  sound stand still while the drive works**: while a piece of a file comes, and for the minute
+  and a half a format takes. That is the emulator waiting for the drive, not a crash.
+- **What can't work this way: fast loaders.** A speeder cartridge, JiffyDOS in the C64, or a game
+  that brings its own loader talks to the drive's processor in its own timing, a few millionths of
+  a second per bit. No USB adapter can pass that on; USB itself answers a thousand times slower.
+  Such programs stop or fall back to the normal speed. For them there is the second way.
+
+**VICE's emulated 1541 on the real floppy.** For programs with their own fast loader: VICE's
+emulated 1541 does all the work, and only the blocks of the disk come from your floppy.
+
+1. Put the floppy into the drive and close its door.
+2. F12 → *Real floppy drive (USB)* → *Emulated 1541 on the floppy*. A message says that VICE's
+   1541 now works on your floppy, or what is missing.
+3. Close the menu and load as on a C64: `LOAD"*",8,1` and `RUN`.
+
+Good to know:
+
+- **Only what the C64 asks for is read**: the directory's track when you choose the entry, then
+  each track when VICE's drive first comes to it. The C64 stands still while a track is fetched
+  and runs on from memory afterwards. ***How far is it?*** tells how many of the floppy's 683
+  blocks are in memory and whether everything the C64 wrote is on the floppy.
+- **How long a track takes.** With the drive's own commands a block takes 1.2 seconds, measured
+  with an XU1541 and a 1541: about 25 seconds for a track. An XU1541 with one 1541 (1540, 1541,
+  1541C, 1541-II, also with JiffyDOS, SpeedDOS, DolphinDOS or Professional DOS inside) as the
+  **only drive on the cable** uses a fast transfer instead: about four seconds for a track, worked
+  out, not yet measured on a real drive.
 - What the C64 saves, renames or deletes is in memory at once and on the real floppy a moment
-  later (VICE hands a track over when its drive moves on to another one). **Choose *Let go of it*
-  in the same menu before you take the floppy out or switch the PC off:** it waits until
-  everything is on the floppy. The drive's light goes out a few seconds later.
+  later. **Choose *Let go of the floppy* before you take it out or switch the PC off:** it waits
+  until everything is on the floppy.
+- **Another floppy: change it and press F11**, also in the middle of a game that asks for its
+  second disk. VICE's 1541 lets go of the old floppy and takes the one that is in the drive now,
+  and a message says so (RETURN closes it). The same is in the menu: *New floppy is in (F11)*.
+  If F11 is your key for the menu, the key is F12. If you forget it, VICEBOOT notices at the next
+  block it fetches: nothing of the new floppy is mixed into the old one and nothing is written
+  onto it; the C64 gets read errors until you press F11. A SAVE onto the wrong floppy ends
+  **without an error on the C64**; the message after F11, *How far is it?* and *Let go of the
+  floppy* tell you that something did not reach a floppy.
 - A write-protected floppy stays untouched: the C64 gets `WRITE PROTECT ON`.
-- After you change the floppy, choose *Let go of it* and then *Use the floppy in real drive 8*
-  again. A floppy you take again is recognised and not read a second time. If you forget it, the
-  C64 still sees the old floppy, but nothing is written onto the new one: VICEBOOT looks at the
-  floppy before it writes. **The C64 itself does not report that** (its SAVE ends without an
-  error); *How far is it?* and *Let go of it* tell you that something did not reach a floppy.
 - Blocks the drive can't read count as empty. Copy protections that work with such blocks fail.
-- The long way does the same: F12 → *Disk drives* → *Attach disk image to drive 8*, go up (`..`) to
-  the top, open `real` and pick `drive8.d64`.
 - If loading ends with an error or with garbage: VICEBOOT tries each block three times and gives a
-  disk up after two blocks that failed every time. *Let go of it*, check the cable and the floppy,
-  and use it again. If the menu then says that the drive doesn't answer, pull the adapter's plug
-  out of the PC and put it back in, switch the drive off and on, and start the PC from the stick
-  again. The file `logs/kernel.log` on the stick says what happened (lines starting with `real:`
-  and `iec`).
+  disk up after two blocks that failed every time. *Let go of the floppy*, check the cable and the
+  floppy, and use it again. If the menu then says that the drive doesn't answer, pull the
+  adapter's plug out of the PC and put it back in, switch the drive off and on, and start the PC
+  from the stick again.
+- Would you rather have the whole floppy read into memory ahead, as earlier versions did? Add the
+  word `real.ahead` to the line `cmdline:` in `limine.conf` on the stick.
 - Don't switch the drive off while its light is on.
-
-**The real drive on the C64's bus.** The C64 talks to the real drive itself, byte by byte, as without
-an emulator: about as fast as a 1541 without a speeder (not measured yet), and **no fast loaders**.
-
-1. F12 → *Disk drives* → *Drive 8 settings* → *Drive 8 type* → *Real drive*. Close the menu.
-2. Type `LOAD"$",8` and then `LIST`: that is the directory of the real disk. `LOAD"NAME",8` and
-   `RUN` start a program from it.
-3. A program started from the file browser puts its own disk into drive 8, in place of the real
-   drive. F12 → *Disk drives* → *Detach disk image from drive 8* brings the real drive back.
 
 For both:
 
-- If `real` is missing, or drive 8 shows the files of the stick's `output` folder instead, VICEBOOT
-  found no adapter: check F12 → *System info* → *Hardware and drivers* for a line starting with
-  `iec:`.
-- **How far this is tested:** with simulated adapters, in every test run. With a real XU1541 and a
-  1541: a game loaded from the real floppy, at a second a block. The fast transfer and the reading
-  in the background are new since then and no real adapter has confirmed them yet. A real
-  ZoomFloppy has not been tried at all. All details:
+- If the menu says that no adapter was found: check F12 → *System info* → *Hardware and drivers*
+  for a line starting with `iec:`.
+- The file `logs/kernel.log` on the stick says what happened with the drive (lines starting with
+  `real:` and `iec`). Please send it along when something goes wrong.
+- **How far this is tested:** with simulated adapters and drives, in every test run: loading,
+  saving, formatting, a full directory, a drive that is slow or switched off. With a real XU1541
+  and a 1541: the emulated 1541 loaded a game from the real floppy, at 1.2 seconds a block.
+  **Not yet run on a real adapter:** the real drive as drive 8 in its new form, and the fast
+  transfer. A real ZoomFloppy has not been tried at all. All details:
   [docs/protocols/iec-bridge.md](docs/protocols/iec-bridge.md).
 
 ### The folders on the stick

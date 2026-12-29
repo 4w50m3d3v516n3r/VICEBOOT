@@ -1,15 +1,24 @@
-//! `/real`: the disk in a real drive, as a D64 file (Phase 11.1f, ADRs 0084 and 0085).
+//! `/real`: the disk in a real drive, as a D64 file (Phase 11.1f, ADRs 0084 to 0086).
 //!
 //! `/real/drive8.d64` is the floppy in drive 8 of the bus behind the USB adapter
 //! (`usb/iec.rs`). VICE attaches it like any disk image, and its emulated 1541 runs
 //! the DOS and every fast loader against it; only the blocks come from the real disk.
+//! This is the way for programs that bring their own fast loader. The usual way to use a
+//! real drive is the drive itself as the C64's drive 8 (`/dev/iec0`, `iecbridge::direct`,
+//! ADR 0086), which needs none of this.
 //!
-//! **The disk is read into memory in the background, on another CPU, while the C64 runs**
-//! (owner's rule, 2026-12-29: the real drive must feel as if it were connected to the C64).
-//! A block VICE asks for and that is not there yet comes first, and the rest of its track
-//! with it (VICE takes whole tracks); then the tracks around it. Once a disk is in memory
-//! nothing waits for the drive any more.
+//! **Blocks are read when VICE asks for them** (owner's rule, 2026-12-29: no reading of the
+//! whole disk into memory). A block VICE asks for comes first, and the rest of its track
+//! with it, on another CPU: VICE's drive takes whole tracks. Track 18 is fetched when the
+//! disk is opened (the directory is what everybody reads first). Nothing else is read, and
+//! the drive stands still when VICE's drive does. What was read stays in memory while the
+//! disk is open. With `real.ahead` on the kernel's command line the whole disk is read
+//! ahead instead, the tracks around VICE's first ([`set_whole`]): the way of ADR 0085.
 //!
+//! - **Another floppy** is not noticed by the kernel when it is put in. Before a block is
+//!   read after a pause, block 18/0 is read and compared (`SAME_DISK_NS`): if it is another,
+//!   nothing more is read (blocks of two floppies in one picture of a disk would be garbage
+//!   that looks right), and `status.txt` says what to do.
 //! - **The fast way** (`iecbridge::turbo`): on an XU1541 with one 1541, two small programs in
 //!   the drive send its blocks over a transfer that needs no timing, several times as fast as
 //!   the drive's `U1` command. Everything else (other adapters, other drives, two drives on
@@ -97,6 +106,12 @@ const WRITE_GRACE_NS: u64 = 3_000_000_000;
 /// Without the look, the next SAVE would put the old floppy's directory onto the new one.
 /// Nobody changes a floppy in less.
 const SAME_DISK_NS: u64 = 2_000_000_000;
+
+/// A disk that is read as it is asked for keeps its drive in the fast way's loop this long
+/// after the last block: VICE's drive asks track by track, with the C64's own work in between,
+/// and starting the fast way anew costs seconds each time. Then the drive is left at rest, its
+/// motor off.
+const WARM_NS: u64 = 30_000_000_000;
 
 /// How long what was read of a disk is kept after its file was closed (and only if the disk's
 /// BAM is still the same when it is opened again).
@@ -253,8 +268,10 @@ struct Disk {
     protected: Option<bool>,
     /// Blocks on their way to the disk right now.
     writing: u32,
-    /// Blocks nobody asked for are read too.
+    /// Blocks nobody asked for are read too: the rest of the track VICE asked for last (its
+    /// emulated drive wants all of a track), or with `whole` every block of the disk.
     ahead: bool,
+    whole: bool,
     /// Blocks in a row that gave "no sync mark": no disk in the drive?
     nothing_there: u32,
     /// Nothing more is asked of the drive for this disk.
@@ -298,6 +315,7 @@ impl Disk {
             protected: None,
             writing: 0,
             ahead: false,
+            whole: false,
             nothing_there: 0,
             given_up: false,
             on_disk_bam: None,
@@ -320,9 +338,11 @@ impl Disk {
             .collect()
     }
 
-    /// The track to read ahead on: the nearest to where VICE was last that has blocks to read.
+    /// The track to read ahead on: the one VICE asked for last, if blocks of it are missing.
+    /// With `whole`: the nearest to it that has blocks to read.
     fn track_ahead(&self) -> Option<u8> {
-        (1..=blocks::TRACKS).filter(|&t| self.wanted(t, None).contains(&true)).min_by_key(|&t| (t.abs_diff(self.near), t))
+        let missing = |t: &u8| self.wanted(*t, None).contains(&true);
+        if self.whole { (1..=blocks::TRACKS).filter(missing).min_by_key(|&t| (t.abs_diff(self.near), t)) } else { Some(self.near).filter(missing) }
     }
 }
 
@@ -350,6 +370,21 @@ pub fn set_background(on: bool) {
     BACKGROUND.store(on, Ordering::Release);
 }
 
+/// The whole disk is read into memory once it is opened, not only the tracks that are asked
+/// for. Off unless a test turns it on or `real.ahead` stands on the kernel's command line
+/// (owner, 2026-12-29: a drive that reads for a quarter of an hour by itself is no way to use
+/// a floppy; ADR 0086).
+static WHOLE: AtomicBool = AtomicBool::new(false);
+
+/// Tests: the whole disk is read ahead. For disks opened afterwards.
+pub fn set_whole(on: bool) {
+    WHOLE.store(on, Ordering::Release);
+}
+
+fn whole() -> bool {
+    WHOLE.load(Ordering::Acquire) || crate::boot::cmdline_has("real.ahead")
+}
+
 /// What was counted for the disk of drive `device` since it was opened.
 pub fn stats(device: u8) -> Option<Stats> {
     DISKS[slot_of(device)].lock().as_ref().map(|d| d.stats)
@@ -375,14 +410,21 @@ pub fn status() -> String {
         let have = blocks::BLOCKS - d.missing();
         let waiting = d.dirty.len() as u32 + d.writing;
         if d.changed {
-            text += &format!("Drive {device}: the floppy in the drive is not the one that was read. Let go of it and use it anew.");
+            text += &format!("Drive {device}: the floppy in the drive is not the one that was read. Press F11 to use the new one.");
         } else if d.given_up {
             text += &format!("Drive {device} stopped answering. Let go of the floppy, look at the drive, and use it again.");
         } else if have == blocks::BLOCKS {
             text += &format!("Drive {device}: the whole floppy is in memory.");
         } else {
-            let reading = d.ahead && d.track_ahead().is_some();
-            text += &format!("Drive {device}: {have} of {} blocks are in memory{}.", blocks::BLOCKS, if reading { ", the drive is reading" } else { "" });
+            let reading = d.demand.is_some() || d.ahead && d.track_ahead().is_some();
+            let how = if reading {
+                ", the drive is reading"
+            } else if d.whole {
+                ""
+            } else {
+                "; the rest is read when the C64 asks for it"
+            };
+            text += &format!("Drive {device}: {have} of {} blocks are in memory{how}.", blocks::BLOCKS);
         }
         let bad = d.unreadable.len() + d.failed.len();
         if bad > 0 {
@@ -457,7 +499,8 @@ fn job() {
 /// What a piece of work is.
 enum Task {
     /// Read a block of `track`: `urgent` if VICE waits for that one, any of `wanted` otherwise.
-    Read { slot: usize, track: u8, urgent: Option<u8>, wanted: Vec<bool>, missing: usize },
+    /// `same`: block 18/0 as this floppy has it.
+    Read { slot: usize, track: u8, urgent: Option<u8>, wanted: Vec<bool>, missing: usize, same: Option<Box<[u8; 256]>> },
     /// Write a block; `same`: block 18/0 as this floppy has it.
     Write { slot: usize, block: usize, data: Box<[u8; 256]>, same: Option<Box<[u8; 256]>> },
     /// Nothing to do: leave the drives as they were found.
@@ -495,7 +538,7 @@ fn pick(take: bool) -> Option<Task> {
                     }
                     if let Some(i) = d.demand {
                         let (track, sector) = blocks::place(i)?;
-                        return Some(Task::Read { slot, track, urgent: Some(sector), wanted: d.wanted(track, Some(i)), missing: d.missing() });
+                        return Some(Task::Read { slot, track, urgent: Some(sector), wanted: d.wanted(track, Some(i)), missing: d.missing(), same: d.on_disk_bam.clone() });
                     }
                 }
                 1 => {
@@ -513,7 +556,7 @@ fn pick(take: bool) -> Option<Task> {
                         && d.ahead
                         && let Some(track) = d.track_ahead()
                     {
-                        return Some(Task::Read { slot, track, urgent: None, wanted: d.wanted(track, None), missing: d.missing() });
+                        return Some(Task::Read { slot, track, urgent: None, wanted: d.wanted(track, None), missing: d.missing(), same: d.on_disk_bam.clone() });
                     }
                 }
             }
@@ -533,6 +576,8 @@ enum Outcome {
     /// Nothing was written: the floppy in the drive is not the one that was read. `found`: what
     /// was there instead.
     WrongDisk { slot: usize, found: String },
+    /// Nothing was read: the same, found before a block was read.
+    Changed { slot: usize, found: String },
     /// Nothing came of it this time; the same work is tried again.
     Again,
     /// Nothing more is asked of this drive.
@@ -639,9 +684,14 @@ impl Link {
                 Ok(true)
             }
             Err(BusError::Unsupported) => {
-                kprintln!(
-                    "real: drive {device}: no fast way here (it needs an XU1541 whose firmware has it, a 1541, and no second drive on the cable): blocks come with the drive's own commands"
-                );
+                let why = match Turbo::unfit(b, device) {
+                    Ok(Some(turbo::Unfit::Adapter)) => "this adapter cannot do it: it needs an XU1541 whose firmware sets single lines and has the s2 transfer".into(),
+                    Ok(Some(turbo::Unfit::Drive(magic))) => format!("the drive is no 1541 that is known: ${:02X} ${:02X} at $FF40 of its ROM", magic[0], magic[1]),
+                    Ok(Some(turbo::Unfit::Second(other))) => format!("drive {other} is on the cable too, and the fast way needs the bus for one drive"),
+                    Ok(None) => "it was refused, and asked again it was not".into(),
+                    Err(e) => format!("asking the drive why failed: {e:?}"),
+                };
+                kprintln!("real: drive {device}: no fast way here ({why}): blocks come with the drive's own commands");
                 self.fast[slot] = Some(false);
                 Ok(false)
             }
@@ -722,7 +772,7 @@ impl Link {
     }
 
     /// Reads one block of `track`.
-    fn read(&mut self, b: &mut dyn Bridge, slot: usize, track: u8, urgent: Option<u8>, wanted: &[bool], missing: usize) -> Outcome {
+    fn read(&mut self, b: &mut dyn Bridge, slot: usize, track: u8, urgent: Option<u8>, wanted: &[bool], missing: usize, same: Option<&[u8; 256]>) -> Outcome {
         let lost = |block, why: Option<String>| match why {
             Some(why) => Outcome::GivenUp { slot, block: Some(block), why },
             None => Outcome::ReadFailed { slot, block },
@@ -730,6 +780,25 @@ impl Link {
         let first = urgent.or_else(|| wanted.iter().position(|&w| w).map(|s| s as u8));
         let Some(first) = first else { return Outcome::Again };
         let block_of = |sector| blocks::index(track, sector).unwrap_or(0);
+        // After a pause: is it still the floppy the other blocks came from ([`SAME_DISK_NS`])?
+        // Blocks of two floppies in one picture of a disk would be garbage that looks right.
+        let look = same.filter(|_| now().saturating_sub(self.contact[slot]) > SAME_DISK_NS && (track, first) != BAM);
+        let (track, first, urgent) = if look.is_some() { (BAM.0, BAM.1, Some(BAM.1)) } else { (track, first, urgent) };
+        let looked = |outcome: Outcome| match (look, outcome) {
+            (None, outcome) => outcome,
+            (Some(same), Outcome::Read { data, code: 0, .. }) if *data == *same => Outcome::Again,
+            (Some(_), Outcome::Read { code: 0, .. }) => Outcome::Changed { slot, found: "its block 18/0 is another".into() },
+            (Some(_), Outcome::Read { code, .. }) => Outcome::Changed { slot, found: format!("block 18/0 cannot be read, error {code}") },
+            (Some(_), Outcome::ReadFailed { .. }) => Outcome::Changed { slot, found: "block 18/0 cannot be read".into() },
+            (Some(_), outcome) => outcome,
+        };
+        let wanted_bam;
+        let wanted = if look.is_some() {
+            wanted_bam = vec![false; blocks::sectors(BAM.0) as usize];
+            &wanted_bam[..]
+        } else {
+            wanted
+        };
         // The fast way, unless it is not for this drive, or not worth its start: for a few
         // blocks, or for one VICE waits for while blocks are being written.
         let on = self.turbo.as_ref().is_some_and(|(s, _)| *s == slot);
@@ -749,7 +818,7 @@ impl Link {
             };
             let mut data = Box::new([0u8; 256]);
             let t0 = now();
-            return match turbo.read(b, track, sector, &mut data) {
+            return looked(match turbo.read(b, track, sector, &mut data) {
                 Ok(0) => {
                     self.failed_in_a_row[slot] = 0;
                     self.contact[slot] = now();
@@ -763,11 +832,11 @@ impl Link {
                     Ok(()) => Outcome::Again,
                     Err(e) => Outcome::GivenUp { slot, block: None, why: format!("the bus could not be reset: {e:?}") },
                 },
-            };
+            });
         }
         let mut data = Box::new([0u8; 256]);
         let t0 = now();
-        match self.command(b, slot, "reading", (track, first), |b, disk| disk.read(b, track, first, &mut data)) {
+        looked(match self.command(b, slot, "reading", (track, first), |b, disk| disk.read(b, track, first, &mut data)) {
             Ok(status) => {
                 if status.ok() {
                     self.contact[slot] = now();
@@ -775,7 +844,7 @@ impl Link {
                 Outcome::Read { slot, block: block_of(first), data, code: if status.ok() { 0 } else { status.code }, fast: false, ns: now() - t0 }
             }
             Err(why) => lost(block_of(first), why),
-        }
+        })
     }
 
     /// Writes one block.
@@ -834,7 +903,12 @@ fn step() -> bool {
         // A file was closed a moment ago and may be opened again, or blocks were written a
         // moment ago and more may come: the drive is kept as it is.
         let lingers = DISKS.iter().any(|d| d.lock().as_ref().is_some_and(|d| d.lingers()));
-        if lingers || (!link.at_rest() && link.turbo.is_none() && now() < link.quiet_until) {
+        // A disk read as it is asked for: its drive stays in the fast way's loop for the next
+        // track ([`WARM_NS`]).
+        let warm = link.turbo.as_ref().is_some_and(|(slot, _)| {
+            now().saturating_sub(link.contact[*slot]) < WARM_NS && DISKS[*slot].lock().as_ref().is_some_and(|d| d.open && d.ahead && !d.whole && !d.over())
+        });
+        if lingers || warm || (!link.at_rest() && link.turbo.is_none() && now() < link.quiet_until) {
             drop(link);
             crate::time::busy_wait_us(2000);
             return true;
@@ -856,7 +930,7 @@ fn step() -> bool {
         return true;
     }
     let outcome = iec::with(|b| match &task {
-        Task::Read { slot, track, urgent, wanted, missing } => link.read(b, *slot, *track, *urgent, wanted, *missing),
+        Task::Read { slot, track, urgent, wanted, missing, same } => link.read(b, *slot, *track, *urgent, wanted, *missing, same.as_deref()),
         Task::Write { slot, block, data, same } => link.write(b, *slot, *block, data, same.as_deref()),
         Task::Rest => match link.rest(b) {
             Ok(()) => Outcome::Rested,
@@ -1028,6 +1102,25 @@ fn step() -> bool {
             }
             crate::logsave::request_drive();
         }
+        Outcome::Changed { slot, found } => {
+            let device = device_of_slot(slot);
+            if let Some(d) = DISKS[slot].lock().as_mut() {
+                d.changed = true;
+                d.ahead = false;
+                d.demand = None;
+                let lost = d.dirty.len() as u32;
+                d.stats.lost += lost;
+                d.dirty.clear();
+                if lost > 0 {
+                    d.write_error = Some(0);
+                }
+                kprintln!(
+                    "real: drive {device}: the floppy in the drive is not the one whose blocks are in memory ({found}). Nothing more is read from it or written to it{}. Let go of it and use it anew",
+                    if lost > 0 { format!("; {lost} CHANGED BLOCKS ARE NOT ON ANY FLOPPY") } else { String::new() }
+                );
+            }
+            crate::logsave::request_drive();
+        }
         Outcome::GivenUp { slot, block, why } => {
             let device = device_of_slot(slot);
             if let Some(d) = DISKS[slot].lock().as_mut() {
@@ -1172,6 +1265,8 @@ impl FileSystem for RealFs {
         if !kept_drive && !iec::claim(device) {
             return Err(Error::Busy);
         }
+        // What the C64 had open on the drive itself (`/dev/iec0`) is no longer true.
+        iec::forget_direct();
         // Every way out without a disk: the drive is let go.
         let refuse = |link: spin::MutexGuard<Link>, e: Error| {
             let rest = iec::with(|b| {
@@ -1286,6 +1381,7 @@ impl FileSystem for RealFs {
         d.writable = writable;
         d.protected = Some(protected);
         d.ahead = background();
+        d.whole = whole();
         d.demand = None;
         d.refused = None;
         d.write_error = None;

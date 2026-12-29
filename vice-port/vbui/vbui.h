@@ -97,6 +97,10 @@ void vbui_script_set(const char *s);
 /* Engine */
 void vbui_init(void);
 void vbui_open_menu(void);           /* from the frame loop: opens at the next instruction */
+struct ui_menu_entry_s;
+void vbui_open_item(const struct ui_menu_entry_s *item); /* the same for one entry: what it shows, then back */
+int vbui_floppy_key(void);           /* the key (HID usage) that says "a new floppy is in the real drive" */
+void vbui_floppy_changed(void);      /* what that key does */
 int vbui_is_open(void);
 void vbui_frame_hook(int ready_frame); /* every frame: script start */
 void vbui_mark_changed(void);

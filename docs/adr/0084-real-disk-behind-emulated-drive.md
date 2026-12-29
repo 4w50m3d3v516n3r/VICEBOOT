@@ -1,3 +1,6 @@
+> **Since ADR 0086 (2026-12-29)** this is the second way to use a real drive, for programs with their own fast
+> loader. The usual way is the real drive as the C64's drive 8.
+
 # ADR 0084: the real disk behind VICE's emulated drive
 
 Status: accepted, 2026-12-28 (Phase 11.1f). Owner, after reading the design document for an "advanced IEC

@@ -91,10 +91,31 @@ impl<B: Bridge> Bridge for Traced<B> {
         note(format!("READ {} {:02x?} {r:?}", buf.len(), &buf[..n.min(buf.len()).min(16)]));
         r
     }
+    fn read_stalling(&mut self, buf: &mut [u8], stall_ms: u32) -> Result<usize, Error> {
+        let r = self.0.read_stalling(buf, stall_ms);
+        let n = *r.as_ref().unwrap_or(&0);
+        note(format!("READ {} {:02x?} {r:?}", buf.len(), &buf[..n.min(buf.len()).min(16)]));
+        r
+    }
     fn eoi(&mut self) -> Result<bool, Error> {
         let r = self.0.eoi();
         note(format!("EOI {r:?}"));
         r
+    }
+    fn patience(&mut self, rounds: u32) {
+        self.0.patience(rounds)
+    }
+    fn lines(&mut self) -> Result<u8, Error> {
+        self.0.lines()
+    }
+    fn sleep_ms(&mut self, ms: u32) {
+        self.0.sleep_ms(ms)
+    }
+    fn now_ms(&self) -> u64 {
+        self.0.now_ms()
+    }
+    fn report(&self) -> String {
+        self.0.report()
     }
     fn reset(&mut self) -> Result<(), Error> {
         let r = self.0.reset();
@@ -216,14 +237,91 @@ fn a_basic_program_uses_a_zoomfloppy_through_vice() {
     }
 }
 
+/// A simulated XU1541 whose drive stops where a 1541 does while it sends a file (it reads the next block ahead)
+/// and a directory (every 256 bytes), and takes a minute and a half to format a disk. Its adapter loses bytes when
+/// it is asked something while they move, as the real one does.
+fn xu1541() -> Xu1541<XuDevice> {
+    let mut bus = bus();
+    let drive = bus.drive(8);
+    drive.ahead_ms = 150;
+    drive.dir_ms = 120;
+    drive.format_ms = 90_000;
+    Xu1541::open(XuDevice::new(bus)).ok().expect("open the simulated XU1541")
+}
+
+/// What went between the C64 and the drive through `iecbridge::direct`: nothing was lost on the way.
+fn direct(what: &str) -> iecbridge::direct::Stats {
+    let s = iec::direct_stats().expect("the adapter");
+    let report = iec::with(|b| b.report()).unwrap_or_default();
+    kprintln!("viceiec: {what}: {s:?}; adapter: {report}");
+    assert!(s.given > 0 && s.sent > 0, "{what}: nothing went through the buffers: {s:?}");
+    assert_eq!((s.again, s.lost, s.refused), (0, 0, 0), "{what}: {s:?}");
+    s
+}
+
+/// The owner's adapter. VICE asks for every byte with a call of its own; `iecbridge::direct` turns that into
+/// requests the XU1541 can do without losing bytes (ADR 0086).
 #[test_case]
 fn a_basic_program_uses_an_xu1541_through_vice() {
-    let x = Xu1541::open(XuDevice::new(bus())).ok().expect("open the simulated XU1541");
-    iec::install(Box::new(Traced(x)), "simulated XU1541");
+    iec::install(Box::new(Traced(xu1541())), "simulated XU1541");
     let mut args = REAL_DRIVE.to_vec();
     args.push("/vice-test/media/iec.prg");
     let (code, log) = run_vice(true, &args);
     check(code, &log, "XU1541, simulated");
+    let s = direct("XU1541, simulated");
+    let t = TRACE.lock();
+    let reads = t.iter().filter(|l| l.starts_with("READ ")).count() as u64;
+    assert!(reads * 8 < s.given, "{reads} reads for {} bytes: the bytes were not fetched ahead", s.given);
+}
+
+/// As the menu's *Use the real drive as drive 8* sets it: KERNAL traps as well.
+#[test_case]
+fn a_basic_program_uses_an_xu1541_through_vice_with_kernal_traps() {
+    iec::install(Box::new(Traced(xu1541())), "simulated XU1541");
+    let mut args = REAL_DRIVE.to_vec();
+    args.extend_from_slice(&["-trapdevice8", "/vice-test/media/iec.prg"]);
+    let (code, log) = run_vice(true, &args);
+    check(code, &log, "XU1541 with KERNAL traps, simulated");
+    direct("XU1541 with KERNAL traps, simulated");
+}
+
+/// A fresh floppy in the real drive, as at a C64: format it, SAVE, VERIFY, rename, read, initialise
+/// (`c64media::iec_direct_prg`). The drive formats for a minute and a half, longer than the adapter waits for a drive
+/// by itself: the C64 stands still meanwhile and then goes on, the bus is not reset.
+fn a_fresh_floppy(traps: bool, what: &str) {
+    iec::install(Box::new(Traced(xu1541())), "simulated XU1541");
+    let mut args = REAL_DRIVE.to_vec();
+    if traps {
+        args.push("-trapdevice8");
+    }
+    args.push("/vice-test/media/iec-direct.prg");
+    TRACE.lock().clear();
+    let (code, log) = run_vice(true, &args);
+    if code != 42 {
+        show_log(&log);
+        show_trace();
+    }
+    assert_eq!(code, 42, "{what}: exit {code} (10: format, 11: SAVE, 13: rename, 14: reading it back, 15: initialise; 1: the time limit, or ?VERIFY ERROR)");
+    let s = direct(what);
+    let t = TRACE.lock();
+    // VICE resets the bus when it opens the adapter. Not afterwards: a reset while the drive formats would end that.
+    let first = t.iter().position(|l| l.starts_with("WRITE ")).expect("a command for the drive");
+    assert!(!t[first..].iter().any(|l| l.starts_with("RESET")), "{what}: the bus was reset while the drive worked");
+    // The file went to the drive in pieces, not byte by byte: with a request for each byte, each would be the
+    // last of a request, and the XU1541 marks that one as the end of the file.
+    let writes = t.iter().filter(|l| l.starts_with("WRITE ")).count() as u64;
+    assert!(writes * 4 < s.sent, "{what}: {writes} writes for {} bytes", s.sent);
+    kprintln!("viceiec: {what}: format, SAVE, VERIFY, rename, read and initialise through VICE ({} calls to the adapter)", t.len());
+}
+
+#[test_case]
+fn a_fresh_floppy_in_the_real_drive() {
+    a_fresh_floppy(false, "a fresh floppy, XU1541 simulated");
+}
+
+#[test_case]
+fn a_fresh_floppy_in_the_real_drive_with_kernal_traps() {
+    a_fresh_floppy(true, "a fresh floppy with KERNAL traps, XU1541 simulated");
 }
 
 /// The real drive in the saved settings: VICE switches unit 8 over and opens the adapter at its start.

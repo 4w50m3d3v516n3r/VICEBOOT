@@ -17,6 +17,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use iecbridge::direct::Direct;
 use iecbridge::xu1541::Xu1541;
 use iecbridge::xum1541::Xum1541;
 use iecbridge::{Bridge, Error, Info, Kind, Usb, UsbError as E};
@@ -238,8 +239,17 @@ impl Bridge for Traced {
         self.note("read", (buf.len() as u16, 0), t0, &r, |n| *n);
         r
     }
+    fn read_stalling(&mut self, buf: &mut [u8], stall_ms: u32) -> core::result::Result<usize, Error> {
+        let t0 = time::now_ns();
+        let r = self.inner.read_stalling(buf, stall_ms);
+        self.note("read", (buf.len() as u16, 0), t0, &r, |n| *n);
+        r
+    }
     fn eoi(&mut self) -> core::result::Result<bool, Error> {
         self.inner.eoi()
+    }
+    fn patience(&mut self, rounds: u32) {
+        self.inner.patience(rounds)
     }
     fn reset(&mut self) -> core::result::Result<(), Error> {
         self.address("reset", 0, 0, |b| b.reset())
@@ -287,7 +297,13 @@ impl Bridge for Traced {
 /// The adapter behind `/dev/iec0`, and what the menu shows for it.
 struct State {
     bridge: Traced,
+    /// What the C64 has open on the drives, and the bytes on their way (`/dev/iec0`).
+    direct: Direct,
 }
+
+/// How often a LISTEN from the C64 waits out the adapter's 20 s for a drive that holds the bus:
+/// four minutes. Formatting a disk takes a minute and a half, validating a full one longer.
+const C64_ROUNDS: u32 = 12;
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// The adapter's name, apart from it: the adapter is held for as long as a block takes, by
@@ -301,7 +317,7 @@ static FAST: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::ne
 pub fn install(bridge: Box<dyn Bridge + Send>, name: &str) {
     crate::fs::realfs::forget();
     FAST.store(bridge.fast(), Ordering::Release);
-    *STATE.lock() = Some(State { bridge: Traced { inner: bridge, calls: VecDeque::new() } });
+    *STATE.lock() = Some(State { bridge: Traced { inner: bridge, calls: VecDeque::new() }, direct: Direct::new() });
     *NAME.lock() = Some(name.into());
     let _ = crate::fs::mount("/real", alloc::sync::Arc::new(crate::fs::realfs::RealFs));
 }
@@ -323,6 +339,14 @@ static CLAIMED: AtomicU32 = AtomicU32::new(0);
 pub fn claim(device: u8) -> bool {
     let bit = 1u32 << (device & 31);
     CLAIMED.fetch_or(bit, Ordering::AcqRel) & bit == 0
+}
+
+/// The drives are used in another way from now on (`/real` takes one, the bus was reset): what
+/// the C64 had open on them through `/dev/iec0` is no longer known.
+pub fn forget_direct() {
+    if let Some(s) = STATE.lock().as_mut() {
+        s.direct.forget();
+    }
 }
 
 pub fn release(device: u8) {
@@ -356,9 +380,29 @@ pub fn name() -> Option<String> {
     NAME.lock().clone()
 }
 
-/// Runs `f` with the adapter. `None`: there is none.
+/// Runs `f` with the adapter. `None`: there is none. For everyone but the C64 ([`with_direct`]),
+/// which is told that the bus was used in between: its drive talks or listens no more.
 pub fn with<R>(f: impl FnOnce(&mut dyn Bridge) -> R) -> Option<R> {
-    STATE.lock().as_mut().map(|s| f(&mut s.bridge))
+    STATE.lock().as_mut().map(|s| {
+        s.direct.interrupted();
+        f(&mut s.bridge)
+    })
+}
+
+/// Runs `f` with the adapter as the C64 uses it (`/dev/iec0`, `iecbridge::direct`): its calls
+/// one by one, and a drive at a long job is waited for as a C64 waits. `None`: no adapter.
+pub fn with_direct<R>(f: impl FnOnce(&mut Direct, &mut dyn Bridge) -> R) -> Option<R> {
+    let mut state = STATE.lock();
+    let s = state.as_mut()?;
+    s.bridge.patience(C64_ROUNDS);
+    let r = f(&mut s.direct, &mut s.bridge);
+    s.bridge.patience(1);
+    Some(r)
+}
+
+/// What went between the C64 and the drives through `/dev/iec0`, for the log and the tests.
+pub fn direct_stats() -> Option<iecbridge::direct::Stats> {
+    STATE.lock().as_ref().map(|s| s.direct.stats)
 }
 
 /// Writes the last calls to the adapter into the log, and what the adapter itself counted:
@@ -394,7 +438,8 @@ pub fn log_trace(why: &str) {
         if !line.is_empty() {
             lines.push(line);
         }
-        (lines, s.bridge.report())
+        let direct = s.direct.report();
+        (lines, if direct.is_empty() { s.bridge.report() } else { format!("{}; for the C64: {direct}", s.bridge.report()) })
     };
     kprintln!("iec.trace: {why}: the last {} calls (start, call, result, time taken):", TRACE);
     for l in lines {

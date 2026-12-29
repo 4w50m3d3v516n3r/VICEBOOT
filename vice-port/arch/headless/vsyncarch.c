@@ -165,6 +165,9 @@ static void vb_apply(const struct vb_event *e)
         case VB_EV_HOSTKEY:
             if (e->c && e->a == vbui_menu_key_usage) {
                 vbui_open_menu();
+            } else if (e->c && e->a == vbui_floppy_key()) {
+                /* "A new floppy is in the real drive" (F11). */
+                vbui_floppy_changed();
             }
             break;
         /* Mouse (only sent while VICE's "Mouse" is on, mousedrv.c): +y is

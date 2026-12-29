@@ -1052,7 +1052,20 @@ static const ui_menu_entry_t network_menu_vb[] = {
 };
 
 /* ------------------------------------------------------------------ */
-/* The real floppy drive on a USB adapter (Phase 11.1f, ADR 0084)      */
+/* The real floppy drive on a USB adapter (Phase 11.1f, ADR 0084/0086) */
+/*
+ * Two ways to use it:
+ *
+ * - The real drive IS the C64's drive 8 (ADR 0086, the usual way): VICE's
+ *   "real device" passes what the KERNAL does on the serial bus to the
+ *   drive (src/serial/realdevice.c, opencbm_vb.c, the kernel's /dev/iec0).
+ *   Everything the drive's own DOS can do works, floppies are changed as
+ *   at a C64, nothing is read that nobody asked for.
+ * - VICE's emulated 1541 works on the floppy (ADR 0084): for programs
+ *   that bring their own fast loader, which talks to the drive's processor
+ *   in its own timing; no USB adapter can pass that on. The emulated drive
+ *   gets the floppy's blocks track by track as it asks for them.
+ */
 
 /* The disk in real drive 8 as the kernel shows it: a D64 file whose blocks
  * come from the drive (kernel/src/fs/realfs.rs). */
@@ -1060,14 +1073,119 @@ static const ui_menu_entry_t network_menu_vb[] = {
 #define VB_REAL_DISK VB_REAL_DIR "/drive8.d64"
 #define VB_REAL_STATUS VB_REAL_DIR "/status.txt"
 
-/* One step instead of the file browser: VICE's drive 8 gets the real disk.
- * Each failure says what to look at; the kernel log has the details. */
+static int real_status(char *text, size_t size);
+
+/* Is VICE's unit 8 the real drive? */
+static int direct_is_on(void)
+{
+    int backend = 0, bus = 0, tde = 1;
+
+    resources_get_int("FileSystemDevice8", &backend);
+    resources_get_int("BusDevice8", &bus);
+    resources_get_int("Drive8TrueEmulation", &tde);
+    return backend == ATTACH_DEVICE_REAL && bus && !tde;
+}
+
+/* Unit 8 is VICE's own drive again, as it starts. */
+static void direct_off(void)
+{
+    static const char *const names[] = { "FileSystemDevice8", "BusDevice8", "TrapDevice8", "Drive8TrueEmulation" };
+    size_t i;
+
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        int value = 0;
+
+        if (resources_get_default_value(names[i], &value) == 0) {
+            resources_set_int(names[i], value);
+        }
+    }
+}
+
+/* The emulated 1541 lets go of the real floppy, if it holds it, and the
+ * kernel lets go of the drive (it keeps it a few seconds after the file was
+ * closed). 0: the drive is free. */
+static int real_let_go(void)
+{
+    const char *name = file_system_get_disk_name(8, 0);
+    char text[400];
+    int i;
+
+    if (name != NULL && strncmp(name, VB_REAL_DIR "/", sizeof VB_REAL_DIR) == 0) {
+        file_system_detach_disk(8, 0);
+        log_message(LOG_DEFAULT, "VICEBOOT: the real disk was taken out of drive 8");
+    }
+    for (i = 0; i < 100; i++) {
+        if (real_status(text, sizeof text) != 0 || strstr(text, "No real floppy") != NULL) {
+            return 0;
+        }
+        usleep(100000);
+    }
+    return -1;
+}
+
+/* The usual way: the real drive is the C64's drive 8. */
+static UI_MENU_CALLBACK(direct_on_callback)
+{
+    if (activated) {
+        const char *title = "Real floppy drive";
+        struct stat st;
+        int backend = 0;
+
+        if (direct_is_on()) {
+            message_box(title, "Drive 8 is your real drive already.", MESSAGE_OK);
+        } else if (stat(VB_REAL_DIR, &st) != 0) {
+            message_box(title, "No adapter found. Plug the XU1541 or ZoomFloppy in before you switch the PC on.", MESSAGE_OK);
+        } else if (real_let_go() != 0) {
+            message_box(title, "The drive is still busy with the floppy it was reading. Try again in a moment.", MESSAGE_OK);
+        } else if (stat(VB_REAL_DISK, &st) != 0) {
+            message_box(title, "Drive 8 does not answer. Is it switched on, its cable in, its number 8?", MESSAGE_OK);
+        } else {
+            /* KERNAL traps too: with the C64's own KERNAL its serial routines
+             * are answered at once instead of bit by bit. */
+            resources_set_int("BusDevice8", 1);
+            resources_set_int("TrapDevice8", 1);
+            resources_set_int("Drive8TrueEmulation", 0);
+            resources_set_int("FileSystemDevice8", ATTACH_DEVICE_REAL);
+            resources_get_int("FileSystemDevice8", &backend);
+            if (backend != ATTACH_DEVICE_REAL) {
+                direct_off();
+                message_box(title, "The adapter could not be opened. Details: System info, Kernel log.", MESSAGE_OK);
+            } else {
+                log_message(LOG_DEFAULT, "VICEBOOT: drive 8 is the real drive");
+                message_box(title, "Drive 8 is your real drive now. LOAD, SAVE, formatting and all its commands go straight to it. Change floppies as you like.", MESSAGE_OK);
+            }
+        }
+    }
+    return NULL;
+}
+
+static UI_MENU_CALLBACK(direct_off_callback)
+{
+    if (activated) {
+        if (direct_is_on()) {
+            direct_off();
+            log_message(LOG_DEFAULT, "VICEBOOT: drive 8 is the emulated drive again");
+            message_box("Real floppy drive", "Drive 8 is VICE's own drive again, for disk images.", MESSAGE_OK);
+        } else {
+            message_box("Real floppy drive", "Drive 8 is not the real drive.", MESSAGE_OK);
+        }
+    }
+    return NULL;
+}
+
+/* For programs with their own fast loader: VICE's emulated 1541 gets the
+ * real disk. Each failure says what to look at; the kernel log has the
+ * details. */
 static UI_MENU_CALLBACK(real_attach_callback)
 {
     if (activated) {
         const char *title = "Real floppy drive";
         struct stat st;
 
+        if (direct_is_on()) {
+            direct_off();
+            log_message(LOG_DEFAULT, "VICEBOOT: drive 8 is the emulated drive again");
+        }
         if (stat(VB_REAL_DIR, &st) != 0) {
             message_box(title, "No adapter found. Plug the XU1541 or ZoomFloppy in before you switch the PC on.", MESSAGE_OK);
         } else if (stat(VB_REAL_DISK, &st) != 0) {
@@ -1076,7 +1194,7 @@ static UI_MENU_CALLBACK(real_attach_callback)
             message_box(title, "The disk could not be opened. Is a floppy in the drive and its door closed? Details: System info, Kernel log.", MESSAGE_OK);
         } else {
             log_message(LOG_DEFAULT, "VICEBOOT: the real disk is in drive 8");
-            message_box(title, "Drive 8 now works on your real floppy. It is read into memory while you go on: the drive's light is on meanwhile, and 'How far is it?' in this menu tells.", MESSAGE_OK);
+            message_box(title, "VICE's own 1541 now works on your real floppy: fast loaders run. It fetches each track when it is first needed, and the C64 stands still meanwhile.", MESSAGE_OK);
         }
     }
     return NULL;
@@ -1147,18 +1265,77 @@ static UI_MENU_CALLBACK(real_detach_callback)
     return NULL;
 }
 
+/* "A new floppy is in the drive": the key F11, or the menu. The emulated 1541
+ * lets go of the floppy and takes the one that is in the drive now: the kernel
+ * forgets the old one's blocks, and VICE's drive sees a disk change as it
+ * does when an image is exchanged. What the C64 wrote to the old floppy and
+ * what had not reached it yet is NOT written to the new one (the kernel
+ * compares the floppy first, kernel/src/fs/realfs.rs). With the real drive as
+ * drive 8 there is nothing to do: the drive notices by itself. */
+static UI_MENU_CALLBACK(real_changed_callback)
+{
+    if (activated) {
+        const char *title = "Real floppy drive";
+        const char *name = file_system_get_disk_name(8, 0);
+
+        log_message(LOG_DEFAULT, "VICEBOOT: a new floppy is in the real drive, the user says");
+        if (name != NULL && strncmp(name, VB_REAL_DIR "/", sizeof VB_REAL_DIR) == 0) {
+            char text[400];
+            int lost;
+
+            /* Waits until what can still be written is written. */
+            file_system_detach_disk(8, 0);
+            log_message(LOG_DEFAULT, "VICEBOOT: the real disk was taken out of drive 8");
+            lost = real_status(text, sizeof text) == 0 && strstr(text, "DID NOT") != NULL;
+            if (file_system_attach_disk(8, 0, VB_REAL_DISK) < 0) {
+                message_box(title, "The new floppy could not be opened. Is it in the drive and its door closed? Then press the key again. Details: System info, Kernel log.", MESSAGE_OK);
+            } else {
+                log_message(LOG_DEFAULT, "VICEBOOT: the real disk is in drive 8");
+                message_box(title,
+                            lost ? "VICE's 1541 has the floppy that is in the drive now. But NOT everything the C64 wrote reached the one before. Details: System info, Kernel log."
+                                 : "VICE's 1541 has the floppy that is in the drive now.",
+                            MESSAGE_OK);
+            }
+        } else if (direct_is_on()) {
+            message_box(title, "Drive 8 is your real drive: it notices a new floppy by itself. Nothing to do.", MESSAGE_OK);
+        } else {
+            message_box(title, "Drive 8 does not use the real drive. Choose one of the two ways in F12, Real floppy drive (USB).", MESSAGE_OK);
+        }
+    }
+    return NULL;
+}
+
+static const ui_menu_entry_t real_changed_item = DIALOG("New floppy is in (F11)", real_changed_callback);
+
+/* F11, or F12 for whoever made F11 the menu's key (HID usages). */
+int vbui_floppy_key(void)
+{
+    return vbui_menu_key_usage == 0x44 ? 0x45 : 0x44;
+}
+
+void vbui_floppy_changed(void)
+{
+    vbui_open_item(&real_changed_item);
+}
+
 static const ui_menu_entry_t real_menu[] = {
-    DIALOG("Use the floppy in real drive 8", real_attach_callback),
-    DIALOG("How far is it?", real_status_callback),
-    DIALOG("Let go of it", real_detach_callback),
+    DIALOG("Use the real drive as drive 8", direct_on_callback),
+    DIALOG("Back to VICE's own drive 8", direct_off_callback),
+    { .string = "LOAD, SAVE, format, change the", .type = MENU_ENTRY_TEXT },
+    { .string = "floppy: all as on a real C64,", .type = MENU_ENTRY_TEXT },
+    { .string = "the drive does it itself.", .type = MENU_ENTRY_TEXT },
     SDL_MENU_ITEM_SEPARATOR,
-    { .string = "VICE's drive 8 then reads and", .type = MENU_ENTRY_TEXT },
-    { .string = "writes your real floppy, fast", .type = MENU_ENTRY_TEXT },
-    { .string = "loaders included. The floppy is", .type = MENU_ENTRY_TEXT },
-    { .string = "read into memory while the C64", .type = MENU_ENTRY_TEXT },
-    { .string = "runs. Before you take it out or", .type = MENU_ENTRY_TEXT },
-    { .string = "switch off: Let go of it.", .type = MENU_ENTRY_TEXT },
-    { .string = "New floppy? Let go, use it anew.", .type = MENU_ENTRY_TEXT },
+    SDL_MENU_ITEM_TITLE("Programs with a fast loader"),
+    DIALOG("Emulated 1541 on the floppy", real_attach_callback),
+    DIALOG("How far is it?", real_status_callback),
+    DIALOG("New floppy is in (F11)", real_changed_callback),
+    DIALOG("Let go of the floppy", real_detach_callback),
+    { .string = "A loader of its own cannot talk", .type = MENU_ENTRY_TEXT },
+    { .string = "to the drive through USB. VICE's", .type = MENU_ENTRY_TEXT },
+    { .string = "1541 can: it fetches the tracks", .type = MENU_ENTRY_TEXT },
+    { .string = "it needs from your floppy.", .type = MENU_ENTRY_TEXT },
+    { .string = "Changed the floppy? Press F11,", .type = MENU_ENTRY_TEXT },
+    { .string = "also while a program runs.", .type = MENU_ENTRY_TEXT },
     SDL_MENU_LIST_END
 };
 
