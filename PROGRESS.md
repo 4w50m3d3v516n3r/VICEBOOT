@@ -1720,7 +1720,22 @@ Phases (each ends with its tests passing, its docs in English and German, and it
   - [x] New rule (owner, 2026-12-21, ADR 0078 addendum 1, CLAUDE.md): the documentation is checked before every
     release. Complete for everything new since the last tag, understandable by newcomers in English and German,
     the docs cases pass. Fixes go in before the release is built.
-- [ ] **Next release: the documentation check of ADR 0078 addendum 1** (the guide changes since v0.2.0 included).
+- [x] **Release v0.3.0** (2026-12-29, owner: "prepare a new release and extend the documentation in german and
+  english and push the code and the new release to github"; the version chosen here: a new feature, so v0.3.0): the
+  real floppy drive on a USB adapter (Phase 11.1, ADRs 0031, 0084 to 0086). Tag `v0.3.0` on `59b57ab`, branch
+  `phase-11.1-iec` (`main` not moved).
+  - **Documentation check (ADR 0078 addendum 1):** new since `v0.2.0` are the real drive (VICEBOOT) and the guide
+    sections on REU/GeoRAM and the RAM disk written after that tag; the SDK's API has not changed (`git diff
+    v0.2.0 -- c64-rs cargo-c64`: the `--small` fix and docs only). READMEs en+de: v0.3.0, the real drive under
+    "Works today", both ways with the measured speed, a table of what to type for a floppy for newcomers, what ran
+    on hardware and what is simulated only. SDK guide en+de: "A real floppy drive" in `disks.md`. `c64rs-docs`,
+    `-doc-snippets`, `-doc-samples`, `-doc-pictures`, `-site`, `-site-js`, `-site-browser` PASS.
+  - **Suites on `59b57ab`:** `cargo xtask test qemu` 586 passed, 0 failed; `cargo xtask test vbox` 472 passed, 0
+    failed, 9 known skips.
+  - **`cargo xtask release v0.3.0`:** zips of 6.0 MiB, installers 37.7 MiB (Linux) and 37.3 MiB (Windows), no ROM
+    in any of them, `SHA256SUMS` checked (`viceboot-v0.3.0.zip` `d91acca5…eecff38`).
+  - [ ] Open: on real hardware only an XU1541 with a 1541 has run, and of that: directories, LOAD, one command.
+    SAVE, format, the fast way and F11 with the emulated 1541 are simulated only; a ZoomFloppy is untried.
 - [x] **`--small` with debug information** (reported by the ClockCycleIDE session 2026-12-20, checked and fixed
   2026-12-21). Confirmed: with `debug = 2` the shrink step saved 8,315 bytes of the shop instead of 9,704, and the shop
   was 217 bytes too big. Cause, as they read it: `.loc` lines and `.Ltmp` labels between the instructions end the
